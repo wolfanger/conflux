@@ -1,7 +1,7 @@
 //! The main window: sidebar and conversation in an `AdwNavigationSplitView` that collapses on
 //! narrow widths, plus the first-run sign-in screen and the connection banner.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -34,6 +34,9 @@ pub struct Window {
     calls: Rc<CallUi>,
     call_action: gio::SimpleAction,
     video_action: gio::SimpleAction,
+    join_button: gtk::Button,
+    /// Bumped on every conversation change, so a late running-meeting answer is dropped.
+    join_check: Rc<Cell<u64>>,
     status: Rc<StatusMenu>,
 }
 
@@ -86,8 +89,17 @@ impl Window {
             .action_name("win.video-call")
             .visible(false)
             .build();
+        // Teams offers Join in every meeting chat; a running meeting turns it green.
+        let join_button = gtk::Button::builder()
+            .label("Join")
+            .action_name("win.join-meeting")
+            .valign(gtk::Align::Center)
+            .css_classes(["pill", "suggested-action", "join-button"])
+            .visible(false)
+            .build();
         content_header.pack_end(&call_button);
         content_header.pack_end(&video_button);
+        content_header.pack_end(&join_button);
         let call_action = gio::SimpleAction::new("audio-call", None);
         call_action.set_enabled(false);
         window.add_action(&call_action);
@@ -184,6 +196,8 @@ impl Window {
             calls,
             call_action,
             video_action,
+            join_button,
+            join_check: Rc::default(),
             status,
         });
         {
@@ -214,6 +228,7 @@ impl Window {
                     .connect_enabled_notify(move |action| button.set_visible(action.is_enabled()));
             }
         }
+        this.add_meeting_actions();
         this.connect_signals();
         this.apply_settings();
         this.sidebar.refresh();
@@ -299,6 +314,10 @@ impl Window {
                 {
                     self.conversation.reload();
                     self.mark_read_if_seen();
+                    // A meeting starting or ending posts to its thread.
+                    if let Some(target) = self.conversation.target() {
+                        self.refresh_join(&target);
+                    }
                 }
             }
             Event::AvatarsChanged => {
@@ -409,6 +428,7 @@ impl Window {
         let callable = self.callable(&target);
         self.call_action.set_enabled(callable);
         self.video_action.set_enabled(callable);
+        self.refresh_join(&target);
         self.content_stack.set_visible_child_name("conversation");
         self.conversation.open(target.clone());
         self.withdraw(&target.id);
@@ -440,6 +460,70 @@ impl Window {
             .ok()
             .flatten()
             .is_some_and(|chat| crate::calls::plan_for_chat(&chat, me.as_deref()).is_some())
+    }
+
+    fn add_meeting_actions(self: &Rc<Self>) {
+        let join = gio::SimpleAction::new("join-meeting", None);
+        let weak = Rc::downgrade(self);
+        join.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade()
+                && let Some(target) = window.conversation.target()
+            {
+                window.calls.join_chat_meeting(&target.id, &target.title);
+            }
+        });
+        let by_id = gio::SimpleAction::new("join-by-id", None);
+        let weak = Rc::downgrade(self);
+        by_id.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade() {
+                window.calls.show_join_by_id(&window.window);
+            }
+        });
+        // Teams meeting links in messages join here instead of in the browser.
+        let link = gio::SimpleAction::new("join-link", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        link.connect_activate(move |_, parameter| {
+            if let (Some(window), Some(link)) =
+                (weak.upgrade(), parameter.and_then(|value| value.str()))
+            {
+                window.calls.join_link(link);
+            }
+        });
+        self.window.add_action(&join);
+        self.window.add_action(&by_id);
+        self.window.add_action(&link);
+    }
+
+    /// Join for meeting chats, green with a call icon while the meeting runs; channels show it
+    /// only while a meeting runs, as in Rusty Teams.
+    fn refresh_join(&self, target: &Target) {
+        let check = self.join_check.get() + 1;
+        self.join_check.set(check);
+        let meeting_chat = !target.channel
+            && self
+                .context
+                .backend
+                .store
+                .chat(&target.id)
+                .ok()
+                .flatten()
+                .is_some_and(|chat| crate::calls::meeting::is_meeting_chat(&chat));
+        show_join(&self.join_button, meeting_chat, false);
+        if !meeting_chat && !target.channel {
+            return;
+        }
+        let calls = self.context.backend.calls.clone();
+        let (id, button, join_check) = (
+            target.id.clone(),
+            self.join_button.clone(),
+            self.join_check.clone(),
+        );
+        glib::spawn_future_local(async move {
+            let running = calls.running_meeting(&id).await.is_some();
+            if join_check.get() == check {
+                show_join(&button, meeting_chat || running, running);
+            }
+        });
     }
 
     /// The call buttons: with a call running, its window comes up instead.
@@ -524,5 +608,22 @@ impl Window {
             Some(&notification_id(&incoming.conversation_id)),
             &notification,
         );
+    }
+}
+
+/// The header's Join button; a running meeting turns it green with a call icon.
+fn show_join(button: &gtk::Button, visible: bool, running: bool) {
+    button.set_visible(visible);
+    if running {
+        button.set_child(Some(
+            &adw::ButtonContent::builder()
+                .icon_name("call-start-symbolic")
+                .label("Join")
+                .build(),
+        ));
+        button.add_css_class("running");
+    } else {
+        button.set_label("Join");
+        button.remove_css_class("running");
     }
 }

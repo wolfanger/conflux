@@ -231,3 +231,16 @@ popover .presence-dot.offline {
   padding: 6px 12px;
   background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
 }
+
+/* Join in a meeting chat's header: green while the meeting runs, as in Teams. */
+.join-button.running {
+  background-color: var(--success-bg-color);
+  color: var(--success-fg-color);
+}
+
+/* The camera before joining a meeting. */
+.prejoin-stage {
+  border-radius: 12px;
+  background-color: black;
+  color: white;
+}

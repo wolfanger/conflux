@@ -77,6 +77,9 @@ fn menu(demo: bool) -> gio::Menu {
         );
         menu.append_section(Some("Demo"), &scenes);
     }
+    let meetings = gio::Menu::new();
+    meetings.append(Some("_Join with a meeting ID"), Some("win.join-by-id"));
+    menu.append_section(None, &meetings);
     let main = gio::Menu::new();
     main.append(Some("_Settings"), Some("app.preferences"));
     main.append(Some(&format!("_About {APP_NAME}")), Some("app.about"));

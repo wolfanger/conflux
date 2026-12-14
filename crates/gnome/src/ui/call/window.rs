@@ -102,7 +102,7 @@ impl AsRef<[u8]> for PictureBytes {
     }
 }
 
-fn texture(picture: Arc<VideoPicture>) -> Option<gdk::Texture> {
+pub(super) fn texture(picture: Arc<VideoPicture>) -> Option<gdk::Texture> {
     let (width, height) = (picture.width, picture.height);
     if width == 0 || height == 0 {
         return None;
@@ -122,7 +122,7 @@ fn texture(picture: Arc<VideoPicture>) -> Option<gdk::Texture> {
 }
 
 /// A picture asks for its video's own size; this keeps it at `width` × `height` at most.
-fn sized(child: &gtk::Widget, width: i32, height: i32) -> adw::Clamp {
+pub(super) fn sized(child: &gtk::Widget, width: i32, height: i32) -> adw::Clamp {
     let clamp = |orientation, size, child: &gtk::Widget| {
         adw::Clamp::builder()
             .orientation(orientation)
@@ -143,7 +143,9 @@ fn tile_size(count: usize, content: bool) -> (i32, i32, i32) {
     match (content, count) {
         (true, _) => (160, 90, 48),
         (false, 0 | 1) => (480, 270, 128),
-        (false, 2..=4) => (320, 180, 96),
+        (false, 2) => (320, 180, 96),
+        // Two rows of two still fit the stage of the default window.
+        (false, 3..=4) => (272, 153, 88),
         (false, _) => (240, 135, 72),
     }
 }
@@ -314,6 +316,9 @@ impl CallWindow {
             .build();
         stage_stack.add_named(&stage_overlay, Some("call"));
         stage_stack.add_named(&held_page, Some("held"));
+        let lobby_page = adw::StatusPage::builder().title(model::LOBBY).build();
+        lobby_page.set_paintable(Some(&adw::SpinnerPaintable::new(Some(&lobby_page))));
+        stage_stack.add_named(&lobby_page, Some("lobby"));
         // A consult call: the first call waits on hold until it is transferred or resumed.
         let consult_label = gtk::Label::builder()
             .hexpand(true)
@@ -1176,6 +1181,7 @@ impl CallWindow {
         let model = self.model.borrow();
         let local = model.hold == HoldState::Local;
         match model.hold {
+            HoldState::Active if model.lobby => self.stage_stack.set_visible_child_name("lobby"),
             HoldState::Active => self.stage_stack.set_visible_child_name("call"),
             HoldState::Local | HoldState::Remote => {
                 self.held_page.set_title(if local {

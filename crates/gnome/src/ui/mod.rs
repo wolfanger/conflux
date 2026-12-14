@@ -1,6 +1,7 @@
 pub mod call;
 mod composer;
 mod conversation;
+mod device_row;
 mod preferences;
 mod rows;
 mod sidebar;

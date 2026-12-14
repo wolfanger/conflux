@@ -1,6 +1,7 @@
 //! Calls in the UI: placing a call from a chat, the call window, incoming rings with their
 //! notification and ringtone, and the saved microphone and speaker. One call at a time.
 
+mod join;
 pub mod model;
 mod ring;
 mod transfer;

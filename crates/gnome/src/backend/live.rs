@@ -57,6 +57,7 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
         launcher.clone(),
     ));
     crate::calls::sounds::prefetch();
+    let engine_watch = engine_rx.clone();
     crate::runtime::spawn(handle_commands(receiver, engine_rx, host.clone(), events));
     Ok((
         Backend {
@@ -65,6 +66,7 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
             demo: false,
             calls: crate::calls::Calls::Live(launcher),
             host: Some(host),
+            engine: Some(engine_watch),
             _keep: None,
         },
         event_receiver,

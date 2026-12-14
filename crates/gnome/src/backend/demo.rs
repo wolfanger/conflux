@@ -45,6 +45,7 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
             demo: true,
             calls: crate::calls::Calls::Demo,
             host: None,
+            engine: None,
             _keep: Some(Arc::new(folder)),
         },
         event_receiver,
@@ -403,6 +404,12 @@ pub fn seed(store: &Store) {
             ME_PAIR,
             at(3, 14, 20),
             "<p>Thank you! 🙏</p>",
+        ),
+        message(
+            "demo-chat-jonas",
+            JONAS,
+            at(1, 16, 45),
+            "<p>Customer review tomorrow at 10: <a href=\"https://teams.microsoft.com/meet/312456789012?p=Ab12Cd\">Join the meeting</a></p>",
         ),
         message(
             "demo-chat-sync",

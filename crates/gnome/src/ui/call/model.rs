@@ -18,6 +18,7 @@ pub const CONNECTING: &str = "Connecting...";
 pub const RECONNECTING: &str = "Reconnecting...";
 pub const ON_HOLD: &str = "On hold";
 pub const YOU_ON_HOLD: &str = "You're on hold";
+pub const LOBBY: &str = "Waiting in the lobby...";
 pub const NO_MICROPHONE: &str = "No microphone found";
 pub const NO_CAMERA: &str = "No camera found";
 /// Up to this many people get the large video, as in Rusty Teams' gallery.
@@ -89,6 +90,8 @@ pub struct CallModel {
     speakers: Vec<String>,
     pub local_level: f32,
     pub hold: HoldState,
+    /// Waiting in a meeting's lobby until someone lets you in.
+    pub lobby: bool,
 }
 
 impl CallModel {
@@ -121,6 +124,7 @@ impl CallModel {
             speakers: Vec::new(),
             local_level: 0.,
             hold: HoldState::Active,
+            lobby: false,
         }
     }
 
@@ -142,6 +146,10 @@ impl CallModel {
             }
             CallUpdate::Hold(hold) => {
                 self.hold = hold;
+                Changed::Status
+            }
+            CallUpdate::Lobby(lobby) => {
+                self.lobby = lobby;
                 Changed::Status
             }
             CallUpdate::Muted(muted) => {
@@ -254,6 +262,9 @@ impl CallModel {
             HoldState::Remote => return YOU_ON_HOLD.to_owned(),
             HoldState::Active => {}
         }
+        if self.lobby {
+            return LOBBY.to_owned();
+        }
         match &self.state {
             CallState::Idle | CallState::Connecting => self.connecting_text().to_owned(),
             CallState::Connected { since } => duration_text(now.saturating_duration_since(*since)),
@@ -357,7 +368,7 @@ impl CallModel {
 
     /// Camera and sharing need a connected call that is not on hold.
     pub fn media_ready(&self) -> bool {
-        matches!(self.state, CallState::Connected { .. }) && !self.held()
+        matches!(self.state, CallState::Connected { .. }) && !self.held() && !self.lobby
     }
 
     /// Someone else's screen fills the stage.
@@ -537,6 +548,20 @@ mod tests {
             Changed::Share
         );
         assert_eq!(model.video_wants()[0].detail, TileDetail::Small);
+    }
+
+    #[test]
+    fn the_lobby_shows_until_you_are_let_in() {
+        let mut model = direct();
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert_eq!(model.apply(CallUpdate::Lobby(true)), Changed::Status);
+        assert_eq!(model.status(Instant::now()), LOBBY);
+        assert!(!model.media_ready());
+        model.apply(CallUpdate::Lobby(false));
+        assert_eq!(model.status(Instant::now()), "00:00");
+        assert!(model.media_ready());
     }
 
     #[test]

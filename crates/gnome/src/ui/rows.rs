@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use adw::prelude::*;
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use gtk::pango;
+use gtk::{glib, pango};
 use store::{MessageImportance, MessageRecord};
 
 use super::Ctx;
@@ -209,6 +209,17 @@ fn body_label(item: &MessageItem) -> gtk::Label {
         label.set_selectable(false);
     } else if markup::is_valid(&item.markup) {
         label.set_markup(&item.markup);
+        // A Teams meeting link joins the meeting here, as Rusty Teams' Join card does.
+        label.connect_activate_link(|label, uri| {
+            if crate::calls::meeting::from_link(uri).is_some()
+                && label
+                    .activate_action("win.join-link", Some(&uri.to_variant()))
+                    .is_ok()
+            {
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
     } else {
         label.set_text(&item.plain);
     }

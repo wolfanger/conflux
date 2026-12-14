@@ -1,7 +1,8 @@
 //! Scripted calls for `--demo`: they ring, connect, show made-up audio levels, test-pattern
 //! video and someone talking, and answer mute, camera, sharing, hold, transfer, device switches
-//! and hangup like the engine does. Nothing leaves the machine; no microphone, camera or screen
-//! is opened.
+//! and hangup like the engine does. The "Weekly sync" chat has a running meeting; a meeting
+//! joined by its ID waits in the lobby first. Nothing leaves the machine; no microphone, camera
+//! or screen is opened.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -14,7 +15,7 @@ use calling::{
     ShareSource, call_channel,
 };
 
-use super::{CallInfo, CallKind};
+use super::{CallInfo, CallKind, Person};
 
 pub const OWN_MRI: &str = "8:orgid:demo-me";
 const RING_START: Duration = Duration::from_millis(900);
@@ -28,6 +29,17 @@ const SHARE_AFTER_TICKS: u32 = 60;
 const SCREEN_EVERY_TICKS: u32 = 3;
 /// Spreads the test patterns of different people apart.
 const PHASE: u32 = 97;
+/// The demo meeting chat whose meeting is running.
+const RUNNING_MEETING: &str = "demo-chat-sync";
+const MEETING_THREAD: &str = "19:meeting_demo@thread.v2";
+/// How long a meeting joined by its ID keeps you in the lobby.
+const LOBBY_WAIT: Duration = Duration::from_millis(4500);
+const GUESTS: [(&str, &str); 4] = [
+    ("demo-jonas", "Jonas Weber"),
+    ("demo-mei", "Mei Lin"),
+    ("demo-tomas", "Tomás Ortega"),
+    ("demo-priya", "Priya Natarajan"),
+];
 
 fn device(index: u16, key: &str, name: &str) -> AudioDevice {
     AudioDevice {
@@ -80,6 +92,37 @@ fn share_sources() -> Vec<ShareSource> {
     ]
 }
 
+pub fn running_meeting(thread_id: &str) -> Option<calling::MeetingTarget> {
+    (thread_id == RUNNING_MEETING).then(|| calling::MeetingTarget {
+        thread_id: thread_id.to_owned(),
+        ..meeting_target(None)
+    })
+}
+
+/// The meeting a demo meeting ID or link leads to.
+pub fn meeting_target(meeting_data: Option<serde_json::Value>) -> calling::MeetingTarget {
+    calling::MeetingTarget {
+        thread_id: MEETING_THREAD.to_owned(),
+        tenant_id: "demo-tenant".to_owned(),
+        organizer_id: "demo-jonas".to_owned(),
+        meeting_data,
+    }
+}
+
+/// The people already in a demo meeting.
+fn with_guests(mut info: CallInfo) -> CallInfo {
+    if info.kind == CallKind::Meeting && info.people.is_empty() {
+        info.people = GUESTS
+            .iter()
+            .map(|(id, name)| Person {
+                mri: super::user_mri(id),
+                name: (*name).to_owned(),
+            })
+            .collect();
+    }
+    info
+}
+
 /// Priya from the demo chats calls, with video.
 pub fn ring() -> calling::IncomingRing {
     calling::IncomingRing {
@@ -97,7 +140,7 @@ pub fn ring() -> calling::IncomingRing {
 
 pub fn start(info: CallInfo) -> CallHandle {
     let (handle, control) = call_channel();
-    crate::runtime::spawn(run(control, info));
+    crate::runtime::spawn(run(control, with_guests(info)));
     handle
 }
 
@@ -208,7 +251,8 @@ async fn run(mut control: CallControl, info: CallInfo) {
     }
     let lists = devices();
     let (mut input, mut output) = (DeviceChoice::SystemDefault, DeviceChoice::SystemDefault);
-    let mut muted = false;
+    // The engine joins meetings muted.
+    let mut muted = info.kind == CallKind::Meeting;
     let mut video = Video {
         camera: info.video,
         wanted: HashSet::new(),
@@ -229,6 +273,22 @@ async fn run(mut control: CallControl, info: CallInfo) {
     control.send(CallUpdate::State(CallState::Connected {
         since: Instant::now(),
     }));
+    let by_id = info
+        .meeting
+        .as_ref()
+        .is_some_and(|target| target.meeting_data.is_some());
+    if by_id {
+        control.send(CallUpdate::Lobby(true));
+        if control
+            .until_hangup(tokio::time::sleep(LOBBY_WAIT))
+            .await
+            .is_err()
+        {
+            end(&control, EndReason::LocalHangup);
+            return;
+        }
+        control.send(CallUpdate::Lobby(false));
+    }
     control.send(CallUpdate::Roster(roster(&info, None)));
     if info.kind == CallKind::Direct {
         // What a consulted transfer replaces; the engine learns it from the call's links.

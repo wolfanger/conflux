@@ -9,7 +9,10 @@ pub mod live;
 use std::sync::Arc;
 
 use store::{MessageRecord, Store};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+
+/// The sync engine once signed in; the UI reads through it what is not in the cache.
+pub(crate) type EngineWatch = watch::Receiver<Option<Arc<teams_core::SyncEngine<graph::Graph>>>>;
 
 pub const META_USER_ID: &str = "me_user_id";
 pub const META_DISPLAY_NAME: &str = "me_display_name";
@@ -93,6 +96,7 @@ pub struct Backend {
     pub demo: bool,
     pub calls: crate::calls::Calls,
     host: Option<browser_host::BrowserHost>,
+    engine: Option<EngineWatch>,
     /// Keeps the demo database folder alive for the process lifetime.
     _keep: Option<Arc<tempfile::TempDir>>,
 }
@@ -114,6 +118,17 @@ impl Backend {
         if let Some(host) = &self.host {
             crate::runtime::runtime().block_on(host.stop());
         }
+    }
+
+    /// The join link of a meeting chat's meeting, for joining when no meeting is running.
+    pub async fn meeting_join_url(&self, chat_id: &str) -> Option<String> {
+        let engine = self.engine.as_ref()?.borrow().clone()?;
+        let chat_id = chat_id.to_owned();
+        crate::runtime::run(async move { engine.meeting_join_url(&chat_id).await })
+            .await?
+            .inspect_err(|error| log::warn!("meeting link not read: {error}"))
+            .ok()
+            .flatten()
     }
 
     pub fn me(&self) -> Option<String> {

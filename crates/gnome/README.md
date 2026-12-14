@@ -54,6 +54,11 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Screen sharing (Ctrl+Shift+E): on Wayland through the system's screen picker (Share entire
   screen, Share a window...), on X11 from a list. A banner shows what you share, with Stop
   sharing. Someone else's shared screen takes the stage, the people move to a strip below it
+- Joining meetings: Join in a meeting chat's header (green with a call icon while the meeting
+  runs, also in channels), Teams meeting links in messages, and "Join with a meeting ID" in the
+  main menu (the ID field also takes an invitation link). The pre-join screen shows your camera,
+  turns camera and microphone on or off and picks the devices before "Join now"; the choices are
+  remembered. A meeting with a lobby shows "Waiting in the lobby..." until you are let in
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -66,14 +71,16 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: meetings (joining, Meet now), calendar,
+Not yet: Meet now, meeting features (chat, raise hand, reactions, lobby admission), calendar,
 activity feed, adding reactions, editing and deleting, images and file downloads, @mention
 picker, message search, other people's presence, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
 
-In `--demo`, calls are scripted (nothing is sent and no audio device is opened) and the main
-menu has "Simulate Incoming Call".
+In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
+opened) and the main menu has "Simulate Incoming Call". The "Weekly sync" chat has a running
+meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
+for a few seconds.
 
 ## How it is built
 

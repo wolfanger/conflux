@@ -5,6 +5,7 @@
 
 pub mod demo;
 pub mod launcher;
+pub mod meeting;
 pub mod sounds;
 
 use std::sync::Arc;
@@ -342,6 +343,51 @@ impl Calls {
                 video: mode == AcceptMode::Video,
                 ..info
             })),
+        }
+    }
+
+    /// The running meeting of a meeting chat or channel, ready to join.
+    pub async fn running_meeting(&self, thread_id: &str) -> Option<calling::MeetingTarget> {
+        match self {
+            Calls::Live(launcher) => {
+                let (launcher, thread_id) = (launcher.clone(), thread_id.to_owned());
+                let meeting =
+                    crate::runtime::run(async move { launcher.live_meeting(&thread_id).await })
+                        .await
+                        .flatten()?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs() as i64);
+                meeting.is_running(now).then(|| meeting.target()).flatten()
+            }
+            Calls::Demo => demo::running_meeting(thread_id),
+        }
+    }
+
+    /// Looks a meeting ID up with Teams. The error is the notice to show.
+    pub async fn resolve_meeting(
+        &self,
+        code: &teams_core::MeetingCode,
+    ) -> Result<calling::MeetingTarget, String> {
+        let meeting_data = code.meeting_data();
+        match self {
+            Calls::Live(launcher) => {
+                let launcher = launcher.clone();
+                let resolved =
+                    crate::runtime::run(
+                        async move { launcher.resolve_meeting(meeting_data).await },
+                    )
+                    .await
+                    .unwrap_or_else(|| Err(String::new()));
+                resolved.map_err(|message| {
+                    if message == launcher::NOT_READY {
+                        message
+                    } else {
+                        meeting::NOT_FOUND.to_owned()
+                    }
+                })
+            }
+            Calls::Demo => Ok(demo::meeting_target(Some(meeting_data))),
         }
     }
 

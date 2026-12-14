@@ -1,0 +1,554 @@
+//! Joining meetings, after Rusty Teams (`crates/app/src/views/prejoin_view.rs`, `join_dialog.rs`,
+//! `crates/app-state/src/call/join.rs`): the Join button of a meeting chat, meeting links,
+//! "Join with a meeting ID", and the pre-join screen where you pick camera, microphone and
+//! devices before "Join now".
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use adw::prelude::*;
+use calling::video_frame::{VideoKey, VideoPicture, bgra_from_i420, picture_from_i420};
+use calling::video_pattern::{PatternKind, pattern_frame};
+use calling::{CallUpdate, DeviceChoice, MeetingTarget, VideoHub};
+use gtk::glib;
+
+use super::CallUi;
+use super::window::{sized, texture};
+use crate::calls::meeting::{self, Join, JoinOptions};
+use crate::ui::device_row::DeviceRow;
+
+const CHOOSE_AV: &str = "Choose your video and audio settings, then join";
+const CAMERA_OFF: &str = "Your camera is off";
+const STARTING_CAMERA: &str = "Starting camera...";
+const JOIN_BY_ID: &str = "Join with a meeting ID";
+const PREVIEW_WIDTH: u32 = 640;
+const PREVIEW_SIZE: (i32, i32) = (400, 225);
+const PREVIEW_TICK: Duration = Duration::from_millis(33);
+/// The demo paints a test pattern at this many ticks per frame instead of opening a camera.
+const DEMO_FRAME_TICKS: u32 = 3;
+
+/// The camera before joining, as in Rusty Teams' `CameraPreview`: the capture thread hands
+/// pictures to a hub, the window paints the newest one.
+struct CameraPreview {
+    hub: Arc<VideoHub>,
+    _updates: tokio::sync::mpsc::UnboundedReceiver<CallUpdate>,
+    capture: RefCell<Option<calling::capture::Capture>>,
+    failure: Arc<Mutex<Option<String>>>,
+    demo: bool,
+    tick: Cell<u32>,
+}
+
+impl CameraPreview {
+    fn new(demo: bool) -> Self {
+        let (sender, updates) = tokio::sync::mpsc::unbounded_channel();
+        CameraPreview {
+            hub: VideoHub::new(sender),
+            _updates: updates,
+            capture: RefCell::default(),
+            failure: Arc::default(),
+            demo,
+            tick: Cell::new(0),
+        }
+    }
+
+    fn start(&self, choice: &DeviceChoice) {
+        self.stop();
+        *self.failure.lock().expect("preview failure") = None;
+        if self.demo {
+            return;
+        }
+        let _runtime = crate::runtime::runtime().enter();
+        let (hub, failure) = (self.hub.clone(), self.failure.clone());
+        let started = calling::camera::start_camera(
+            choice,
+            calling::VideoQuality::Auto,
+            Arc::new(calling::blur::BlurSettings::default()),
+            calling::camera::CameraCaptureStats::new(),
+            |_| {},
+            move |buffer| {
+                if let Some(picture) = picture_from_i420(buffer, PREVIEW_WIDTH) {
+                    hub.publish(VideoKey::LocalCamera, picture);
+                }
+            },
+            move |reason| *failure.lock().expect("preview failure") = Some(reason),
+            |_| {},
+        );
+        match started {
+            Ok(capture) => *self.capture.borrow_mut() = Some(capture),
+            Err(error) => *self.failure.lock().expect("preview failure") = Some(error.to_string()),
+        }
+    }
+
+    /// Lets the camera go; closing it can take a moment, so not on the UI thread.
+    fn stop(&self) {
+        if let Some(capture) = self.capture.borrow_mut().take() {
+            std::thread::spawn(move || drop(capture));
+        }
+    }
+
+    fn latest(&self) -> Option<Arc<VideoPicture>> {
+        if self.demo {
+            let tick = self.tick.get() + 1;
+            self.tick.set(tick);
+            return tick
+                .is_multiple_of(DEMO_FRAME_TICKS)
+                .then(|| Arc::new(bgra_from_i420(pattern_frame(PatternKind::Camera, tick))));
+        }
+        self.hub
+            .drain()
+            .into_iter()
+            .filter(|(key, _)| *key == VideoKey::LocalCamera)
+            .map(|(_, picture)| picture)
+            .next_back()
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.failure.lock().expect("preview failure").clone()
+    }
+}
+
+impl CallUi {
+    /// The Join button of a meeting chat or channel: the running meeting, or else the chat's
+    /// meeting from its join link, as Rusty Teams does.
+    pub fn join_chat_meeting(self: &Rc<Self>, chat_id: &str, title: &str) {
+        if self.in_call() {
+            self.present();
+            return;
+        }
+        let this = self.clone();
+        let (chat_id, title) = (chat_id.to_owned(), title.to_owned());
+        glib::spawn_future_local(async move {
+            let backend = &this.context.backend;
+            if let Some(target) = backend.calls.running_meeting(&chat_id).await {
+                this.prejoin(target, title, Some(chat_id));
+                return;
+            }
+            let url = backend.meeting_join_url(&chat_id).await;
+            if !url.is_some_and(|url| this.join_link(&url)) {
+                this.notice(meeting::UNAVAILABLE);
+            }
+        });
+    }
+
+    /// Joins from a Teams meeting link. False when the text is no meeting link.
+    pub fn join_link(self: &Rc<Self>, link: &str) -> bool {
+        match meeting::from_link(link) {
+            Some(join) => {
+                self.join(join);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn join(self: &Rc<Self>, join: Join) {
+        if self.in_call() {
+            self.present();
+            return;
+        }
+        match join {
+            Join::Target(target) => self.prejoin_known(target),
+            Join::Code(code) => {
+                let this = self.clone();
+                glib::spawn_future_local(async move {
+                    match this.context.backend.calls.resolve_meeting(&code).await {
+                        Ok(target) => this.prejoin_known(target),
+                        Err(notice) => this.notice(&notice),
+                    }
+                });
+            }
+        }
+    }
+
+    /// A meeting from a link or an ID: titled after its chat when you have it.
+    fn prejoin_known(self: &Rc<Self>, target: MeetingTarget) {
+        let chat = self.store().chat(&target.thread_id).ok().flatten();
+        let title = chat
+            .as_ref()
+            .map(|chat| chat.title.clone())
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| meeting::MEETING_TITLE.to_owned());
+        let conversation_id = chat.map(|chat| chat.id);
+        self.prejoin(target, title, conversation_id);
+    }
+
+    fn start_meeting(
+        self: &Rc<Self>,
+        target: MeetingTarget,
+        title: String,
+        conversation_id: Option<String>,
+        options: JoinOptions,
+    ) {
+        if self.in_call() {
+            self.present();
+            return;
+        }
+        let info = meeting::info(target, title, conversation_id, options);
+        let handle = self.context.backend.calls.start(&info);
+        for command in options.commands_after_join() {
+            let _ = handle.commands.send(command);
+        }
+        self.open(info, handle);
+    }
+
+    /// "Join with a meeting ID": the ID (or a whole invitation link) and the passcode.
+    pub fn show_join_by_id(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>) {
+        let id = adw::EntryRow::builder().title("Meeting ID").build();
+        let passcode = adw::EntryRow::builder()
+            .title("Passcode (if the invitation has one)")
+            .build();
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        list.append(&id);
+        list.append(&passcode);
+        let hint = gtk::Label::builder()
+            .label(meeting::BAD_ID)
+            .css_classes(["caption", "error"])
+            .xalign(0.0)
+            .wrap(true)
+            .visible(false)
+            .build();
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .build();
+        content.append(&list);
+        content.append(&hint);
+        let dialog = adw::AlertDialog::builder()
+            .heading(JOIN_BY_ID)
+            .extra_child(&content)
+            .close_response("cancel")
+            .default_response("join")
+            .build();
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("join", "Join");
+        dialog.set_response_appearance("join", adw::ResponseAppearance::Suggested);
+        dialog.set_response_enabled("join", false);
+        let check = {
+            let (dialog, id, passcode, hint) =
+                (dialog.clone(), id.clone(), passcode.clone(), hint.clone());
+            move || {
+                let text = id.text();
+                let valid = meeting::from_id(&text, &passcode.text()).is_ok();
+                dialog.set_response_enabled("join", valid);
+                hint.set_visible(!valid && !text.trim().is_empty());
+            }
+        };
+        for row in [&id, &passcode] {
+            let check = check.clone();
+            row.connect_changed(move |_| check());
+        }
+        // Enter joins, through the dialog's default response.
+        id.set_activates_default(true);
+        passcode.set_activates_default(true);
+        let this = self.clone();
+        dialog.connect_response(Some("join"), move |_, _| {
+            if let Ok(join) = meeting::from_id(&id.text(), &passcode.text()) {
+                this.join(join);
+            }
+        });
+        dialog.present(Some(parent));
+    }
+
+    /// The pre-join screen: your video or "Your camera is off", camera and microphone on or off,
+    /// the devices, Cancel and "Join now".
+    fn prejoin(
+        self: &Rc<Self>,
+        target: MeetingTarget,
+        title: String,
+        conversation_id: Option<String>,
+    ) {
+        if self.in_call() {
+            self.present();
+            return;
+        }
+        let options = Rc::new(Cell::new(JoinOptions::load(self.store())));
+        let preview = Rc::new(CameraPreview::new(self.context.backend.demo));
+        let window = adw::Window::builder()
+            .application(&self.app)
+            .title(&title)
+            .default_width(760)
+            .default_height(680)
+            .build();
+        window.add_css_class("call-window");
+
+        let picture = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .build();
+        let me = self.context.me();
+        let name = self.context.backend.my_name().unwrap_or_default();
+        let off_page = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .valign(gtk::Align::Center)
+            .build();
+        off_page.append(&self.context.avatar(me.as_deref(), &name, 96));
+        off_page.append(
+            &gtk::Label::builder()
+                .label(CAMERA_OFF)
+                .css_classes(["screen-label"])
+                .build(),
+        );
+        let starting = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .valign(gtk::Align::Center)
+            .build();
+        starting.append(&adw::Spinner::builder().height_request(32).build());
+        starting.append(
+            &gtk::Label::builder()
+                .label(STARTING_CAMERA)
+                .css_classes(["screen-label"])
+                .build(),
+        );
+        let failed = gtk::Label::builder()
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .css_classes(["screen-label"])
+            .build();
+        let stage = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .css_classes(["prejoin-stage"])
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        stage.add_named(&picture, Some("video"));
+        stage.add_named(&off_page, Some("off"));
+        stage.add_named(&starting, Some("starting"));
+        stage.add_named(&failed, Some("failed"));
+        let stage_box = sized(stage.upcast_ref(), PREVIEW_SIZE.0, PREVIEW_SIZE.1);
+        stage.set_size_request(PREVIEW_SIZE.0, PREVIEW_SIZE.1);
+
+        let camera = gtk::ToggleButton::builder()
+            .css_classes(["circular"])
+            .build();
+        let mic = gtk::ToggleButton::builder()
+            .css_classes(["circular"])
+            .build();
+        let toggles = gtk::Box::builder()
+            .spacing(12)
+            .halign(gtk::Align::Center)
+            .css_classes(["call-controls"])
+            .build();
+        toggles.append(&camera);
+        toggles.append(&mic);
+
+        let calls = self.clone();
+        let camera_row = {
+            let (calls, preview, options) = (calls.clone(), preview.clone(), options.clone());
+            DeviceRow::new("Camera", move |choice| {
+                calls.set_camera(choice.clone());
+                if options.get().camera_on {
+                    preview.start(&choice);
+                }
+            })
+        };
+        let mic_row = {
+            let calls = calls.clone();
+            DeviceRow::new("Microphone", move |choice| calls.set_input(choice))
+        };
+        let speaker_row = {
+            let calls = calls.clone();
+            DeviceRow::new("Speaker", move |choice| calls.set_output(choice))
+        };
+        camera_row.fill(
+            calling::camera::camera_entries(&[]),
+            &DeviceChoice::SystemDefault,
+        );
+        let empty = calling::DeviceLists::default();
+        mic_row.fill(empty.input_entries(), &DeviceChoice::SystemDefault);
+        speaker_row.fill(empty.output_entries(), &DeviceChoice::SystemDefault);
+        let devices = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        devices.append(&camera_row.row);
+        devices.append(&mic_row.row);
+        devices.append(&speaker_row.row);
+        {
+            let service = self.context.backend.calls.clone();
+            let calls = calls.clone();
+            glib::spawn_future_local(async move {
+                let lists = service.devices().await;
+                mic_row.fill(lists.input_entries(), &calls.input());
+                speaker_row.fill(lists.output_entries(), &calls.output());
+                let cameras = service.cameras().await;
+                camera_row.fill(calling::camera::camera_entries(&cameras), &calls.camera());
+            });
+        }
+
+        let cancel = gtk::Button::builder()
+            .label("Cancel")
+            .css_classes(["pill"])
+            .build();
+        let join = gtk::Button::builder()
+            .label("Join now")
+            .css_classes(["pill", "suggested-action"])
+            .build();
+        let buttons = gtk::Box::builder()
+            .spacing(12)
+            .halign(gtk::Align::Center)
+            .build();
+        buttons.append(&cancel);
+        buttons.append(&join);
+
+        let column = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(14)
+            .margin_top(6)
+            .margin_bottom(18)
+            .margin_start(24)
+            .margin_end(24)
+            .build();
+        column.append(
+            &gtk::Label::builder()
+                .label(CHOOSE_AV)
+                .wrap(true)
+                .css_classes(["dim-label"])
+                .build(),
+        );
+        column.append(&stage_box);
+        column.append(&toggles);
+        column.append(&devices);
+        column.append(&buttons);
+        let clamp = adw::Clamp::builder()
+            .maximum_size(440)
+            .child(&column)
+            .build();
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .child(&clamp)
+            .build();
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(
+            &adw::HeaderBar::builder()
+                .title_widget(&adw::WindowTitle::new(&title, ""))
+                .build(),
+        );
+        view.set_content(Some(&scroller));
+        window.set_content(Some(&view));
+
+        // Reflects the choices on the toggles and the stage, and starts or stops the camera.
+        let refresh = {
+            let (camera, mic, stage, preview, options, calls) = (
+                camera.clone(),
+                mic.clone(),
+                stage.clone(),
+                preview.clone(),
+                options.clone(),
+                calls.clone(),
+            );
+            move |restart: bool| {
+                let current = options.get();
+                camera.set_active(current.camera_on);
+                camera.set_icon_name(if current.camera_on {
+                    "camera-web-symbolic"
+                } else {
+                    "camera-disabled-symbolic"
+                });
+                camera.set_tooltip_text(Some(if current.camera_on {
+                    "Turn camera off"
+                } else {
+                    "Turn camera on"
+                }));
+                mic.set_active(current.mic_on);
+                mic.set_icon_name(if current.mic_on {
+                    "microphone-sensitivity-high-symbolic"
+                } else {
+                    "microphone-disabled-symbolic"
+                });
+                mic.set_tooltip_text(Some(if current.mic_on { "Mute" } else { "Unmute" }));
+                if !restart {
+                    return;
+                }
+                if current.camera_on {
+                    stage.set_visible_child_name("starting");
+                    preview.start(&calls.camera());
+                } else {
+                    preview.stop();
+                    stage.set_visible_child_name("off");
+                }
+            }
+        };
+        let refresh = Rc::new(refresh);
+        refresh(true);
+        {
+            let (options, refresh) = (options.clone(), refresh.clone());
+            camera.connect_clicked(move |_| {
+                let mut current = options.get();
+                current.camera_on = !current.camera_on;
+                options.set(current);
+                refresh(true);
+            });
+        }
+        {
+            let (options, refresh) = (options.clone(), refresh.clone());
+            mic.connect_clicked(move |_| {
+                let mut current = options.get();
+                current.mic_on = !current.mic_on;
+                options.set(current);
+                refresh(false);
+            });
+        }
+
+        // Paints the newest camera picture.
+        let painter = {
+            let (preview, options, stage, picture, failed) = (
+                preview.clone(),
+                options.clone(),
+                stage.clone(),
+                picture.clone(),
+                failed.clone(),
+            );
+            glib::timeout_add_local(PREVIEW_TICK, move || {
+                if !options.get().camera_on {
+                    return glib::ControlFlow::Continue;
+                }
+                if let Some(detail) = preview.failure() {
+                    failed.set_label(&format!("Camera could not start: {detail}"));
+                    stage.set_visible_child_name("failed");
+                } else if let Some(texture) = preview.latest().and_then(texture) {
+                    picture.set_paintable(Some(&texture));
+                    stage.set_visible_child_name("video");
+                }
+                glib::ControlFlow::Continue
+            })
+        };
+        let painter = RefCell::new(Some(painter));
+        {
+            let preview = preview.clone();
+            window.connect_close_request(move |_| {
+                preview.stop();
+                if let Some(source) = painter.borrow_mut().take() {
+                    source.remove();
+                }
+                glib::Propagation::Proceed
+            });
+        }
+        {
+            let window = window.clone();
+            cancel.connect_clicked(move |_| window.close());
+        }
+        {
+            let window = window.clone();
+            let store = self.clone();
+            join.connect_clicked(move |_| {
+                let chosen = options.get();
+                chosen.save(store.store());
+                window.close();
+                calls.start_meeting(
+                    target.clone(),
+                    title.clone(),
+                    conversation_id.clone(),
+                    chosen,
+                );
+            });
+        }
+        window.present();
+        join.grab_focus();
+    }
+}
