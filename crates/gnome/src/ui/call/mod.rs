@@ -9,7 +9,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use calling::{DeviceChoice, EndReason, IncomingRing, MicSettings, RingSignal, RingState};
+use calling::{
+    AcceptMode, DeviceChoice, EndReason, IncomingRing, MicSettings, RingSignal, RingState,
+};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
@@ -17,7 +19,7 @@ use self::model::CallModel;
 use self::ring::RingWindow;
 use self::window::CallWindow;
 use crate::calls::sounds::{Player, Tone};
-use crate::calls::{self, CallInfo, INPUT_KEY, OUTPUT_KEY};
+use crate::calls::{self, CAMERA_KEY, CallInfo, INPUT_KEY, OUTPUT_KEY};
 use crate::ui::Ctx;
 
 /// Teams' texts.
@@ -91,6 +93,10 @@ impl CallUi {
         calls::load_mic(self.store())
     }
 
+    pub fn camera(&self) -> DeviceChoice {
+        calls::load_device(self.store(), CAMERA_KEY)
+    }
+
     pub fn in_call(&self) -> bool {
         self.current
             .borrow()
@@ -116,17 +122,39 @@ impl CallUi {
         }
     }
 
+    pub fn toggle_camera(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.toggle_camera();
+        }
+    }
+
+    pub fn toggle_share(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.toggle_share();
+        }
+    }
+
     /// The ring the keyboard answers: the newest one.
     pub fn latest_ring(&self) -> Option<u64> {
         self.rings.borrow().last().map(|entry| entry.ring.ring_id)
     }
 
-    /// The chat's call button: calls the chat's people, the Echo chat starts the test call.
-    pub fn call_chat(self: &Rc<Self>, conversation_id: &str) {
+    /// Ctrl+Shift+A answers with video, where the ring is a video call.
+    pub fn latest_video_ring(&self) -> Option<u64> {
+        self.rings
+            .borrow()
+            .last()
+            .filter(|entry| entry.ring.video)
+            .map(|entry| entry.ring.ring_id)
+    }
+
+    /// The chat's call buttons: calls the chat's people, the Echo chat starts the test call.
+    /// A video call starts with the camera on.
+    pub fn call_chat(self: &Rc<Self>, conversation_id: &str, video: bool) {
         let chat = self.store().chat(conversation_id).ok().flatten();
         let me = self.context.me();
         match chat.and_then(|chat| calls::plan_for_chat(&chat, me.as_deref())) {
-            Some(info) => self.start(info),
+            Some(info) => self.start(CallInfo { video, ..info }),
             None => self.notice(NOT_CALLABLE),
         }
     }
@@ -147,7 +175,12 @@ impl CallUi {
 
     fn open(self: &Rc<Self>, info: CallInfo, handle: calling::CallHandle) {
         let mic = self.mic();
-        let (input, output) = (self.input(), self.output());
+        let (input, output, camera) = (self.input(), self.output(), self.camera());
+        if camera != DeviceChoice::SystemDefault {
+            let _ = handle
+                .commands
+                .send(calling::CallCommand::SelectCamera(camera.clone()));
+        }
         // The saved devices and microphone settings apply from the start, as in Rusty Teams.
         if input != DeviceChoice::SystemDefault {
             let _ = handle
@@ -164,7 +197,7 @@ impl CallUi {
                 .commands
                 .send(calling::CallCommand::SetMicSettings(mic));
         }
-        let model = CallModel::new(info, input, output, mic);
+        let model = CallModel::new(info, input, output, mic, camera);
         let window = CallWindow::new(
             &self.app,
             self.context.clone(),
@@ -200,6 +233,17 @@ impl CallUi {
         calls::save_device(self.store(), OUTPUT_KEY, &choice);
         if let Some(call) = self.current.borrow().as_ref() {
             call.select_output(choice);
+        }
+    }
+
+    pub fn set_camera(&self, choice: DeviceChoice) {
+        calls::save_device(self.store(), CAMERA_KEY, &choice);
+        self.context
+            .backend
+            .calls
+            .set_default_camera(choice.clone());
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.select_camera(choice);
         }
     }
 
@@ -240,6 +284,13 @@ impl CallUi {
             "app.accept-call",
             Some(&ring_id.to_variant()),
         );
+        if ring.video {
+            notification.add_button_with_target_value(
+                ring::ACCEPT_VIDEO,
+                "app.accept-video-call",
+                Some(&ring_id.to_variant()),
+            );
+        }
         self.app
             .send_notification(Some(&ring_notification_id(ring_id)), &notification);
         let window = self
@@ -343,17 +394,20 @@ impl CallUi {
         self.signal(ring_id, RingSignal::Remote(kind));
     }
 
-    pub fn accept(self: &Rc<Self>, ring_id: u64) {
+    pub fn accept(self: &Rc<Self>, ring_id: u64, mode: AcceptMode) {
         let Some(ring) = self.signal(ring_id, RingSignal::Accept) else {
             return;
         };
         // One call at a time: answering ends the running one.
         self.hang_up();
-        let info = CallInfo::incoming(&ring);
+        let info = CallInfo {
+            video: mode == AcceptMode::Video,
+            ..CallInfo::incoming(&ring)
+        };
         let calls = self.context.backend.calls.clone();
         let this = self.clone();
         glib::spawn_future_local(async move {
-            match calls.accept(ring_id, info.clone()).await {
+            match calls.accept(ring_id, info.clone(), mode).await {
                 Some(handle) => this.open(info, handle),
                 None => this.notice(ANSWER_FAILED),
             }

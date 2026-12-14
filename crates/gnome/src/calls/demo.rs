@@ -1,15 +1,20 @@
-//! Scripted calls for `--demo`: they ring, connect, show made-up audio levels and someone
-//! talking, and answer mute, device switches and hangup like the engine does. Nothing leaves
-//! the machine and no audio device is opened.
+//! Scripted calls for `--demo`: they ring, connect, show made-up audio levels, test-pattern
+//! video and someone talking, and answer mute, camera, sharing, hold, transfer, device switches
+//! and hangup like the engine does. Nothing leaves the machine; no microphone, camera or screen
+//! is opened.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use calling::video_frame::{VideoKey, bgra_from_i420};
+use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
-    AudioDevice, CallCommand, CallControl, CallHandle, CallState, CallUpdate, DeviceChoice,
-    DeviceLists, EndReason, MuteCommand, Progress, RosterEntry, call_channel,
+    AudioDevice, CallCommand, CallControl, CallHandle, CallState, CallUpdate, CameraDevice,
+    DeviceChoice, DeviceLists, EndReason, HoldState, MuteCommand, Progress, RosterEntry, ShareKind,
+    ShareSource, call_channel,
 };
 
-use super::{CallInfo, CallKind, Person};
+use super::{CallInfo, CallKind};
 
 pub const OWN_MRI: &str = "8:orgid:demo-me";
 const RING_START: Duration = Duration::from_millis(900);
@@ -18,6 +23,11 @@ const CONNECT_DELAY: Duration = Duration::from_millis(1200);
 const TICK: Duration = Duration::from_millis(100);
 /// Ticks one person keeps talking before the next one (or a pause) follows.
 const TURN_TICKS: u32 = 28;
+/// In a group call the second person starts sharing a screen after this many ticks.
+const SHARE_AFTER_TICKS: u32 = 60;
+const SCREEN_EVERY_TICKS: u32 = 3;
+/// Spreads the test patterns of different people apart.
+const PHASE: u32 = 97;
 
 fn device(index: u16, key: &str, name: &str) -> AudioDevice {
     AudioDevice {
@@ -41,7 +51,36 @@ pub fn devices() -> DeviceLists {
     }
 }
 
-/// Priya from the demo chats calls.
+pub fn cameras() -> Vec<CameraDevice> {
+    vec![
+        CameraDevice {
+            key: "demo-integrated-camera".to_owned(),
+            name: "Integrated Camera".to_owned(),
+        },
+        CameraDevice {
+            key: "demo-usb-camera".to_owned(),
+            name: "USB Camera".to_owned(),
+        },
+    ]
+}
+
+/// The screens and windows the demo offers where the share menu lists them itself (X11).
+fn share_sources() -> Vec<ShareSource> {
+    vec![
+        ShareSource {
+            id: 1,
+            kind: ShareKind::Screen,
+            title: String::new(),
+        },
+        ShareSource {
+            id: 2,
+            kind: ShareKind::Window,
+            title: "Release notes - Text Editor".to_owned(),
+        },
+    ]
+}
+
+/// Priya from the demo chats calls, with video.
 pub fn ring() -> calling::IncomingRing {
     calling::IncomingRing {
         ring_id: 9_000_001,
@@ -50,7 +89,7 @@ pub fn ring() -> calling::IncomingRing {
             display_name: "Priya Natarajan".to_owned(),
         },
         thread_id: Some("demo-chat-priya".to_owned()),
-        video: false,
+        video: true,
         is_group: false,
         subject: None,
     }
@@ -62,7 +101,16 @@ pub fn start(info: CallInfo) -> CallHandle {
     handle
 }
 
-fn roster(people: &[Person]) -> Vec<RosterEntry> {
+/// Who has a camera on: the other person in a 1:1 call, every third person in a group.
+fn has_video(info: &CallInfo, index: usize) -> bool {
+    match info.kind {
+        CallKind::Test => false,
+        CallKind::Direct => true,
+        CallKind::Group | CallKind::Meeting => index.is_multiple_of(3),
+    }
+}
+
+fn roster(info: &CallInfo, sharer: Option<&str>) -> Vec<RosterEntry> {
     let me = RosterEntry {
         mri: OWN_MRI.to_owned(),
         display_name: "Sam Sample".to_owned(),
@@ -70,7 +118,7 @@ fn roster(people: &[Person]) -> Vec<RosterEntry> {
     };
     std::iter::once(me)
         .chain(
-            people
+            info.people
                 .iter()
                 .enumerate()
                 .map(|(index, person)| RosterEntry {
@@ -78,6 +126,8 @@ fn roster(people: &[Person]) -> Vec<RosterEntry> {
                     display_name: person.name.clone(),
                     // Some people in a group call sit muted, as they do.
                     muted: index % 3 == 2,
+                    has_video: has_video(info, index),
+                    sharing: sharer == Some(person.mri.as_str()),
                     ..RosterEntry::default()
                 }),
         )
@@ -119,6 +169,35 @@ fn speech(tick: u32, seed: f32) -> f32 {
     0.004 + 0.3 * syllables * words
 }
 
+struct Video {
+    camera: bool,
+    wanted: HashSet<String>,
+    sharer: Option<String>,
+}
+
+fn publish_video(control: &CallControl, info: &CallInfo, video: &Video, tick: u32) {
+    if video.camera {
+        let frame = pattern_frame(PatternKind::Camera, tick * 3);
+        control
+            .video
+            .publish(VideoKey::LocalCamera, bgra_from_i420(frame));
+    }
+    for (index, person) in info.people.iter().enumerate() {
+        if has_video(info, index) && video.wanted.contains(&person.mri) {
+            let frame = pattern_frame(PatternKind::Camera, tick * 3 + (index as u32 + 1) * PHASE);
+            control
+                .video
+                .publish(VideoKey::Person(person.mri.clone()), bgra_from_i420(frame));
+        }
+    }
+    if video.sharer.is_some() && tick.is_multiple_of(SCREEN_EVERY_TICKS) {
+        let frame = pattern_frame(PatternKind::Screen, tick);
+        control
+            .video
+            .publish(VideoKey::Screen, bgra_from_i420(frame));
+    }
+}
+
 async fn run(mut control: CallControl, info: CallInfo) {
     control.send(CallUpdate::OwnIdentity {
         mri: OWN_MRI.to_owned(),
@@ -130,17 +209,27 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let lists = devices();
     let (mut input, mut output) = (DeviceChoice::SystemDefault, DeviceChoice::SystemDefault);
     let mut muted = false;
+    let mut video = Video {
+        camera: info.video,
+        wanted: HashSet::new(),
+        sharer: None,
+    };
     control.send(CallUpdate::ListenOnly(false));
     control.send(CallUpdate::Devices(lists.clone()));
+    control.send(CallUpdate::Cameras(cameras()));
+    control.send(CallUpdate::SharePicker(
+        calling::screen::current_share_picker(),
+    ));
     control.send(CallUpdate::Selected {
         input: input.clone(),
         output: output.clone(),
     });
     control.send(CallUpdate::Muted(muted));
+    control.send(CallUpdate::Camera(video.camera));
     control.send(CallUpdate::State(CallState::Connected {
         since: Instant::now(),
     }));
-    control.send(CallUpdate::Roster(roster(&info.people)));
+    control.send(CallUpdate::Roster(roster(&info, None)));
 
     let talkers: Vec<Option<String>> = info
         .people
@@ -148,9 +237,14 @@ async fn run(mut control: CallControl, info: CallInfo) {
         .map(|person| Some(person.mri.clone()))
         .chain([None])
         .collect();
+    let presenter = (info.kind == CallKind::Group)
+        .then(|| info.people.get(1))
+        .flatten()
+        .map(|person| person.mri.clone());
     let mut ticker = tokio::time::interval(TICK);
     let mut tick = 0u32;
     let mut speaking: Option<String> = None;
+    let mut held = false;
     loop {
         tokio::select! {
             command = control.recv() => match command {
@@ -175,10 +269,54 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     control.send(CallUpdate::Selected { input: input.clone(), output: output.clone() });
                 }
                 Some(CallCommand::RefreshDevices) => control.send(CallUpdate::Devices(lists.clone())),
+                Some(CallCommand::SetCamera(on)) => {
+                    video.camera = on && !held;
+                    if !video.camera {
+                        control.video.forget(&VideoKey::LocalCamera);
+                        control.send(CallUpdate::VideoStopped(VideoKey::LocalCamera));
+                    }
+                    control.send(CallUpdate::Camera(video.camera));
+                }
+                Some(CallCommand::SetVideoWants(wants)) => {
+                    video.wanted = wants.into_iter().map(|want| want.mri).collect();
+                }
+                Some(CallCommand::StartShare(source)) => {
+                    control.send(CallUpdate::LocalShare(Some(source)));
+                }
+                Some(CallCommand::StartPortalShare(kind)) => {
+                    // The system dialog would ask which screen; the demo takes the first.
+                    control.send(CallUpdate::LocalShare(Some(ShareSource {
+                        id: 0,
+                        kind,
+                        title: String::new(),
+                    })));
+                }
+                Some(CallCommand::StopShare) => control.send(CallUpdate::LocalShare(None)),
+                Some(CallCommand::ListShareSources | CallCommand::RefreshShareSources) => {
+                    control.send(CallUpdate::ShareSources(share_sources()));
+                }
+                Some(CallCommand::Hold(hold)) => {
+                    held = hold;
+                    if held && video.camera {
+                        video.camera = false;
+                        control.send(CallUpdate::Camera(false));
+                    }
+                    control.send(CallUpdate::Hold(if held { HoldState::Local } else { HoldState::Active }));
+                }
+                Some(CallCommand::Transfer { target, .. }) => {
+                    control.send(CallUpdate::TransferResult { succeeded: true });
+                    control.send(CallUpdate::Notice(format!("Call transferred to {}", target.display_name)));
+                    end(&control, EndReason::LocalHangup);
+                    return;
+                }
                 Some(_) => {}
             },
             _ = ticker.tick() => {
                 tick += 1;
+                if held {
+                    control.send(CallUpdate::Levels { local: 0.0, remote: 0.0 });
+                    continue;
+                }
                 // The own microphone hears the room, quieter than the person talking.
                 let local = if muted { 0.0 } else { speech(tick, 1.7) * 0.6 };
                 let turn = talkers[(tick / TURN_TICKS) as usize % talkers.len()].clone();
@@ -188,6 +326,12 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     speaking = turn;
                     control.send(CallUpdate::Speakers(speaking.iter().cloned().collect()));
                 }
+                if tick == SHARE_AFTER_TICKS && presenter.is_some() {
+                    video.sharer = presenter.clone();
+                    control.send(CallUpdate::ScreenShare(video.sharer.clone()));
+                    control.send(CallUpdate::Roster(roster(&info, video.sharer.as_deref())));
+                }
+                publish_video(&control, &info, &video, tick);
             }
         }
     }
@@ -196,6 +340,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calls::Person;
 
     fn info(kind: CallKind) -> CallInfo {
         CallInfo {
@@ -207,6 +352,8 @@ mod tests {
                 name: "Ana".to_owned(),
             }],
             incoming: false,
+            video: false,
+            meeting: None,
         }
     }
 

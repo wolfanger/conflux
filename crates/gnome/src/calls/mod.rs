@@ -27,6 +27,7 @@ const NOTES_PREFIX: &str = "48:notes";
 /// Store meta keys, the same as the Rusty Teams app uses.
 pub const INPUT_KEY: &str = "call_input";
 pub const OUTPUT_KEY: &str = "call_output";
+pub const CAMERA_KEY: &str = "call_camera";
 const MIC_KEY: &str = "call_mic";
 const DEFAULT_DEVICE: &str = "default";
 
@@ -57,16 +58,21 @@ pub enum CallKind {
     Test,
     Direct,
     Group,
+    Meeting,
 }
 
 /// What is known when a call starts. The engine's roster replaces `people` once connected.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CallInfo {
     pub kind: CallKind,
     pub title: String,
     pub conversation_id: Option<String>,
     pub people: Vec<Person>,
     pub incoming: bool,
+    /// Starts with the camera on: a video call, or a ring answered with video.
+    pub video: bool,
+    /// The meeting to join, for `CallKind::Meeting`.
+    pub meeting: Option<calling::MeetingTarget>,
 }
 
 impl CallInfo {
@@ -80,6 +86,8 @@ impl CallInfo {
                 name: ECHO_NAME.to_owned(),
             }],
             incoming: false,
+            video: false,
+            meeting: None,
         }
     }
 
@@ -102,6 +110,8 @@ impl CallInfo {
             conversation_id: ring.thread_id.clone(),
             people: vec![caller],
             incoming: true,
+            video: false,
+            meeting: None,
         }
     }
 
@@ -118,6 +128,11 @@ impl CallInfo {
                     })
                     .collect(),
                 thread_id: self.conversation_id.clone().unwrap_or_default(),
+            },
+            CallKind::Meeting => match &self.meeting {
+                Some(target) => CallSpec::Meeting(target.clone()),
+                // Never built without a target; the echo call is harmless if it ever is.
+                None => CallSpec::Echo,
             },
         }
     }
@@ -183,6 +198,8 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&str>) -> Option<CallInfo> {
         conversation_id: Some(chat.id.clone()),
         people,
         incoming: false,
+        video: false,
+        meeting: None,
     })
 }
 
@@ -261,23 +278,46 @@ pub enum Calls {
 impl Calls {
     pub fn start(&self, info: &CallInfo) -> CallHandle {
         match self {
-            Calls::Live(launcher) => launcher.start_call(info.spec()),
+            Calls::Live(launcher) => launcher.start_call(info.spec(), info.video),
             Calls::Demo => demo::start(info.clone()),
         }
     }
 
-    /// Answers a ring with audio. `None` when the call is gone or the engine is not running.
-    pub async fn accept(&self, ring_id: u64, info: CallInfo) -> Option<CallHandle> {
+    /// Answers a ring, with the camera on for `AcceptMode::Video`. `None` when the call is
+    /// gone or the engine is not running.
+    pub async fn accept(
+        &self,
+        ring_id: u64,
+        info: CallInfo,
+        mode: AcceptMode,
+    ) -> Option<CallHandle> {
         match self {
             Calls::Live(launcher) => {
                 let launcher = launcher.clone();
-                crate::runtime::run(async move {
-                    launcher.accept_ring(ring_id, AcceptMode::Audio).await
-                })
-                .await
-                .flatten()
+                crate::runtime::run(async move { launcher.accept_ring(ring_id, mode).await })
+                    .await
+                    .flatten()
             }
-            Calls::Demo => Some(demo::start(info)),
+            Calls::Demo => Some(demo::start(CallInfo {
+                video: mode == AcceptMode::Video,
+                ..info
+            })),
+        }
+    }
+
+    pub fn set_default_camera(&self, camera: DeviceChoice) {
+        if let Calls::Live(launcher) = self {
+            launcher.set_default_camera(camera);
+        }
+    }
+
+    /// The cameras, as the call engine sees them.
+    pub async fn cameras(&self) -> Vec<calling::CameraDevice> {
+        match self {
+            Calls::Live(_) => crate::runtime::run_blocking(calling::camera::list_cameras)
+                .await
+                .unwrap_or_default(),
+            Calls::Demo => demo::cameras(),
         }
     }
 
@@ -448,5 +488,8 @@ mod device_probe {
             lists.inputs.len(),
             lists.outputs.len()
         );
+        for camera in calling::camera::list_cameras() {
+            println!("camera key={:?} name={:?}", camera.key, camera.name);
+        }
     }
 }

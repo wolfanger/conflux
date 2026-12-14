@@ -44,7 +44,10 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
         host.start(store.clone())
     };
     let (engine_tx, engine_rx) = watch::channel(None);
-    let launcher = crate::calls::launcher::Launcher::new(crate::calls::load_mic(&store));
+    let launcher = crate::calls::launcher::Launcher::new(
+        crate::calls::load_mic(&store),
+        crate::calls::load_device(&store, crate::calls::CAMERA_KEY),
+    );
     crate::runtime::spawn(supervise(
         store.clone(),
         transport,

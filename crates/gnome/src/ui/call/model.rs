@@ -3,9 +3,11 @@
 
 use std::time::{Duration, Instant};
 
+use calling::video_frame::VideoKey;
 use calling::{
-    CallState, CallUpdate, DeviceChoice, DeviceEntry, DeviceLists, EndKind, EndReason, HoldState,
-    MicSettings, Progress, RosterEntry,
+    CallState, CallUpdate, CameraDevice, DeviceChoice, DeviceEntry, DeviceLists, EndKind,
+    EndReason, HoldState, MicSettings, Progress, RosterEntry, SharePicker, ShareSource, TileDetail,
+    VideoWant,
 };
 
 use crate::calls::{CallInfo, CallKind};
@@ -17,6 +19,9 @@ pub const RECONNECTING: &str = "Reconnecting...";
 pub const ON_HOLD: &str = "On hold";
 pub const YOU_ON_HOLD: &str = "You're on hold";
 pub const NO_MICROPHONE: &str = "No microphone found";
+pub const NO_CAMERA: &str = "No camera found";
+/// Up to this many people get the large video, as in Rusty Teams' gallery.
+const LARGE_GALLERY_TILES: usize = 4;
 /// Lit segments of the microphone level row, as in Teams.
 pub const SEGMENTS: u8 = 17;
 const FLOOR_DB: f32 = -60.;
@@ -30,6 +35,15 @@ pub enum Changed {
     Muted,
     Devices,
     Level,
+    Camera,
+    /// New video pictures wait in the call's video hub.
+    Video,
+    VideoStopped(VideoKey),
+    /// Someone's screen share, or yours, started or stopped; or the share menu changed.
+    Share,
+    Transfer {
+        succeeded: bool,
+    },
     Notice(String),
     Ended(EndReason),
 }
@@ -41,6 +55,9 @@ pub struct Tile {
     pub user_id: Option<String>,
     pub muted: bool,
     pub speaking: bool,
+    /// The camera is on: the tile shows video once pictures arrive.
+    pub video: bool,
+    pub sharing: bool,
     /// Under the name while the call is not connected yet.
     pub caption: Option<&'static str>,
 }
@@ -56,11 +73,20 @@ pub struct CallModel {
     pub input: DeviceChoice,
     pub output: DeviceChoice,
     pub mic: MicSettings,
+    pub camera_on: bool,
+    pub cameras: Vec<CameraDevice>,
+    pub camera: DeviceChoice,
+    /// Who shares a screen with the call.
+    pub sharer: Option<String>,
+    /// What you share.
+    pub local_share: Option<ShareSource>,
+    pub share_picker: SharePicker,
+    pub share_sources: Vec<ShareSource>,
     own_mri: Option<String>,
     roster: Vec<RosterEntry>,
     speakers: Vec<String>,
     pub local_level: f32,
-    hold: HoldState,
+    pub hold: HoldState,
 }
 
 impl CallModel {
@@ -69,8 +95,10 @@ impl CallModel {
         input: DeviceChoice,
         output: DeviceChoice,
         mic: MicSettings,
+        camera: DeviceChoice,
     ) -> Self {
         CallModel {
+            camera_on: info.video,
             info,
             state: CallState::Connecting,
             progress: None,
@@ -80,6 +108,12 @@ impl CallModel {
             input,
             output,
             mic,
+            cameras: Vec::new(),
+            camera,
+            sharer: None,
+            local_share: None,
+            share_picker: calling::screen::current_share_picker(),
+            share_sources: Vec::new(),
             own_mri: None,
             roster: Vec::new(),
             speakers: Vec::new(),
@@ -147,6 +181,33 @@ impl CallModel {
                 self.speakers = speakers;
                 Changed::People
             }
+            CallUpdate::Camera(on) => {
+                self.camera_on = on;
+                Changed::Camera
+            }
+            CallUpdate::Cameras(cameras) => {
+                self.cameras = cameras;
+                Changed::Camera
+            }
+            CallUpdate::VideoReady => Changed::Video,
+            CallUpdate::VideoStopped(key) => Changed::VideoStopped(key),
+            CallUpdate::ScreenShare(sharer) => {
+                self.sharer = sharer;
+                Changed::Share
+            }
+            CallUpdate::LocalShare(source) => {
+                self.local_share = source;
+                Changed::Share
+            }
+            CallUpdate::SharePicker(picker) => {
+                self.share_picker = picker;
+                Changed::Share
+            }
+            CallUpdate::ShareSources(sources) => {
+                self.share_sources = sources;
+                Changed::Share
+            }
+            CallUpdate::TransferResult { succeeded } => Changed::Transfer { succeeded },
             CallUpdate::Notice(text) => Changed::Notice(text),
             _ => Changed::Nothing,
         }
@@ -232,6 +293,8 @@ impl CallModel {
                         name,
                         muted: entry.muted,
                         speaking: self.speakers.contains(&entry.mri),
+                        video: entry.has_video,
+                        sharing: entry.sharing,
                         caption: None,
                     }
                 })
@@ -247,6 +310,8 @@ impl CallModel {
                 user_id: person.user_id().map(str::to_owned),
                 muted: false,
                 speaking: self.speakers.contains(&person.mri),
+                video: false,
+                sharing: false,
                 caption,
             })
             .collect()
@@ -258,6 +323,43 @@ impl CallModel {
 
     pub fn output_entries(&self) -> Vec<DeviceEntry> {
         self.devices.output_entries()
+    }
+
+    pub fn camera_entries(&self) -> Vec<DeviceEntry> {
+        calling::camera::camera_entries(&self.cameras)
+    }
+
+    pub fn held(&self) -> bool {
+        self.hold != HoldState::Active
+    }
+
+    /// Camera and sharing need a connected call that is not on hold.
+    pub fn media_ready(&self) -> bool {
+        matches!(self.state, CallState::Connected { .. }) && !self.held()
+    }
+
+    /// Someone else's screen fills the stage.
+    pub fn content_on_stage(&self) -> bool {
+        self.sharer.is_some()
+    }
+
+    /// The videos to receive: everyone with a camera on, large while the gallery is small and
+    /// nothing is shared, small otherwise.
+    pub fn video_wants(&self) -> Vec<VideoWant> {
+        let tiles = self.tiles();
+        let detail = if tiles.len() <= LARGE_GALLERY_TILES && !self.content_on_stage() {
+            TileDetail::Stage
+        } else {
+            TileDetail::Small
+        };
+        tiles
+            .into_iter()
+            .filter(|tile| tile.video)
+            .map(|tile| VideoWant {
+                mri: tile.mri,
+                detail,
+            })
+            .collect()
     }
 
     /// The microphone switch is drawn as on: not muted and able to send.
@@ -311,7 +413,7 @@ pub fn end_screen(reason: &EndReason, kind: CallKind) -> Option<(&'static str, &
 pub fn retry_label(kind: CallKind) -> &'static str {
     match kind {
         CallKind::Direct | CallKind::Test => "Call back",
-        CallKind::Group => "Rejoin",
+        CallKind::Group | CallKind::Meeting => "Rejoin",
     }
 }
 
@@ -331,11 +433,57 @@ mod tests {
                     name: "Ana".to_owned(),
                 }],
                 incoming: false,
+                video: false,
+                meeting: None,
             },
             DeviceChoice::SystemDefault,
             DeviceChoice::SystemDefault,
             MicSettings::default(),
+            DeviceChoice::SystemDefault,
         )
+    }
+
+    #[test]
+    fn people_with_a_camera_on_are_asked_for_large_video_until_someone_shares() {
+        let mut model = direct();
+        model.apply(CallUpdate::OwnIdentity {
+            mri: "8:orgid:me".to_owned(),
+        });
+        let entry = |mri: &str, has_video: bool| RosterEntry {
+            mri: mri.to_owned(),
+            display_name: mri.to_owned(),
+            has_video,
+            ..RosterEntry::default()
+        };
+        model.apply(CallUpdate::Roster(vec![
+            entry("8:orgid:me", true),
+            entry("8:orgid:ana", true),
+            entry("8:orgid:ben", false),
+        ]));
+        assert_eq!(
+            model.video_wants(),
+            vec![VideoWant {
+                mri: "8:orgid:ana".to_owned(),
+                detail: TileDetail::Stage,
+            }]
+        );
+        assert_eq!(
+            model.apply(CallUpdate::ScreenShare(Some("8:orgid:ben".to_owned()))),
+            Changed::Share
+        );
+        assert_eq!(model.video_wants()[0].detail, TileDetail::Small);
+    }
+
+    #[test]
+    fn camera_and_sharing_wait_for_a_connected_call_off_hold() {
+        let mut model = direct();
+        assert!(!model.media_ready());
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(model.media_ready());
+        model.apply(CallUpdate::Hold(HoldState::Local));
+        assert!(!model.media_ready());
     }
 
     #[test]

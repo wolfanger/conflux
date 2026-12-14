@@ -48,16 +48,22 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   - incoming calls ring with Teams' ringtone, a ring window and a notification with Decline and
     Accept (Ctrl+Shift+D / Ctrl+Shift+S); a missed call leaves a notification
   - ringtone, ringback and end tones play on the speaker chosen for calls
+- Video: the Video call button (Alt+Shift+V), camera on and off (Ctrl+Shift+O) with the camera
+  picked on the camera button's arrow, video in the people's tiles, your own video in the corner,
+  and Audio or Video to answer a video call (Ctrl+Shift+S / Ctrl+Shift+A)
+- Screen sharing (Ctrl+Shift+E): on Wayland through the system's screen picker (Share entire
+  screen, Share a window...), on X11 from a list. A banner shows what you share, with Stop
+  sharing. Someone else's shared screen takes the stage, the people move to a strip below it
 - Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
   Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
   status message. They are saved to the Teams account, so every Teams client shows them
 - Settings laid out like Teams': General, Notifications, Devices (speaker, microphone, test
-  call, audio processing). Device and microphone choices are shared with the call menus and saved
+  call, audio processing, camera). Device and microphone choices are shared with the call menus and saved
   per account, in the Rusty Teams format
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: video, screen sharing, meetings (joining, Meet now), hold and transfer, calendar,
+Not yet: meetings (joining, Meet now), hold and transfer, calendar,
 activity feed, adding reactions, editing and deleting, images and file downloads, @mention
 picker, message search, other people's presence, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in

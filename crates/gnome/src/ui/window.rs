@@ -33,6 +33,7 @@ pub struct Window {
     settings: Rc<RefCell<Settings>>,
     calls: Rc<CallUi>,
     call_action: gio::SimpleAction,
+    video_action: gio::SimpleAction,
     status: Rc<StatusMenu>,
 }
 
@@ -79,10 +80,20 @@ impl Window {
             .action_name("win.audio-call")
             .visible(false)
             .build();
+        let video_button = gtk::Button::builder()
+            .icon_name("camera-web-symbolic")
+            .tooltip_text("Video call (Alt+Shift+V)")
+            .action_name("win.video-call")
+            .visible(false)
+            .build();
         content_header.pack_end(&call_button);
+        content_header.pack_end(&video_button);
         let call_action = gio::SimpleAction::new("audio-call", None);
         call_action.set_enabled(false);
         window.add_action(&call_action);
+        let video_action = gio::SimpleAction::new("video-call", None);
+        video_action.set_enabled(false);
+        window.add_action(&video_action);
         let calls = CallUi::new(app, context.clone());
         let banner = adw::Banner::new("");
         let empty = adw::StatusPage::builder()
@@ -172,6 +183,7 @@ impl Window {
             settings,
             calls,
             call_action,
+            video_action,
             status,
         });
         {
@@ -187,15 +199,20 @@ impl Window {
                     window.toasts.add_toast(adw::Toast::new(text));
                 }
             });
-            let weak = Rc::downgrade(&this);
-            this.call_action.connect_activate(move |_, _| {
-                if let Some(window) = weak.upgrade() {
-                    window.call_open_chat();
-                }
-            });
-            let button = call_button.clone();
-            this.call_action
-                .connect_enabled_notify(move |action| button.set_visible(action.is_enabled()));
+            for (action, button, video) in [
+                (&this.call_action, &call_button, false),
+                (&this.video_action, &video_button, true),
+            ] {
+                let weak = Rc::downgrade(&this);
+                action.connect_activate(move |_, _| {
+                    if let Some(window) = weak.upgrade() {
+                        window.call_open_chat(video);
+                    }
+                });
+                let button = button.clone();
+                action
+                    .connect_enabled_notify(move |action| button.set_visible(action.is_enabled()));
+            }
         }
         this.connect_signals();
         this.apply_settings();
@@ -389,7 +406,9 @@ impl Window {
         }
         self.title.set_title(&target.title);
         self.title.set_subtitle(&target.subtitle);
-        self.call_action.set_enabled(self.callable(&target));
+        let callable = self.callable(&target);
+        self.call_action.set_enabled(callable);
+        self.video_action.set_enabled(callable);
         self.content_stack.set_visible_child_name("conversation");
         self.conversation.open(target.clone());
         self.withdraw(&target.id);
@@ -423,14 +442,14 @@ impl Window {
             .is_some_and(|chat| crate::calls::plan_for_chat(&chat, me.as_deref()).is_some())
     }
 
-    /// The call button: with a call running, its window comes up instead.
-    fn call_open_chat(&self) {
+    /// The call buttons: with a call running, its window comes up instead.
+    fn call_open_chat(&self, video: bool) {
         if self.calls.in_call() {
             self.calls.present();
             return;
         }
         if let Some(target) = self.conversation.target() {
-            self.calls.call_chat(&target.id);
+            self.calls.call_chat(&target.id, video);
         }
     }
 

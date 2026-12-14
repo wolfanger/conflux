@@ -1,14 +1,21 @@
-//! A call in its own window, like Teams: the people in the call, the call's state and length,
-//! and the controls. The microphone button mutes; its arrow opens the microphone menu with the
-//! level row and the noise settings. The speaker button picks where the call plays.
+//! A call in its own window, like Teams: the people in the call with their video, a shared
+//! screen on the stage, the call's state and length, and the controls. The camera and
+//! microphone buttons switch on and off; their arrows pick the device (and, for the microphone,
+//! show the level row and the noise settings). Share opens the system's screen picker (or a
+//! list on X11). The speaker button picks where the call plays.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::Instant;
 
 use adw::prelude::*;
-use calling::{CallCommand, CallHandle, CallUpdate, DeviceChoice, EndReason, MuteCommand};
-use gtk::{gio, glib};
+use calling::video_frame::{VideoHub, VideoKey, VideoPicture};
+use calling::{
+    CallCommand, CallHandle, CallUpdate, DeviceChoice, EndReason, MuteCommand, ShareKind,
+    SharePicker, VideoWant,
+};
+use gtk::{gdk, gio, glib};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::CallUi;
@@ -86,10 +93,71 @@ impl LevelMeter {
     }
 }
 
+/// A video picture as GTK paints it, without copying the pixels.
+struct PictureBytes(Arc<VideoPicture>);
+
+impl AsRef<[u8]> for PictureBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.bgra
+    }
+}
+
+fn texture(picture: Arc<VideoPicture>) -> Option<gdk::Texture> {
+    let (width, height) = (picture.width, picture.height);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let stride = width as usize * 4;
+    let bytes = glib::Bytes::from_owned(PictureBytes(picture));
+    Some(
+        gdk::MemoryTexture::new(
+            width as i32,
+            height as i32,
+            gdk::MemoryFormat::B8g8r8a8,
+            &bytes,
+            stride,
+        )
+        .upcast(),
+    )
+}
+
+/// A picture asks for its video's own size; this keeps it at `width` × `height` at most.
+fn sized(child: &gtk::Widget, width: i32, height: i32) -> adw::Clamp {
+    let clamp = |orientation, size, child: &gtk::Widget| {
+        adw::Clamp::builder()
+            .orientation(orientation)
+            .maximum_size(size)
+            .tightening_threshold(size)
+            .child(child)
+            .build()
+    };
+    clamp(
+        gtk::Orientation::Horizontal,
+        width,
+        clamp(gtk::Orientation::Vertical, height, child).upcast_ref(),
+    )
+}
+
+/// Sizes of a tile's picture area and avatar for how many people the stage holds.
+fn tile_size(count: usize, content: bool) -> (i32, i32, i32) {
+    match (content, count) {
+        (true, _) => (160, 90, 48),
+        (false, 0 | 1) => (480, 270, 128),
+        (false, 2..=4) => (320, 180, 96),
+        (false, _) => (240, 135, 72),
+    }
+}
+
 struct TileWidgets {
+    media: gtk::Overlay,
+    stack: gtk::Stack,
+    picture: gtk::Picture,
     ring: gtk::Box,
     muted: gtk::Image,
+    sharing: gtk::Image,
     caption: gtk::Label,
+    /// Video pictures arrived since the camera came on.
+    showing_video: Cell<bool>,
 }
 
 pub struct CallWindow {
@@ -101,9 +169,23 @@ pub struct CallWindow {
     title: adw::WindowTitle,
     stack: gtk::Stack,
     people: gtk::FlowBox,
+    scroller: gtk::ScrolledWindow,
     tiles: RefCell<Vec<(Tile, TileWidgets)>>,
+    tiles_content: Cell<bool>,
+    video: Arc<VideoHub>,
+    sent_wants: RefCell<Vec<VideoWant>>,
+    self_view: gtk::Picture,
+    screen: gtk::Picture,
+    screen_label: gtk::Label,
+    screen_box: gtk::Overlay,
+    share_banner: adw::Banner,
+    camera: adw::SplitButton,
+    camera_popover: gtk::PopoverMenu,
     mic: adw::SplitButton,
     mic_popover: gtk::PopoverMenu,
+    share: gtk::MenuButton,
+    share_popover: gtk::PopoverMenu,
+    stop_share: gtk::Button,
     speaker_popover: gtk::PopoverMenu,
     meter: LevelMeter,
     actions: gio::SimpleActionGroup,
@@ -127,8 +209,8 @@ impl CallWindow {
             .application(app)
             .title(&info.title)
             .icon_name(crate::APP_ID)
-            .default_width(620)
-            .default_height(520)
+            .default_width(760)
+            .default_height(580)
             .width_request(360)
             .height_request(400)
             .build();
@@ -160,9 +242,77 @@ impl CallWindow {
             .vexpand(true)
             .child(&people)
             .build();
+        // A shared screen takes the stage; the people move to a strip below it.
+        let screen = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Contain)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        let screen_label = gtk::Label::builder()
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .margin_start(12)
+            .margin_top(12)
+            .css_classes(["osd", "screen-label"])
+            .build();
+        let screen_box = gtk::Overlay::builder()
+            .child(&screen)
+            .visible(false)
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["shared-screen"])
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(12)
+            .build();
+        screen_box.add_overlay(&screen_label);
+        let stage = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        stage.append(&screen_box);
+        stage.append(&scroller);
+        // Your own video, small in the corner, as in Teams.
+        let self_view = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .width_request(192)
+            .height_request(108)
+            .visible(false)
+            .overflow(gtk::Overflow::Hidden)
+            .tooltip_text("Your video")
+            .css_classes(["self-view"])
+            .build();
+        let stage_overlay = gtk::Overlay::builder().child(&stage).build();
+        let self_view_box = sized(self_view.upcast_ref(), 192, 108);
+        self_view_box.set_halign(gtk::Align::End);
+        self_view_box.set_valign(gtk::Align::End);
+        self_view_box.set_margin_end(12);
+        self_view_box.set_margin_bottom(12);
+        stage_overlay.add_overlay(&self_view_box);
+        let share_banner = adw::Banner::builder().button_label("Stop sharing").build();
 
         let meter = LevelMeter::new();
+        let camera_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        let camera = adw::SplitButton::builder()
+            .icon_name("camera-disabled-symbolic")
+            .action_name("call.camera-toggle")
+            .popover(&camera_popover)
+            .dropdown_tooltip("Camera")
+            .direction(gtk::ArrowType::Up)
+            .build();
         let mic_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        let share_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        let share = gtk::MenuButton::builder()
+            .icon_name("screen-shared-symbolic")
+            .tooltip_text("Share (Ctrl+Shift+E)")
+            .direction(gtk::ArrowType::Up)
+            .popover(&share_popover)
+            .build();
+        let stop_share = gtk::Button::builder()
+            .icon_name("screen-shared-symbolic")
+            .tooltip_text("Stop sharing (Ctrl+Shift+E)")
+            .action_name("call.stop-share")
+            .visible(false)
+            .css_classes(["sharing"])
+            .build();
         let speaker_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         let mic = adw::SplitButton::builder()
             .icon_name("microphone-sensitivity-high-symbolic")
@@ -197,13 +347,17 @@ impl CallWindow {
             .margin_bottom(18)
             .css_classes(["call-controls"])
             .build();
+        controls.append(&camera);
         controls.append(&mic);
+        controls.append(&share);
+        controls.append(&stop_share);
         controls.append(&speaker);
         controls.append(&leave);
 
         let call_view = adw::ToolbarView::new();
         call_view.add_top_bar(&header);
-        call_view.set_content(Some(&scroller));
+        call_view.add_top_bar(&share_banner);
+        call_view.set_content(Some(&stage_overlay));
         call_view.add_bottom_bar(&controls);
 
         let retry = gtk::Button::builder()
@@ -241,7 +395,9 @@ impl CallWindow {
         window.set_content(Some(&toasts));
 
         let CallHandle {
-            commands, updates, ..
+            commands,
+            updates,
+            video,
         } = handle;
         let this = Rc::new(CallWindow {
             window,
@@ -252,9 +408,23 @@ impl CallWindow {
             title,
             stack,
             people,
+            scroller,
             tiles: RefCell::default(),
+            tiles_content: Cell::new(false),
+            video,
+            sent_wants: RefCell::default(),
+            self_view,
+            screen,
+            screen_label,
+            screen_box,
+            share_banner,
+            camera,
+            camera_popover,
             mic,
             mic_popover,
+            share,
+            share_popover,
+            stop_share,
             speaker_popover,
             meter,
             actions: gio::SimpleActionGroup::new(),
@@ -267,6 +437,23 @@ impl CallWindow {
         this.add_actions();
         this.window.insert_action_group("call", Some(&this.actions));
         {
+            let weak = Rc::downgrade(&this);
+            this.share_banner.connect_button_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.send(CallCommand::StopShare);
+                }
+            });
+            // The list of screens and windows is fresh each time the menu opens (X11 only;
+            // the portal dialog lists them itself).
+            let weak = Rc::downgrade(&this);
+            this.share.connect_active_notify(move |button| {
+                if let Some(this) = weak.upgrade()
+                    && button.is_active()
+                    && this.model.borrow().share_picker == SharePicker::List
+                {
+                    this.send(CallCommand::ListShareSources);
+                }
+            });
             let weak = Rc::downgrade(&this);
             dismiss.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
@@ -300,6 +487,8 @@ impl CallWindow {
         this.refresh_status();
         this.refresh_people();
         this.refresh_mute();
+        this.refresh_camera();
+        this.refresh_share();
         this.refresh_devices();
         this.listen(updates);
         this
@@ -321,6 +510,32 @@ impl CallWindow {
 
     pub fn ended(&self) -> bool {
         self.model.borrow().ended()
+    }
+
+    pub fn toggle_camera(&self) {
+        if !self.ended() {
+            let on = self.model.borrow().camera_on;
+            self.send(CallCommand::SetCamera(!on));
+        }
+    }
+
+    /// Ctrl+Shift+E: stops your share, or opens the share menu.
+    pub fn toggle_share(&self) {
+        if self.ended() {
+            return;
+        }
+        if self.model.borrow().local_share.is_some() {
+            self.send(CallCommand::StopShare);
+        } else {
+            self.window.present();
+            self.share.popup();
+        }
+    }
+
+    pub fn select_camera(&self, choice: DeviceChoice) {
+        self.model.borrow_mut().camera = choice.clone();
+        self.send(CallCommand::SelectCamera(choice));
+        self.refresh_devices();
     }
 
     /// The saved device changed in the preferences: switch the running call too.
@@ -391,10 +606,79 @@ impl CallWindow {
                 calls.set_output(choice_from_key(&key));
             }
         });
+        let weak = Rc::downgrade(self);
+        let camera_toggle = gio::SimpleAction::new("camera-toggle", None);
+        camera_toggle.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.toggle_camera();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let camera = gio::SimpleAction::new_stateful(
+            "camera",
+            Some(glib::VariantTy::STRING),
+            &String::new().to_variant(),
+        );
+        camera.connect_activate(move |action, parameter| {
+            let (Some(this), Some(key)) = (
+                weak.upgrade(),
+                parameter.and_then(|value| value.get::<String>()),
+            ) else {
+                return;
+            };
+            action.set_state(&key.to_variant());
+            if let Some(calls) = this.calls.upgrade() {
+                calls.set_camera(choice_from_key(&key));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let share_portal = gio::SimpleAction::new("share-portal", Some(glib::VariantTy::STRING));
+        share_portal.connect_activate(move |_, parameter| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let kind = match parameter.and_then(|value| value.str()) {
+                Some("window") => ShareKind::Window,
+                _ => ShareKind::Screen,
+            };
+            this.send(CallCommand::StartPortalShare(kind));
+        });
+        let weak = Rc::downgrade(self);
+        let share_source = gio::SimpleAction::new("share-source", Some(glib::VariantTy::UINT64));
+        share_source.connect_activate(move |_, parameter| {
+            let (Some(this), Some(id)) = (
+                weak.upgrade(),
+                parameter.and_then(|value| value.get::<u64>()),
+            ) else {
+                return;
+            };
+            let source = this
+                .model
+                .borrow()
+                .share_sources
+                .iter()
+                .find(|source| source.id == id)
+                .cloned();
+            if let Some(source) = source {
+                this.send(CallCommand::StartShare(source));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let stop_share = gio::SimpleAction::new("stop-share", None);
+        stop_share.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.send(CallCommand::StopShare);
+            }
+        });
         self.actions.add_action(&mute);
         self.actions.add_action(&hang_up);
         self.actions.add_action(&input);
         self.actions.add_action(&output);
+        self.actions.add_action(&camera_toggle);
+        self.actions.add_action(&camera);
+        self.actions.add_action(&share_portal);
+        self.actions.add_action(&share_source);
+        self.actions.add_action(&stop_share);
         type Flip = fn(&mut calling::MicSettings);
         let switches: [(&str, Flip); 3] = [
             ("noise-suppression", |mic| {
@@ -456,11 +740,25 @@ impl CallWindow {
             Changed::Status => {
                 self.refresh_status();
                 self.refresh_people();
+                self.refresh_camera();
+                self.refresh_share();
             }
             Changed::People => self.refresh_people(),
             Changed::Muted => self.refresh_mute(),
             Changed::Devices => self.refresh_devices(),
             Changed::Level => self.meter.set(self.model.borrow().local_level),
+            Changed::Camera => {
+                self.refresh_camera();
+                self.refresh_devices();
+            }
+            Changed::Video => self.show_video(),
+            Changed::VideoStopped(key) => self.video_stopped(&key),
+            Changed::Share => {
+                self.refresh_share();
+                self.refresh_people();
+                self.refresh_devices();
+            }
+            Changed::Transfer { .. } => {}
             Changed::Notice(text) => {
                 self.toasts.add_toast(adw::Toast::new(&text));
             }
@@ -499,18 +797,14 @@ impl CallWindow {
         }
     }
 
-    fn avatar_size(count: usize) -> i32 {
-        match count {
-            0 | 1 => 128,
-            2..=4 => 96,
-            _ => 72,
-        }
-    }
-
     fn refresh_people(&self) {
-        let tiles = self.model.borrow().tiles();
+        let model = self.model.borrow();
+        let tiles = model.tiles();
+        let content = model.content_on_stage();
+        drop(model);
         let mut shown = self.tiles.borrow_mut();
-        let same_people = shown.len() == tiles.len()
+        let same_people = self.tiles_content.get() == content
+            && shown.len() == tiles.len()
             && shown
                 .iter()
                 .zip(&tiles)
@@ -520,68 +814,115 @@ impl CallWindow {
                 Self::update_tile(widgets, &new);
                 *old = new;
             }
-            return;
+        } else {
+            while let Some(child) = self.people.first_child() {
+                self.people.remove(&child);
+            }
+            let size = tile_size(tiles.len(), content);
+            // As many columns as people, up to four (a strip of up to six under a shared
+            // screen), so a single person sits in the middle.
+            let columns = if content { 6 } else { 4 };
+            self.people
+                .set_max_children_per_line(tiles.len().clamp(1, columns) as u32);
+            self.tiles_content.set(content);
+            *shown = tiles
+                .into_iter()
+                .map(|tile| {
+                    let (widget, widgets) = self.tile_widget(&tile, size);
+                    self.people.append(&widget);
+                    Self::update_tile(&widgets, &tile);
+                    (tile, widgets)
+                })
+                .collect();
         }
-        while let Some(child) = self.people.first_child() {
-            self.people.remove(&child);
-        }
-        let size = Self::avatar_size(tiles.len());
-        // As many columns as people, up to four, so a single person sits in the middle.
-        self.people
-            .set_max_children_per_line(tiles.len().clamp(1, 4) as u32);
-        *shown = tiles
-            .into_iter()
-            .map(|tile| {
-                let (widget, widgets) = self.tile_widget(&tile, size);
-                self.people.append(&widget);
-                Self::update_tile(&widgets, &tile);
-                (tile, widgets)
-            })
-            .collect();
+        drop(shown);
+        self.sync_video_wants();
     }
 
-    fn tile_widget(&self, tile: &Tile, size: i32) -> (gtk::Box, TileWidgets) {
+    /// Tells the engine whose video to receive, when that changed.
+    fn sync_video_wants(&self) {
+        let wants = self.model.borrow().video_wants();
+        if *self.sent_wants.borrow() != wants {
+            self.send(CallCommand::SetVideoWants(wants.clone()));
+            *self.sent_wants.borrow_mut() = wants;
+        }
+    }
+
+    fn tile_widget(
+        &self,
+        tile: &Tile,
+        (width, height, size): (i32, i32, i32),
+    ) -> (gtk::Box, TileWidgets) {
         let avatar = self
             .context
             .avatar(tile.user_id.as_deref(), &tile.name, size);
         let ring = gtk::Box::builder()
             .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
             .css_classes(["speaking-ring"])
             .build();
         ring.append(&avatar);
+        let picture = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .build();
+        let stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        stack.add_named(&ring, Some("avatar"));
+        stack.add_named(&picture, Some("video"));
+        // Audio tiles keep the size of video tiles, so nothing jumps when a camera comes on.
+        let media = gtk::Overlay::builder()
+            .halign(gtk::Align::Center)
+            .width_request(width)
+            .height_request(height)
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["call-media"])
+            .child(&stack)
+            .build();
+        // The name plate, as in Teams: microphone and sharing state next to the name.
         let muted = gtk::Image::builder()
             .icon_name("microphone-disabled-symbolic")
             .tooltip_text("Muted")
-            .halign(gtk::Align::End)
-            .valign(gtk::Align::End)
-            .css_classes(["muted-badge"])
+            .css_classes(["tile-state"])
             .build();
-        let overlay = gtk::Overlay::builder()
-            .halign(gtk::Align::Center)
-            .child(&ring)
+        let sharing = gtk::Image::builder()
+            .icon_name("screen-shared-symbolic")
+            .tooltip_text("Sharing")
+            .css_classes(["tile-state"])
             .build();
-        overlay.add_overlay(&muted);
         let name = gtk::Label::builder()
             .label(&tile.name)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .max_width_chars(18)
-            .css_classes(["title-4"])
+            .css_classes([if size >= 96 { "title-4" } else { "heading" }])
             .build();
+        let plate = gtk::Box::builder()
+            .spacing(6)
+            .halign(gtk::Align::Center)
+            .build();
+        plate.append(&muted);
+        plate.append(&sharing);
+        plate.append(&name);
         let caption = gtk::Label::builder().css_classes(["dimmed"]).build();
         let widget = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
             .css_classes(["call-tile"])
             .build();
-        widget.append(&overlay);
-        widget.append(&name);
+        widget.append(&sized(media.upcast_ref(), width, height));
+        widget.append(&plate);
         widget.append(&caption);
         (
             widget,
             TileWidgets {
+                media,
+                stack,
+                picture,
                 ring,
                 muted,
+                sharing,
                 caption,
+                showing_video: Cell::new(false),
             },
         )
     }
@@ -589,12 +930,131 @@ impl CallWindow {
     fn update_tile(widgets: &TileWidgets, tile: &Tile) {
         if tile.speaking {
             widgets.ring.add_css_class("speaking");
+            widgets.media.add_css_class("speaking");
         } else {
             widgets.ring.remove_css_class("speaking");
+            widgets.media.remove_css_class("speaking");
         }
         widgets.muted.set_visible(tile.muted);
+        widgets.sharing.set_visible(tile.sharing);
         widgets.caption.set_label(tile.caption.unwrap_or_default());
         widgets.caption.set_visible(tile.caption.is_some());
+        if !tile.video {
+            Self::show_avatar(widgets);
+        }
+    }
+
+    fn show_avatar(widgets: &TileWidgets) {
+        widgets.showing_video.set(false);
+        widgets.stack.set_visible_child_name("avatar");
+        widgets.media.remove_css_class("video");
+        widgets.picture.set_paintable(None::<&gdk::Paintable>);
+    }
+
+    /// New pictures from the call's video hub: people's cameras, your own, a shared screen.
+    fn show_video(&self) {
+        for (key, picture) in self.video.drain() {
+            let Some(texture) = texture(picture) else {
+                continue;
+            };
+            match key {
+                VideoKey::Person(mri) => {
+                    let tiles = self.tiles.borrow();
+                    let Some((tile, widgets)) = tiles.iter().find(|(tile, _)| tile.mri == mri)
+                    else {
+                        continue;
+                    };
+                    if !tile.video {
+                        continue;
+                    }
+                    widgets.picture.set_paintable(Some(&texture));
+                    if !widgets.showing_video.replace(true) {
+                        widgets.stack.set_visible_child_name("video");
+                        widgets.media.add_css_class("video");
+                    }
+                }
+                VideoKey::LocalCamera => {
+                    if self.model.borrow().camera_on {
+                        self.self_view.set_paintable(Some(&texture));
+                        self.self_view.set_visible(true);
+                    }
+                }
+                VideoKey::Screen => {
+                    if self.model.borrow().content_on_stage() {
+                        self.screen.set_paintable(Some(&texture));
+                    }
+                }
+                VideoKey::LocalScreen => {}
+            }
+        }
+    }
+
+    fn video_stopped(&self, key: &VideoKey) {
+        match key {
+            VideoKey::Person(mri) => {
+                if let Some((_, widgets)) = self
+                    .tiles
+                    .borrow()
+                    .iter()
+                    .find(|(tile, _)| &tile.mri == mri)
+                {
+                    Self::show_avatar(widgets);
+                }
+            }
+            VideoKey::LocalCamera => {
+                self.self_view.set_visible(false);
+                self.self_view.set_paintable(None::<&gdk::Paintable>);
+            }
+            VideoKey::Screen => self.screen.set_paintable(None::<&gdk::Paintable>),
+            VideoKey::LocalScreen => {}
+        }
+    }
+
+    fn refresh_camera(&self) {
+        let model = self.model.borrow();
+        let on = model.camera_on;
+        let (icon, tooltip) = if on {
+            ("camera-web-symbolic", "Turn camera off (Ctrl+Shift+O)")
+        } else {
+            ("camera-disabled-symbolic", "Turn camera on (Ctrl+Shift+O)")
+        };
+        self.camera.set_icon_name(icon);
+        self.camera.set_tooltip_text(Some(tooltip));
+        if !on {
+            self.self_view.set_visible(false);
+            self.self_view.set_paintable(None::<&gdk::Paintable>);
+        }
+    }
+
+    fn refresh_share(&self) {
+        let model = self.model.borrow();
+        let sharing = model.local_share.clone();
+        self.share.set_visible(sharing.is_none());
+        self.stop_share.set_visible(sharing.is_some());
+        match &sharing {
+            Some(source) => {
+                self.share_banner
+                    .set_title(&format!("You are sharing: {}", source.label()));
+                self.share_banner.set_revealed(true);
+            }
+            None => self.share_banner.set_revealed(false),
+        }
+        let content = model.content_on_stage();
+        if content {
+            let name = model
+                .tiles()
+                .into_iter()
+                .find(|tile| Some(&tile.mri) == model.sharer.as_ref())
+                .map(|tile| tile.name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "Someone".to_owned());
+            self.screen_label.set_label(&format!("{name} is sharing"));
+        } else {
+            self.screen.set_paintable(None::<&gdk::Paintable>);
+        }
+        self.screen_box.set_visible(content);
+        self.scroller.set_vexpand(!content);
+        self.scroller.set_propagate_natural_height(content);
     }
 
     fn refresh_mute(&self) {
@@ -642,6 +1102,9 @@ impl CallWindow {
 
     fn refresh_devices(&self) {
         let model = self.model.borrow();
+        if let Some(action) = self.action("camera") {
+            action.set_state(&choice_key(&model.camera).to_variant());
+        }
         if let Some(action) = self.action("input") {
             action.set_state(&choice_key(&model.input).to_variant());
         }
@@ -690,7 +1153,51 @@ impl CallWindow {
         }
         let speaker_menu = gio::Menu::new();
         speaker_menu.append_section(Some("Speaker"), &outputs);
+
+        let cameras = gio::Menu::new();
+        if model.cameras.is_empty() {
+            cameras.append(Some(model::NO_CAMERA), Some("call.none"));
+        } else {
+            for entry in model.camera_entries() {
+                let item = gio::MenuItem::new(Some(&entry.label), None);
+                item.set_action_and_target_value(
+                    Some("call.camera"),
+                    Some(&choice_key(&entry.choice).to_variant()),
+                );
+                cameras.append_item(&item);
+            }
+        }
+        let camera_menu = gio::Menu::new();
+        camera_menu.append_section(Some("Camera"), &cameras);
+
+        let share_menu = gio::Menu::new();
+        let sources = gio::Menu::new();
+        match model.share_picker {
+            SharePicker::Portal => {
+                sources.append(
+                    Some("Share entire screen"),
+                    Some("call.share-portal::screen"),
+                );
+                sources.append(Some("Share a window..."), Some("call.share-portal::window"));
+            }
+            SharePicker::List if model.share_sources.is_empty() => {
+                sources.append(Some("No windows found"), Some("call.none"));
+            }
+            SharePicker::List => {
+                for source in &model.share_sources {
+                    let item = gio::MenuItem::new(Some(&source.label()), None);
+                    item.set_action_and_target_value(
+                        Some("call.share-source"),
+                        Some(&source.id.to_variant()),
+                    );
+                    sources.append_item(&item);
+                }
+            }
+        }
+        share_menu.append_section(Some("Share content"), &sources);
         drop(model);
+        self.camera_popover.set_menu_model(Some(&camera_menu));
+        self.share_popover.set_menu_model(Some(&share_menu));
 
         if self.meter.widget.parent().is_some() {
             self.mic_popover.remove_child(&self.meter.widget);
@@ -706,6 +1213,8 @@ impl CallWindow {
             source.remove();
         }
         self.ringback.borrow_mut().take();
+        self.self_view.set_visible(false);
+        self.share_banner.set_revealed(false);
         let kind = self.model.borrow().info.kind;
         let output = self.model.borrow().output.clone();
         if let Some(calls) = self.calls.upgrade() {

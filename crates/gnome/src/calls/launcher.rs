@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use calling::{
-    AcceptMode, CallControl, CallEngine, CallHandle, CallSpec, CallState, CallUpdate, EndReason,
-    EngineConfig, EngineEvent, MicSettings, call_channel,
+    AcceptMode, CallControl, CallEngine, CallHandle, CallSpec, CallState, CallUpdate, DeviceChoice,
+    EndReason, EngineConfig, EngineEvent, MicSettings, call_channel,
 };
 use session::{Session, SessionConfig, Transport};
 use tokio::sync::{OnceCell, watch};
@@ -31,14 +31,23 @@ pub const NOT_READY: &str =
 pub struct Launcher {
     engine: watch::Sender<Option<CallEngine>>,
     default_mic: Mutex<MicSettings>,
+    default_camera: Mutex<DeviceChoice>,
     started: AtomicBool,
 }
 
+/// How a call starts: the camera on or off, and whether it runs beside a held call (consult).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StartOptions {
+    pub camera: bool,
+    pub concurrent: bool,
+}
+
 impl Launcher {
-    pub fn new(mic: MicSettings) -> Arc<Launcher> {
+    pub fn new(mic: MicSettings, camera: DeviceChoice) -> Arc<Launcher> {
         Arc::new(Launcher {
             engine: watch::channel(None).0,
             default_mic: Mutex::new(mic),
+            default_camera: Mutex::new(camera),
             started: AtomicBool::new(false),
         })
     }
@@ -60,6 +69,7 @@ impl Launcher {
             .await;
             log::info!("calls: engine ready");
             engine.set_default_mic(*launcher.default_mic.lock().expect("mic lock"));
+            engine.set_default_camera(launcher.default_camera.lock().expect("camera lock").clone());
             launcher.engine.send_replace(Some(engine));
             while let Some(event) = engine_events.recv().await {
                 let event = match event {
@@ -88,18 +98,72 @@ impl Launcher {
         }
     }
 
-    pub fn start_call(&self, spec: CallSpec) -> CallHandle {
+    pub fn set_default_camera(&self, camera: DeviceChoice) {
+        *self.default_camera.lock().expect("camera lock") = camera.clone();
         if let Some(engine) = self.engine() {
-            return engine.start_call(spec);
+            engine.set_default_camera(camera);
         }
-        let (handle, control) = call_channel();
-        crate::runtime::spawn(queue_outgoing(
-            self.engine.subscribe(),
-            READY_WAIT,
+    }
+
+    pub fn start_call(&self, spec: CallSpec, camera: bool) -> CallHandle {
+        self.start(
             spec,
-            control,
-        ));
+            StartOptions {
+                camera,
+                concurrent: false,
+            },
+        )
+    }
+
+    /// A call beside the held one, to consult before a transfer.
+    pub fn start_consult(&self, spec: CallSpec) -> CallHandle {
+        self.start(
+            spec,
+            StartOptions {
+                camera: false,
+                concurrent: true,
+            },
+        )
+    }
+
+    fn start(&self, spec: CallSpec, options: StartOptions) -> CallHandle {
+        let (handle, control) = call_channel();
+        match self.engine() {
+            Some(engine) => engine.start_call_on(spec, options.concurrent, options.camera, control),
+            None => {
+                crate::runtime::spawn(queue_outgoing(
+                    self.engine.subscribe(),
+                    READY_WAIT,
+                    spec,
+                    options,
+                    control,
+                ));
+            }
+        }
         handle
+    }
+
+    /// Looks up a meeting from its meeting ID and passcode (`meetingCode`, `passcode`).
+    pub async fn resolve_meeting(
+        &self,
+        meeting_data: serde_json::Value,
+    ) -> Result<calling::MeetingTarget, String> {
+        let engine = wait_until_ready(self.engine.subscribe(), READY_WAIT)
+            .await
+            .ok_or_else(|| NOT_READY.to_owned())?;
+        engine
+            .resolve_meeting(&meeting_data)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The running meeting of a meeting chat, if there is one.
+    pub async fn live_meeting(&self, thread_id: &str) -> Option<calling::meeting::LiveMeeting> {
+        let session = self.engine()?.session();
+        calling::meeting::fetch_live_meeting(&session, thread_id)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
@@ -192,13 +256,14 @@ async fn queue_outgoing(
     ready: watch::Receiver<Option<CallEngine>>,
     timeout: Duration,
     spec: CallSpec,
+    options: StartOptions,
     mut control: CallControl,
 ) {
     let ended = |reason| CallUpdate::State(CallState::Ended { reason });
     match control.until_hangup(wait_until_ready(ready, timeout)).await {
         Err(_) => control.send(ended(EndReason::Cancelled)),
         Ok(None) => control.send(ended(EndReason::Failed(NOT_READY.to_owned()))),
-        Ok(Some(engine)) => engine.start_call_on(spec, false, false, control),
+        Ok(Some(engine)) => engine.start_call_on(spec, options.concurrent, options.camera, control),
     }
 }
 
@@ -214,6 +279,7 @@ mod tests {
             receiver,
             Duration::from_secs(1),
             CallSpec::Echo,
+            StartOptions::default(),
             control,
         ));
         tokio::time::advance(Duration::from_secs(2)).await;
@@ -235,6 +301,7 @@ mod tests {
             receiver,
             Duration::from_secs(30),
             CallSpec::Echo,
+            StartOptions::default(),
             control,
         ));
         handle

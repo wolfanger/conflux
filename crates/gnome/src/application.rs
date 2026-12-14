@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
+use calling::AcceptMode;
 use gtk::{gio, glib};
 
 use crate::backend::{self, Backend};
@@ -228,24 +229,49 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build()
     };
-    let accept = ring_action("accept-call", state, |calls, ring_id| calls.accept(ring_id));
+    let accept = ring_action("accept-call", state, |calls, ring_id| {
+        calls.accept(ring_id, AcceptMode::Audio)
+    });
+    let accept_video = ring_action("accept-video-call", state, |calls, ring_id| {
+        calls.accept(ring_id, AcceptMode::Video)
+    });
     let decline = ring_action("decline-call", state, |calls, ring_id| {
         calls.decline(ring_id)
     });
     let show_ring = ring_action("show-ring", state, |calls, ring_id| {
         calls.show_ring(ring_id)
     });
-    app.add_action_entries([quit, about, preferences, open, accept, decline, show_ring]);
+    app.add_action_entries([
+        quit,
+        about,
+        preferences,
+        open,
+        accept,
+        accept_video,
+        decline,
+        show_ring,
+    ]);
     // Teams' call shortcuts work in every window: the main one, the call and the ring.
     type CallKey = fn(&Rc<CallUi>);
-    let call_keys: [(&str, &str, CallKey); 4] = [
+    let call_keys: [(&str, &str, CallKey); 7] = [
         ("call-mute", "<Control><Shift>m", |calls| {
             calls.toggle_mute()
+        }),
+        ("call-camera", "<Control><Shift>o", |calls| {
+            calls.toggle_camera()
+        }),
+        ("call-share", "<Control><Shift>e", |calls| {
+            calls.toggle_share()
         }),
         ("call-hang-up", "<Control><Shift>h", |calls| calls.hang_up()),
         ("ring-accept", "<Control><Shift>s", |calls| {
             if let Some(ring_id) = calls.latest_ring() {
-                calls.accept(ring_id);
+                calls.accept(ring_id, AcceptMode::Audio);
+            }
+        }),
+        ("ring-accept-video", "<Control><Shift>a", |calls| {
+            if let Some(ring_id) = calls.latest_video_ring() {
+                calls.accept(ring_id, AcceptMode::Video);
             }
         }),
         ("ring-decline", "<Control><Shift>d", |calls| {
@@ -280,6 +306,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     }
     app.set_accels_for_action("app.quit", &["<Control>q"]);
     app.set_accels_for_action("win.audio-call", &["<Alt><Shift>a"]);
+    app.set_accels_for_action("win.video-call", &["<Alt><Shift>v"]);
     app.set_accels_for_action("app.preferences", &["<Control>comma"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
 }

@@ -1,5 +1,6 @@
-//! The incoming call window: who calls, Decline and Accept. The desktop notification carries
-//! the same buttons; both go through the `app.accept-call` and `app.decline-call` actions.
+//! The incoming call window: who calls, Decline and Accept, plus Video for a video call. The
+//! desktop notification carries the same buttons, in Teams' order; both go through the
+//! `app.decline-call`, `app.accept-call` and `app.accept-video-call` actions.
 
 use adw::prelude::*;
 use calling::IncomingRing;
@@ -16,10 +17,12 @@ pub fn subtitle(ring: &IncomingRing) -> &'static str {
     }
 }
 
-/// A video ring is answered with audio here: Teams labels that button "Audio".
+/// A video ring offers Audio and Video, as Teams labels them; an audio ring just Accept.
 pub fn accept_label(ring: &IncomingRing) -> &'static str {
     if ring.video { "Audio" } else { "Accept" }
 }
+
+pub const ACCEPT_VIDEO: &str = "Video";
 
 pub struct RingWindow {
     pub window: adw::Window,
@@ -68,7 +71,7 @@ impl RingWindow {
             .css_classes(["dimmed"])
             .build();
         let buttons = gtk::Box::builder()
-            .spacing(48)
+            .spacing(if ring.video { 32 } else { 48 })
             .halign(gtk::Align::Center)
             .margin_top(18)
             .build();
@@ -86,6 +89,15 @@ impl RingWindow {
             "app.accept-call",
             ring.ring_id,
         ));
+        if ring.video {
+            buttons.append(&round_button(
+                "camera-web-symbolic",
+                ACCEPT_VIDEO,
+                "success",
+                "app.accept-video-call",
+                ring.ring_id,
+            ));
+        }
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)

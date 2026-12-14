@@ -265,8 +265,20 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         .title("Devices")
         .icon_name("audio-headphones-symbolic")
         .build();
+    let camera = {
+        let calls = calls.clone();
+        DeviceRow::new("Camera", move |choice| calls.set_camera(choice))
+    };
+    camera.fill(
+        calling::camera::camera_entries(&[]),
+        &DeviceChoice::SystemDefault,
+    );
+    let video = adw::PreferencesGroup::builder().title("Video").build();
+    video.add(&camera.row);
+
     page.add(&audio);
     page.add(&processing);
+    page.add(&video);
 
     let service = context.backend.calls.clone();
     let calls = calls.clone();
@@ -274,6 +286,8 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         let lists = service.devices().await;
         speaker.fill(lists.output_entries(), &calls.output());
         microphone.fill(lists.input_entries(), &calls.input());
+        let cameras = service.cameras().await;
+        camera.fill(calling::camera::camera_entries(&cameras), &calls.camera());
     });
     page
 }
