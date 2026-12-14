@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Rusty Teams
+Name=Teams RS
 Comment=Chats and channels from Microsoft Teams
-Exec=rusty-teams-gnome
-Icon=io.github.rustyteams.Gnome
+Exec=teams-rs-gnome
+Icon=io.github.teamsrsgnome.TeamsRs
 Terminal=false
 Type=Application
 Categories=Network;InstantMessaging;Chat;GTK;

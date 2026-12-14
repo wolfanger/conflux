@@ -30,9 +30,10 @@ const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
 const MAX_ERROR_CHARS: usize = 120;
 
 pub fn start() -> std::io::Result<(Backend, Events)> {
+    // The account selected in `paths::set_account`: its name gives the sign-in browser's ports.
     let account = store::account::process().clone();
-    let store =
-        Store::open_default(&account).map_err(|error| std::io::Error::other(error.to_string()))?;
+    let store = Store::open(&crate::paths::data_dir().join("cache.sqlite3"))
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
     let store = Arc::new(store);
     let (commands, receiver) = mpsc::unbounded_channel();
     let (events, event_receiver) = async_channel::unbounded();

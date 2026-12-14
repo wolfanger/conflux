@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.rustyteams.Gnome</id>
+  <id>io.github.teamsrsgnome.TeamsRs</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Rusty Teams</name>
+  <name>Teams RS</name>
   <summary>Unofficial Microsoft Teams client for GNOME</summary>
   <description>
     <p>
@@ -11,11 +11,14 @@
       It starts from a local cache, syncs live, and shows desktop notifications.
       Not affiliated with Microsoft.
     </p>
+    <p>
+      Built on the Teams backend of Rusty Teams.
+    </p>
   </description>
-  <launchable type="desktop-id">io.github.rustyteams.Gnome.desktop</launchable>
-  <url type="homepage">https://github.com/danieldaeschle/rusty-teams</url>
-  <developer id="io.github.rustyteams">
-    <name>Rusty Teams contributors</name>
+  <!-- Add <url type="homepage"> once the project has a public page. -->
+  <launchable type="desktop-id">io.github.teamsrsgnome.TeamsRs.desktop</launchable>
+  <developer id="io.github.teamsrsgnome">
+    <name>teams-rs-gnome contributors</name>
   </developer>
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">intense</content_attribute>

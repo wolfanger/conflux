@@ -24,9 +24,6 @@ const HIDE_STABLE_CHECKS: u32 = 4;
 // Chromium: MSAL key budget + CDP close + profile release; Firefox quits about 2 s after close.
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
 const META_EMAIL: &str = "me_email";
-/// Same profile base names as the GPUI app, scoped by the account name (`gnome` by default).
-const CHROME_PROFILE: &str = "rusty-teams-chrome";
-const FIREFOX_PROFILE: &str = "rusty-teams-firefox";
 
 #[derive(Clone)]
 pub struct BrowserHost(Arc<Host>);
@@ -65,7 +62,7 @@ impl BrowserHost {
                 return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
             }
         };
-        let config = account_config(config, account);
+        let config = profile_config(config);
         let config = with_own_port(account, config, &candidates);
         let browser = browser::Browser::new(config);
         let endpoint = endpoint(browser.config().port);
@@ -228,12 +225,13 @@ fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
         .any(|tab| tab.app == Some(browser::App::Teams) && !tab.parked)
 }
 
-fn account_config(config: browser::Config, account: &Account) -> browser::Config {
-    let name = match config.engine {
-        browser::Engine::Chromium => CHROME_PROFILE,
-        browser::Engine::Firefox => FIREFOX_PROFILE,
+/// This app's own profile folder (`teams-rs-gnome-chrome`, ...), never the GPUI app's.
+fn profile_config(config: browser::Config) -> browser::Config {
+    let engine = match config.engine {
+        browser::Engine::Chromium => "chrome",
+        browser::Engine::Firefox => "firefox",
     };
-    config.with_profile_name(&account.scoped(name))
+    config.with_profile_name(&crate::paths::browser_profile(engine))
 }
 
 fn with_own_port(

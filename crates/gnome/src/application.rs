@@ -186,14 +186,13 @@ fn show_about(state: &State) {
         .application_name(APP_NAME)
         .application_icon(APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
-        .developer_name("Rusty Teams contributors")
+        .developer_name("teams-rs-gnome contributors")
         .comments("Unofficial Microsoft Teams client for GNOME. Not affiliated with Microsoft.")
-        .website("https://github.com/danieldaeschle/rusty-teams")
         .license_type(gtk::License::MitX11)
         .build();
     about.add_credit_section(
         Some("Based on"),
-        &["Rusty Teams by Daniel Däschle https://github.com/danieldaeschle/rusty-teams"],
+        &["Rusty Teams by Daniel Däschle and contributors https://github.com/danieldaeschle/rusty-teams"],
     );
     about.present(parent(state).as_ref());
 }

@@ -1,5 +1,12 @@
 # AGENTS.md
 
+This repository is **teams-rs-gnome**: a GNOME (GTK 4 + libadwaita) Teams client in `crates/gnome`
+(package `teams-rs-gnome`), built on the backend crates of Rusty Teams, merged from `upstream`.
+Work on the GNOME app happens in `crates/gnome`; its README explains the structure. Run it with
+`cargo run -p teams-rs-gnome -- --demo`. On machines without `mold`, set
+`RUSTFLAGS="-C link-arg=-fuse-ld=lld"`. The rest of this file is Rusty Teams' own guide, which
+still holds for the backend crates and for how the app must behave.
+
 Rusty Teams: a native Microsoft Teams client in Rust (GPUI). It must behave like the Teams web client.
 
 ## Read first

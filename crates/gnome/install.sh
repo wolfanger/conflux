@@ -4,13 +4,13 @@
 #   crates/gnome/install.sh --uninstall remove it again (cache and sign-in profile stay)
 set -euo pipefail
 
-APP_ID=io.github.rustyteams.Gnome
+APP_ID=io.github.teamsrsgnome.TeamsRs
 PREFIX="${PREFIX:-$HOME/.local}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DATA="$ROOT/crates/gnome/data"
 
 files=(
-  "bin/rusty-teams-gnome"
+  "bin/teams-rs-gnome"
   "share/applications/$APP_ID.desktop"
   "share/metainfo/$APP_ID.metainfo.xml"
   "share/icons/hicolor/scalable/apps/$APP_ID.svg"
@@ -26,7 +26,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   for file in "${files[@]}"; do rm -f "$PREFIX/$file"; done
   rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop"
   refresh
-  echo "Removed. The cache and sign-in profile are in ~/.local/share/rusty-teams-gnome*."
+  echo "Removed. The cache stays in ~/.local/share/teams-rs-gnome*, the sign-in browser profile next to the browser's other profiles."
   exit 0
 fi
 
@@ -40,15 +40,15 @@ if ! command -v mold >/dev/null && [[ -z "${RUSTFLAGS:-}" ]]; then
   fi
 fi
 
-cargo build --release -p teams-gnome --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -p teams-rs-gnome --manifest-path "$ROOT/Cargo.toml"
 
-install -Dm755 "$ROOT/target/release/rusty-teams-gnome" "$PREFIX/bin/rusty-teams-gnome"
+install -Dm755 "$ROOT/target/release/teams-rs-gnome" "$PREFIX/bin/teams-rs-gnome"
 install -Dm644 "$DATA/$APP_ID.desktop" "$PREFIX/share/applications/$APP_ID.desktop"
-sed -i "s|^Exec=.*|Exec=$PREFIX/bin/rusty-teams-gnome|" "$PREFIX/share/applications/$APP_ID.desktop"
+sed -i "s|^Exec=.*|Exec=$PREFIX/bin/teams-rs-gnome|" "$PREFIX/share/applications/$APP_ID.desktop"
 install -Dm644 "$DATA/$APP_ID.metainfo.xml" "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
 install -Dm644 "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" \
   "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg" \
   "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
 refresh
-echo "Installed. Start \"Rusty Teams\" from the app grid, or run $PREFIX/bin/rusty-teams-gnome."
+echo "Installed. Start \"Teams RS\" from the app grid, or run $PREFIX/bin/teams-rs-gnome."

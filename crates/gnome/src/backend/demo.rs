@@ -27,7 +27,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 pub fn start() -> std::io::Result<(Backend, Events)> {
     let folder = tempfile::Builder::new()
-        .prefix("rusty-teams-gnome-demo-")
+        .prefix(&format!("{}-demo-", crate::PROJECT))
         .tempdir()?;
     let store = Store::open(&folder.path().join("demo.db"))
         .map_err(|error| std::io::Error::other(error.to_string()))?;

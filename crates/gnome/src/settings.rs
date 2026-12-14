@@ -26,7 +26,7 @@ impl Default for Settings {
 }
 
 fn folder() -> PathBuf {
-    gtk::glib::user_config_dir().join("rusty-teams-gnome")
+    crate::paths::config_dir()
 }
 
 fn path() -> PathBuf {
@@ -63,7 +63,7 @@ pub fn apply_autostart(enabled: bool) {
     }
     let executable = std::env::current_exe()
         .map(|path| path.display().to_string())
-        .unwrap_or_else(|_| "rusty-teams-gnome".to_owned());
+        .unwrap_or_else(|_| crate::PROJECT.to_owned());
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec=\"{executable}\" --background\nIcon={}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
         crate::APP_NAME,

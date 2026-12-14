@@ -1,13 +1,13 @@
 [package]
-name = "teams-gnome"
-description = "GNOME (GTK 4 + libadwaita) frontend for Rusty Teams"
+name = "teams-rs-gnome"
+description = "GNOME (GTK 4 + libadwaita) Microsoft Teams client"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "rusty-teams-gnome"
+name = "teams-rs-gnome"
 path = "src/main.rs"
 
 [dependencies]
