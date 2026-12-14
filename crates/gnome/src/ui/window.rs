@@ -332,7 +332,12 @@ impl Window {
                 self.status.apply(status);
             }
             Event::StatusFailed(label) => self.status.failed(label),
-            Event::PresenceChanged => self.sidebar.presence_changed(),
+            Event::PresenceChanged => {
+                self.sidebar.presence_changed();
+                if let Some(target) = self.conversation.target() {
+                    self.show_presence(&target);
+                }
+            }
             Event::Ring(ring) => self.calls.on_ring(ring),
             Event::RingEnded { ring_id, kind } => self.calls.on_ring_ended(ring_id, kind),
             Event::SendFailed {
@@ -426,6 +431,7 @@ impl Window {
         }
         self.title.set_title(&target.title);
         self.title.set_subtitle(&target.subtitle);
+        self.show_presence(&target);
         let callable = self.callable(&target);
         self.call_action.set_enabled(callable);
         self.video_action.set_enabled(callable);
@@ -434,6 +440,35 @@ impl Window {
         self.conversation.open(target.clone());
         self.withdraw(&target.id);
         self.mark_read_if_seen();
+    }
+
+    /// A 1:1 chat's header says the other person's status under their name, as in Rusty Teams.
+    fn show_presence(&self, target: &Target) {
+        if target.channel {
+            return;
+        }
+        let me = self.context.me();
+        let Some(chat) = self.context.backend.store.chat(&target.id).ok().flatten() else {
+            return;
+        };
+        let one_on_one = chat.kind.eq_ignore_ascii_case("oneOnOne");
+        if !one_on_one || crate::calls::is_echo_chat(&chat) {
+            return;
+        }
+        let Some(user_id) = chat
+            .members
+            .iter()
+            .find(|member| member.user_id.as_deref() != me.as_deref())
+            .and_then(|member| member.user_id.clone())
+        else {
+            return;
+        };
+        let presences = self
+            .context
+            .backend
+            .presences(std::slice::from_ref(&user_id));
+        let label = presences.get(&user_id).map_or("", |seen| seen.label);
+        self.title.set_subtitle(label);
     }
 
     /// Opens a conversation by id, e.g. from a notification.

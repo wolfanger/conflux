@@ -63,7 +63,8 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
 - Other people's presence: a dot on 1:1 chats in the list (not muted ones), live, with the
-  status as its tooltip ("Available", "In a call"); the last one known shows at start
+  status as its tooltip and under the name in the chat header ("Available", "In a call"); the
+  last one known shows at start
 - Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
   Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
   status message. They are saved to the Teams account, so every Teams client shows them
@@ -75,7 +76,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 
 Not yet: Meet now, meeting features (chat, raise hand, reactions, lobby admission), calendar,
 activity feed, adding reactions, editing and deleting, images and file downloads, @mention
-picker, message search, presence in the chat header, guest orgs, personal Teams accounts, Flatpak. Per
+picker, message search, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
 
