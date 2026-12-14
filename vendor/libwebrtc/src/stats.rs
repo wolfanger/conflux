@@ -17,6 +17,85 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 use crate::data_channel::DataChannelState;
+use crate::{RtcError, RtcErrorType};
+
+/// Reads the JSON of `RTCStatsReport::ToJson()`. libwebrtc writes record members such as
+/// `qualityLimitationDurations` and `psnrSum` with bare keys (`{bandwidth:0,cpu:0}`), which is
+/// not JSON, so those keys are quoted when the text does not parse as it is. Called from the
+/// stats callbacks, which run inside C++: an error is returned there, never a panic.
+pub(crate) fn parse_stats(json: &str) -> Result<Vec<RtcStats>, RtcError> {
+    if json.is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(json)
+        .or_else(|_| serde_json::from_str(&quote_bare_keys(json)))
+        .map_err(|error| RtcError {
+            error_type: RtcErrorType::Internal,
+            message: format!("stats not read: {error}"),
+        })
+}
+
+/// Puts quotes around object keys written without them. Strings, arrays and quoted keys stay
+/// as they are.
+fn quote_bare_keys(json: &str) -> String {
+    let mut out = String::with_capacity(json.len() + 32);
+    // Whether each open container is an object.
+    let mut objects: Vec<bool> = Vec::new();
+    let mut expect_key = false;
+    let mut chars = json.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                out.push(c);
+                while let Some(inner) = chars.next() {
+                    out.push(inner);
+                    match inner {
+                        '\\' => {
+                            if let Some(escaped) = chars.next() {
+                                out.push(escaped);
+                            }
+                        }
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+                expect_key = false;
+                continue;
+            }
+            '{' => {
+                objects.push(true);
+                expect_key = true;
+            }
+            '[' => {
+                objects.push(false);
+                expect_key = false;
+            }
+            '}' | ']' => {
+                objects.pop();
+                expect_key = false;
+            }
+            ',' => expect_key = objects.last() == Some(&true),
+            c if c.is_whitespace() => {}
+            c if expect_key => {
+                out.push('"');
+                out.push(c);
+                while let Some(&next) = chars.peek() {
+                    if next == ':' || next.is_whitespace() {
+                        break;
+                    }
+                    out.push(next);
+                    chars.next();
+                }
+                out.push('"');
+                expect_key = false;
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// Values from https://www.w3.org/TR/webrtc-stats/ (NOTE: Some of the structs are not in the SPEC
 /// but inside libwebrtc)
@@ -623,5 +702,35 @@ pub mod dictionaries {
         pub id: String,
         pub stream_identifier: String,
         // pub timestamp: i64,
+    }
+}
+
+#[cfg(test)]
+mod parse_tests {
+    use super::{RtcStats, parse_stats, quote_bare_keys};
+
+    #[test]
+    fn bare_keys_of_records_are_quoted_and_the_rest_is_kept() {
+        assert_eq!(
+            quote_bare_keys(r#"[{"id":"a,{b","q":{bandwidth:0,cpu:1.5},"l":[1,2],"s":"x\"y"}]"#),
+            r#"[{"id":"a,{b","q":{"bandwidth":0,"cpu":1.5},"l":[1,2],"s":"x\"y"}]"#
+        );
+        assert_eq!(quote_bare_keys("{}"), "{}");
+    }
+
+    #[test]
+    fn an_outbound_video_report_with_quality_limitation_durations_parses() {
+        let json = r#"[{"type":"outbound-rtp","id":"OT01V1","timestamp":1,"kind":"video","ssrc":1,"qualityLimitationReason":"none","qualityLimitationDurations":{bandwidth:0,cpu:0,none:12.5,other:0},"psnrSum":{u:1,v:2,y:3}}]"#;
+        let stats = parse_stats(json).expect("parses");
+        let [RtcStats::OutboundRtp(outbound)] = stats.as_slice() else {
+            panic!("one outbound-rtp entry: {stats:?}");
+        };
+        assert_eq!(outbound.outbound.quality_limitation_durations.get("none"), Some(&12.5));
+    }
+
+    #[test]
+    fn text_that_cannot_be_read_is_an_error_not_a_panic() {
+        assert!(parse_stats("[{").is_err());
+        assert!(parse_stats("").expect("empty").is_empty());
     }
 }
