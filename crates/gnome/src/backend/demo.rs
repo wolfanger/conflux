@@ -1,0 +1,508 @@
+//! `--demo`: a throwaway cache filled with made-up chats and channels. Nothing goes to the
+//! network. Messages sent in the Echo bot chat get an answer, and one colleague writes a little
+//! after start, so notifications can be tried.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use chrono::{DateTime, Duration as Span, Local, TimeZone, Utc};
+use store::{
+    ChannelRecord, ChatPreview, ChatRecord, MemberRecord, MessageImportance, MessageRecord, Store,
+    TeamRecord,
+};
+use tokio::sync::mpsc;
+
+use super::{Backend, Command, Connection, Event, EventSender, Events, emit, incoming_for};
+
+pub const ME: &str = "demo-me";
+const MY_NAME: &str = "Sam Sample";
+const ECHO_CHAT: &str = "demo-chat-echo";
+const ECHO_BOT: &str = "28:demo-echo-bot";
+const SURPRISE_CHAT: &str = "demo-chat-release";
+const SURPRISE_DELAY: Duration = Duration::from_secs(20);
+const ECHO_DELAY: Duration = Duration::from_millis(1200);
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+pub fn start() -> std::io::Result<(Backend, Events)> {
+    let folder = tempfile::Builder::new()
+        .prefix("rusty-teams-gnome-demo-")
+        .tempdir()?;
+    let store = Store::open(&folder.path().join("demo.db"))
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let store = Arc::new(store);
+    seed(&store);
+    let (commands, receiver) = mpsc::unbounded_channel();
+    let (events, event_receiver) = async_channel::unbounded();
+    emit(&events, Event::Connection(Connection::Online));
+    crate::runtime::spawn(run(store.clone(), receiver, events));
+    Ok((
+        Backend {
+            store,
+            commands,
+            demo: true,
+            host: None,
+            _keep: Some(Arc::new(folder)),
+        },
+        event_receiver,
+    ))
+}
+
+async fn run(
+    store: Arc<Store>,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    events: EventSender,
+) {
+    {
+        let (store, events) = (store.clone(), events.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(SURPRISE_DELAY).await;
+            let record = message(
+                SURPRISE_CHAT,
+                ("demo-priya", "Priya Natarajan"),
+                Utc::now(),
+                "<p>Build 1.4.2 is green on staging 🎉 Can you give the release notes a last look?</p>",
+            );
+            arrive(&store, &events, record);
+        });
+    }
+    while let Some(command) = commands.recv().await {
+        match command {
+            Command::Send {
+                conversation_id,
+                markdown,
+                thread_root_id,
+            } => {
+                let mut record = message(
+                    &conversation_id,
+                    (ME, MY_NAME),
+                    Utc::now(),
+                    &teams_core::markdown_to_html(&markdown),
+                );
+                record.reply_to_id = thread_root_id;
+                store_own(&store, &events, record);
+                if conversation_id == ECHO_CHAT {
+                    let (store, events) = (store.clone(), events.clone());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(ECHO_DELAY).await;
+                        let reply = format!(
+                            "<p>You said: {}</p>",
+                            teams_core::escape_html(markdown.trim())
+                        );
+                        let record = message(ECHO_CHAT, (ECHO_BOT, "Echo Bot"), Utc::now(), &reply);
+                        arrive(&store, &events, record);
+                    });
+                }
+            }
+            Command::Post {
+                channel_id,
+                markdown,
+            } => {
+                let record = message(
+                    &channel_id,
+                    (ME, MY_NAME),
+                    Utc::now(),
+                    &teams_core::markdown_to_html(&markdown),
+                );
+                store_own(&store, &events, record);
+            }
+            Command::MarkRead(id) => {
+                let result = if store.channel(&id).ok().flatten().is_some() {
+                    store.mark_channel_read(&id)
+                } else {
+                    store.mark_chat_read(&id, Utc::now())
+                };
+                if result.is_ok() {
+                    emit(&events, Event::SidebarChanged);
+                }
+            }
+            Command::Open(_)
+            | Command::LoadOlder(_)
+            | Command::FetchAvatars(_)
+            | Command::ShowSignIn => {}
+        }
+    }
+}
+
+fn store_own(store: &Store, events: &EventSender, record: MessageRecord) {
+    let id = record.conversation_id.clone();
+    let _ = store.upsert_messages(std::slice::from_ref(&record));
+    touch(store, &record);
+    emit(events, Event::MessagesChanged(id));
+    emit(events, Event::SidebarChanged);
+}
+
+/// A message from someone else: stored, the chat turns unread, and the UI may notify.
+fn arrive(store: &Store, events: &EventSender, record: MessageRecord) {
+    let id = record.conversation_id.clone();
+    let _ = store.upsert_messages(std::slice::from_ref(&record));
+    touch(store, &record);
+    if let Ok(Some(chat)) = store.chat(&id) {
+        let read = chat
+            .last_read_at
+            .unwrap_or(record.created_at - Span::seconds(1));
+        let _ = store.mark_chat_unread(&id, read);
+    }
+    emit(events, Event::MessagesChanged(id));
+    emit(events, Event::SidebarChanged);
+    if let Some(incoming) = incoming_for(store, &record, Some(ME)) {
+        emit(events, Event::Incoming(incoming));
+    }
+}
+
+fn touch(store: &Store, record: &MessageRecord) {
+    let id = &record.conversation_id;
+    if let Ok(Some(mut channel)) = store.channel(id) {
+        channel.last_message_at = Some(record.created_at);
+        let _ = store.upsert_channels(&[channel]);
+        return;
+    }
+    let preview = crate::format::one_line(&teams_core::readable_text(record));
+    let _ = store.update_chat_preview(
+        id,
+        record.created_at,
+        &ChatPreview {
+            text: Some(&preview),
+            sender_id: record.sender_id.as_deref(),
+            sender_name: record.sender_name.as_deref(),
+            deleted: false,
+        },
+        false,
+    );
+}
+
+fn at(days_ago: i64, hour: u32, minute: u32) -> DateTime<Utc> {
+    let day = Local::now().date_naive() - Span::days(days_ago);
+    let local = day.and_hms_opt(hour, minute, 0).expect("valid time");
+    Local
+        .from_local_datetime(&local)
+        .earliest()
+        .map_or_else(Utc::now, |time| time.with_timezone(&Utc))
+        .min(Utc::now() - Span::minutes(2))
+}
+
+fn message(
+    conversation_id: &str,
+    (sender_id, sender_name): (&str, &str),
+    created_at: DateTime<Utc>,
+    body_html: &str,
+) -> MessageRecord {
+    let number = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    MessageRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id: format!("{}{number:04}", created_at.timestamp_millis()),
+        sender_id: Some(sender_id.to_owned()),
+        sender_name: Some(sender_name.to_owned()),
+        created_at,
+        body_html: body_html.to_owned(),
+        attachments_json: "[]".to_owned(),
+        reactions_json: "[]".to_owned(),
+        mentions_json: "[]".to_owned(),
+        links_json: "[]".to_owned(),
+        ..MessageRecord::default()
+    }
+}
+
+fn reactions(mut record: MessageRecord, reactions: &[(&str, &str)]) -> MessageRecord {
+    let list: Vec<_> = reactions
+        .iter()
+        .map(|(kind, user)| {
+            serde_json::json!({ "reaction_type": kind, "user_id": user, "user_name": null })
+        })
+        .collect();
+    record.reactions_json = serde_json::Value::Array(list).to_string();
+    record
+}
+
+fn member(id: &str, name: &str) -> MemberRecord {
+    MemberRecord {
+        user_id: Some(id.to_owned()),
+        display_name: name.to_owned(),
+    }
+}
+
+fn chat(
+    id: &str,
+    kind: &str,
+    title: &str,
+    others: &[(&str, &str)],
+    unread: bool,
+    muted: bool,
+) -> ChatRecord {
+    let mut members = vec![member(ME, MY_NAME)];
+    members.extend(others.iter().map(|(id, name)| member(id, name)));
+    ChatRecord {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        title: title.to_owned(),
+        member_summary: others
+            .iter()
+            .map(|(_, name)| *name)
+            .collect::<Vec<_>>()
+            .join(", "),
+        last_message_at: None,
+        preview_at: None,
+        last_read_at: if unread {
+            Some(at(30, 9, 0))
+        } else {
+            Some(Utc::now())
+        },
+        unread,
+        muted,
+        members,
+        last_message_preview: None,
+        last_message_sender_id: None,
+        last_message_sender_name: None,
+        last_message_deleted: false,
+        last_event_system: false,
+        keeps_stored_preview: false,
+        without_last_message: false,
+        picture_url: None,
+        picture_known: false,
+    }
+}
+
+const PRIYA: (&str, &str) = ("demo-priya", "Priya Natarajan");
+const JONAS: (&str, &str) = ("demo-jonas", "Jonas Weber");
+const MEI: (&str, &str) = ("demo-mei", "Mei Lin");
+const TOMAS: (&str, &str) = ("demo-tomas", "Tomás Ortega");
+const ME_PAIR: (&str, &str) = (ME, MY_NAME);
+
+pub fn seed(store: &Store) {
+    let _ = store.set_meta(super::META_USER_ID, ME);
+    let _ = store.set_meta(super::META_DISPLAY_NAME, MY_NAME);
+
+    let chats = vec![
+        chat("demo-chat-priya", "oneOnOne", "", &[PRIYA], true, false),
+        chat(
+            SURPRISE_CHAT,
+            "group",
+            "Release planning",
+            &[PRIYA, JONAS, MEI],
+            false,
+            false,
+        ),
+        chat(
+            ECHO_CHAT,
+            "oneOnOne",
+            "",
+            &[(ECHO_BOT, "Echo Bot")],
+            false,
+            false,
+        ),
+        chat("demo-chat-jonas", "oneOnOne", "", &[JONAS], false, false),
+        chat(
+            "demo-chat-sync",
+            "meeting",
+            "Weekly sync",
+            &[JONAS, MEI, TOMAS],
+            false,
+            false,
+        ),
+        chat(
+            "demo-chat-lunch",
+            "group",
+            "Lunch crew",
+            &[MEI, TOMAS],
+            true,
+            true,
+        ),
+    ];
+    let _ = store.upsert_chats(&chats);
+    // Mute state is not part of the chat upsert.
+    for chat in chats.iter().filter(|chat| chat.muted) {
+        let _ = store.set_chat_muted(&chat.id, true);
+    }
+
+    let messages = vec![
+        message(
+            "demo-chat-priya",
+            PRIYA,
+            at(0, 9, 12),
+            "<p>Morning! Do you have ten minutes before standup?</p>",
+        ),
+        message(
+            "demo-chat-priya",
+            ME_PAIR,
+            at(0, 9, 14),
+            "<p>Sure, call me when you're ready.</p>",
+        ),
+        message(
+            "demo-chat-priya",
+            PRIYA,
+            at(0, 9, 15),
+            "<p>Great, it's about the <b>migration plan</b>. I wrote down the open points:</p><ol><li>Freeze schema changes on Thursday</li><li>Dry run on staging</li><li>Rollback script reviewed by two people</li></ol>",
+        ),
+        message(
+            "demo-chat-priya",
+            PRIYA,
+            at(0, 9, 16),
+            "<p>The draft is here: <a href=\"https://example.com/migration-plan\">migration plan</a></p>",
+        ),
+        reactions(
+            message(
+                SURPRISE_CHAT,
+                JONAS,
+                at(1, 16, 40),
+                "<p>I moved the release to <b>Wednesday</b> so QA has one more day.</p>",
+            ),
+            &[("like", "demo-priya"), ("like", ME), ("heart", "demo-mei")],
+        ),
+        message(
+            SURPRISE_CHAT,
+            MEI,
+            at(1, 16, 45),
+            "<p>Works for me. The changelog command is</p><pre><code>git cliff --unreleased --tag v1.4.2</code></pre>",
+        ),
+        message(
+            SURPRISE_CHAT,
+            ME_PAIR,
+            at(1, 16, 52),
+            "<p>Thanks both, I'll update the calendar invite.</p>",
+        ),
+        message(
+            SURPRISE_CHAT,
+            PRIYA,
+            at(0, 8, 30),
+            "<p>Reminder: staging deploy starts at 11:00.</p>",
+        ),
+        message(
+            ECHO_CHAT,
+            (ECHO_BOT, "Echo Bot"),
+            at(2, 10, 0),
+            "<p>Hi! Send me anything and I'll repeat it. Try <b>bold</b>, <i>italics</i> or a list.</p>",
+        ),
+        message(
+            "demo-chat-jonas",
+            JONAS,
+            at(3, 14, 5),
+            "<p>Here are the slides from yesterday.</p>",
+        ),
+        message(
+            "demo-chat-jonas",
+            ME_PAIR,
+            at(3, 14, 20),
+            "<p>Thank you! 🙏</p>",
+        ),
+        message(
+            "demo-chat-sync",
+            TOMAS,
+            at(5, 10, 31),
+            "<p>Notes are in the meeting tab.</p>",
+        ),
+        message(
+            "demo-chat-lunch",
+            TOMAS,
+            at(0, 11, 50),
+            "<p>Pizza or ramen today? 🍕🍜</p>",
+        ),
+        message("demo-chat-lunch", MEI, at(0, 11, 52), "<p>Ramen!</p>"),
+    ];
+    let _ = store.upsert_messages(&messages);
+    for record in &messages {
+        touch(store, record);
+    }
+
+    let teams = vec![
+        TeamRecord {
+            id: "demo-team-platform".into(),
+            name: "Platform Team".into(),
+        },
+        TeamRecord {
+            id: "demo-team-design".into(),
+            name: "Design Guild".into(),
+        },
+    ];
+    let _ = store.upsert_teams(&teams);
+    let channel = |id: &str, team: &str, name: &str, unread: bool, days: i64| ChannelRecord {
+        id: id.into(),
+        team_id: team.into(),
+        name: name.into(),
+        membership_type: Some("standard".into()),
+        last_message_at: Some(at(days, 12, 0)),
+        unread,
+    };
+    let _ = store.upsert_channels(&[
+        channel(
+            "demo-ch-platform-general",
+            "demo-team-platform",
+            "General",
+            true,
+            0,
+        ),
+        channel(
+            "demo-ch-platform-deploy",
+            "demo-team-platform",
+            "Deployments",
+            false,
+            1,
+        ),
+        channel(
+            "demo-ch-platform-incidents",
+            "demo-team-platform",
+            "Incidents",
+            false,
+            9,
+        ),
+        channel(
+            "demo-ch-design-general",
+            "demo-team-design",
+            "General",
+            false,
+            2,
+        ),
+        channel(
+            "demo-ch-design-reviews",
+            "demo-team-design",
+            "Reviews",
+            false,
+            4,
+        ),
+    ]);
+
+    let general = "demo-ch-platform-general";
+    let post = message(
+        general,
+        TOMAS,
+        at(1, 9, 0),
+        "<p>Heads-up: the build cluster gets new runners tonight. Expect queued jobs between 22:00 and 23:00.</p>",
+    );
+    let mut reply = message(
+        general,
+        MEI,
+        at(1, 9, 20),
+        "<p>Will the ARM runners be part of it?</p>",
+    );
+    reply.reply_to_id = Some(post.message_id.clone());
+    let mut answer = message(
+        general,
+        TOMAS,
+        at(1, 9, 25),
+        "<p>Yes, both architectures.</p>",
+    );
+    answer.reply_to_id = Some(post.message_id.clone());
+    let mut second = message(
+        general,
+        JONAS,
+        at(0, 10, 3),
+        "<p><at id=\"0\">Sam Sample</at> could you own the on-call handover doc this week?</p>",
+    );
+    second.mentions_json =
+        serde_json::json!([{ "user_id": ME, "name": MY_NAME, "id": 0 }]).to_string();
+    second.importance = MessageImportance::High;
+    second.subject = Some("On-call handover".into());
+    let deploy = message(
+        "demo-ch-platform-deploy",
+        PRIYA,
+        at(1, 15, 0),
+        "<p>Staging is on 1.4.2-rc1.</p>",
+    );
+    let design = message(
+        "demo-ch-design-general",
+        MEI,
+        at(2, 13, 0),
+        "<p>New icon set is up for review 🎨</p>",
+    );
+    let _ = store.upsert_messages(&[post, reply, answer, second, deploy, design]);
+}

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Builds the GNOME app and installs it for the current user.
+#   crates/gnome/install.sh             install to ~/.local (or $PREFIX)
+#   crates/gnome/install.sh --uninstall remove it again (cache and sign-in profile stay)
+set -euo pipefail
+
+APP_ID=io.github.rustyteams.Gnome
+PREFIX="${PREFIX:-$HOME/.local}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+DATA="$ROOT/crates/gnome/data"
+
+files=(
+  "bin/rusty-teams-gnome"
+  "share/applications/$APP_ID.desktop"
+  "share/metainfo/$APP_ID.metainfo.xml"
+  "share/icons/hicolor/scalable/apps/$APP_ID.svg"
+  "share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
+)
+
+refresh() {
+  gtk-update-icon-cache -q -t -f "$PREFIX/share/icons/hicolor" 2>/dev/null || true
+  update-desktop-database -q "$PREFIX/share/applications" 2>/dev/null || true
+}
+
+if [[ "${1:-}" == "--uninstall" ]]; then
+  for file in "${files[@]}"; do rm -f "$PREFIX/$file"; done
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop"
+  refresh
+  echo "Removed. The cache and sign-in profile are in ~/.local/share/rusty-teams-gnome*."
+  exit 0
+fi
+
+# The workspace links with mold; fall back to lld when mold is missing.
+if ! command -v mold >/dev/null && [[ -z "${RUSTFLAGS:-}" ]]; then
+  if command -v ld.lld >/dev/null; then
+    export RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+  else
+    echo "Install mold or lld to link the app." >&2
+    exit 1
+  fi
+fi
+
+cargo build --release -p teams-gnome --manifest-path "$ROOT/Cargo.toml"
+
+install -Dm755 "$ROOT/target/release/rusty-teams-gnome" "$PREFIX/bin/rusty-teams-gnome"
+install -Dm644 "$DATA/$APP_ID.desktop" "$PREFIX/share/applications/$APP_ID.desktop"
+sed -i "s|^Exec=.*|Exec=$PREFIX/bin/rusty-teams-gnome|" "$PREFIX/share/applications/$APP_ID.desktop"
+install -Dm644 "$DATA/$APP_ID.metainfo.xml" "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
+install -Dm644 "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" \
+  "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg"
+install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg" \
+  "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
+refresh
+echo "Installed. Start \"Rusty Teams\" from the app grid, or run $PREFIX/bin/rusty-teams-gnome."

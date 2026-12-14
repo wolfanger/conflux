@@ -1,0 +1,563 @@
+//! What the message list shows, built from cached records (pure, testable), and the widgets for
+//! each row.
+
+use std::collections::{HashMap, HashSet};
+
+use adw::prelude::*;
+use chrono::{DateTime, Local, NaiveDate, Utc};
+use gtk::pango;
+use store::{MessageImportance, MessageRecord};
+
+use super::Ctx;
+use crate::format;
+use crate::markup;
+
+/// Messages from one sender within this gap share a header.
+const GROUP_GAP_MINUTES: i64 = 5;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageItem {
+    pub id: String,
+    pub sender_id: Option<String>,
+    pub sender_name: String,
+    pub time: String,
+    pub markup: String,
+    pub plain: String,
+    pub subject: Option<String>,
+    pub edited: bool,
+    pub deleted: bool,
+    pub own: bool,
+    /// First of a run from the same sender: shows avatar, name and time.
+    pub first: bool,
+    pub importance: MessageImportance,
+    pub reactions: Vec<(String, usize, bool)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    Day(String),
+    Event(String),
+    Message(MessageItem),
+    /// A channel post with the replies that are cached.
+    Post {
+        root: MessageItem,
+        replies: Vec<MessageItem>,
+    },
+}
+
+fn is_event(record: &MessageRecord) -> bool {
+    record.call_event_json.is_some()
+        || teams_core::roster_event::roster_event(record).is_some()
+        || (record.sender_id.is_none() && record.sender_name.is_none())
+}
+
+fn event_text(record: &MessageRecord) -> String {
+    if let Some(event) = teams_core::roster_event::roster_event(record) {
+        return event.text(|_, name| name.unwrap_or("Someone").to_owned());
+    }
+    format::one_line(&teams_core::readable_text(record))
+}
+
+fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
+    let plain = teams_core::readable_text(record);
+    let markup = if record.deleted {
+        String::new()
+    } else {
+        let mut markup = markup::spans_to_markup(&teams_core::message_spans(record));
+        let files = teams_core::files(record);
+        for file in &files {
+            if !markup.is_empty() {
+                markup.push('\n');
+            }
+            markup.push_str("📎 ");
+            markup.push_str(&markup::escape(&file.name));
+        }
+        if markup.is_empty() && record.attachments_json.len() > 2 {
+            markup.push_str("<i>[Attachment]</i>");
+        }
+        markup
+    };
+    let my_id = me;
+    MessageItem {
+        id: record.message_id.clone(),
+        sender_id: record.sender_id.clone(),
+        sender_name: record
+            .sender_name
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "Unknown".to_owned()),
+        time: format::clock(record.created_at),
+        markup,
+        plain,
+        subject: record.subject.clone().filter(|subject| !subject.is_empty()),
+        edited: record.edited_at.is_some() && !record.deleted,
+        deleted: record.deleted,
+        own: me.is_some() && record.sender_id.as_deref() == me,
+        first,
+        importance: record.importance,
+        reactions: teams_core::reaction_summaries(record, my_id)
+            .into_iter()
+            .map(|summary| (summary.emoji, summary.count, summary.mine))
+            .collect(),
+    }
+}
+
+fn continues(previous: Option<&(Option<String>, DateTime<Utc>)>, record: &MessageRecord) -> bool {
+    previous.is_some_and(|(sender, at)| {
+        sender == &record.sender_id && (record.created_at - *at).num_minutes() < GROUP_GAP_MINUTES
+    })
+}
+
+/// Chat rows: day separators, events, and messages grouped by sender.
+pub fn chat_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(records.len() + 8);
+    let mut day: Option<NaiveDate> = None;
+    let mut previous: Option<(Option<String>, DateTime<Utc>)> = None;
+    for record in records {
+        let record_day = format::local_day(record.created_at);
+        if day != Some(record_day) {
+            rows.push(Row::Day(format::day_label(record_day, today)));
+            day = Some(record_day);
+            previous = None;
+        }
+        if is_event(record) {
+            let text = event_text(record);
+            if !text.is_empty() {
+                rows.push(Row::Event(text));
+            }
+            previous = None;
+            continue;
+        }
+        let first = !continues(previous.as_ref(), record);
+        rows.push(Row::Message(item(record, me, first)));
+        previous = Some((record.sender_id.clone(), record.created_at));
+    }
+    rows
+}
+
+/// Channel rows: one card per post with its cached replies under it, oldest post first.
+pub fn channel_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) -> Vec<Row> {
+    let ids: HashSet<&str> = records.iter().map(|r| r.message_id.as_str()).collect();
+    let root_of = |record: &MessageRecord| -> Option<String> {
+        record
+            .reply_to_id
+            .as_deref()
+            .filter(|root| *root != record.message_id && ids.contains(root))
+            .map(str::to_owned)
+    };
+    let mut replies: HashMap<String, Vec<&MessageRecord>> = HashMap::new();
+    let mut roots = Vec::new();
+    for record in records {
+        match root_of(record) {
+            Some(root) => replies.entry(root).or_default().push(record),
+            None => roots.push(record),
+        }
+    }
+    let mut rows = Vec::new();
+    let mut day: Option<NaiveDate> = None;
+    for root in roots {
+        let root_day = format::local_day(root.created_at);
+        if day != Some(root_day) {
+            rows.push(Row::Day(format::day_label(root_day, today)));
+            day = Some(root_day);
+        }
+        if is_event(root) {
+            let text = event_text(root);
+            if !text.is_empty() {
+                rows.push(Row::Event(text));
+            }
+            continue;
+        }
+        let mut previous = None;
+        let thread = replies
+            .remove(&root.message_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|reply| !is_event(reply))
+            .map(|reply| {
+                let first = !continues(previous.as_ref(), reply);
+                previous = Some((reply.sender_id.clone(), reply.created_at));
+                item(reply, me, first)
+            })
+            .collect();
+        rows.push(Row::Post {
+            root: item(root, me, true),
+            replies: thread,
+        });
+    }
+    rows
+}
+
+pub fn today() -> NaiveDate {
+    Local::now().date_naive()
+}
+
+// ---- widgets ----
+
+fn body_label(item: &MessageItem) -> gtk::Label {
+    let label = gtk::Label::builder()
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .xalign(0.0)
+        .selectable(true)
+        .max_width_chars(80)
+        .css_classes(["message-body"])
+        .build();
+    if item.deleted {
+        label.set_text("This message has been deleted.");
+        label.add_css_class("dim-label");
+        label.set_selectable(false);
+    } else if markup::is_valid(&item.markup) {
+        label.set_markup(&item.markup);
+    } else {
+        label.set_text(&item.plain);
+    }
+    label
+}
+
+fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
+    if item.reactions.is_empty() {
+        return None;
+    }
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    for (emoji, count, mine) in &item.reactions {
+        let pill = gtk::Label::new(Some(&format!("{emoji} {count}")));
+        pill.add_css_class("reaction");
+        if *mine {
+            pill.add_css_class("mine");
+        }
+        row.append(&pill);
+    }
+    Some(row)
+}
+
+fn header(item: &MessageItem, show_name: bool) -> gtk::Box {
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    if show_name {
+        let name = gtk::Label::builder()
+            .label(&item.sender_name)
+            .css_classes(["heading", "sender"])
+            .ellipsize(pango::EllipsizeMode::End)
+            .xalign(0.0)
+            .build();
+        header.append(&name);
+    }
+    let time = gtk::Label::builder()
+        .label(&item.time)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    header.append(&time);
+    if item.edited {
+        let edited = gtk::Label::builder()
+            .label("Edited")
+            .css_classes(["caption", "dim-label"])
+            .build();
+        header.append(&edited);
+    }
+    match item.importance {
+        MessageImportance::Urgent => header.append(&importance_label("URGENT!", "error")),
+        MessageImportance::High => header.append(&importance_label("IMPORTANT!", "error")),
+        MessageImportance::Normal => {}
+    }
+    header
+}
+
+fn importance_label(text: &str, class: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .css_classes(["caption-heading", class])
+        .build()
+}
+
+fn bubble(item: &MessageItem) -> gtk::Box {
+    let bubble = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .css_classes(["bubble"])
+        .build();
+    if item.own {
+        bubble.add_css_class("own");
+    }
+    match item.importance {
+        MessageImportance::Urgent => bubble.add_css_class("urgent"),
+        MessageImportance::High => bubble.add_css_class("important"),
+        MessageImportance::Normal => {}
+    }
+    if let Some(subject) = &item.subject {
+        bubble.append(
+            &gtk::Label::builder()
+                .label(subject)
+                .css_classes(["title-4"])
+                .wrap(true)
+                .xalign(0.0)
+                .build(),
+        );
+    }
+    bubble.append(&body_label(item));
+    if !item.first {
+        bubble.set_tooltip_text(Some(&item.time));
+    }
+    bubble
+}
+
+/// A chat message: others on the left with avatar and name, own messages on the right.
+pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .margin_top(if item.first { 10 } else { 2 })
+        .css_classes(["message"])
+        .build();
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(3)
+        .build();
+    if item.own {
+        row.set_halign(gtk::Align::End);
+        content.set_halign(gtk::Align::End);
+        if item.first {
+            let header = header(item, false);
+            header.set_halign(gtk::Align::End);
+            content.append(&header);
+        }
+    } else {
+        row.set_halign(gtk::Align::Start);
+        if item.first {
+            let avatar = context.avatar(item.sender_id.as_deref(), &item.sender_name, 32);
+            avatar.set_valign(gtk::Align::Start);
+            row.append(&avatar);
+            content.append(&header(item, true));
+        } else {
+            row.append(&gtk::Box::builder().width_request(32).build());
+        }
+    }
+    let bubble = bubble(item);
+    if item.own {
+        bubble.set_halign(gtk::Align::End);
+    } else {
+        bubble.set_halign(gtk::Align::Start);
+    }
+    content.append(&bubble);
+    if let Some(reactions) = reactions_box(item) {
+        reactions.set_halign(if item.own {
+            gtk::Align::End
+        } else {
+            gtk::Align::Start
+        });
+        content.append(&reactions);
+    }
+    row.append(&content);
+    row.upcast()
+}
+
+fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .margin_top(if item.first { 8 } else { 0 })
+        .build();
+    if item.first {
+        let avatar = context.avatar(item.sender_id.as_deref(), &item.sender_name, avatar_size);
+        avatar.set_valign(gtk::Align::Start);
+        row.append(&avatar);
+    } else {
+        row.append(&gtk::Box::builder().width_request(avatar_size).build());
+    }
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(3)
+        .hexpand(true)
+        .build();
+    if item.first {
+        content.append(&header(item, true));
+    }
+    if let Some(subject) = &item.subject {
+        content.append(
+            &gtk::Label::builder()
+                .label(subject)
+                .css_classes(["title-4"])
+                .wrap(true)
+                .xalign(0.0)
+                .build(),
+        );
+    }
+    content.append(&body_label(item));
+    if let Some(reactions) = reactions_box(item) {
+        content.append(&reactions);
+    }
+    row.append(&content);
+    row
+}
+
+/// A channel post card. `on_reply` gets the post id and author for the composer.
+pub fn post_widget(
+    context: &Ctx,
+    root: &MessageItem,
+    replies: &[MessageItem],
+    on_reply: impl Fn(String, String) + 'static,
+) -> gtk::Widget {
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .margin_top(8)
+        .margin_bottom(4)
+        .css_classes(["card", "post"])
+        .build();
+    if root.importance != MessageImportance::Normal {
+        card.add_css_class(if root.importance == MessageImportance::Urgent {
+            "urgent"
+        } else {
+            "important"
+        });
+    }
+    card.append(&post_message(context, root, 36));
+    if !replies.is_empty() {
+        let thread = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .margin_start(46)
+            .css_classes(["replies"])
+            .build();
+        for reply in replies {
+            thread.append(&post_message(context, reply, 24));
+        }
+        card.append(&thread);
+    }
+    let reply = gtk::Button::builder()
+        .label("Reply")
+        .halign(gtk::Align::Start)
+        .margin_start(42)
+        .css_classes(["flat", "reply-button"])
+        .build();
+    let (id, name) = (root.id.clone(), root.sender_name.clone());
+    reply.connect_clicked(move |_| on_reply(id.clone(), name.clone()));
+    card.append(&reply);
+    card.upcast()
+}
+
+pub fn day_widget(label: &str) -> gtk::Widget {
+    gtk::Label::builder()
+        .label(label)
+        .css_classes(["day-separator"])
+        .halign(gtk::Align::Center)
+        .build()
+        .upcast()
+}
+
+pub fn event_widget(text: &str) -> gtk::Widget {
+    gtk::Label::builder()
+        .label(text)
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .css_classes(["event", "caption", "dim-label"])
+        .halign(gtk::Align::Center)
+        .build()
+        .upcast()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone};
+
+    fn record(id: &str, sender: &str, at: DateTime<Utc>, reply_to: Option<&str>) -> MessageRecord {
+        MessageRecord {
+            conversation_id: "c".into(),
+            message_id: id.into(),
+            reply_to_id: reply_to.map(str::to_owned),
+            sender_id: Some(sender.into()),
+            sender_name: Some(sender.to_uppercase()),
+            created_at: at,
+            body_html: format!("<p>{id}</p>"),
+            attachments_json: "[]".into(),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            links_json: "[]".into(),
+            ..MessageRecord::default()
+        }
+    }
+
+    fn noon() -> DateTime<Utc> {
+        Local
+            .with_ymd_and_hms(2026, 12, 14, 12, 0, 0)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn same_sender_within_the_gap_shares_a_header() {
+        let start = noon();
+        let records = vec![
+            record("1", "ann", start, None),
+            record("2", "ann", start + Duration::minutes(2), None),
+            record("3", "ann", start + Duration::minutes(30), None),
+            record("4", "bob", start + Duration::minutes(31), None),
+        ];
+        let rows = chat_rows(&records, Some("ann"), format::local_day(start));
+        let firsts: Vec<(String, bool, bool)> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Message(item) => Some((item.id.clone(), item.first, item.own)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            firsts,
+            vec![
+                ("1".into(), true, true),
+                ("2".into(), false, true),
+                ("3".into(), true, true),
+                ("4".into(), true, false),
+            ]
+        );
+        assert_eq!(rows[0], Row::Day("Today".into()));
+    }
+
+    #[test]
+    fn a_new_day_starts_a_new_group() {
+        let start = noon();
+        let records = vec![
+            record("1", "ann", start - Duration::days(1), None),
+            record("2", "ann", start, None),
+        ];
+        let rows = chat_rows(&records, None, format::local_day(start));
+        assert!(matches!(&rows[0], Row::Day(label) if label == "Yesterday"));
+        assert!(matches!(&rows[2], Row::Day(label) if label == "Today"));
+        assert!(matches!(&rows[3], Row::Message(item) if item.first));
+    }
+
+    #[test]
+    fn channel_replies_sit_under_their_post() {
+        let start = noon();
+        let records = vec![
+            record("p1", "ann", start, None),
+            record("p2", "bob", start + Duration::minutes(1), None),
+            record("r1", "bob", start + Duration::minutes(2), Some("p1")),
+            record(
+                "r2",
+                "cat",
+                start + Duration::minutes(3),
+                Some("missing-root"),
+            ),
+        ];
+        let rows = channel_rows(&records, None, format::local_day(start));
+        let posts: Vec<(String, Vec<String>)> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Post { root, replies } => Some((
+                    root.id.clone(),
+                    replies.iter().map(|reply| reply.id.clone()).collect(),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            posts,
+            vec![
+                ("p1".into(), vec!["r1".into()]),
+                ("p2".into(), vec![]),
+                ("r2".into(), vec![]),
+            ]
+        );
+    }
+}

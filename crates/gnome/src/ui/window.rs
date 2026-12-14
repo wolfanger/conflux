@@ -1,0 +1,412 @@
+//! The main window: sidebar and conversation in an `AdwNavigationSplitView` that collapses on
+//! narrow widths, plus the first-run sign-in screen and the connection banner.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+
+use super::conversation::Conversation;
+use super::sidebar::Sidebar;
+use super::{Context, Ctx, Target};
+use crate::backend::{Backend, Command, Connection, Event, Events, Incoming};
+use crate::settings::Settings;
+
+pub struct Window {
+    pub window: adw::ApplicationWindow,
+    context: Ctx,
+    sidebar: Rc<Sidebar>,
+    conversation: Rc<Conversation>,
+    split: adw::NavigationSplitView,
+    title: adw::WindowTitle,
+    content_stack: gtk::Stack,
+    root_stack: gtk::Stack,
+    welcome: adw::StatusPage,
+    welcome_button: gtk::Button,
+    welcome_spinner: adw::Spinner,
+    banner: adw::Banner,
+    toasts: adw::ToastOverlay,
+    connection: RefCell<Connection>,
+    settings: Rc<RefCell<Settings>>,
+}
+
+pub fn notification_id(conversation_id: &str) -> String {
+    format!("conversation-{conversation_id}")
+}
+
+impl Window {
+    pub fn new(
+        app: &adw::Application,
+        backend: Backend,
+        events: Events,
+        settings: Rc<RefCell<Settings>>,
+        menu: &gio::MenuModel,
+    ) -> Rc<Window> {
+        let context = Context::new(backend);
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title(crate::APP_NAME)
+            .icon_name(crate::APP_ID)
+            .default_width(1100)
+            .default_height(740)
+            .width_request(360)
+            .height_request(320)
+            .build();
+        if context.backend.demo {
+            window.add_css_class("devel");
+        }
+
+        let sidebar = Sidebar::new(context.clone(), menu);
+        let sidebar_page = adw::NavigationPage::builder()
+            .title(crate::APP_NAME)
+            .tag("sidebar")
+            .child(&sidebar.widget)
+            .build();
+
+        let conversation = Conversation::new(context.clone());
+        let title = adw::WindowTitle::new("", "");
+        let content_header = adw::HeaderBar::builder().title_widget(&title).build();
+        let banner = adw::Banner::new("");
+        let empty = adw::StatusPage::builder()
+            .icon_name("chat-message-new-symbolic")
+            .title("No Conversation Selected")
+            .description("Pick a chat or a channel from the list")
+            .build();
+        let content_stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        content_stack.add_named(&empty, Some("empty"));
+        content_stack.add_named(&conversation.widget, Some("conversation"));
+        let content_view = adw::ToolbarView::new();
+        content_view.add_top_bar(&content_header);
+        content_view.add_top_bar(&banner);
+        content_view.set_content(Some(&content_stack));
+        let content_page = adw::NavigationPage::builder()
+            .title("Chat")
+            .tag("content")
+            .child(&content_view)
+            .build();
+
+        let split = adw::NavigationSplitView::builder()
+            .sidebar(&sidebar_page)
+            .content(&content_page)
+            .min_sidebar_width(280.0)
+            .max_sidebar_width(380.0)
+            .sidebar_width_fraction(0.3)
+            .build();
+
+        let welcome_spinner = adw::Spinner::builder()
+            .width_request(32)
+            .height_request(32)
+            .build();
+        let welcome_button = gtk::Button::builder()
+            .label("Show Sign-In Window")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill", "suggested-action"])
+            .visible(false)
+            .build();
+        let welcome_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(18)
+            .build();
+        welcome_box.append(&welcome_spinner);
+        welcome_box.append(&welcome_button);
+        let welcome = adw::StatusPage::builder()
+            .icon_name(crate::APP_ID)
+            .title(format!("Welcome to {}", crate::APP_NAME))
+            .description("Connecting to Microsoft Teams…")
+            .child(&welcome_box)
+            .build();
+        let welcome_view = adw::ToolbarView::new();
+        welcome_view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+        welcome_view.set_content(Some(&welcome));
+
+        let root_stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        root_stack.add_named(&welcome_view, Some("welcome"));
+        root_stack.add_named(&split, Some("main"));
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(&root_stack));
+        window.set_content(Some(&toasts));
+
+        let breakpoint = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse("max-width: 600sp").expect("valid condition"),
+        );
+        breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(breakpoint);
+
+        let this = Rc::new(Window {
+            window,
+            context,
+            sidebar,
+            conversation,
+            split,
+            title,
+            content_stack,
+            root_stack,
+            welcome,
+            welcome_button,
+            welcome_spinner,
+            banner,
+            toasts,
+            connection: RefCell::new(Connection::Connecting),
+            settings,
+        });
+        this.connect_signals();
+        this.apply_settings();
+        this.sidebar.refresh();
+        this.update_root();
+        this.listen(events);
+        this
+    }
+
+    fn connect_signals(self: &Rc<Self>) {
+        GtkWindowExt::set_focus(&self.window, Some(&self.sidebar.initial_focus));
+        self.sidebar.capture_search_keys();
+        let weak = Rc::downgrade(self);
+        self.sidebar.connect_open(move |target, activated| {
+            if let Some(window) = weak.upgrade() {
+                window.open(target, activated);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let sign_in = move |_: &gtk::Button| {
+            if let Some(window) = weak.upgrade() {
+                window.context.backend.send(Command::ShowSignIn);
+            }
+        };
+        self.welcome_button.connect_clicked(sign_in);
+        let weak = Rc::downgrade(self);
+        self.banner.connect_button_clicked(move |_| {
+            if let Some(window) = weak.upgrade() {
+                window.context.backend.send(Command::ShowSignIn);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.window.connect_is_active_notify(move |window| {
+            if window.is_active()
+                && let Some(this) = weak.upgrade()
+            {
+                this.mark_read_if_seen();
+                if let Some(target) = this.conversation.target() {
+                    this.withdraw(&target.id);
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.split.connect_show_content_notify(move |_| {
+            if let Some(window) = weak.upgrade() {
+                window.mark_read_if_seen();
+            }
+        });
+    }
+
+    pub fn apply_settings(&self) {
+        let settings = self.settings.borrow();
+        self.window.set_hide_on_close(settings.run_in_background);
+    }
+
+    fn listen(self: &Rc<Self>, events: Events) {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(event) = events.recv().await {
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                window.handle(event);
+            }
+        });
+    }
+
+    fn handle(&self, event: Event) {
+        match event {
+            Event::Connection(connection) => {
+                *self.connection.borrow_mut() = connection;
+                self.update_root();
+                self.update_banner();
+            }
+            Event::SidebarChanged => {
+                self.sidebar.refresh();
+                self.update_root();
+            }
+            Event::MessagesChanged(id) => {
+                if self
+                    .conversation
+                    .target()
+                    .is_some_and(|target| target.id == id)
+                {
+                    self.conversation.reload();
+                    self.mark_read_if_seen();
+                }
+            }
+            Event::AvatarsChanged => {
+                self.context.avatars_changed();
+                self.sidebar.redraw();
+                self.conversation.redraw();
+            }
+            Event::Incoming(incoming) => self.notify(incoming),
+            Event::SendFailed {
+                conversation_id,
+                markdown,
+                error,
+            } => {
+                let toast = adw::Toast::new(&format!("Message not sent: {error}"));
+                toast.set_timeout(6);
+                self.toasts.add_toast(toast);
+                self.conversation
+                    .restore_unsent(&conversation_id, &markdown);
+            }
+        }
+    }
+
+    /// First run without any cached chats shows the welcome page until the first sync.
+    fn update_root(&self) {
+        let has_data = !self.sidebar.is_empty();
+        self.root_stack
+            .set_visible_child_name(if has_data { "main" } else { "welcome" });
+        if has_data {
+            return;
+        }
+        let connection = self.connection.borrow().clone();
+        let (description, spinner, button) = match &connection {
+            Connection::Connecting => ("Connecting to Microsoft Teams…".to_owned(), true, false),
+            Connection::Online => ("Loading your chats…".to_owned(), true, false),
+            Connection::SignIn => (
+                "Sign in with your work or school account in the browser window that opened."
+                    .to_owned(),
+                true,
+                true,
+            ),
+            Connection::NoBrowser(detail) => (
+                format!(
+                    "{} signs in to Teams through a browser that runs in the background. Install Chrome, Chromium, Edge, Brave, Vivaldi or Firefox, then start the app again.\n\n{detail}",
+                    crate::APP_NAME
+                ),
+                false,
+                false,
+            ),
+            Connection::UnsupportedAccount => (
+                "Personal Microsoft accounts are not supported. Sign in with a work or school account."
+                    .to_owned(),
+                false,
+                true,
+            ),
+            Connection::Offline(detail) => (
+                format!("Could not reach Microsoft Teams. Trying again…\n\n{detail}"),
+                true,
+                false,
+            ),
+        };
+        self.welcome.set_description(Some(&description));
+        self.welcome_spinner.set_visible(spinner);
+        self.welcome_button.set_visible(button);
+    }
+
+    fn update_banner(&self) {
+        let connection = self.connection.borrow().clone();
+        let (title, button) = match connection {
+            Connection::Connecting | Connection::Online => {
+                self.banner.set_revealed(false);
+                return;
+            }
+            Connection::SignIn => (
+                "Sign in to Teams to keep receiving messages",
+                Some("Sign In"),
+            ),
+            Connection::UnsupportedAccount => (
+                "Personal Microsoft accounts are not supported",
+                Some("Sign In"),
+            ),
+            Connection::Offline(_) => ("Offline. Showing saved messages", None),
+            Connection::NoBrowser(_) => ("No browser for the Teams sign-in was found", None),
+        };
+        self.banner.set_title(title);
+        self.banner.set_button_label(button);
+        self.banner.set_revealed(true);
+    }
+
+    /// `activated`: clicked or Enter. A selection that only follows the arrow keys loads the
+    /// conversation but does not leave the list when the window is narrow.
+    fn open(&self, target: Target, activated: bool) {
+        if activated {
+            self.split.set_show_content(true);
+        }
+        if self.conversation.target().as_ref() == Some(&target) {
+            return;
+        }
+        self.title.set_title(&target.title);
+        self.title.set_subtitle(&target.subtitle);
+        self.content_stack.set_visible_child_name("conversation");
+        self.conversation.open(target.clone());
+        self.withdraw(&target.id);
+        self.mark_read_if_seen();
+    }
+
+    /// Opens a conversation by id, e.g. from a notification.
+    pub fn open_id(&self, id: &str) {
+        if let Some(target) = self.sidebar.select(id) {
+            self.sidebar.mark_open(&target);
+            self.open(target, true);
+        }
+    }
+
+    fn withdraw(&self, id: &str) {
+        if let Some(app) = self.window.application() {
+            app.withdraw_notification(&notification_id(id));
+        }
+    }
+
+    fn seeing(&self, id: &str) -> bool {
+        self.window.is_visible()
+            && self.window.is_active()
+            && (!self.split.is_collapsed() || self.split.shows_content())
+            && self
+                .conversation
+                .target()
+                .is_some_and(|target| target.id == id)
+    }
+
+    fn unread(&self, id: &str) -> bool {
+        let store = &self.context.backend.store;
+        if let Ok(Some(chat)) = store.chat(id) {
+            return chat.unread;
+        }
+        store
+            .channel(id)
+            .ok()
+            .flatten()
+            .is_some_and(|channel| channel.unread)
+    }
+
+    /// The open conversation counts as read when the window is in front and the newest message
+    /// is in view.
+    fn mark_read_if_seen(&self) {
+        let Some(target) = self.conversation.target() else {
+            return;
+        };
+        if self.seeing(&target.id) && self.conversation.at_bottom() && self.unread(&target.id) {
+            self.context.backend.send(Command::MarkRead(target.id));
+        }
+    }
+
+    fn notify(&self, incoming: Incoming) {
+        if !self.settings.borrow().notifications || self.seeing(&incoming.conversation_id) {
+            return;
+        }
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        let notification = gio::Notification::new(&incoming.title);
+        notification.set_body(Some(&incoming.body));
+        notification.set_default_action_and_target_value(
+            "app.open-conversation",
+            Some(&incoming.conversation_id.to_variant()),
+        );
+        app.send_notification(
+            Some(&notification_id(&incoming.conversation_id)),
+            &notification,
+        );
+    }
+}

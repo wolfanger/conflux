@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Rusty Teams
+Comment=Chats and channels from Microsoft Teams
+Exec=rusty-teams-gnome
+Icon=io.github.rustyteams.Gnome
+Terminal=false
+Type=Application
+Categories=Network;InstantMessaging;Chat;GTK;
+Keywords=Teams;Microsoft;Chat;Channels;Office;
+StartupNotify=true
+X-GNOME-UsesNotifications=true

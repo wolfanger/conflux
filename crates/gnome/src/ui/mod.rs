@@ -1,0 +1,180 @@
+mod composer;
+mod conversation;
+mod rows;
+mod sidebar;
+pub mod window;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use gtk::{gdk, gio, glib};
+
+use crate::backend::{Backend, Command};
+
+/// An open chat or channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub channel: bool,
+}
+
+/// Shared by every view: the backend and the avatar pictures read from the cache.
+pub struct Context {
+    pub backend: Backend,
+    avatars: RefCell<HashMap<String, Option<gdk::Texture>>>,
+    requested: RefCell<HashSet<String>>,
+    pending: RefCell<Vec<String>>,
+}
+
+pub type Ctx = Rc<Context>;
+
+impl Context {
+    pub fn new(backend: Backend) -> Ctx {
+        Rc::new(Context {
+            backend,
+            avatars: RefCell::default(),
+            requested: RefCell::default(),
+            pending: RefCell::default(),
+        })
+    }
+
+    pub fn me(&self) -> Option<String> {
+        self.backend.me()
+    }
+
+    /// Forget cached pictures after the backend stored new ones.
+    pub fn avatars_changed(&self) {
+        self.avatars.borrow_mut().clear();
+    }
+
+    fn texture(self: &Rc<Self>, user_id: &str) -> Option<gdk::Texture> {
+        if let Some(cached) = self.avatars.borrow().get(user_id) {
+            return cached.clone();
+        }
+        let record = self.backend.store.avatar(user_id).ok().flatten();
+        let texture = record
+            .as_ref()
+            .and_then(|record| record.bytes.as_ref())
+            .and_then(|bytes| gdk::Texture::from_bytes(&glib::Bytes::from(bytes)).ok());
+        if record.is_none() && !self.backend.demo {
+            self.request(user_id);
+        }
+        self.avatars
+            .borrow_mut()
+            .insert(user_id.to_owned(), texture.clone());
+        texture
+    }
+
+    /// Collects missing pictures and asks the backend for them once per main loop turn.
+    fn request(self: &Rc<Self>, user_id: &str) {
+        if !self.requested.borrow_mut().insert(user_id.to_owned()) {
+            return;
+        }
+        let first = self.pending.borrow().is_empty();
+        self.pending.borrow_mut().push(user_id.to_owned());
+        if first {
+            let context = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(context) = context.upgrade() {
+                    let ids = std::mem::take(&mut *context.pending.borrow_mut());
+                    context.backend.send(Command::FetchAvatars(ids));
+                }
+            });
+        }
+    }
+
+    pub fn avatar(self: &Rc<Self>, user_id: Option<&str>, name: &str, size: i32) -> adw::Avatar {
+        let avatar = adw::Avatar::new(size, Some(name), true);
+        if let Some(texture) = user_id.and_then(|id| self.texture(id)) {
+            avatar.set_custom_image(Some(&texture));
+        }
+        avatar
+    }
+}
+
+/// Replaces `old` with `new` in `model`, touching only the changed middle: the common prefix and
+/// suffix keep their rows (and the widgets bound to them). Returns the lengths of both.
+pub fn splice_diff<T: PartialEq + Clone + 'static>(
+    model: &gio::ListStore,
+    old: &mut Vec<T>,
+    new: Vec<T>,
+) -> (usize, usize) {
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let max_suffix = old.len().min(new.len()) - prefix;
+    let suffix = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let removed = old.len() - prefix - suffix;
+    let added: Vec<glib::BoxedAnyObject> = new[prefix..new.len() - suffix]
+        .iter()
+        .cloned()
+        .map(glib::BoxedAnyObject::new)
+        .collect();
+    if removed > 0 || !added.is_empty() {
+        model.splice(prefix as u32, removed as u32, &added);
+    }
+    *old = new;
+    (prefix, suffix)
+}
+
+pub fn load_css() {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(include_str!("../style.css"));
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        // Running from the source tree: the app icon is not installed yet.
+        let icons = concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons");
+        if std::path::Path::new(icons).exists() {
+            gtk::IconTheme::for_display(&display).add_search_path(icons);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gtk::prelude::*;
+
+    fn items(model: &gio::ListStore) -> Vec<i32> {
+        (0..model.n_items())
+            .map(|index| {
+                *model
+                    .item(index)
+                    .and_downcast::<glib::BoxedAnyObject>()
+                    .unwrap()
+                    .borrow::<i32>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn splice_diff_matches_the_new_list() {
+        let cases: Vec<(Vec<i32>, Vec<i32>)> = vec![
+            (vec![], vec![1, 2, 3]),
+            (vec![1, 2, 3], vec![1, 2, 3, 4]),
+            (vec![1, 2, 3, 4], vec![4, 1, 2, 3]),
+            (vec![1, 2, 3], vec![]),
+            (vec![1, 1, 1], vec![1, 1]),
+            (vec![1, 2, 3], vec![1, 9, 3]),
+        ];
+        for (before, after) in cases {
+            let model = gio::ListStore::new::<glib::BoxedAnyObject>();
+            let mut old = Vec::new();
+            splice_diff(&model, &mut old, before.clone());
+            splice_diff(&model, &mut old, after.clone());
+            assert_eq!(items(&model), after, "{before:?} -> {after:?}");
+            assert_eq!(old, after);
+        }
+    }
+}

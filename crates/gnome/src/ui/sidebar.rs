@@ -1,0 +1,664 @@
+//! Left pane: Chat and Teams, switched with a view switcher, with search.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use chrono::Local;
+use gtk::{gio, glib, pango};
+use store::{ChatRecord, Sidebar as SidebarData};
+
+use super::{Ctx, Target, splice_diff};
+use crate::format;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChatItem {
+    id: String,
+    title: String,
+    subtitle: String,
+    preview: String,
+    time: String,
+    unread: bool,
+    muted: bool,
+    meeting: bool,
+    avatar_user: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChannelItem {
+    id: String,
+    name: String,
+    unread: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TeamItem {
+    id: String,
+    name: String,
+    channels: Vec<ChannelItem>,
+}
+
+#[derive(Debug, Clone)]
+enum TeamRow {
+    Team(String),
+    Channel(Target),
+}
+
+fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
+    let one_on_one = chat.kind.eq_ignore_ascii_case("oneOnOne");
+    let other = chat
+        .members
+        .iter()
+        .find(|member| member.user_id.as_deref() != me);
+    let mut title = chat.display_title();
+    if title == "Chat"
+        && let Some(other) = other
+    {
+        title = other.display_name.clone();
+    }
+    let text = chat
+        .last_message_preview
+        .as_deref()
+        .map(format::one_line)
+        .unwrap_or_default();
+    let mine = me.is_some() && chat.last_message_sender_id.as_deref() == me;
+    let preview = if chat.last_message_deleted {
+        "This message has been deleted.".to_owned()
+    } else if text.is_empty() {
+        String::new()
+    } else if mine {
+        format!("You: {text}")
+    } else if !one_on_one
+        && let Some(name) = chat.last_message_sender_name.as_deref()
+        && let Some(first) = name.split_whitespace().next()
+    {
+        format!("{first}: {text}")
+    } else {
+        text
+    };
+    ChatItem {
+        id: chat.id.clone(),
+        subtitle: if one_on_one {
+            String::new()
+        } else {
+            chat.member_summary.clone()
+        },
+        title,
+        preview,
+        time: chat
+            .last_message_at
+            .map(|at| format::list_time(at, Local::now()))
+            .unwrap_or_default(),
+        unread: chat.unread,
+        muted: chat.muted,
+        meeting: chat.kind.eq_ignore_ascii_case("meeting"),
+        avatar_user: if one_on_one {
+            other.and_then(|member| member.user_id.clone())
+        } else {
+            None
+        },
+    }
+}
+
+fn team_items(data: &SidebarData) -> Vec<TeamItem> {
+    data.teams
+        .iter()
+        .filter(|team| !team.hidden)
+        .map(|team| TeamItem {
+            id: team.team.id.clone(),
+            name: team.team.name.clone(),
+            channels: team
+                .channels
+                .iter()
+                .filter(|channel| !team.hidden_channel_ids.contains(&channel.id))
+                .map(|channel| ChannelItem {
+                    id: channel.id.clone(),
+                    name: channel.name.clone(),
+                    unread: channel.unread,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn matches(query: &str, text: &str) -> bool {
+    query.is_empty() || text.to_lowercase().contains(query)
+}
+
+/// Gets the conversation and whether it was activated (click, Enter) rather than only selected.
+type OpenHandler = Box<dyn Fn(Target, bool)>;
+
+pub struct Sidebar {
+    pub widget: adw::ToolbarView,
+    pub initial_focus: gtk::Widget,
+    context: Ctx,
+    stack: adw::ViewStack,
+    search_bar: gtk::SearchBar,
+    chat_model: gio::ListStore,
+    chat_filtered: gtk::FilterListModel,
+    chat_filter: gtk::CustomFilter,
+    chat_items: RefCell<Vec<ChatItem>>,
+    chat_list: gtk::ListBox,
+    team_list: gtk::ListBox,
+    teams: RefCell<Vec<TeamItem>>,
+    team_rows: RefCell<Vec<TeamRow>>,
+    expanded: RefCell<HashSet<String>>,
+    selected: RefCell<Option<String>>,
+    query: Rc<RefCell<String>>,
+    suppress: Cell<bool>,
+    on_open: RefCell<Option<OpenHandler>>,
+}
+
+impl Sidebar {
+    pub fn new(context: Ctx, menu: &gio::MenuModel) -> Rc<Sidebar> {
+        let query = Rc::new(RefCell::new(String::new()));
+        let chat_model = gio::ListStore::new::<glib::BoxedAnyObject>();
+        let chat_filter = {
+            let query = query.clone();
+            gtk::CustomFilter::new(move |object| {
+                let query = query.borrow();
+                object
+                    .downcast_ref::<glib::BoxedAnyObject>()
+                    .is_some_and(|boxed| {
+                        let item = boxed.borrow::<ChatItem>();
+                        matches(&query, &item.title) || matches(&query, &item.subtitle)
+                    })
+            })
+        };
+        let chat_filtered =
+            gtk::FilterListModel::new(Some(chat_model.clone()), Some(chat_filter.clone()));
+        let chat_list = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
+        let chat_placeholder = adw::StatusPage::builder()
+            .icon_name("chat-message-new-symbolic")
+            .title("No Chats")
+            .css_classes(["compact"])
+            .build();
+        chat_list.set_placeholder(Some(&chat_placeholder));
+        let team_list = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
+        team_list.set_placeholder(Some(
+            &adw::StatusPage::builder()
+                .icon_name("system-users-symbolic")
+                .title("No Teams")
+                .css_classes(["compact"])
+                .build(),
+        ));
+
+        let stack = adw::ViewStack::new();
+        stack.add_titled_with_icon(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&chat_list)
+                .build(),
+            Some("chat"),
+            "Chat",
+            "chat-message-new-symbolic",
+        );
+        stack.add_titled_with_icon(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&team_list)
+                .build(),
+            Some("teams"),
+            "Teams",
+            "system-users-symbolic",
+        );
+
+        // Below the header bar, so both pages keep their labels at any sidebar width.
+        let switcher = adw::InlineViewSwitcher::builder()
+            .stack(&stack)
+            .display_mode(adw::InlineViewSwitcherDisplayMode::Both)
+            .homogeneous(true)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_bottom(6)
+            .build();
+        let header = adw::HeaderBar::new();
+        let search_button = gtk::ToggleButton::builder()
+            .icon_name("system-search-symbolic")
+            .tooltip_text("Search")
+            .build();
+        header.pack_start(&search_button);
+        header.pack_end(
+            &gtk::MenuButton::builder()
+                .icon_name("open-menu-symbolic")
+                .menu_model(menu)
+                .tooltip_text("Main Menu")
+                .primary(true)
+                .build(),
+        );
+        let entry = gtk::SearchEntry::builder()
+            .placeholder_text("Search chats and channels")
+            .hexpand(true)
+            .build();
+        let search_bar = gtk::SearchBar::builder()
+            .child(&adw::Clamp::builder().child(&entry).build())
+            .build();
+        search_bar.connect_entry(&entry);
+        search_button
+            .bind_property("active", &search_bar, "search-mode-enabled")
+            .bidirectional()
+            .sync_create()
+            .build();
+
+        // Initial focus on the list would select (and open) its first chat at start.
+        search_button.set_focus_on_click(false);
+        let initial_focus = search_button.clone().upcast::<gtk::Widget>();
+        let widget = adw::ToolbarView::new();
+        widget.add_top_bar(&header);
+        widget.add_top_bar(&switcher);
+        widget.add_top_bar(&search_bar);
+        widget.set_content(Some(&stack));
+
+        let sidebar = Rc::new(Sidebar {
+            widget,
+            initial_focus,
+            context,
+            stack,
+            search_bar,
+            chat_model,
+            chat_filtered,
+            chat_filter,
+            chat_items: RefCell::default(),
+            chat_list,
+            team_list,
+            teams: RefCell::default(),
+            team_rows: RefCell::default(),
+            expanded: RefCell::default(),
+            selected: RefCell::default(),
+            query,
+            suppress: Cell::new(false),
+            on_open: RefCell::default(),
+        });
+
+        let weak = Rc::downgrade(&sidebar);
+        sidebar
+            .chat_list
+            .bind_model(Some(&sidebar.chat_filtered), move |object| {
+                match (
+                    weak.upgrade(),
+                    object.downcast_ref::<glib::BoxedAnyObject>(),
+                ) {
+                    (Some(sidebar), Some(boxed)) => sidebar.chat_row(&boxed.borrow::<ChatItem>()),
+                    _ => gtk::Label::new(None).upcast(),
+                }
+            });
+        let weak = Rc::downgrade(&sidebar);
+        // Selection follows the arrow keys, as in Teams. Activation as well: tapping the open
+        // chat again must show it again when the window is narrow and only the list is visible.
+        sidebar.chat_list.connect_row_selected(move |_, row| {
+            if let (Some(sidebar), Some(row)) = (weak.upgrade(), row) {
+                sidebar.chat_selected(row.index(), false);
+            }
+        });
+        let weak = Rc::downgrade(&sidebar);
+        sidebar.chat_list.connect_row_activated(move |_, row| {
+            if let Some(sidebar) = weak.upgrade() {
+                sidebar.chat_selected(row.index(), true);
+            }
+        });
+        let weak = Rc::downgrade(&sidebar);
+        sidebar.team_list.connect_row_activated(move |_, row| {
+            if let Some(sidebar) = weak.upgrade() {
+                sidebar.team_row_activated(row.index());
+            }
+        });
+        let weak = Rc::downgrade(&sidebar);
+        entry.connect_search_changed(move |entry| {
+            if let Some(sidebar) = weak.upgrade() {
+                *sidebar.query.borrow_mut() = entry.text().trim().to_lowercase();
+                let searching = !sidebar.query.borrow().is_empty();
+                chat_placeholder.set_icon_name(Some(if searching {
+                    "system-search-symbolic"
+                } else {
+                    "chat-message-new-symbolic"
+                }));
+                chat_placeholder.set_title(if searching { "No Results" } else { "No Chats" });
+                sidebar.chat_filter.changed(gtk::FilterChange::Different);
+                sidebar.reselect_chat();
+                sidebar.rebuild_teams();
+            }
+        });
+        sidebar
+    }
+
+    pub fn connect_open(&self, handler: impl Fn(Target, bool) + 'static) {
+        *self.on_open.borrow_mut() = Some(Box::new(handler));
+    }
+
+    /// Typing while the sidebar has focus starts a search; the conversation keeps its keys.
+    pub fn capture_search_keys(&self) {
+        self.search_bar.set_key_capture_widget(Some(&self.widget));
+    }
+
+    fn open(&self, target: Target, activated: bool) {
+        *self.selected.borrow_mut() = Some(target.id.clone());
+        if let Some(handler) = self.on_open.borrow().as_ref() {
+            handler(target, activated);
+        }
+    }
+
+    fn chat_row(&self, item: &ChatItem) -> gtk::Widget {
+        let avatar = if item.meeting {
+            let avatar = adw::Avatar::new(40, Some(&item.title), false);
+            avatar.set_icon_name(Some("x-office-calendar-symbolic"));
+            avatar
+        } else {
+            self.context
+                .avatar(item.avatar_user.as_deref(), &item.title, 40)
+        };
+        let title = gtk::Label::builder()
+            .label(&item.title)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(pango::EllipsizeMode::End)
+            .build();
+        if item.unread {
+            title.add_css_class("heading");
+        }
+        let time = gtk::Label::builder()
+            .label(&item.time)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        top.append(&title);
+        top.append(&time);
+        let preview = gtk::Label::builder()
+            .label(&item.preview)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(pango::EllipsizeMode::End)
+            .css_classes(["caption"])
+            .build();
+        if !item.unread {
+            preview.add_css_class("dim-label");
+        }
+        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        bottom.append(&preview);
+        if item.muted {
+            bottom.append(
+                &gtk::Image::builder()
+                    .icon_name("notifications-disabled-symbolic")
+                    .tooltip_text("Muted")
+                    .css_classes(["dim-label"])
+                    .pixel_size(12)
+                    .build(),
+            );
+        }
+        if item.unread {
+            bottom.append(
+                &gtk::Box::builder()
+                    .css_classes(["unread-dot"])
+                    .valign(gtk::Align::Center)
+                    .build(),
+            );
+        }
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .build();
+        text.append(&top);
+        text.append(&bottom);
+        let row = gtk::Box::builder()
+            .spacing(12)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        row.append(&avatar);
+        row.append(&text);
+        row.upcast()
+    }
+
+    fn chat_at(&self, index: i32) -> Option<ChatItem> {
+        let object = self.chat_filtered.item(u32::try_from(index).ok()?)?;
+        let boxed = object.downcast::<glib::BoxedAnyObject>().ok()?;
+        let item = boxed.borrow::<ChatItem>().clone();
+        Some(item)
+    }
+
+    fn chat_selected(&self, index: i32, activated: bool) {
+        if self.suppress.get() {
+            return;
+        }
+        let Some(item) = self.chat_at(index) else {
+            return;
+        };
+        self.suppress.set(true);
+        self.team_list.unselect_all();
+        self.suppress.set(false);
+        self.open(
+            Target {
+                id: item.id,
+                title: item.title,
+                subtitle: item.subtitle,
+                channel: false,
+            },
+            activated,
+        );
+    }
+
+    fn team_row_activated(&self, index: i32) {
+        let row = usize::try_from(index)
+            .ok()
+            .and_then(|index| self.team_rows.borrow().get(index).cloned());
+        match row {
+            Some(TeamRow::Team(id)) => {
+                {
+                    let mut expanded = self.expanded.borrow_mut();
+                    if !expanded.remove(&id) {
+                        expanded.insert(id);
+                    }
+                }
+                self.rebuild_teams();
+            }
+            Some(TeamRow::Channel(target)) => {
+                self.suppress.set(true);
+                self.chat_list.unselect_all();
+                self.suppress.set(false);
+                self.open(target, true);
+            }
+            None => {}
+        }
+    }
+
+    /// Reads the sidebar from the cache and updates both lists.
+    pub fn refresh(&self) {
+        let data = match self.context.backend.store.sidebar() {
+            Ok(data) => data,
+            Err(error) => {
+                log::warn!("sidebar not read from the cache: {error}");
+                return;
+            }
+        };
+        let me = self.context.me();
+        let items: Vec<ChatItem> = data
+            .chats
+            .iter()
+            .map(|chat| chat_item(chat, me.as_deref()))
+            .collect();
+        self.suppress.set(true);
+        splice_diff(&self.chat_model, &mut self.chat_items.borrow_mut(), items);
+        self.suppress.set(false);
+        self.reselect_chat();
+        let teams = team_items(&data);
+        if *self.teams.borrow() != teams {
+            if self.teams.borrow().is_empty() {
+                // First load: open every team, as Teams does for a short list.
+                self.expanded
+                    .borrow_mut()
+                    .extend(teams.iter().take(5).map(|team| team.id.clone()));
+            }
+            *self.teams.borrow_mut() = teams;
+            self.rebuild_teams();
+        }
+    }
+
+    /// Builds every row again, e.g. after new pictures arrived (the row data is unchanged).
+    pub fn redraw(&self) {
+        self.suppress.set(true);
+        self.chat_model.remove_all();
+        self.chat_items.borrow_mut().clear();
+        self.suppress.set(false);
+        self.refresh();
+        self.rebuild_teams();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chat_items.borrow().is_empty() && self.teams.borrow().is_empty()
+    }
+
+    /// Selects the row of the open conversation again after the list changed under it.
+    fn reselect_chat(&self) {
+        let selected = self.selected.borrow().clone();
+        self.suppress.set(true);
+        let index = selected.and_then(|id| {
+            (0..self.chat_filtered.n_items()).find(|index| {
+                self.chat_at(*index as i32)
+                    .is_some_and(|item| item.id == id)
+            })
+        });
+        match index.and_then(|index| self.chat_list.row_at_index(index as i32)) {
+            Some(row) => self.chat_list.select_row(Some(&row)),
+            None => self.chat_list.unselect_all(),
+        }
+        self.suppress.set(false);
+    }
+
+    fn rebuild_teams(&self) {
+        let query = self.query.borrow().clone();
+        let selected = self.selected.borrow().clone();
+        self.suppress.set(true);
+        while let Some(child) = self.team_list.first_child() {
+            self.team_list.remove(&child);
+        }
+        let mut rows = Vec::new();
+        let mut selected_row = None;
+        for team in self.teams.borrow().iter() {
+            let channels: Vec<&ChannelItem> = team
+                .channels
+                .iter()
+                .filter(|channel| matches(&query, &channel.name) || matches(&query, &team.name))
+                .collect();
+            if channels.is_empty() && !query.is_empty() {
+                continue;
+            }
+            let expanded = !query.is_empty() || self.expanded.borrow().contains(&team.id);
+            self.team_list.append(&team_header(&team.name, expanded));
+            rows.push(TeamRow::Team(team.id.clone()));
+            if !expanded {
+                continue;
+            }
+            for channel in channels {
+                let row = channel_row(channel);
+                self.team_list.append(&row);
+                if selected.as_deref() == Some(channel.id.as_str()) {
+                    selected_row = Some(row);
+                }
+                rows.push(TeamRow::Channel(Target {
+                    id: channel.id.clone(),
+                    title: channel.name.clone(),
+                    subtitle: team.name.clone(),
+                    channel: true,
+                }));
+            }
+        }
+        *self.team_rows.borrow_mut() = rows;
+        if let Some(row) = selected_row {
+            self.team_list.select_row(Some(&row));
+        }
+        self.suppress.set(false);
+    }
+
+    /// Shows a conversation by id (from a notification), switching between Chat and Teams.
+    pub fn select(&self, id: &str) -> Option<Target> {
+        if let Some(item) = self.chat_items.borrow().iter().find(|item| item.id == id) {
+            self.stack.set_visible_child_name("chat");
+            return Some(Target {
+                id: item.id.clone(),
+                title: item.title.clone(),
+                subtitle: item.subtitle.clone(),
+                channel: false,
+            });
+        }
+        let teams = self.teams.borrow();
+        let (team, channel) = teams.iter().find_map(|team| {
+            team.channels
+                .iter()
+                .find(|channel| channel.id == id)
+                .map(|channel| (team, channel))
+        })?;
+        self.stack.set_visible_child_name("teams");
+        self.expanded.borrow_mut().insert(team.id.clone());
+        Some(Target {
+            id: channel.id.clone(),
+            title: channel.name.clone(),
+            subtitle: team.name.clone(),
+            channel: true,
+        })
+    }
+
+    /// Marks the conversation as the open one and highlights its row.
+    pub fn mark_open(&self, target: &Target) {
+        *self.selected.borrow_mut() = Some(target.id.clone());
+        if target.channel {
+            self.suppress.set(true);
+            self.chat_list.unselect_all();
+            self.suppress.set(false);
+            self.rebuild_teams();
+        } else {
+            self.suppress.set(true);
+            self.team_list.unselect_all();
+            self.suppress.set(false);
+            self.reselect_chat();
+        }
+    }
+}
+
+fn team_header(name: &str, expanded: bool) -> gtk::ListBoxRow {
+    let avatar = adw::Avatar::new(28, Some(name), true);
+    let label = gtk::Label::builder()
+        .label(name)
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(pango::EllipsizeMode::End)
+        .build();
+    let arrow = gtk::Image::from_icon_name(if expanded {
+        "pan-down-symbolic"
+    } else {
+        "pan-end-symbolic"
+    });
+    let content = gtk::Box::builder()
+        .spacing(10)
+        .margin_top(4)
+        .margin_bottom(4)
+        .build();
+    content.append(&avatar);
+    content.append(&label);
+    content.append(&arrow);
+    let row = gtk::ListBoxRow::builder()
+        .child(&content)
+        .selectable(false)
+        .build();
+    row.update_state(&[gtk::accessible::State::Expanded(Some(expanded))]);
+    row
+}
+
+fn channel_row(channel: &ChannelItem) -> gtk::ListBoxRow {
+    let label = gtk::Label::builder()
+        .label(&channel.name)
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(pango::EllipsizeMode::End)
+        .margin_start(38)
+        .build();
+    if channel.unread {
+        label.add_css_class("heading");
+    }
+    gtk::ListBoxRow::builder().child(&label).build()
+}

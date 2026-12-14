@@ -1,0 +1,427 @@
+//! The real Teams backend: sign-in browser, Teams session, sync engine, realtime socket.
+//! Follows `crates/app-state/src/backend.rs` (the GPUI app's supervisor), trimmed to what the
+//! GNOME app shows today: chats, channels, messages and notifications.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use chatsvc::{EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent};
+use graph::Graph;
+use session::{Session, SessionConfig, Transport};
+use store::Store;
+use teams_core::{CoreEvent, SyncEngine};
+use tokio::sync::{Notify, mpsc, watch};
+
+use super::browser_host::BrowserHost;
+use super::{Backend, Command, Connection, Event, EventSender, Events, emit, incoming_for};
+
+type Engine = SyncEngine<Graph>;
+
+const CONNECT_RETRY: Duration = Duration::from_secs(8);
+const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
+const REFRESH_SETTLE: Duration = Duration::from_secs(2);
+const REALTIME_RETRY: Duration = Duration::from_secs(15);
+const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(8),
+];
+const MAX_ERROR_CHARS: usize = 120;
+
+pub fn start() -> std::io::Result<(Backend, Events)> {
+    let account = store::account::process().clone();
+    let store =
+        Store::open_default(&account).map_err(|error| std::io::Error::other(error.to_string()))?;
+    let store = Arc::new(store);
+    let (commands, receiver) = mpsc::unbounded_channel();
+    let (events, event_receiver) = async_channel::unbounded();
+    let live_retry = Arc::new(Notify::new());
+    let host = BrowserHost::new(account, events.clone(), live_retry.clone());
+    let transport = {
+        let _runtime = crate::runtime::runtime().enter();
+        host.start(store.clone())
+    };
+    let (engine_tx, engine_rx) = watch::channel(None);
+    crate::runtime::spawn(supervise(
+        store.clone(),
+        transport,
+        events.clone(),
+        live_retry,
+        engine_tx,
+    ));
+    crate::runtime::spawn(handle_commands(receiver, engine_rx, host.clone(), events));
+    Ok((
+        Backend {
+            store,
+            commands,
+            demo: false,
+            host: Some(host),
+            _keep: None,
+        },
+        event_receiver,
+    ))
+}
+
+fn shorten(text: &str) -> String {
+    text.chars().take(MAX_ERROR_CHARS).collect()
+}
+
+fn connection_for(error: &session::Error) -> Connection {
+    let consumer = session::is_consumer_token_refused(&error.to_string());
+    match error {
+        _ if consumer => Connection::UnsupportedAccount,
+        session::Error::NoBrowser { reason, .. } => Connection::NoBrowser(shorten(reason)),
+        session::Error::LoginRequired(_) | session::Error::NoFreshToken { .. } => {
+            Connection::SignIn
+        }
+        other => Connection::Offline(shorten(&other.to_string())),
+    }
+}
+
+fn connection_for_core(error: &teams_core::Error) -> Connection {
+    match error {
+        teams_core::Error::Graph(graph::Error::Session(inner)) => connection_for(inner),
+        other => Connection::Offline(shorten(&other.to_string())),
+    }
+}
+
+fn retry_after(connection: &Connection) -> Duration {
+    match connection {
+        Connection::UnsupportedAccount => UNSUPPORTED_RETRY,
+        _ => CONNECT_RETRY,
+    }
+}
+
+async fn supervise(
+    store: Arc<Store>,
+    transport: Arc<dyn Transport>,
+    events: EventSender,
+    live_retry: Arc<Notify>,
+    engine_tx: watch::Sender<Option<Arc<Engine>>>,
+) {
+    emit(&events, Event::Connection(Connection::Connecting));
+    let session = loop {
+        match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
+            Ok(session) => break session,
+            Err(error) => {
+                log::info!("Teams session not ready: {error}");
+                let connection = connection_for(&error);
+                let wait = retry_after(&connection);
+                emit(&events, Event::Connection(connection));
+                tokio::time::sleep(wait).await;
+            }
+        }
+    };
+    tokio::spawn(msal_key_loop(session.clone()));
+    let engine = Arc::new(SyncEngine::new(Graph::new(session.clone()), store));
+    let _ = engine_tx.send(Some(engine.clone()));
+    tokio::spawn(forward_core_events(engine.clone(), events.clone()));
+    let (nudge, nudges) = mpsc::unbounded_channel();
+    tokio::spawn(realtime_loop(
+        session,
+        engine.clone(),
+        events.clone(),
+        nudge,
+        live_retry,
+    ));
+    refresh_loop(engine, events, nudges).await;
+}
+
+/// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the
+/// token cache without a new sign-in.
+async fn msal_key_loop(session: Session) {
+    if !session.can_persist_msal_key() {
+        return;
+    }
+    let mut wait = Duration::from_secs(5);
+    loop {
+        tokio::time::sleep(wait).await;
+        match tokio::time::timeout(Duration::from_secs(10), session.persist_msal_key()).await {
+            Ok(Ok(true)) => return,
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => log::debug!("MSAL key not persisted yet: {error}"),
+            Err(_) => log::debug!("MSAL key persistence timed out"),
+        }
+        wait = (wait * 2).min(Duration::from_secs(300));
+    }
+}
+
+async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
+    let mut receiver = engine.subscribe();
+    loop {
+        let event = match receiver.recv().await {
+            Ok(event) => event,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => CoreEvent::SidebarChanged,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        };
+        let forwarded = match event {
+            CoreEvent::SidebarChanged | CoreEvent::FoldersChanged => Some(Event::SidebarChanged),
+            CoreEvent::MessagesChanged { conversation_id }
+            | CoreEvent::MessagesStoredLate {
+                conversation_id, ..
+            } => Some(Event::MessagesChanged(conversation_id)),
+            CoreEvent::AvatarsChanged { .. } => Some(Event::AvatarsChanged),
+            CoreEvent::Error { message } => {
+                log::warn!("sync: {message}");
+                None
+            }
+            _ => None,
+        };
+        if let Some(event) = forwarded
+            && events.send(event).await.is_err()
+        {
+            return;
+        }
+    }
+}
+
+async fn refresh_loop(
+    engine: Arc<Engine>,
+    events: EventSender,
+    mut nudges: mpsc::UnboundedReceiver<()>,
+) {
+    let mut interval = tokio::time::interval(REFRESH_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {}
+            nudge = nudges.recv() => {
+                if nudge.is_none() {
+                    return;
+                }
+                tokio::time::sleep(REFRESH_SETTLE).await;
+                while nudges.try_recv().is_ok() {}
+            }
+        }
+        match engine.refresh_sidebar().await {
+            Ok(_) => {
+                emit(&events, Event::Connection(Connection::Online));
+                emit(&events, Event::SidebarChanged);
+                if let Err(error) = engine.refresh_folders().await {
+                    log::debug!("chat folders not refreshed: {error}");
+                }
+            }
+            Err(error) => {
+                log::warn!("sidebar refresh failed: {error}");
+                let connection = connection_for_core(&error);
+                let wait = retry_after(&connection);
+                emit(&events, Event::Connection(connection));
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
+}
+
+async fn realtime_loop(
+    session: Session,
+    engine: Arc<Engine>,
+    events: EventSender,
+    nudge: mpsc::UnboundedSender<()>,
+    live_retry: Arc<Notify>,
+) {
+    loop {
+        let config = RealtimeConfig {
+            initially_active: true,
+            retry: Some(live_retry.clone()),
+            ..RealtimeConfig::default()
+        };
+        match Realtime::start_with(&session, config).await {
+            Ok(mut realtime) => {
+                log::info!("live updates connected");
+                let _ = nudge.send(());
+                while let Some(event) = realtime.recv().await {
+                    match event {
+                        RealtimeEvent::Message(message) => {
+                            let receipts = engine.clone();
+                            let receipt_event = message.clone();
+                            tokio::spawn(async move {
+                                receipts.handle_receipt_event(&receipt_event).await
+                            });
+                            tokio::spawn(handle_message_event(
+                                engine.clone(),
+                                nudge.clone(),
+                                events.clone(),
+                                message,
+                            ));
+                        }
+                        RealtimeEvent::Presence(updates) => engine.apply_presence(&updates),
+                        RealtimeEvent::Endpoint(endpoint) => {
+                            let engine = engine.clone();
+                            tokio::spawn(async move { engine.presence_endpoint(endpoint).await });
+                        }
+                        RealtimeEvent::Status(status) => {
+                            let receipts = engine.clone();
+                            tokio::spawn(
+                                async move { receipts.handle_receipt_status(&status).await },
+                            );
+                        }
+                        RealtimeEvent::Typing(_) => {}
+                    }
+                }
+                log::info!("live updates disconnected, reconnecting");
+            }
+            Err(error) => {
+                log::warn!("live updates did not start: {error}");
+                if session::is_consumer_token_refused(&error.to_string()) {
+                    emit(&events, Event::Connection(Connection::UnsupportedAccount));
+                }
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(REALTIME_RETRY) => {}
+            _ = live_retry.notified() => {}
+        }
+    }
+}
+
+/// New or changed message: fetch it into the cache; a new one from someone else may notify.
+async fn handle_message_event(
+    engine: Arc<Engine>,
+    nudge: mpsc::UnboundedSender<()>,
+    events: EventSender,
+    event: MessageEvent,
+) {
+    let Some(conversation_id) = event.conversation_id.clone() else {
+        return;
+    };
+    let outcome = match (event.kind, event.message_id.clone()) {
+        (EventKind::MessageUpdate, Some(message_id)) => engine
+            .refresh_message(&conversation_id, &message_id)
+            .await
+            .map(|_| ()),
+        (EventKind::MessageUpdate | EventKind::NewMessage, _) => {
+            engine.fetch_newer(&conversation_id).await.map(|_| ())
+        }
+        _ => return,
+    };
+    let unknown = matches!(outcome, Err(teams_core::Error::UnknownConversation(_)));
+    if unknown || event.kind == EventKind::NewMessage {
+        let _ = nudge.send(());
+    }
+    if outcome.is_err() || event.kind != EventKind::NewMessage {
+        return;
+    }
+    let Some(message_id) = event.message_id else {
+        return;
+    };
+    let _ = engine
+        .fetch_until_cached(&conversation_id, &message_id, &ARRIVAL_RETRY_DELAYS)
+        .await;
+    let store = engine.store();
+    let Ok(records) = store.messages_by_id(&conversation_id, std::slice::from_ref(&message_id))
+    else {
+        return;
+    };
+    let me = engine.me().map(|me| me.user_id);
+    if let Some(record) = records.get(&message_id)
+        && let Some(incoming) = incoming_for(store, record, me.as_deref())
+    {
+        emit(&events, Event::Incoming(incoming));
+    }
+}
+
+/// UI commands. `ShowSignIn` works at once; the others wait until the session is up.
+async fn handle_commands(
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    mut engine_rx: watch::Receiver<Option<Arc<Engine>>>,
+    host: BrowserHost,
+    events: EventSender,
+) {
+    while let Some(command) = commands.recv().await {
+        if let Command::ShowSignIn = command {
+            host.show_sign_in();
+            continue;
+        }
+        // Without a session a message would wait unseen: give it back instead.
+        if engine_rx.borrow().is_none()
+            && let Command::Send {
+                conversation_id,
+                markdown,
+                ..
+            }
+            | Command::Post {
+                channel_id: conversation_id,
+                markdown,
+            } = &command
+        {
+            emit(
+                &events,
+                Event::SendFailed {
+                    conversation_id: conversation_id.clone(),
+                    markdown: markdown.clone(),
+                    error: "not connected to Teams yet".to_owned(),
+                },
+            );
+            continue;
+        }
+        let engine = match engine_rx.wait_for(Option::is_some).await {
+            Ok(engine) => engine.clone().expect("engine is set"),
+            Err(_) => return,
+        };
+        let events = events.clone();
+        tokio::spawn(async move { run_command(&engine, &events, command).await });
+    }
+}
+
+async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
+    match command {
+        Command::Open(id) => {
+            if let Err(error) = engine.fetch_newer(&id).await {
+                log::warn!("conversation not refreshed: {error}");
+            }
+        }
+        Command::LoadOlder(id) => {
+            if let Err(error) = engine.load_older(&id).await {
+                log::warn!("older messages not loaded: {error}");
+            }
+        }
+        Command::Send {
+            conversation_id,
+            markdown,
+            thread_root_id,
+        } => {
+            let sent = engine
+                .send_message(&conversation_id, &markdown, thread_root_id.as_deref())
+                .await;
+            if let Err(error) = sent {
+                log::warn!("message not sent: {error}");
+                emit(
+                    events,
+                    Event::SendFailed {
+                        conversation_id,
+                        markdown,
+                        error: shorten(&error.to_string()),
+                    },
+                );
+            }
+        }
+        Command::Post {
+            channel_id,
+            markdown,
+        } => {
+            if let Err(error) = engine.post_to_channel(&channel_id, &markdown, None).await {
+                log::warn!("post not sent: {error}");
+                emit(
+                    events,
+                    Event::SendFailed {
+                        conversation_id: channel_id,
+                        markdown,
+                        error: shorten(&error.to_string()),
+                    },
+                );
+            }
+        }
+        Command::MarkRead(id) => {
+            if let Err(error) = engine.mark_read(&id).await {
+                log::debug!("not marked read: {error}");
+            }
+        }
+        Command::FetchAvatars(user_ids) => {
+            if let Err(error) = engine.fetch_avatars(&user_ids).await {
+                log::debug!("avatars not fetched: {error}");
+            }
+        }
+        Command::ShowSignIn => {}
+    }
+}

@@ -1,0 +1,98 @@
+/* Uses libadwaita's CSS variables, so light, dark, high contrast and the accent color follow the system. */
+
+.messages {
+  background: none;
+  padding: 6px 12px 12px 12px;
+}
+
+.messages > row {
+  padding: 0;
+  background: none;
+}
+
+.bubble {
+  padding: 7px 12px;
+  border-radius: 14px;
+  background-color: color-mix(in srgb, var(--window-fg-color) 7%, transparent);
+}
+
+.bubble.own {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
+}
+
+.bubble.important,
+.post.important,
+.bubble.urgent,
+.post.urgent {
+  box-shadow: inset 3px 0 0 var(--error-color);
+}
+
+.message .sender {
+  font-weight: bold;
+}
+
+.message-body {
+  font-size: 1.02em;
+}
+
+.reaction {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.9em;
+  background-color: color-mix(in srgb, var(--window-fg-color) 8%, transparent);
+}
+
+.reaction.mine {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 28%, transparent);
+}
+
+.day-separator {
+  margin: 18px 0 6px 0;
+  padding: 2px 12px;
+  border-radius: 999px;
+  font-size: 0.85em;
+  font-weight: bold;
+  color: color-mix(in srgb, var(--window-fg-color) 60%, transparent);
+  background-color: color-mix(in srgb, var(--window-fg-color) 6%, transparent);
+}
+
+.event {
+  margin: 8px 24px;
+}
+
+.post {
+  padding: 10px 14px 6px 14px;
+}
+
+.post .replies {
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--window-fg-color) 10%, transparent);
+}
+
+.reply-button {
+  font-size: 0.9em;
+  padding: 2px 8px;
+  min-height: 24px;
+}
+
+.composer-field {
+  border-radius: 18px;
+  background-color: var(--view-bg-color);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--window-fg-color) 12%, transparent);
+}
+
+.composer-field:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-color) 60%, transparent);
+}
+
+.composer-text,
+.composer-text > text {
+  background: none;
+}
+
+.unread-dot {
+  min-width: 9px;
+  min-height: 9px;
+  border-radius: 999px;
+  background-color: var(--accent-bg-color);
+}
