@@ -10,6 +10,7 @@ use gtk::{gio, glib};
 use super::call::CallUi;
 use super::conversation::Conversation;
 use super::sidebar::Sidebar;
+use super::status::StatusMenu;
 use super::{Context, Ctx, Target};
 use crate::backend::{Backend, Command, Connection, Event, Events, Incoming};
 use crate::settings::Settings;
@@ -32,6 +33,7 @@ pub struct Window {
     settings: Rc<RefCell<Settings>>,
     calls: Rc<CallUi>,
     call_action: gio::SimpleAction,
+    status: Rc<StatusMenu>,
 }
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -60,7 +62,8 @@ impl Window {
             window.add_css_class("devel");
         }
 
-        let sidebar = Sidebar::new(context.clone(), menu);
+        let status = StatusMenu::new(context.clone());
+        let sidebar = Sidebar::new(context.clone(), menu, status.button.upcast_ref());
         let sidebar_page = adw::NavigationPage::builder()
             .title(crate::APP_NAME)
             .tag("sidebar")
@@ -169,10 +172,17 @@ impl Window {
             settings,
             calls,
             call_action,
+            status,
         });
         {
             let weak = Rc::downgrade(&this);
             this.calls.set_toast(move |text| {
+                if let Some(window) = weak.upgrade() {
+                    window.toasts.add_toast(adw::Toast::new(text));
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            this.status.set_toast(move |text| {
                 if let Some(window) = weak.upgrade() {
                     window.toasts.add_toast(adw::Toast::new(text));
                 }
@@ -276,10 +286,16 @@ impl Window {
             }
             Event::AvatarsChanged => {
                 self.context.avatars_changed();
+                self.status.identity_changed();
                 self.sidebar.redraw();
                 self.conversation.redraw();
             }
             Event::Incoming(incoming) => self.notify(incoming),
+            Event::OwnStatus(status) => {
+                self.status.identity_changed();
+                self.status.apply(status);
+            }
+            Event::StatusFailed(label) => self.status.failed(label),
             Event::Ring(ring) => self.calls.on_ring(ring),
             Event::RingEnded { ring_id, kind } => self.calls.on_ring_ended(ring_id, kind),
             Event::SendFailed {

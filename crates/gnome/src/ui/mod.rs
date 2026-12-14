@@ -4,6 +4,7 @@ mod conversation;
 mod preferences;
 mod rows;
 mod sidebar;
+mod status;
 pub mod window;
 
 use std::cell::RefCell;

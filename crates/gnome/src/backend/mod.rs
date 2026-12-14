@@ -33,6 +33,10 @@ pub enum Command {
     MarkRead(String),
     FetchAvatars(Vec<String>),
     ShowSignIn,
+    /// Sets your Teams status, or resets it with `None`.
+    SetAvailability(Option<chatsvc::ForcedAvailability>),
+    /// Sets your status message, or clears it with `None`.
+    SetStatusNote(Option<chatsvc::StatusNote>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +65,10 @@ pub enum Event {
         markdown: String,
         error: String,
     },
+    /// Your Teams status, as Teams reports it.
+    OwnStatus(chatsvc::PresenceStatus),
+    /// A status change did not go through; the label says which ("Status", "Status message").
+    StatusFailed(&'static str),
     /// Someone calls.
     Ring(calling::IncomingRing),
     /// A ring stopped: answered here or elsewhere, declined, or the caller gave up.
@@ -114,6 +122,14 @@ impl Backend {
             .ok()
             .flatten()
             .filter(|id| !id.is_empty())
+    }
+
+    pub fn my_name(&self) -> Option<String> {
+        self.store
+            .meta(META_DISPLAY_NAME)
+            .ok()
+            .flatten()
+            .filter(|name| !name.is_empty())
     }
 }
 

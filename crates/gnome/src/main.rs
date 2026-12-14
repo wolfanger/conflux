@@ -10,6 +10,7 @@ mod markup;
 mod paths;
 mod runtime;
 mod settings;
+mod status;
 mod ui;
 
 use clap::Parser;

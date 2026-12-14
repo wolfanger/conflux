@@ -165,3 +165,32 @@
   background-color: var(--success-bg-color);
   color: var(--success-fg-color);
 }
+
+/* Presence dots in Teams' colours. */
+.presence-dot {
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px @headerbar_bg_color;
+  background: alpha(currentColor, 0.35);
+}
+popover .presence-dot {
+  box-shadow: 0 0 0 2px @popover_bg_color;
+}
+.presence-dot.available { background: #6bb700; }
+.presence-dot.busy { background: #c4314b; }
+.presence-dot.do-not-disturb {
+  background: #c4314b;
+  background-image: linear-gradient(to bottom, transparent 42%, white 42%, white 58%, transparent 58%);
+  background-size: 60% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+.presence-dot.away { background: #f8d22a; }
+.presence-dot.out-of-office { background: #b4009e; }
+.presence-dot.offline {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px #8a8886, 0 0 0 2px @headerbar_bg_color;
+}
+popover .presence-dot.offline {
+  box-shadow: inset 0 0 0 2px #8a8886, 0 0 0 2px @popover_bg_color;
+}
+.status-button { padding: 2px; min-width: 30px; }

@@ -1,0 +1,383 @@
+//! Your Teams status: what the status button shows, the choices Teams offers and how long they
+//! last. Labels and durations follow Rusty Teams (`crates/app-base/src/status_choice.rs` and
+//! `crates/app-state/src/own_status.rs`), which follow Teams. The status lives in the Teams
+//! account, so it is the same in every Teams client.
+
+use chatsvc::{ForcedAvailability, ForcedKind, PresenceStatus, StatusNote};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
+use teams_core::{Activity, Availability};
+
+pub const CHOICES: [ForcedKind; 6] = [
+    ForcedKind::Available,
+    ForcedKind::Busy,
+    ForcedKind::DoNotDisturb,
+    ForcedKind::BeRightBack,
+    ForcedKind::Away,
+    ForcedKind::Offline,
+];
+
+/// Teams' limit for a status message.
+pub const NOTE_LIMIT: usize = 280;
+
+/// The colour of the presence dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Available,
+    Busy,
+    DoNotDisturb,
+    Away,
+    OutOfOffice,
+    Offline,
+    Unknown,
+}
+
+impl Shown {
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Shown::Available => "available",
+            Shown::Busy => "busy",
+            Shown::DoNotDisturb => "do-not-disturb",
+            Shown::Away => "away",
+            Shown::OutOfOffice => "out-of-office",
+            Shown::Offline => "offline",
+            Shown::Unknown => "unknown",
+        }
+    }
+
+    pub const ALL: [Shown; 7] = [
+        Shown::Available,
+        Shown::Busy,
+        Shown::DoNotDisturb,
+        Shown::Away,
+        Shown::OutOfOffice,
+        Shown::Offline,
+        Shown::Unknown,
+    ];
+}
+
+pub fn shown_for(kind: ForcedKind) -> Shown {
+    match kind {
+        ForcedKind::Available => Shown::Available,
+        ForcedKind::Busy => Shown::Busy,
+        ForcedKind::DoNotDisturb => Shown::DoNotDisturb,
+        ForcedKind::BeRightBack | ForcedKind::Away => Shown::Away,
+        ForcedKind::Offline => Shown::Offline,
+    }
+}
+
+/// The label in the list of choices.
+pub fn choice_label(kind: ForcedKind) -> &'static str {
+    match kind {
+        ForcedKind::Away => "Appear away",
+        ForcedKind::Offline => "Appear offline",
+        other => state_label(other),
+    }
+}
+
+/// The label of a status once it is set.
+pub fn state_label(kind: ForcedKind) -> &'static str {
+    match kind {
+        ForcedKind::Available => "Available",
+        ForcedKind::Busy => "Busy",
+        ForcedKind::DoNotDisturb => "Do not disturb",
+        ForcedKind::BeRightBack => "Be right back",
+        ForcedKind::Away => "Away",
+        ForcedKind::Offline => "Offline",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Summary {
+    pub label: String,
+    pub shown: Shown,
+    /// "until 17:30" for a status with a duration.
+    pub until: Option<String>,
+}
+
+/// What the status button says: the status you set, else what Teams works out from your
+/// activity.
+pub fn summary<Zone: TimeZone>(status: &PresenceStatus, now: &DateTime<Zone>) -> Summary
+where
+    Zone::Offset: std::fmt::Display,
+{
+    if let Some(forced) = status.forced {
+        return Summary {
+            label: state_label(forced.kind).to_owned(),
+            shown: shown_for(forced.kind),
+            until: forced.expires_at.map(|at| until_label(at, now)),
+        };
+    }
+    let activity = status.activity.as_deref().and_then(Activity::from_service);
+    let shown = if status.out_of_office || activity == Some(Activity::OutOfOffice) {
+        Shown::OutOfOffice
+    } else {
+        match Availability::from_service(&status.availability) {
+            Availability::Available => Shown::Available,
+            Availability::Busy => Shown::Busy,
+            Availability::DoNotDisturb => Shown::DoNotDisturb,
+            Availability::Away => Shown::Away,
+            Availability::Offline => Shown::Offline,
+            Availability::Unknown => Shown::Unknown,
+        }
+    };
+    let label = match (activity, shown) {
+        (Some(Activity::InACall), _) => "In a call",
+        (Some(Activity::InAConferenceCall | Activity::InAMeeting), _) => "In a meeting",
+        (Some(Activity::Presenting), _) => "Presenting",
+        (_, Shown::OutOfOffice) => "Out of office",
+        (_, Shown::Available) => "Available",
+        (_, Shown::Busy) => "Busy",
+        (_, Shown::DoNotDisturb) => "Do not disturb",
+        (_, Shown::Away) if status.availability == "BeRightBack" => "Be right back",
+        (_, Shown::Away) => "Away",
+        (_, Shown::Offline) => "Offline",
+        (_, Shown::Unknown) => "Set status",
+    };
+    Summary {
+        label: label.to_owned(),
+        shown,
+        until: None,
+    }
+}
+
+/// "until 17:30" today, "until Fri 17:30" on another day.
+pub fn until_label<Zone: TimeZone>(expires_at: DateTime<Utc>, now: &DateTime<Zone>) -> String
+where
+    Zone::Offset: std::fmt::Display,
+{
+    let local = expires_at.with_timezone(&now.timezone());
+    let clock = local.format("%H:%M").to_string();
+    if local.date_naive() == now.date_naive() {
+        format!("until {clock}")
+    } else {
+        format!("until {} {clock}", local.format("%a"))
+    }
+}
+
+/// "Reset status after" in Teams' Duration dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusDuration {
+    HalfHour,
+    OneHour,
+    TwoHours,
+    Today,
+    ThisWeek,
+}
+
+impl StatusDuration {
+    pub const ALL: [StatusDuration; 5] = [
+        StatusDuration::HalfHour,
+        StatusDuration::OneHour,
+        StatusDuration::TwoHours,
+        StatusDuration::Today,
+        StatusDuration::ThisWeek,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StatusDuration::HalfHour => "30 minutes",
+            StatusDuration::OneHour => "1 hour",
+            StatusDuration::TwoHours => "2 hours",
+            StatusDuration::Today => "Today",
+            StatusDuration::ThisWeek => "This week",
+        }
+    }
+
+    pub fn expires_at<Zone: TimeZone>(self, now: DateTime<Zone>) -> DateTime<Utc> {
+        match self {
+            StatusDuration::HalfHour => after(&now, Duration::minutes(30)),
+            StatusDuration::OneHour => after(&now, Duration::hours(1)),
+            StatusDuration::TwoHours => after(&now, Duration::hours(2)),
+            StatusDuration::Today => end_of_day(&now),
+            StatusDuration::ThisWeek => end_of_week(&now),
+        }
+    }
+}
+
+/// "Clear status message after" in Teams' status message dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteDuration {
+    Never,
+    OneHour,
+    FourHours,
+    Today,
+    ThisWeek,
+}
+
+impl NoteDuration {
+    pub const ALL: [NoteDuration; 5] = [
+        NoteDuration::Never,
+        NoteDuration::OneHour,
+        NoteDuration::FourHours,
+        NoteDuration::Today,
+        NoteDuration::ThisWeek,
+    ];
+    pub const DEFAULT: NoteDuration = NoteDuration::Today;
+
+    pub fn label(self) -> &'static str {
+        match self {
+            NoteDuration::Never => "Never",
+            NoteDuration::OneHour => "1 hour",
+            NoteDuration::FourHours => "4 hours",
+            NoteDuration::Today => "Today",
+            NoteDuration::ThisWeek => "This week",
+        }
+    }
+
+    pub fn expires_at<Zone: TimeZone>(self, now: DateTime<Zone>) -> Option<DateTime<Utc>> {
+        match self {
+            NoteDuration::Never => None,
+            NoteDuration::OneHour => Some(after(&now, Duration::hours(1))),
+            NoteDuration::FourHours => Some(after(&now, Duration::hours(4))),
+            NoteDuration::Today => Some(end_of_day(&now)),
+            NoteDuration::ThisWeek => Some(end_of_week(&now)),
+        }
+    }
+}
+
+fn after<Zone: TimeZone>(now: &DateTime<Zone>, span: Duration) -> DateTime<Utc> {
+    (now.clone() + span).with_timezone(&Utc)
+}
+
+fn end_of_local_date<Zone: TimeZone>(now: &DateTime<Zone>, days_ahead: i64) -> DateTime<Utc> {
+    let last_moment = NaiveTime::from_hms_milli_opt(23, 59, 59, 999).unwrap_or(NaiveTime::MIN);
+    let date = now.date_naive() + Duration::days(days_ahead);
+    now.timezone()
+        .from_local_datetime(&date.and_time(last_moment))
+        .latest()
+        .map_or_else(
+            || after(now, Duration::days(days_ahead + 1)),
+            |moment| moment.with_timezone(&Utc),
+        )
+}
+
+fn end_of_day<Zone: TimeZone>(now: &DateTime<Zone>) -> DateTime<Utc> {
+    end_of_local_date(now, 0)
+}
+
+/// Teams' week ends on Saturday.
+fn end_of_week<Zone: TimeZone>(now: &DateTime<Zone>) -> DateTime<Utc> {
+    let days_since_sunday = i64::from(now.weekday().num_days_from_sunday());
+    end_of_local_date(now, 6 - days_since_sunday)
+}
+
+pub fn forced(kind: ForcedKind, duration: Option<StatusDuration>) -> ForcedAvailability {
+    ForcedAvailability {
+        kind,
+        expires_at: duration.map(|duration| duration.expires_at(Local::now())),
+    }
+}
+
+/// The status as it looks right after a change, before Teams confirms it.
+pub fn with_forced(status: &PresenceStatus, forced: Option<ForcedAvailability>) -> PresenceStatus {
+    let availability = match forced {
+        Some(forced) => forced.kind.code().to_owned(),
+        None => status.availability.clone(),
+    };
+    PresenceStatus {
+        availability,
+        forced,
+        ..status.clone()
+    }
+}
+
+pub fn with_note(status: &PresenceStatus, note: Option<StatusNote>) -> PresenceStatus {
+    PresenceStatus {
+        note,
+        ..status.clone()
+    }
+}
+
+pub fn clamp_note(text: &str) -> String {
+    text.chars().take(NOTE_LIMIT).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::FixedOffset;
+
+    use super::*;
+
+    fn at(text: &str) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339(text).expect("time")
+    }
+
+    fn live(availability: &str, activity: Option<&str>) -> PresenceStatus {
+        PresenceStatus {
+            availability: availability.to_owned(),
+            activity: activity.map(str::to_owned),
+            ..PresenceStatus::default()
+        }
+    }
+
+    #[test]
+    fn a_set_status_wins_and_says_until_when() {
+        let now = at("2026-12-14T10:00:00+01:00");
+        let status = with_forced(
+            &live("Available", None),
+            Some(ForcedAvailability {
+                kind: ForcedKind::DoNotDisturb,
+                expires_at: Some(StatusDuration::OneHour.expires_at(now)),
+            }),
+        );
+        assert_eq!(
+            summary(&status, &now),
+            Summary {
+                label: "Do not disturb".into(),
+                shown: Shown::DoNotDisturb,
+                until: Some("until 11:00".into()),
+            }
+        );
+        assert_eq!(status.availability, "DoNotDisturb");
+    }
+
+    #[test]
+    fn without_a_set_status_the_activity_speaks() {
+        let now = at("2026-12-14T10:00:00+01:00");
+        assert_eq!(
+            summary(&live("Busy", Some("InACall")), &now).label,
+            "In a call"
+        );
+        assert_eq!(
+            summary(&live("Busy", Some("InAMeeting")), &now).label,
+            "In a meeting"
+        );
+        assert_eq!(
+            summary(&live("AvailableIdle", None), &now).shown,
+            Shown::Away
+        );
+        assert_eq!(
+            summary(&live("BeRightBack", None), &now).label,
+            "Be right back"
+        );
+        assert_eq!(summary(&live("", None), &now).label, "Set status");
+    }
+
+    #[test]
+    fn appear_away_and_offline_are_the_choices_for_away_and_offline() {
+        assert_eq!(choice_label(ForcedKind::Away), "Appear away");
+        assert_eq!(choice_label(ForcedKind::Offline), "Appear offline");
+        assert_eq!(state_label(ForcedKind::Away), "Away");
+        assert_eq!(choice_label(ForcedKind::BeRightBack), "Be right back");
+    }
+
+    #[test]
+    fn durations_end_today_or_on_saturday() {
+        // A Monday.
+        let now = at("2026-12-14T10:00:00+01:00");
+        let today = StatusDuration::Today.expires_at(now);
+        assert_eq!(until_label(today, &now), "until 23:59");
+        let week = StatusDuration::ThisWeek.expires_at(now);
+        assert_eq!(until_label(week, &now), "until Sat 23:59");
+        assert_eq!(NoteDuration::Never.expires_at(now), None);
+        assert_eq!(
+            NoteDuration::FourHours.expires_at(now),
+            Some(at("2026-12-14T14:00:00+01:00").with_timezone(&Utc))
+        );
+    }
+
+    #[test]
+    fn a_status_message_is_cut_at_the_teams_limit() {
+        assert_eq!(clamp_note(&"a".repeat(300)).chars().count(), NOTE_LIMIT);
+    }
+}

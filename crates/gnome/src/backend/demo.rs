@@ -69,8 +69,25 @@ async fn run(
             arrive(&store, &events, record);
         });
     }
+    // Demo status: kept here, as Teams keeps it in the account.
+    let mut status = chatsvc::PresenceStatus {
+        availability: "Available".to_owned(),
+        ..chatsvc::PresenceStatus::default()
+    };
+    emit(&events, Event::OwnStatus(status.clone()));
     while let Some(command) = commands.recv().await {
         match command {
+            Command::SetAvailability(forced) => {
+                status = crate::status::with_forced(&status, forced);
+                if forced.is_none() {
+                    status.availability = "Available".to_owned();
+                }
+                emit(&events, Event::OwnStatus(status.clone()));
+            }
+            Command::SetStatusNote(note) => {
+                status = crate::status::with_note(&status, note);
+                emit(&events, Event::OwnStatus(status.clone()));
+            }
             Command::Send {
                 conversation_id,
                 markdown,

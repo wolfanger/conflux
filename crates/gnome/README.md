@@ -48,6 +48,9 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   - incoming calls ring with Teams' ringtone, a ring window and a notification with Decline and
     Accept (Ctrl+Shift+D / Ctrl+Shift+S); a missed call leaves a notification
   - ringtone, ringback and end tones play on the speaker chosen for calls
+- Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
+  Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
+  status message. They are saved to the Teams account, so every Teams client shows them
 - Settings laid out like Teams': General, Notifications, Devices (speaker, microphone, test
   call, audio processing). Device and microphone choices are shared with the call menus and saved
   per account, in the Rusty Teams format
@@ -56,7 +59,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 
 Not yet: video, screen sharing, meetings (joining, Meet now), hold and transfer, calendar,
 activity feed, adding reactions, editing and deleting, images and file downloads, @mention
-picker, message search, presence, guest orgs, personal Teams accounts, Flatpak. Per
+picker, message search, other people's presence, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one; Teams would put it on hold.
 

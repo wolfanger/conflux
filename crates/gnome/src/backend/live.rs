@@ -125,6 +125,12 @@ async fn supervise(
     let engine = Arc::new(SyncEngine::new(Graph::new(session.clone()), store));
     let _ = engine_tx.send(Some(engine.clone()));
     tokio::spawn(forward_core_events(engine.clone(), events.clone()));
+    let own_status = engine.clone();
+    tokio::spawn(async move {
+        if let Err(error) = own_status.refresh_own_status().await {
+            log::debug!("own status not loaded: {error}");
+        }
+    });
     let (nudge, nudges) = mpsc::unbounded_channel();
     tokio::spawn(realtime_loop(
         session,
@@ -170,6 +176,7 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
                 conversation_id, ..
             } => Some(Event::MessagesChanged(conversation_id)),
             CoreEvent::AvatarsChanged { .. } => Some(Event::AvatarsChanged),
+            CoreEvent::PresenceStatusChanged(status) => Some(Event::OwnStatus(status)),
             CoreEvent::Error { message } => {
                 log::warn!("sync: {message}");
                 None
@@ -253,7 +260,14 @@ async fn realtime_loop(
                                 message,
                             ));
                         }
-                        RealtimeEvent::Presence(updates) => engine.apply_presence(&updates),
+                        RealtimeEvent::Presence(updates) => {
+                            engine.apply_presence(&updates);
+                            // Set in another Teams client: show it here too.
+                            if engine.concerns_me(&updates) {
+                                let engine = engine.clone();
+                                tokio::spawn(async move { engine.refresh_own_status().await });
+                            }
+                        }
                         RealtimeEvent::Endpoint(endpoint) => {
                             let engine = engine.clone();
                             tokio::spawn(async move { engine.presence_endpoint(endpoint).await });
@@ -431,5 +445,19 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             }
         }
         Command::ShowSignIn => {}
+        Command::SetAvailability(forced) => {
+            if let Err(error) = engine.set_own_availability(forced).await {
+                log::warn!("status not set: {error}");
+                emit(events, Event::StatusFailed("Status"));
+                let _ = engine.refresh_own_status().await;
+            }
+        }
+        Command::SetStatusNote(note) => {
+            if let Err(error) = engine.set_own_status_note(note).await {
+                log::warn!("status message not set: {error}");
+                emit(events, Event::StatusFailed("Status message"));
+                let _ = engine.refresh_own_status().await;
+            }
+        }
     }
 }

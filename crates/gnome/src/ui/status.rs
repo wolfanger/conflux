@@ -1,0 +1,410 @@
+//! Your status, as in Teams' account menu: your picture with the presence dot in the sidebar
+//! header, and a menu to set a status, how long it lasts, reset it, and a status message.
+//! Changes go to the Teams account (`Command::SetAvailability`, `Command::SetStatusNote`), so
+//! every Teams client shows them.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use chatsvc::{ForcedKind, PresenceStatus, StatusNote};
+use chrono::Local;
+use gtk::{gio, glib};
+
+use super::Ctx;
+use crate::backend::Command;
+use crate::status::{
+    self, CHOICES, NOTE_LIMIT, NoteDuration, Shown, StatusDuration, choice_label, summary,
+};
+
+pub struct StatusMenu {
+    pub button: gtk::MenuButton,
+    context: Ctx,
+    status: RefCell<PresenceStatus>,
+    button_dot: gtk::Box,
+    header_avatar: adw::Avatar,
+    header_name: gtk::Label,
+    header_dot: gtk::Box,
+    header_state: gtk::Label,
+    header_note: gtk::Label,
+    set: gio::SimpleAction,
+    duration: gio::SimpleAction,
+    reset: gio::SimpleAction,
+    toast: RefCell<Option<super::call::Toast>>,
+}
+
+/// A presence dot in Teams' colours.
+fn dot(size: i32) -> gtk::Box {
+    let dot = gtk::Box::builder()
+        .width_request(size)
+        .height_request(size)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::End)
+        .css_classes(["presence-dot"])
+        .build();
+    dot.set_accessible_role(gtk::AccessibleRole::Presentation);
+    dot
+}
+
+fn show(dot: &gtk::Box, shown: Shown) {
+    for other in Shown::ALL {
+        dot.remove_css_class(other.css_class());
+    }
+    dot.add_css_class(shown.css_class());
+}
+
+fn with_dot(avatar: &adw::Avatar, dot: &gtk::Box) -> gtk::Overlay {
+    let overlay = gtk::Overlay::builder()
+        .child(avatar)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .build();
+    overlay.add_overlay(dot);
+    overlay
+}
+
+impl StatusMenu {
+    pub fn new(context: Ctx) -> Rc<StatusMenu> {
+        let name = context.backend.my_name().unwrap_or_default();
+        let me = context.me();
+        let button_avatar = context.avatar(me.as_deref(), &name, 24);
+        let button_dot = dot(10);
+        let button = gtk::MenuButton::builder()
+            .child(&with_dot(&button_avatar, &button_dot))
+            .tooltip_text("Set status")
+            .css_classes(["flat", "status-button"])
+            .build();
+
+        let header_avatar = context.avatar(me.as_deref(), &name, 40);
+        let header_dot = dot(12);
+        let header_name = gtk::Label::builder()
+            .label(&name)
+            .xalign(0.0)
+            .css_classes(["heading"])
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let header_state = gtk::Label::builder()
+            .xalign(0.0)
+            .css_classes(["caption"])
+            .build();
+        let header_note = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(30)
+            .lines(3)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["caption", "dim-label"])
+            .visible(false)
+            .build();
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .spacing(2)
+            .build();
+        text.append(&header_name);
+        text.append(&header_state);
+        text.append(&header_note);
+        let header = gtk::Box::builder()
+            .spacing(12)
+            .margin_start(6)
+            .margin_end(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        header.append(&with_dot(&header_avatar, &header_dot));
+        header.append(&text);
+
+        let menu = gio::Menu::new();
+        let top = gio::Menu::new();
+        let item = gio::MenuItem::new(None, None);
+        item.set_attribute_value("custom", Some(&"header".to_variant()));
+        top.append_item(&item);
+        menu.append_section(None, &top);
+        let choices = gio::Menu::new();
+        for kind in CHOICES {
+            choices.append(
+                Some(choice_label(kind)),
+                Some(&format!("status.set::{}", kind.code())),
+            );
+        }
+        menu.append_section(None, &choices);
+        let more = gio::Menu::new();
+        let durations = gio::Menu::new();
+        for (index, duration) in StatusDuration::ALL.iter().enumerate() {
+            let item = gio::MenuItem::new(Some(duration.label()), None);
+            item.set_action_and_target_value(
+                Some("status.duration"),
+                Some(&(index as u32).to_variant()),
+            );
+            durations.append_item(&item);
+        }
+        more.append_submenu(Some("Duration"), &durations);
+        more.append(Some("Reset status"), Some("status.reset"));
+        menu.append_section(None, &more);
+        let message = gio::Menu::new();
+        message.append(Some("Set status message"), Some("status.message"));
+        menu.append_section(None, &message);
+        let popover = gtk::PopoverMenu::from_model(Some(&menu));
+        popover.add_child(&header, "header");
+        button.set_popover(Some(&popover));
+
+        let set =
+            gio::SimpleAction::new_stateful("set", Some(glib::VariantTy::STRING), &"".to_variant());
+        let duration = gio::SimpleAction::new("duration", Some(glib::VariantTy::UINT32));
+        let reset = gio::SimpleAction::new("reset", None);
+        let message_action = gio::SimpleAction::new("message", None);
+        let group = gio::SimpleActionGroup::new();
+        group.add_action(&set);
+        group.add_action(&duration);
+        group.add_action(&reset);
+        group.add_action(&message_action);
+        button.insert_action_group("status", Some(&group));
+
+        let this = Rc::new(StatusMenu {
+            button,
+            context,
+            status: RefCell::default(),
+            button_dot,
+            header_avatar,
+            header_name,
+            header_dot,
+            header_state,
+            header_note,
+            set,
+            duration,
+            reset,
+            toast: RefCell::default(),
+        });
+        let weak = Rc::downgrade(&this);
+        this.set.connect_activate(move |_, target| {
+            let (Some(this), Some(code)) = (weak.upgrade(), target.and_then(|t| t.str())) else {
+                return;
+            };
+            if let Some(kind) = ForcedKind::from_code(code) {
+                this.set_availability(Some(status::forced(kind, None)));
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.duration.connect_activate(move |_, target| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let duration = target
+                .and_then(|target| target.get::<u32>())
+                .and_then(|index| StatusDuration::ALL.get(index as usize).copied());
+            if let (Some(kind), Some(duration)) = (this.duration_target(), duration) {
+                this.set_availability(Some(status::forced(kind, Some(duration))));
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.reset.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.set_availability(None);
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        message_action.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.message_dialog();
+            }
+        });
+        this.refresh();
+        this
+    }
+
+    pub fn set_toast(&self, toast: impl Fn(&str) + 'static) {
+        *self.toast.borrow_mut() = Some(Box::new(toast));
+    }
+
+    /// Teams reported the status (at start, after a change, or set in another client).
+    pub fn apply(&self, status: PresenceStatus) {
+        *self.status.borrow_mut() = status;
+        self.refresh();
+    }
+
+    /// A change did not go through; Teams' status comes back by itself.
+    pub fn failed(&self, label: &str) {
+        if let Some(toast) = self.toast.borrow().as_ref() {
+            toast(&format!("{label} failed"));
+        }
+    }
+
+    /// Your name and picture arrive after sign-in.
+    pub fn identity_changed(&self) {
+        let name = self.context.backend.my_name().unwrap_or_default();
+        self.header_name.set_label(&name);
+        self.header_avatar.set_text(Some(&name));
+        let me = self.context.me();
+        let picture = self.context.avatar(me.as_deref(), &name, 40);
+        self.header_avatar
+            .set_custom_image(picture.custom_image().as_ref());
+        if let Some(overlay) = self.button.child().and_downcast::<gtk::Overlay>()
+            && let Some(avatar) = overlay.child().and_downcast::<adw::Avatar>()
+        {
+            avatar.set_text(Some(&name));
+            avatar.set_custom_image(picture.custom_image().as_ref());
+        }
+    }
+
+    /// The status Duration applies to: the one you set, unless it is Available.
+    fn duration_target(&self) -> Option<ForcedKind> {
+        self.status
+            .borrow()
+            .forced
+            .map(|forced| forced.kind)
+            .filter(|kind| *kind != ForcedKind::Available)
+    }
+
+    fn set_availability(&self, forced: Option<chatsvc::ForcedAvailability>) {
+        let optimistic = status::with_forced(&self.status.borrow(), forced);
+        self.apply(optimistic);
+        self.context.backend.send(Command::SetAvailability(forced));
+    }
+
+    fn set_note(&self, note: Option<StatusNote>) {
+        let optimistic = status::with_note(&self.status.borrow(), note.clone());
+        self.apply(optimistic);
+        self.context.backend.send(Command::SetStatusNote(note));
+    }
+
+    fn refresh(&self) {
+        let status = self.status.borrow().clone();
+        let summary = summary(&status, &Local::now());
+        show(&self.button_dot, summary.shown);
+        show(&self.header_dot, summary.shown);
+        let state = match &summary.until {
+            Some(until) => format!("{} · {until}", summary.label),
+            None => summary.label.clone(),
+        };
+        self.header_state.set_label(&state);
+        self.button
+            .set_tooltip_text(Some(&format!("Your status: {state}")));
+        let note = status.note.as_ref().map(|note| note.text.trim().to_owned());
+        self.header_note
+            .set_label(note.as_deref().unwrap_or_default());
+        self.header_note
+            .set_visible(note.is_some_and(|note| !note.is_empty()));
+        let current = status.forced.map(|forced| forced.kind.code()).unwrap_or("");
+        self.set.set_state(&current.to_variant());
+        self.duration.set_enabled(self.duration_target().is_some());
+        self.reset.set_enabled(status.forced.is_some());
+    }
+
+    /// Teams' "Set status message" dialog.
+    fn message_dialog(self: &Rc<Self>) {
+        let current = self.status.borrow().note.clone();
+        let buffer = gtk::TextBuffer::new(None);
+        buffer.set_text(
+            current
+                .as_ref()
+                .map(|note| note.text.as_str())
+                .unwrap_or(""),
+        );
+        let text = gtk::TextView::builder()
+            .buffer(&buffer)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .accepts_tab(false)
+            .top_margin(8)
+            .bottom_margin(8)
+            .left_margin(8)
+            .right_margin(8)
+            .height_request(96)
+            .build();
+        text.update_property(&[gtk::accessible::Property::Label(
+            "What's your status message?",
+        )]);
+        let frame = gtk::Frame::builder().child(&text).build();
+        let count = gtk::Label::builder()
+            .xalign(1.0)
+            .css_classes(["caption", "dim-label", "numeric"])
+            .build();
+        let update_count = {
+            let count = count.clone();
+            move |buffer: &gtk::TextBuffer| {
+                let used = buffer.char_count();
+                count.set_label(&format!("{used}/{NOTE_LIMIT}"));
+            }
+        };
+        update_count(&buffer);
+        buffer.connect_changed(move |buffer| {
+            if buffer.char_count() as usize > NOTE_LIMIT {
+                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+                buffer.set_text(&status::clamp_note(&text));
+            }
+            update_count(buffer);
+        });
+        let show_when_messaged = gtk::CheckButton::builder()
+            .label("Show when people message me")
+            .active(current.as_ref().is_some_and(|note| note.show_when_messaged))
+            .build();
+        let labels: Vec<&str> = NoteDuration::ALL.iter().map(|d| d.label()).collect();
+        let clear_after = gtk::DropDown::from_strings(&labels);
+        let default = NoteDuration::ALL
+            .iter()
+            .position(|duration| *duration == NoteDuration::DEFAULT)
+            .unwrap_or(0);
+        clear_after.set_selected(default as u32);
+        let clear_row = gtk::Box::builder().spacing(12).build();
+        clear_row.append(
+            &gtk::Label::builder()
+                .label("Clear status message after")
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        clear_row.append(&clear_after);
+        let body = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .build();
+        body.append(&frame);
+        body.append(&count);
+        body.append(&show_when_messaged);
+        body.append(&clear_row);
+
+        let dialog = adw::AlertDialog::builder()
+            .heading("Set status message")
+            .extra_child(&body)
+            .build();
+        dialog.add_response("cancel", "Cancel");
+        if current.is_some() {
+            dialog.add_response("clear", "Clear message");
+            dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+        }
+        dialog.add_response("done", "Done");
+        dialog.set_response_appearance("done", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("done"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            match response {
+                "clear" => this.set_note(None),
+                "done" => {
+                    let typed = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+                    let typed = status::clamp_note(typed.trim());
+                    if typed.is_empty() {
+                        if current.is_some() {
+                            this.set_note(None);
+                        }
+                        return;
+                    }
+                    let duration = NoteDuration::ALL
+                        .get(clear_after.selected() as usize)
+                        .copied()
+                        .unwrap_or(NoteDuration::DEFAULT);
+                    this.set_note(Some(StatusNote {
+                        text: typed,
+                        show_when_messaged: show_when_messaged.is_active(),
+                        expires_at: duration.expires_at(Local::now()),
+                    }));
+                }
+                _ => {}
+            }
+        });
+        dialog.present(Some(&self.button));
+        text.grab_focus();
+    }
+}

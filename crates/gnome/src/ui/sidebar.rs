@@ -151,7 +151,7 @@ pub struct Sidebar {
 }
 
 impl Sidebar {
-    pub fn new(context: Ctx, menu: &gio::MenuModel) -> Rc<Sidebar> {
+    pub fn new(context: Ctx, menu: &gio::MenuModel, status: &gtk::Widget) -> Rc<Sidebar> {
         let query = Rc::new(RefCell::new(String::new()));
         let chat_model = gio::ListStore::new::<glib::BoxedAnyObject>();
         let chat_filter = {
@@ -218,6 +218,7 @@ impl Sidebar {
             .margin_bottom(6)
             .build();
         let header = adw::HeaderBar::new();
+        header.pack_start(status);
         let search_button = gtk::ToggleButton::builder()
             .icon_name("system-search-symbolic")
             .tooltip_text("Search")

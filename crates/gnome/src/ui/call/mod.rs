@@ -26,7 +26,7 @@ const ANSWER_FAILED: &str = "Could not answer the call";
 const CALL_MISSED: &str = "Call missed";
 const RING_TICK: Duration = Duration::from_secs(1);
 
-type Toast = Box<dyn Fn(&str)>;
+pub(crate) type Toast = Box<dyn Fn(&str)>;
 
 pub fn ring_notification_id(ring_id: u64) -> String {
     format!("ring-{ring_id}")
