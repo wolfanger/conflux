@@ -332,6 +332,7 @@ impl Window {
                 self.status.apply(status);
             }
             Event::StatusFailed(label) => self.status.failed(label),
+            Event::PresenceChanged => self.sidebar.presence_changed(),
             Event::Ring(ring) => self.calls.on_ring(ring),
             Event::RingEnded { ring_id, kind } => self.calls.on_ring_ended(ring_id, kind),
             Event::SendFailed {

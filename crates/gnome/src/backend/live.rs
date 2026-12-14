@@ -22,6 +22,7 @@ const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
+const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
 const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(3),
@@ -136,6 +137,7 @@ async fn supervise(
             log::debug!("own status not loaded: {error}");
         }
     });
+    tokio::spawn(presence_resubscribe_loop(engine.clone()));
     let (nudge, nudges) = mpsc::unbounded_channel();
     tokio::spawn(realtime_loop(
         session,
@@ -182,6 +184,7 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
             } => Some(Event::MessagesChanged(conversation_id)),
             CoreEvent::AvatarsChanged { .. } => Some(Event::AvatarsChanged),
             CoreEvent::PresenceStatusChanged(status) => Some(Event::OwnStatus(status)),
+            CoreEvent::PresenceChanged => Some(Event::PresenceChanged),
             CoreEvent::Error { message } => {
                 log::warn!("sync: {message}");
                 None
@@ -193,6 +196,41 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
         {
             return;
         }
+    }
+}
+
+/// Teams forgets presence subscriptions after a while; Rusty Teams renews them every half hour.
+async fn presence_resubscribe_loop(engine: Arc<Engine>) {
+    let mut interval = tokio::time::interval(PRESENCE_RESUBSCRIBE);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        if let Err(error) = engine.resubscribe_presence().await {
+            log::debug!("presence not resubscribed: {error}");
+        }
+    }
+}
+
+/// Follows and reads presence, then caches it so the next start shows it at once.
+async fn watch_presence(engine: &Engine, user_ids: Vec<String>) {
+    if let Err(error) = engine.watch_presence(&user_ids).await {
+        log::debug!("presence not followed: {error}");
+    }
+    if let Err(error) = engine.refresh_presence(&user_ids).await {
+        log::debug!("presence not read: {error}");
+        return;
+    }
+    let rows: Vec<(String, String)> = user_ids
+        .iter()
+        .filter_map(|user_id| {
+            let presence = engine.presence(user_id)?;
+            let code = crate::status::shown_of(&presence).code();
+            Some((user_id.clone(), code.to_owned()))
+        })
+        .collect();
+    if !rows.is_empty() {
+        let _ = engine.store().upsert_presences(&rows, chrono::Utc::now());
     }
 }
 
@@ -464,5 +502,6 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 let _ = engine.refresh_own_status().await;
             }
         }
+        Command::WatchPresence(user_ids) => watch_presence(engine, user_ids).await,
     }
 }

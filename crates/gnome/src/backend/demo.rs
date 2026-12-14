@@ -3,7 +3,7 @@
 //! after start, so notifications can be tried.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Duration as Span, Local, TimeZone, Utc};
@@ -25,6 +25,30 @@ const SURPRISE_DELAY: Duration = Duration::from_secs(20);
 const ECHO_DELAY: Duration = Duration::from_millis(1200);
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Jonas joins a call a few seconds after the chat list asks, so the dot changes live.
+static JONAS_IN_CALL: AtomicBool = AtomicBool::new(false);
+const PRESENCE_CHANGE: Duration = Duration::from_secs(6);
+
+/// The demo people's presence: Priya available, Jonas available then in a call, Mei away, Tomás
+/// out of office.
+pub fn presence(user_id: &str) -> Option<crate::status::Seen> {
+    use teams_core::{Activity, Availability, Presence};
+    let (availability, activity) = match user_id {
+        "demo-priya" => (Availability::Available, None),
+        "demo-jonas" if JONAS_IN_CALL.load(Ordering::Relaxed) => {
+            (Availability::Busy, Some(Activity::InACall))
+        }
+        "demo-jonas" => (Availability::Available, None),
+        "demo-mei" => (Availability::Away, None),
+        "demo-tomas" => (Availability::Offline, Some(Activity::OutOfOffice)),
+        _ => return None,
+    };
+    Some(crate::status::seen_live(&Presence {
+        availability,
+        activity,
+    }))
+}
 
 pub fn start() -> std::io::Result<(Backend, Events)> {
     let folder = tempfile::Builder::new()
@@ -88,6 +112,16 @@ async fn run(
             Command::SetStatusNote(note) => {
                 status = crate::status::with_note(&status, note);
                 emit(&events, Event::OwnStatus(status.clone()));
+            }
+            Command::WatchPresence(user_ids) => {
+                if user_ids.iter().any(|id| id == JONAS.0) {
+                    let events = events.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(PRESENCE_CHANGE).await;
+                        JONAS_IN_CALL.store(true, Ordering::Relaxed);
+                        emit(&events, Event::PresenceChanged);
+                    });
+                }
             }
             Command::Send {
                 conversation_id,

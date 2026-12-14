@@ -6,6 +6,7 @@ mod browser_host;
 pub mod demo;
 pub mod live;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use store::{MessageRecord, Store};
@@ -40,6 +41,8 @@ pub enum Command {
     SetAvailability(Option<chatsvc::ForcedAvailability>),
     /// Sets your status message, or clears it with `None`.
     SetStatusNote(Option<chatsvc::StatusNote>),
+    /// Follow these people's presence (user ids): read it now and keep it updated.
+    WatchPresence(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +75,8 @@ pub enum Event {
     OwnStatus(chatsvc::PresenceStatus),
     /// A status change did not go through; the label says which ("Status", "Status message").
     StatusFailed(&'static str),
+    /// Someone's presence changed.
+    PresenceChanged,
     /// Someone calls.
     Ring(calling::IncomingRing),
     /// A ring stopped: answered here or elsewhere, declined, or the caller gave up.
@@ -118,6 +123,45 @@ impl Backend {
         if let Some(host) = &self.host {
             crate::runtime::runtime().block_on(host.stop());
         }
+    }
+
+    /// What the chat list and header show for these people (user ids): Teams' live presence,
+    /// else the last one cached.
+    pub fn presences(&self, user_ids: &[String]) -> HashMap<String, crate::status::Seen> {
+        if self.demo {
+            return user_ids
+                .iter()
+                .filter_map(|id| Some((id.clone(), demo::presence(id)?)))
+                .collect();
+        }
+        let engine = self
+            .engine
+            .as_ref()
+            .and_then(|engine| engine.borrow().clone());
+        let mut cached: Option<HashMap<String, String>> = None;
+        let mut found = HashMap::new();
+        for user_id in user_ids {
+            let live = engine
+                .as_ref()
+                .and_then(|engine| engine.presence(user_id))
+                .map(|presence| crate::status::seen_live(&presence));
+            let seen = live.or_else(|| {
+                let cached = cached.get_or_insert_with(|| {
+                    self.store
+                        .presences()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect()
+                });
+                cached
+                    .get(user_id)
+                    .map(|code| crate::status::seen_cached(code))
+            });
+            if let Some(seen) = seen.filter(|seen| seen.shown != crate::status::Shown::Unknown) {
+                found.insert(user_id.clone(), seen);
+            }
+        }
+        found
     }
 
     /// The join link of a meeting chat's meeting, for joining when no meeting is running.

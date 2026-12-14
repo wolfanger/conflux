@@ -5,7 +5,7 @@
 
 use chatsvc::{ForcedAvailability, ForcedKind, PresenceStatus, StatusNote};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
-use teams_core::{Activity, Availability};
+use teams_core::{Activity, Availability, Presence};
 
 pub const CHOICES: [ForcedKind; 6] = [
     ForcedKind::Available,
@@ -83,6 +83,90 @@ pub fn state_label(kind: ForcedKind) -> &'static str {
         ForcedKind::BeRightBack => "Be right back",
         ForcedKind::Away => "Away",
         ForcedKind::Offline => "Offline",
+    }
+}
+
+/// Someone else's presence as the chat list and header show it: the dot and the words, after
+/// Rusty Teams (`crates/app-state/src/data.rs`: `shown_presence`, `activity_label`,
+/// `PresenceKind::label`). A presence from the cache shows no activity, as it may be over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    pub shown: Shown,
+    pub label: &'static str,
+}
+
+impl Shown {
+    pub fn label(self) -> &'static str {
+        match self {
+            Shown::Available => "Available",
+            Shown::Busy => "Busy",
+            Shown::DoNotDisturb => "Do not disturb",
+            Shown::Away => "Away",
+            Shown::OutOfOffice => "Out of office",
+            Shown::Offline => "Offline",
+            Shown::Unknown => "",
+        }
+    }
+
+    /// As Rusty Teams keeps it in the presence cache.
+    pub fn code(self) -> &'static str {
+        match self {
+            Shown::Available => "Available",
+            Shown::Busy => "Busy",
+            Shown::DoNotDisturb => "DoNotDisturb",
+            Shown::Away => "Away",
+            Shown::OutOfOffice => "OutOfOffice",
+            Shown::Offline => "Offline",
+            Shown::Unknown => "Unknown",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Shown {
+        Shown::ALL
+            .into_iter()
+            .find(|shown| shown.code() == code)
+            .unwrap_or(Shown::Unknown)
+    }
+}
+
+pub fn shown_of(presence: &Presence) -> Shown {
+    if presence.activity == Some(Activity::OutOfOffice) {
+        return Shown::OutOfOffice;
+    }
+    match presence.availability {
+        Availability::Available => Shown::Available,
+        Availability::Busy => Shown::Busy,
+        Availability::DoNotDisturb => Shown::DoNotDisturb,
+        Availability::Away => Shown::Away,
+        Availability::Offline => Shown::Offline,
+        Availability::Unknown => Shown::Unknown,
+    }
+}
+
+fn activity_label(activity: Activity) -> &'static str {
+    match activity {
+        Activity::InACall => "In a call",
+        Activity::InAConferenceCall | Activity::InAMeeting => "In a meeting",
+        Activity::Presenting => "Presenting",
+        Activity::OutOfOffice => "Out of office",
+    }
+}
+
+/// A presence Teams just reported.
+pub fn seen_live(presence: &Presence) -> Seen {
+    let shown = shown_of(presence);
+    Seen {
+        shown,
+        label: presence.activity.map_or(shown.label(), activity_label),
+    }
+}
+
+/// A presence from the cache, until Teams answers.
+pub fn seen_cached(code: &str) -> Seen {
+    let shown = Shown::from_code(code);
+    Seen {
+        shown,
+        label: shown.label(),
     }
 }
 
@@ -290,6 +374,48 @@ pub fn with_note(status: &PresenceStatus, note: Option<StatusNote>) -> PresenceS
 
 pub fn clamp_note(text: &str) -> String {
     text.chars().take(NOTE_LIMIT).collect()
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+
+    fn presence(availability: Availability, activity: Option<Activity>) -> Presence {
+        Presence {
+            availability,
+            activity,
+        }
+    }
+
+    #[test]
+    fn others_show_their_activity_over_their_availability() {
+        let in_call = seen_live(&presence(Availability::Busy, Some(Activity::InACall)));
+        assert_eq!((in_call.shown, in_call.label), (Shown::Busy, "In a call"));
+        let meeting = seen_live(&presence(
+            Availability::Busy,
+            Some(Activity::InAConferenceCall),
+        ));
+        assert_eq!(meeting.label, "In a meeting");
+        let away = seen_live(&presence(Availability::Away, None));
+        assert_eq!((away.shown, away.label), (Shown::Away, "Away"));
+        let oof = seen_live(&presence(
+            Availability::Available,
+            Some(Activity::OutOfOffice),
+        ));
+        assert_eq!(
+            (oof.shown, oof.label),
+            (Shown::OutOfOffice, "Out of office")
+        );
+    }
+
+    #[test]
+    fn the_cache_keeps_the_dot_by_its_code() {
+        for shown in Shown::ALL {
+            assert_eq!(Shown::from_code(shown.code()), shown);
+        }
+        assert_eq!(seen_cached("DoNotDisturb").label, "Do not disturb");
+        assert_eq!(seen_cached("junk").shown, Shown::Unknown);
+    }
 }
 
 #[cfg(test)]

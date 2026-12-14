@@ -34,7 +34,7 @@ pub struct StatusMenu {
 }
 
 /// A presence dot in Teams' colours.
-fn dot(size: i32) -> gtk::Box {
+pub(crate) fn dot(size: i32) -> gtk::Box {
     let dot = gtk::Box::builder()
         .width_request(size)
         .height_request(size)
@@ -46,14 +46,14 @@ fn dot(size: i32) -> gtk::Box {
     dot
 }
 
-fn show(dot: &gtk::Box, shown: Shown) {
+pub(crate) fn show(dot: &gtk::Box, shown: Shown) {
     for other in Shown::ALL {
         dot.remove_css_class(other.css_class());
     }
     dot.add_css_class(shown.css_class());
 }
 
-fn with_dot(avatar: &adw::Avatar, dot: &gtk::Box) -> gtk::Overlay {
+pub(crate) fn with_dot(avatar: &adw::Avatar, dot: &gtk::Box) -> gtk::Overlay {
     let overlay = gtk::Overlay::builder()
         .child(avatar)
         .halign(gtk::Align::Center)

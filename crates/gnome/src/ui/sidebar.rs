@@ -23,6 +23,8 @@ struct ChatItem {
     muted: bool,
     meeting: bool,
     avatar_user: Option<String>,
+    /// The other person of a 1:1 chat that is not muted gets a presence dot, as in Rusty Teams.
+    presence_user: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +100,9 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
         } else {
             None
         },
+        presence_user: (one_on_one && !chat.muted && !crate::calls::is_echo_chat(chat))
+            .then(|| other.and_then(|member| member.user_id.clone()))
+            .flatten(),
     }
 }
 
@@ -148,6 +153,10 @@ pub struct Sidebar {
     query: Rc<RefCell<String>>,
     suppress: Cell<bool>,
     on_open: RefCell<Option<OpenHandler>>,
+    presence: RefCell<std::collections::HashMap<String, crate::status::Seen>>,
+    /// The dots in the list, to repaint them without rebuilding the rows.
+    dots: RefCell<Vec<(String, glib::WeakRef<gtk::Box>)>>,
+    watched: RefCell<HashSet<String>>,
 }
 
 impl Sidebar {
@@ -274,6 +283,9 @@ impl Sidebar {
             query,
             suppress: Cell::new(false),
             on_open: RefCell::default(),
+            presence: RefCell::default(),
+            dots: RefCell::default(),
+            watched: RefCell::default(),
         });
 
         let weak = Rc::downgrade(&sidebar);
@@ -351,6 +363,18 @@ impl Sidebar {
         } else {
             self.context
                 .avatar(item.avatar_user.as_deref(), &item.title, 40)
+        };
+        let avatar: gtk::Widget = match &item.presence_user {
+            Some(user_id) => {
+                let dot = super::status::dot(12);
+                let overlay = super::status::with_dot(&avatar, &dot);
+                self.paint_dot(user_id, &dot);
+                self.dots
+                    .borrow_mut()
+                    .push((user_id.clone(), dot.downgrade()));
+                overlay.upcast()
+            }
+            None => avatar.upcast(),
         };
         let title = gtk::Label::builder()
             .label(&item.title)
@@ -469,6 +493,36 @@ impl Sidebar {
     }
 
     /// Reads the sidebar from the cache and updates both lists.
+    fn paint_dot(&self, user_id: &str, dot: &gtk::Box) {
+        match self.presence.borrow().get(user_id) {
+            Some(seen) => {
+                super::status::show(dot, seen.shown);
+                dot.set_visible(true);
+                dot.set_tooltip_text(Some(seen.label));
+            }
+            None => dot.set_visible(false),
+        }
+    }
+
+    /// Someone's presence changed: repaints the dots.
+    pub fn presence_changed(&self) {
+        let users: Vec<String> = self
+            .chat_items
+            .borrow()
+            .iter()
+            .filter_map(|item| item.presence_user.clone())
+            .collect();
+        *self.presence.borrow_mut() = self.context.backend.presences(&users);
+        self.dots
+            .borrow_mut()
+            .retain(|(_, dot)| dot.upgrade().is_some());
+        for (user_id, dot) in self.dots.borrow().iter() {
+            if let Some(dot) = dot.upgrade() {
+                self.paint_dot(user_id, &dot);
+            }
+        }
+    }
+
     pub fn refresh(&self) {
         let data = match self.context.backend.store.sidebar() {
             Ok(data) => data,
@@ -483,6 +537,21 @@ impl Sidebar {
             .iter()
             .map(|chat| chat_item(chat, me.as_deref()))
             .collect();
+        let users: Vec<String> = items
+            .iter()
+            .filter_map(|item| item.presence_user.clone())
+            .collect();
+        let new: Vec<String> = users
+            .iter()
+            .filter(|user_id| self.watched.borrow_mut().insert((*user_id).clone()))
+            .cloned()
+            .collect();
+        if !new.is_empty() {
+            self.context
+                .backend
+                .send(crate::backend::Command::WatchPresence(new));
+        }
+        *self.presence.borrow_mut() = self.context.backend.presences(&users);
         self.suppress.set(true);
         splice_diff(&self.chat_model, &mut self.chat_items.borrow_mut(), items);
         self.suppress.set(false);
