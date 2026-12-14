@@ -244,3 +244,21 @@ popover .presence-dot.offline {
   background-color: black;
   color: white;
 }
+
+/* Files and pictures in messages. */
+.file-card {
+  padding: 2px 4px 2px 2px;
+}
+
+.file-card .file-card-main {
+  padding: 6px 8px;
+}
+
+.message-image {
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--window-fg-color) 6%, transparent);
+}
+
+.image-button {
+  padding: 0;
+}

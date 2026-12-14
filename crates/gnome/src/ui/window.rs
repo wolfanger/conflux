@@ -97,9 +97,25 @@ impl Window {
             .css_classes(["pill", "suggested-action", "join-button"])
             .visible(false)
             .build();
+        // Teams' "Shared" tab of a chat: its files and links.
+        let shared_button = gtk::Button::builder()
+            .icon_name("folder-documents-symbolic")
+            .tooltip_text("Shared files and links (Alt+Shift+S)")
+            .action_name("win.shared")
+            .build();
         content_header.pack_end(&call_button);
         content_header.pack_end(&video_button);
+        content_header.pack_end(&shared_button);
         content_header.pack_end(&join_button);
+        let shared_action = gio::SimpleAction::new("shared", None);
+        shared_action.set_enabled(false);
+        window.add_action(&shared_action);
+        {
+            let button = shared_button.clone();
+            shared_action
+                .connect_enabled_notify(move |action| button.set_visible(action.is_enabled()));
+            shared_button.set_visible(false);
+        }
         let call_action = gio::SimpleAction::new("audio-call", None);
         call_action.set_enabled(false);
         window.add_action(&call_action);
@@ -435,11 +451,22 @@ impl Window {
         let callable = self.callable(&target);
         self.call_action.set_enabled(callable);
         self.video_action.set_enabled(callable);
+        self.enable_shared();
         self.refresh_join(&target);
         self.content_stack.set_visible_child_name("conversation");
         self.conversation.open(target.clone());
         self.withdraw(&target.id);
         self.mark_read_if_seen();
+    }
+
+    fn enable_shared(&self) {
+        if let Some(action) = self
+            .window
+            .lookup_action("shared")
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_enabled(true);
+        }
     }
 
     /// A 1:1 chat's header says the other person's status under their name, as in Rusty Teams.
@@ -499,6 +526,20 @@ impl Window {
     }
 
     fn add_meeting_actions(self: &Rc<Self>) {
+        if let Some(shared) = self
+            .window
+            .lookup_action("shared")
+            .and_downcast::<gio::SimpleAction>()
+        {
+            let weak = Rc::downgrade(self);
+            shared.connect_activate(move |_, _| {
+                if let Some(window) = weak.upgrade()
+                    && let Some(target) = window.conversation.target()
+                {
+                    super::files::show_shared(&window.context, &window.window, &target);
+                }
+            });
+        }
         let join = gio::SimpleAction::new("join-meeting", None);
         let weak = Rc::downgrade(self);
         join.connect_activate(move |_, _| {

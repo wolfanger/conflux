@@ -34,7 +34,12 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Chat list with unread, muted and meeting chats, previews and times; search
 - Teams and channels, collapsible, unread channels in bold
 - Messages: day separators, sender grouping, own messages on the right, rich text (bold, italics,
-  links, lists, code, quotes, tables as text), reactions, edited and importance labels, file names
+  links, lists, code, quotes, tables as text), reactions, edited and importance labels
+- Pictures in messages (click opens the image viewer) and file cards: a click downloads into
+  Downloads with progress, the next click shows it in its folder; Open in browser and Copy link.
+  Loop components open in the browser
+- Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,
+  in "This week" and "Earlier", downloading like the cards
 - Channel posts as cards with their replies, Reply and new posts
 - Sending (Markdown, like the GPUI composer), drafts per conversation, failed sends come back
 - Live updates over the Teams realtime socket, read state synced to Teams
@@ -75,8 +80,9 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: Meet now, meeting features (chat, raise hand, reactions, lobby admission), calendar,
-activity feed, adding reactions, editing and deleting, images and file downloads, @mention
-picker, message search, guest orgs, personal Teams accounts, Flatpak. Per
+activity feed, adding reactions, editing and deleting, sending files, a channel's Files tab
+(the SharePoint library), @mention picker, message search, guest orgs, personal Teams accounts,
+Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
 
@@ -107,6 +113,10 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   GPUI types, so they cannot be shared as they are. When upstream changes its sign-in or sync
   supervisor, port the change here too. `calls/launcher.rs` is the same for
   `crates/app-state/src/call/launcher.rs`.
+- `files.rs` holds what is pure about shared files (names in Downloads, size labels, the Shared
+  list) after `crates/app-base/src/downloads.rs` and `channel_files.rs`; `ui/files.rs` draws the
+  cards, pictures and the Shared dialog after `crates/app/src/views/attachments.rs` and
+  `shared_tab.rs`.
 - `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
   tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
 - Call tones come from the Teams CDN, as in Teams, and are cached in

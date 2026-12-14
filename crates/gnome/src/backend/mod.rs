@@ -12,6 +12,19 @@ use std::sync::Arc;
 use store::{MessageRecord, Store};
 use tokio::sync::{mpsc, watch};
 
+/// How a download goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadEvent {
+    Progress(u8),
+    Done(Result<std::path::PathBuf, String>),
+}
+
+const DEMO_DOWNLOAD_STEPS: u8 = 10;
+const DEMO_DOWNLOAD_STEP: std::time::Duration = std::time::Duration::from_millis(150);
+const IMAGE_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long a picture another view is fetching is waited for: 20 × 500 ms.
+const IMAGE_RETRIES: usize = 20;
+
 /// The sync engine once signed in; the UI reads through it what is not in the cache.
 pub(crate) type EngineWatch = watch::Receiver<Option<Arc<teams_core::SyncEngine<graph::Graph>>>>;
 
@@ -164,6 +177,65 @@ impl Backend {
         found
     }
 
+    /// Where downloads go: the Downloads folder; the demo keeps its own in the temp folder.
+    pub fn downloads_directory(&self) -> std::path::PathBuf {
+        if self.demo {
+            std::env::temp_dir().join(format!("{}-demo-downloads", crate::paths::scope()))
+        } else {
+            crate::files::downloads_directory()
+        }
+    }
+
+    /// Downloads a shared file into the downloads folder under a free name.
+    pub fn download(&self, card: &teams_core::FileCard) -> async_channel::Receiver<DownloadEvent> {
+        let (sender, receiver) = async_channel::unbounded();
+        let directory = self.downloads_directory();
+        let (name, url, demo) = (card.name.clone(), card.open_url.clone(), self.demo);
+        let engine = self
+            .engine
+            .as_ref()
+            .and_then(|engine| engine.borrow().clone());
+        crate::runtime::spawn(async move {
+            let outcome = match (demo, engine) {
+                (true, _) => demo_download(&directory, &name, &sender).await,
+                (false, Some(engine)) => save_file(&engine, &url, &directory, &name, &sender).await,
+                (false, None) => Err("Not connected to Teams yet".to_owned()),
+            };
+            let _ = sender.send(DownloadEvent::Done(outcome)).await;
+        });
+        receiver
+    }
+
+    /// The file of a picture in a message, downloaded once and then kept.
+    pub async fn image_file(&self, image: &teams_core::ImageRef) -> Option<std::path::PathBuf> {
+        let engine = self.engine.as_ref()?.borrow().clone()?;
+        if let Some(path) = engine.image_path(image) {
+            return Some(path);
+        }
+        let image = image.clone();
+        crate::runtime::run(async move {
+            match engine.fetch_image(&image).await {
+                Ok(Some(path)) => Some(path),
+                // Another view fetches it right now.
+                Ok(None) => {
+                    for _ in 0..IMAGE_RETRIES {
+                        tokio::time::sleep(IMAGE_RETRY).await;
+                        if let Some(path) = engine.image_path(&image) {
+                            return Some(path);
+                        }
+                    }
+                    None
+                }
+                Err(error) => {
+                    log::debug!("picture not loaded: {error}");
+                    None
+                }
+            }
+        })
+        .await
+        .flatten()
+    }
+
     /// The join link of a meeting chat's meeting, for joining when no meeting is running.
     pub async fn meeting_join_url(&self, chat_id: &str) -> Option<String> {
         let engine = self.engine.as_ref()?.borrow().clone()?;
@@ -254,4 +326,83 @@ pub fn incoming_for(store: &Store, record: &MessageRecord, me: Option<&str>) -> 
         title: format!("{sender} mentioned you in {team} > {}", channel.name),
         body: text,
     })
+}
+
+/// Writes into a part file next to the target and gives it a free name once complete, so an
+/// unfinished download never looks like a file.
+fn part_file(directory: &std::path::Path, name: &str) -> Result<tempfile::NamedTempFile, String> {
+    std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    let mut builder = tempfile::Builder::new();
+    let prefix = format!(".{}.", crate::files::safe_file_name(name));
+    builder.prefix(&prefix).suffix(".part");
+    // tempfile makes 0600; a download gets the usual 0666 minus the umask.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    builder
+        .tempfile_in(directory)
+        .map_err(|error| error.to_string())
+}
+
+fn finish_part(
+    mut part: tempfile::NamedTempFile,
+    directory: &std::path::Path,
+    name: &str,
+) -> Result<std::path::PathBuf, String> {
+    loop {
+        let target = directory.join(crate::files::free_name(directory, name));
+        match part.persist_noclobber(&target) {
+            Ok(_) => return Ok(target),
+            // Taken meanwhile: the next free name.
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                part = error.file;
+            }
+            Err(error) => return Err(error.error.to_string()),
+        }
+    }
+}
+
+async fn save_file(
+    engine: &teams_core::SyncEngine<graph::Graph>,
+    url: &str,
+    directory: &std::path::Path,
+    name: &str,
+    events: &async_channel::Sender<DownloadEvent>,
+) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    let mut part = part_file(directory, name)?;
+    {
+        let file = part.as_file_mut();
+        let progress = |percent| {
+            let _ = events.try_send(DownloadEvent::Progress(percent));
+        };
+        engine
+            .download_file(url, |bytes| file.write_all(bytes), progress)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    finish_part(part, directory, name)
+}
+
+/// The demo pretends to download and writes a short note under the file's name.
+async fn demo_download(
+    directory: &std::path::Path,
+    name: &str,
+    events: &async_channel::Sender<DownloadEvent>,
+) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    for step in 1..=DEMO_DOWNLOAD_STEPS {
+        tokio::time::sleep(DEMO_DOWNLOAD_STEP).await;
+        let _ = events
+            .send(DownloadEvent::Progress(
+                (u16::from(step) * 100 / u16::from(DEMO_DOWNLOAD_STEPS)) as u8,
+            ))
+            .await;
+    }
+    let mut part = part_file(directory, name)?;
+    part.write_all(b"A file from the Teams RS demo.\n")
+        .map_err(|error| error.to_string())?;
+    finish_part(part, directory, name)
 }

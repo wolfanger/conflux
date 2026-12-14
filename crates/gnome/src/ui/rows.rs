@@ -31,6 +31,8 @@ pub struct MessageItem {
     pub first: bool,
     pub importance: MessageImportance,
     pub reactions: Vec<(String, usize, bool)>,
+    pub files: Vec<teams_core::FileCard>,
+    pub images: Vec<teams_core::ImageRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,19 +62,20 @@ fn event_text(record: &MessageRecord) -> String {
 
 fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
     let plain = teams_core::readable_text(record);
+    // Files and pictures show below the text.
+    let (files, images) = if record.deleted {
+        (Vec::new(), Vec::new())
+    } else {
+        (teams_core::files(record), teams_core::images(record))
+    };
     let markup = if record.deleted {
         String::new()
     } else {
-        let mut markup = markup::spans_to_markup(&teams_core::message_spans(record));
-        let files = teams_core::files(record);
-        for file in &files {
-            if !markup.is_empty() {
-                markup.push('\n');
-            }
-            markup.push_str("📎 ");
-            markup.push_str(&markup::escape(&file.name));
-        }
-        if markup.is_empty() && record.attachments_json.len() > 2 {
+        let mut markup = markup::spans_to_markup(&teams_core::message_spans(record))
+            .trim_end()
+            .to_owned();
+        let shown = !files.is_empty() || !images.is_empty();
+        if markup.is_empty() && !shown && record.attachments_json.len() > 2 {
             markup.push_str("<i>[Attachment]</i>");
         }
         markup
@@ -99,6 +102,8 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
             .into_iter()
             .map(|summary| (summary.emoji, summary.count, summary.mine))
             .collect(),
+        files,
+        images,
     }
 }
 
@@ -280,7 +285,30 @@ fn importance_label(text: &str, class: &str) -> gtk::Label {
         .build()
 }
 
-fn bubble(item: &MessageItem) -> gtk::Box {
+/// The pictures and file cards of a message, below its text.
+fn attachments(context: &Ctx, item: &MessageItem) -> Option<gtk::Box> {
+    if item.files.is_empty() && item.images.is_empty() {
+        return None;
+    }
+    let column = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    for image in &item.images {
+        column.append(&super::files::image_widget(context, image));
+    }
+    for card in &item.files {
+        column.append(&super::files::file_card(context, card));
+    }
+    Some(column)
+}
+
+/// Text only when there is some: a message of just a picture or a file shows no empty line.
+fn has_text(item: &MessageItem) -> bool {
+    item.deleted || !item.markup.is_empty() || (item.files.is_empty() && item.images.is_empty())
+}
+
+fn bubble(context: &Ctx, item: &MessageItem) -> gtk::Box {
     let bubble = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(4)
@@ -304,7 +332,12 @@ fn bubble(item: &MessageItem) -> gtk::Box {
                 .build(),
         );
     }
-    bubble.append(&body_label(item));
+    if has_text(item) {
+        bubble.append(&body_label(item));
+    }
+    if let Some(attachments) = attachments(context, item) {
+        bubble.append(&attachments);
+    }
     if !item.first {
         bubble.set_tooltip_text(Some(&item.time));
     }
@@ -342,7 +375,7 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
             row.append(&gtk::Box::builder().width_request(32).build());
         }
     }
-    let bubble = bubble(item);
+    let bubble = bubble(context, item);
     if item.own {
         bubble.set_halign(gtk::Align::End);
     } else {
@@ -392,7 +425,12 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Box
                 .build(),
         );
     }
-    content.append(&body_label(item));
+    if has_text(item) {
+        content.append(&body_label(item));
+    }
+    if let Some(attachments) = attachments(context, item) {
+        content.append(&attachments);
+    }
     if let Some(reactions) = reactions_box(item) {
         content.append(&reactions);
     }

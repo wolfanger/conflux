@@ -2,6 +2,7 @@ pub mod call;
 mod composer;
 mod conversation;
 mod device_row;
+pub mod files;
 mod preferences;
 mod rows;
 mod sidebar;
@@ -31,6 +32,8 @@ pub struct Context {
     avatars: RefCell<HashMap<String, Option<gdk::Texture>>>,
     requested: RefCell<HashSet<String>>,
     pending: RefCell<Vec<String>>,
+    /// Downloads of shared files, by link.
+    pub downloads: files::Downloads,
 }
 
 pub type Ctx = Rc<Context>;
@@ -42,6 +45,7 @@ impl Context {
             avatars: RefCell::default(),
             requested: RefCell::default(),
             pending: RefCell::default(),
+            downloads: files::Downloads::default(),
         })
     }
 

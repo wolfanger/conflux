@@ -258,6 +258,24 @@ fn message(
     }
 }
 
+/// Files shared with the message: (name, size in bytes).
+fn with_files(mut record: MessageRecord, files: &[(&str, u64)]) -> MessageRecord {
+    let list: Vec<_> = files
+        .iter()
+        .map(|(name, size)| {
+            serde_json::json!({
+                "content_type": "reference",
+                "name": name,
+                "url": format!("https://example.com/files/{name}"),
+                "text": null,
+                "size": size,
+            })
+        })
+        .collect();
+    record.attachments_json = serde_json::Value::Array(list).to_string();
+    record
+}
+
 fn reactions(mut record: MessageRecord, reactions: &[(&str, &str)]) -> MessageRecord {
     let list: Vec<_> = reactions
         .iter()
@@ -415,6 +433,18 @@ pub fn seed(store: &Store) {
             at(1, 16, 52),
             "<p>Thanks both, I'll update the calendar invite.</p>",
         ),
+        with_files(
+            message(
+                SURPRISE_CHAT,
+                MEI,
+                at(1, 17, 5),
+                "<p>Whiteboard from the planning session, and the checklist:</p><p><img src=\"https://example.com/images/whiteboard.png\" width=\"1280\" height=\"720\" alt=\"Whiteboard\"></p>",
+            ),
+            &[
+                ("Release-Checklist-Q4.xlsx", 48_213),
+                ("Rollout-Plan.pdf", 2_306_867),
+            ],
+        ),
         message(
             SURPRISE_CHAT,
             PRIYA,
@@ -427,11 +457,14 @@ pub fn seed(store: &Store) {
             at(2, 10, 0),
             "<p>Hi! Send me anything and I'll repeat it. Try <b>bold</b>, <i>italics</i> or a list.</p>",
         ),
-        message(
-            "demo-chat-jonas",
-            JONAS,
-            at(3, 14, 5),
-            "<p>Here are the slides from yesterday.</p>",
+        with_files(
+            message(
+                "demo-chat-jonas",
+                JONAS,
+                at(3, 14, 5),
+                "<p>Here are the slides from yesterday.</p>",
+            ),
+            &[("Q4-Review.pptx", 3_250_000)],
         ),
         message(
             "demo-chat-jonas",

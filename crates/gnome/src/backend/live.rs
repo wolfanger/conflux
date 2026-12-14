@@ -23,6 +23,7 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
 const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
+const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(3),
@@ -128,7 +129,18 @@ async fn supervise(
     tokio::spawn(msal_key_loop(session.clone()));
     // Signed in: register for calls, so this device rings too.
     calls.begin(transport, events.clone());
-    let engine = Arc::new(SyncEngine::new(Graph::new(session.clone()), store));
+    // Pictures in messages are kept as files, as Rusty Teams does, so the views can load them.
+    let build = || SyncEngine::new(Graph::new(session.clone()), store.clone());
+    let engine = build()
+        .with_image_dir(
+            &crate::paths::data_dir().join("images"),
+            IMAGE_CACHE_MAX_BYTES,
+        )
+        .unwrap_or_else(|error| {
+            log::warn!("image folder not usable: {error}");
+            build()
+        });
+    let engine = Arc::new(engine);
     let _ = engine_tx.send(Some(engine.clone()));
     tokio::spawn(forward_core_events(engine.clone(), events.clone()));
     let own_status = engine.clone();

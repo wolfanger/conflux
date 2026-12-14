@@ -5,6 +5,7 @@
 mod application;
 mod backend;
 mod calls;
+mod files;
 mod format;
 mod markup;
 mod paths;

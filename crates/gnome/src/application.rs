@@ -310,6 +310,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     app.set_accels_for_action("app.quit", &["<Control>q"]);
     app.set_accels_for_action("win.audio-call", &["<Alt><Shift>a"]);
     app.set_accels_for_action("win.video-call", &["<Alt><Shift>v"]);
+    app.set_accels_for_action("win.shared", &["<Alt><Shift>s"]);
     app.set_accels_for_action("app.preferences", &["<Control>comma"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
 }

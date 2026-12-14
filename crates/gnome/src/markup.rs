@@ -157,7 +157,8 @@ fn push_span(out: &mut String, span: &Span) {
                 out.push('\n');
             }
         }
-        Span::Image { .. } => out.push_str("<i>[Image]</i>"),
+        // Pictures show below the text (ui/files.rs).
+        Span::Image { .. } => {}
         Span::CustomEmoji { name, .. } => {
             out.push('(');
             out.push_str(&escape(name));
