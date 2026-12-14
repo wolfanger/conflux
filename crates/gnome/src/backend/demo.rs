@@ -70,7 +70,7 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
             calls: crate::calls::Calls::Demo,
             host: None,
             engine: None,
-            _keep: Some(Arc::new(folder)),
+            demo_folder: Some(Arc::new(folder)),
         },
         event_receiver,
     ))

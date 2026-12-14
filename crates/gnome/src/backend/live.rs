@@ -69,7 +69,7 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
             calls: crate::calls::Calls::Live(launcher),
             host: Some(host),
             engine: Some(engine_watch),
-            _keep: None,
+            demo_folder: None,
         },
         event_receiver,
     ))

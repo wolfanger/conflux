@@ -116,7 +116,9 @@ pub struct Backend {
     host: Option<browser_host::BrowserHost>,
     engine: Option<EngineWatch>,
     /// Keeps the demo database folder alive for the process lifetime.
-    _keep: Option<Arc<tempfile::TempDir>>,
+    /// The demo's cache, removed at shutdown: the backend lives until the process ends, so its
+    /// drop would not run.
+    demo_folder: Option<Arc<tempfile::TempDir>>,
 }
 
 pub type Events = async_channel::Receiver<Event>;
@@ -130,6 +132,11 @@ impl Backend {
     /// Stops ringing on this device and the sign-in browser, so its profile is free for the next
     /// start. Blocks briefly.
     pub fn shutdown(&self) {
+        if let Some(folder) = &self.demo_folder
+            && let Err(error) = std::fs::remove_dir_all(folder.path())
+        {
+            log::debug!("demo folder not removed: {error}");
+        }
         if let crate::calls::Calls::Live(launcher) = &self.calls {
             crate::runtime::runtime().block_on(launcher.stop());
         }
