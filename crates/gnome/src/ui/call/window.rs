@@ -12,14 +12,14 @@ use std::time::Instant;
 use adw::prelude::*;
 use calling::video_frame::{VideoHub, VideoKey, VideoPicture};
 use calling::{
-    CallCommand, CallHandle, CallUpdate, DeviceChoice, EndReason, MuteCommand, ShareKind,
-    SharePicker, VideoWant,
+    CallCommand, CallHandle, CallUpdate, DeviceChoice, EndReason, HoldState, MuteCommand,
+    ShareKind, SharePicker, VideoWant,
 };
 use gtk::{gdk, gio, glib};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::CallUi;
-use super::model::{self, CallModel, Changed, Tile};
+use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
 use crate::ui::Ctx;
@@ -187,6 +187,15 @@ pub struct CallWindow {
     share_popover: gtk::PopoverMenu,
     stop_share: gtk::Button,
     speaker_popover: gtk::PopoverMenu,
+    more_popover: gtk::PopoverMenu,
+    stage_stack: gtk::Stack,
+    held_page: adw::StatusPage,
+    resume: gtk::Button,
+    consult_bar: gtk::Box,
+    consult_label: gtk::Label,
+    consult_resume: gtk::Button,
+    consult_transfer: gtk::Button,
+    consult: RefCell<Option<Consult>>,
     meter: LevelMeter,
     actions: gio::SimpleActionGroup,
     end_page: adw::StatusPage,
@@ -288,6 +297,46 @@ impl CallWindow {
         self_view_box.set_margin_bottom(12);
         stage_overlay.add_overlay(&self_view_box);
         let share_banner = adw::Banner::builder().button_label("Stop sharing").build();
+        // On hold the stage says so, with Resume when you held the call.
+        let resume = gtk::Button::builder()
+            .label("Resume")
+            .action_name("call.hold")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill", "suggested-action"])
+            .build();
+        let held_page = adw::StatusPage::builder()
+            .icon_name("media-playback-pause-symbolic")
+            .title(model::ON_HOLD)
+            .child(&resume)
+            .build();
+        let stage_stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        stage_stack.add_named(&stage_overlay, Some("call"));
+        stage_stack.add_named(&held_page, Some("held"));
+        // A consult call: the first call waits on hold until it is transferred or resumed.
+        let consult_label = gtk::Label::builder()
+            .hexpand(true)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["heading"])
+            .build();
+        let consult_resume = gtk::Button::builder()
+            .action_name("call.consult-resume")
+            .build();
+        let consult_transfer = gtk::Button::builder()
+            .label("Transfer")
+            .action_name("call.consult-transfer")
+            .css_classes(["suggested-action"])
+            .build();
+        let consult_bar = gtk::Box::builder()
+            .spacing(12)
+            .visible(false)
+            .css_classes(["consult-bar"])
+            .build();
+        consult_bar.append(&consult_label);
+        consult_bar.append(&consult_resume);
+        consult_bar.append(&consult_transfer);
 
         let meter = LevelMeter::new();
         let camera_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
@@ -314,6 +363,14 @@ impl CallWindow {
             .css_classes(["sharing"])
             .build();
         let speaker_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        let more_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        let more = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text("More")
+            .direction(gtk::ArrowType::Up)
+            .popover(&more_popover)
+            .visible(info.kind == CallKind::Direct)
+            .build();
         let mic = adw::SplitButton::builder()
             .icon_name("microphone-sensitivity-high-symbolic")
             .action_name("call.mute")
@@ -352,12 +409,14 @@ impl CallWindow {
         controls.append(&share);
         controls.append(&stop_share);
         controls.append(&speaker);
+        controls.append(&more);
         controls.append(&leave);
 
         let call_view = adw::ToolbarView::new();
         call_view.add_top_bar(&header);
         call_view.add_top_bar(&share_banner);
-        call_view.set_content(Some(&stage_overlay));
+        call_view.add_top_bar(&consult_bar);
+        call_view.set_content(Some(&stage_stack));
         call_view.add_bottom_bar(&controls);
 
         let retry = gtk::Button::builder()
@@ -426,6 +485,15 @@ impl CallWindow {
             share_popover,
             stop_share,
             speaker_popover,
+            more_popover,
+            stage_stack,
+            held_page,
+            resume,
+            consult_bar,
+            consult_label,
+            consult_resume,
+            consult_transfer,
+            consult: RefCell::default(),
             meter,
             actions: gio::SimpleActionGroup::new(),
             end_page,
@@ -490,12 +558,45 @@ impl CallWindow {
         this.refresh_camera();
         this.refresh_share();
         this.refresh_devices();
+        this.refresh_hold();
         this.listen(updates);
         this
     }
 
-    fn send(&self, command: CallCommand) {
+    pub fn send(&self, command: CallCommand) {
         let _ = self.commands.send(command);
+    }
+
+    pub fn model(&self) -> std::cell::Ref<'_, CallModel> {
+        self.model.borrow()
+    }
+
+    /// Makes this the consult call of a transfer.
+    pub fn set_consult(&self, consult: Consult) {
+        *self.consult.borrow_mut() = Some(consult);
+        self.refresh_consult();
+    }
+
+    pub fn consult(&self) -> Option<Consult> {
+        self.consult.borrow().clone()
+    }
+
+    pub fn update_consult(&self, change: impl FnOnce(&mut Consult)) {
+        if let Some(consult) = self.consult.borrow_mut().as_mut() {
+            change(consult);
+        }
+        self.refresh_consult();
+    }
+
+    /// The held call went away: this is an ordinary call again.
+    pub fn end_consult(&self) {
+        self.consult.borrow_mut().take();
+        self.refresh_consult();
+        self.refresh_hold();
+    }
+
+    pub fn notice(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::new(text));
     }
 
     pub fn hang_up(&self) {
@@ -670,6 +771,42 @@ impl CallWindow {
                 this.send(CallCommand::StopShare);
             }
         });
+        let weak = Rc::downgrade(self);
+        let hold = gio::SimpleAction::new("hold", None);
+        hold.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                let held = this.model.borrow().hold == HoldState::Local;
+                this.send(CallCommand::Hold(!held));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let transfer = gio::SimpleAction::new("transfer", None);
+        transfer.connect_activate(move |_, _| {
+            if let (Some(this), Some(calls)) = (
+                weak.upgrade(),
+                weak.upgrade().and_then(|this| this.calls.upgrade()),
+            ) {
+                calls.open_transfer(&this);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let consult_resume = gio::SimpleAction::new("consult-resume", None);
+        consult_resume.connect_activate(move |_, _| {
+            if let Some(calls) = weak.upgrade().and_then(|this| this.calls.upgrade()) {
+                calls.consult_resume();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let consult_transfer = gio::SimpleAction::new("consult-transfer", None);
+        consult_transfer.connect_activate(move |_, _| {
+            if let Some(calls) = weak.upgrade().and_then(|this| this.calls.upgrade()) {
+                calls.consult_transfer();
+            }
+        });
+        self.actions.add_action(&hold);
+        self.actions.add_action(&transfer);
+        self.actions.add_action(&consult_resume);
+        self.actions.add_action(&consult_transfer);
         self.actions.add_action(&mute);
         self.actions.add_action(&hang_up);
         self.actions.add_action(&input);
@@ -742,6 +879,8 @@ impl CallWindow {
                 self.refresh_people();
                 self.refresh_camera();
                 self.refresh_share();
+                self.refresh_hold();
+                self.refresh_consult();
             }
             Changed::People => self.refresh_people(),
             Changed::Muted => self.refresh_mute(),
@@ -758,7 +897,14 @@ impl CallWindow {
                 self.refresh_people();
                 self.refresh_devices();
             }
-            Changed::Transfer { .. } => {}
+            Changed::Transfer { succeeded } => {
+                if let Some(calls) = self.calls.upgrade() {
+                    calls.transfer_result(self, succeeded);
+                }
+            }
+            Changed::Replacement(replacement) => {
+                self.update_consult(|consult| consult.replacement = Some(replacement));
+            }
             Changed::Notice(text) => {
                 self.toasts.add_toast(adw::Toast::new(&text));
             }
@@ -1026,10 +1172,63 @@ impl CallWindow {
         }
     }
 
+    fn refresh_hold(&self) {
+        let model = self.model.borrow();
+        let local = model.hold == HoldState::Local;
+        match model.hold {
+            HoldState::Active => self.stage_stack.set_visible_child_name("call"),
+            HoldState::Local | HoldState::Remote => {
+                self.held_page.set_title(if local {
+                    model::ON_HOLD
+                } else {
+                    model::YOU_ON_HOLD
+                });
+                self.resume.set_visible(local);
+                self.stage_stack.set_visible_child_name("held");
+            }
+        }
+        let menu = gio::Menu::new();
+        let section = gio::Menu::new();
+        section.append(
+            Some(if local { "Resume" } else { "Hold" }),
+            Some("call.hold"),
+        );
+        section.append(Some("Transfer..."), Some("call.transfer"));
+        menu.append_section(None, &section);
+        self.more_popover.set_menu_model(Some(&menu));
+        let consulting = self.consult.borrow().is_some();
+        if let Some(action) = self.action("hold") {
+            action.set_enabled(model.can_hold());
+        }
+        if let Some(action) = self.action("transfer") {
+            action.set_enabled(model.can_transfer() && !consulting);
+        }
+    }
+
+    fn refresh_consult(&self) {
+        let consult = self.consult.borrow();
+        let Some(consult) = consult.as_ref() else {
+            self.consult_bar.set_visible(false);
+            return;
+        };
+        self.consult_bar.set_visible(true);
+        self.consult_label.set_label(&consult.banner_text());
+        self.consult_resume
+            .set_label(&format!("Resume {}", consult.held_name));
+        let idle = consult.transfer == ConsultTransfer::Idle;
+        self.consult_resume.set_visible(idle);
+        if let Some(action) = self.action("consult-transfer") {
+            action.set_enabled(consult.ready_to_transfer(&self.model.borrow()));
+        }
+        self.consult_transfer.set_visible(idle);
+    }
+
     fn refresh_share(&self) {
         let model = self.model.borrow();
         let sharing = model.local_share.clone();
         self.share.set_visible(sharing.is_none());
+        // Sharing starts once the call is connected and not on hold.
+        self.share.set_sensitive(model.media_ready());
         self.stop_share.set_visible(sharing.is_some());
         match &sharing {
             Some(source) => {
@@ -1216,12 +1415,13 @@ impl CallWindow {
         self.self_view.set_visible(false);
         self.share_banner.set_revealed(false);
         let kind = self.model.borrow().info.kind;
-        let output = self.model.borrow().output.clone();
         if let Some(calls) = self.calls.upgrade() {
-            calls.call_ended(&reason, &output);
+            calls.call_ended(self, &reason);
         }
+        // A consult call gives way to the held call, without an end page.
+        let consulting = self.consult.borrow().is_some();
         match model::end_screen(&reason, kind) {
-            Some((heading, description)) if self.window.is_visible() => {
+            Some((heading, description)) if self.window.is_visible() && !consulting => {
                 self.end_page.set_title(heading);
                 self.end_page.set_description(Some(description));
                 let can_retry =

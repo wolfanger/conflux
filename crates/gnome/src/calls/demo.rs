@@ -230,6 +230,12 @@ async fn run(mut control: CallControl, info: CallInfo) {
         since: Instant::now(),
     }));
     control.send(CallUpdate::Roster(roster(&info, None)));
+    if info.kind == CallKind::Direct {
+        // What a consulted transfer replaces; the engine learns it from the call's links.
+        control.send(CallUpdate::ReplacementLink(calling::Replacement::of_call(
+            "demo-call-link",
+        )));
+    }
 
     let talkers: Vec<Option<String>> = info
         .people
@@ -303,10 +309,9 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     }
                     control.send(CallUpdate::Hold(if held { HoldState::Local } else { HoldState::Active }));
                 }
-                Some(CallCommand::Transfer { target, .. }) => {
+                Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });
-                    control.send(CallUpdate::Notice(format!("Call transferred to {}", target.display_name)));
-                    end(&control, EndReason::LocalHangup);
+                    end(&control, EndReason::Remote(calling::EndKind::Forwarded));
                     return;
                 }
                 Some(_) => {}

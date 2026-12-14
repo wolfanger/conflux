@@ -166,7 +166,7 @@ fn quit(app: &adw::Application, state: &State) {
     let parent = app.active_window();
     let app = app.clone();
     dialog.connect_response(Some("quit"), move |_, _| {
-        calls.hang_up();
+        calls.hang_up_all();
         // Give the hangup a moment to reach Teams.
         let app = app.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {

@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use calling::video_frame::VideoKey;
 use calling::{
     CallState, CallUpdate, CameraDevice, DeviceChoice, DeviceEntry, DeviceLists, EndKind,
-    EndReason, HoldState, MicSettings, Progress, RosterEntry, SharePicker, ShareSource, TileDetail,
-    VideoWant,
+    EndReason, HoldState, MicSettings, Progress, Replacement, RosterEntry, SharePicker,
+    ShareSource, TileDetail, VideoWant,
 };
 
 use crate::calls::{CallInfo, CallKind};
@@ -44,6 +44,8 @@ pub enum Changed {
     Transfer {
         succeeded: bool,
     },
+    /// The link a consulted transfer replaces.
+    Replacement(Replacement),
     Notice(String),
     Ended(EndReason),
 }
@@ -208,6 +210,7 @@ impl CallModel {
                 Changed::Share
             }
             CallUpdate::TransferResult { succeeded } => Changed::Transfer { succeeded },
+            CallUpdate::ReplacementLink(replacement) => Changed::Replacement(replacement),
             CallUpdate::Notice(text) => Changed::Notice(text),
             _ => Changed::Nothing,
         }
@@ -333,6 +336,25 @@ impl CallModel {
         self.hold != HoldState::Active
     }
 
+    fn one_to_one_live(&self) -> bool {
+        matches!(self.info.kind, CallKind::Direct)
+            && matches!(self.state, CallState::Connected { .. })
+    }
+
+    /// Hold and Resume, as Teams offers them: 1:1 calls, unless the other side holds.
+    pub fn can_hold(&self) -> bool {
+        self.one_to_one_live() && self.hold != HoldState::Remote
+    }
+
+    pub fn can_transfer(&self) -> bool {
+        self.one_to_one_live() && self.hold == HoldState::Active
+    }
+
+    /// The other person of a 1:1 call.
+    pub fn peer(&self) -> Option<Tile> {
+        self.tiles().into_iter().next()
+    }
+
     /// Camera and sharing need a connected call that is not on hold.
     pub fn media_ready(&self) -> bool {
         matches!(self.state, CallState::Connected { .. }) && !self.held()
@@ -365,6 +387,49 @@ impl CallModel {
     /// The microphone switch is drawn as on: not muted and able to send.
     pub fn mic_on(&self) -> bool {
         !self.muted && !self.listen_only
+    }
+}
+
+/// A call made to consult the transfer target while the first call is on hold.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Consult {
+    pub target: crate::calls::Person,
+    pub held_name: String,
+    pub replacement: Option<Replacement>,
+    pub transfer: ConsultTransfer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsultTransfer {
+    Idle,
+    Pending,
+    Done,
+}
+
+impl Consult {
+    pub fn new(target: crate::calls::Person, held_name: String) -> Consult {
+        Consult {
+            target,
+            held_name,
+            replacement: None,
+            transfer: ConsultTransfer::Idle,
+        }
+    }
+
+    /// Transfer works once the consult call is up and its link is known.
+    pub fn ready_to_transfer(&self, model: &CallModel) -> bool {
+        matches!(model.state, CallState::Connected { .. })
+            && self.replacement.is_some()
+            && self.transfer == ConsultTransfer::Idle
+    }
+
+    pub fn banner_text(&self) -> String {
+        match self.transfer {
+            ConsultTransfer::Idle => format!("{} is on hold", self.held_name),
+            ConsultTransfer::Pending | ConsultTransfer::Done => {
+                format!("Transferring {} to {}...", self.held_name, self.target.name)
+            }
+        }
     }
 }
 
@@ -472,6 +537,48 @@ mod tests {
             Changed::Share
         );
         assert_eq!(model.video_wants()[0].detail, TileDetail::Small);
+    }
+
+    #[test]
+    fn hold_and_transfer_are_for_connected_one_to_one_calls() {
+        let mut model = direct();
+        assert!(!model.can_hold() && !model.can_transfer());
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(model.can_hold() && model.can_transfer());
+        model.apply(CallUpdate::Hold(HoldState::Local));
+        assert!(model.can_hold(), "Resume stays");
+        assert!(!model.can_transfer());
+        model.apply(CallUpdate::Hold(HoldState::Remote));
+        assert!(!model.can_hold());
+    }
+
+    #[test]
+    fn a_consult_transfers_once_connected_with_a_link() {
+        let mut model = direct();
+        let mut consult = Consult::new(
+            Person {
+                mri: "8:orgid:ben".to_owned(),
+                name: "Ben".to_owned(),
+            },
+            "Ana".to_owned(),
+        );
+        assert_eq!(consult.banner_text(), "Ana is on hold");
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(!consult.ready_to_transfer(&model));
+        let link = Replacement::of_call("link");
+        assert_eq!(
+            model.apply(CallUpdate::ReplacementLink(link.clone())),
+            Changed::Replacement(link.clone())
+        );
+        consult.replacement = Some(link);
+        assert!(consult.ready_to_transfer(&model));
+        consult.transfer = ConsultTransfer::Pending;
+        assert_eq!(consult.banner_text(), "Transferring Ana to Ben...");
+        assert!(!consult.ready_to_transfer(&model));
     }
 
     #[test]

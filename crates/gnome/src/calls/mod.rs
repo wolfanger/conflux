@@ -138,6 +138,46 @@ impl CallInfo {
     }
 }
 
+/// Someone a call can go to: the people of your 1:1 chats, as Rusty Teams offers them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferCandidate {
+    pub person: Person,
+    pub chat_id: String,
+}
+
+/// Transfer targets from the chats, without the person already in the call and the Echo bot.
+pub fn transfer_candidates(
+    chats: &[ChatRecord],
+    me: Option<&str>,
+    peer: Option<&str>,
+) -> Vec<TransferCandidate> {
+    chats
+        .iter()
+        .filter(|chat| is_one_on_one(chat) && !is_echo_chat(chat))
+        .filter_map(|chat| {
+            let info = plan_for_chat(chat, me)?;
+            let person = info.people.into_iter().next()?;
+            (Some(person.mri.as_str()) != peer).then(|| TransferCandidate {
+                person,
+                chat_id: chat.id.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The call that consults the transfer target, beside the held call.
+pub fn consult_info(candidate: &TransferCandidate) -> CallInfo {
+    CallInfo {
+        kind: CallKind::Direct,
+        title: candidate.person.name.clone(),
+        conversation_id: Some(candidate.chat_id.clone()),
+        people: vec![candidate.person.clone()],
+        incoming: false,
+        video: false,
+        meeting: None,
+    }
+}
+
 fn is_one_on_one(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case(ONE_ON_ONE_KIND)
 }
@@ -305,6 +345,14 @@ impl Calls {
         }
     }
 
+    /// A call beside the held one, to talk to the transfer target first.
+    pub fn start_consult(&self, info: &CallInfo) -> CallHandle {
+        match self {
+            Calls::Live(launcher) => launcher.start_consult(info.spec()),
+            Calls::Demo => demo::start(info.clone()),
+        }
+    }
+
     pub fn set_default_camera(&self, camera: DeviceChoice) {
         if let Calls::Live(launcher) = self {
             launcher.set_default_camera(camera);
@@ -464,6 +512,41 @@ mod tests {
             }
         }
         assert!(!parse_mic("noise=off\ngain=true").noise_suppression);
+    }
+
+    #[test]
+    fn transfer_goes_to_the_people_of_one_on_one_chats_but_not_the_peer() {
+        let chats = vec![
+            chat(
+                "a",
+                "oneOnOne",
+                vec![member("me", "Me"), member("ana", "Ana")],
+            ),
+            chat(
+                "b",
+                "oneOnOne",
+                vec![member("me", "Me"), member("ben", "Ben")],
+            ),
+            chat(
+                "g",
+                "group",
+                vec![member("me", "Me"), member("ana", "Ana"), member("cy", "Cy")],
+            ),
+        ];
+        let candidates = transfer_candidates(&chats, Some("me"), Some("8:orgid:ana"));
+        assert_eq!(
+            candidates,
+            vec![TransferCandidate {
+                person: Person {
+                    mri: "8:orgid:ben".to_owned(),
+                    name: "Ben".to_owned(),
+                },
+                chat_id: "b".to_owned(),
+            }]
+        );
+        let consult = consult_info(&candidates[0]);
+        assert_eq!(consult.kind, CallKind::Direct);
+        assert_eq!(consult.title, "Ben");
     }
 }
 

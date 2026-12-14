@@ -3,6 +3,7 @@
 
 pub mod model;
 mod ring;
+mod transfer;
 pub mod window;
 
 use std::cell::RefCell;
@@ -15,7 +16,7 @@ use calling::{
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
-use self::model::CallModel;
+use self::model::{CallModel, Consult, ConsultTransfer};
 use self::ring::RingWindow;
 use self::window::CallWindow;
 use crate::calls::sounds::{Player, Tone};
@@ -26,6 +27,9 @@ use crate::ui::Ctx;
 const NOT_CALLABLE: &str = "This chat cannot be called";
 const ANSWER_FAILED: &str = "Could not answer the call";
 const CALL_MISSED: &str = "Call missed";
+const CALL_TRANSFERRED: &str = "Call transferred";
+const TRANSFER_FAILED: &str = "The transfer did not go through";
+const CONSULT_ENDED: &str = "The consultation ended";
 const RING_TICK: Duration = Duration::from_secs(1);
 
 pub(crate) type Toast = Box<dyn Fn(&str)>;
@@ -44,6 +48,8 @@ pub struct CallUi {
     context: Ctx,
     app: adw::Application,
     current: RefCell<Option<Rc<CallWindow>>>,
+    /// The call on hold while you consult the transfer target.
+    held: RefCell<Option<Rc<CallWindow>>>,
     rings: RefCell<Vec<Ring>>,
     ringtone: RefCell<Option<Player>>,
     /// The last one-shot tone, kept until the next one.
@@ -58,6 +64,7 @@ impl CallUi {
             context,
             app: app.clone(),
             current: RefCell::default(),
+            held: RefCell::default(),
             rings: RefCell::default(),
             ringtone: RefCell::default(),
             tone: RefCell::default(),
@@ -98,10 +105,9 @@ impl CallUi {
     }
 
     pub fn in_call(&self) -> bool {
-        self.current
-            .borrow()
-            .as_ref()
-            .is_some_and(|call| !call.ended())
+        [&self.current, &self.held]
+            .iter()
+            .any(|call| call.borrow().as_ref().is_some_and(|call| !call.ended()))
     }
 
     pub fn present(&self) {
@@ -113,6 +119,19 @@ impl CallUi {
     pub fn hang_up(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.hang_up();
+        }
+    }
+
+    /// Ends the call and the one on hold, as answering another call or quitting does.
+    pub fn hang_up_all(&self) {
+        let held = self.held.borrow_mut().take();
+        if let Some(held) = held {
+            // Closing the hidden window leaves its call.
+            held.window.close();
+        }
+        if let Some(current) = self.current.borrow().as_ref() {
+            current.end_consult();
+            current.hang_up();
         }
     }
 
@@ -211,15 +230,169 @@ impl CallUi {
         }
     }
 
-    /// The call window says its call ended.
-    pub(super) fn call_ended(&self, reason: &EndReason, output: &DeviceChoice) {
+    /// A call window says its call ended.
+    pub(super) fn call_ended(&self, window: &Rc<CallWindow>, reason: &EndReason) {
         if let EndReason::Failed(text) = reason {
             self.notice(text);
         }
+        let output = window.model().output.clone();
         if !matches!(reason, EndReason::Cancelled) {
-            *self.tone.borrow_mut() = Player::play(Tone::CallEnded, output);
+            *self.tone.borrow_mut() = Player::play(Tone::CallEnded, &output);
+        }
+        let is = |slot: &RefCell<Option<Rc<CallWindow>>>| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|call| Rc::ptr_eq(call, window))
+        };
+        if is(&self.held) {
+            // The held call is gone: transferred, or the other side hung up.
+            self.held.borrow_mut().take();
+            let consult = self
+                .current
+                .borrow()
+                .as_ref()
+                .and_then(|call| call.consult());
+            if let Some(current) = self.current.borrow().as_ref()
+                && let Some(consult) = consult
+            {
+                if consult.transfer != ConsultTransfer::Done {
+                    current.notice(&format!("{} hung up", consult.held_name));
+                }
+                current.end_consult();
+            }
+            return;
+        }
+        let consult = window.consult();
+        if is(&self.current)
+            && consult.is_some_and(|consult| consult.transfer != ConsultTransfer::Done)
+        {
+            // The consult call ended without a transfer: back to the held call.
+            let held = self.held.borrow_mut().take();
+            if let Some(held) = held {
+                held.window.present();
+                held.notice(CONSULT_ENDED);
+                self.current.replace(Some(held));
+            }
         }
         // Keep the window object while its end page is up; it goes with the next call.
+    }
+
+    // Transfer.
+
+    /// "Transfer...": the people of your 1:1 chats, without the person in the call.
+    pub(super) fn open_transfer(self: &Rc<Self>, window: &Rc<CallWindow>) {
+        if !window.model().can_transfer() || self.held.borrow().is_some() {
+            return;
+        }
+        let peer = window.model().peer().map(|tile| tile.mri);
+        let chats = self.store().recent_chats(500).unwrap_or_default();
+        let me = self.context.me();
+        let candidates = calls::transfer_candidates(&chats, me.as_deref(), peer.as_deref());
+        let this = Rc::downgrade(self);
+        let call = Rc::downgrade(window);
+        transfer::show(&window.window, &self.context, candidates, move |choice| {
+            let (Some(this), Some(call)) = (this.upgrade(), call.upgrade()) else {
+                return;
+            };
+            match choice {
+                transfer::Choice::Now(candidate) => {
+                    call.notice(&format!("Transferring to {}...", candidate.person.name));
+                    call.send(calling::CallCommand::Transfer {
+                        target: calling::Callee {
+                            mri: candidate.person.mri,
+                            display_name: candidate.person.name,
+                        },
+                        replaces: None,
+                    });
+                }
+                transfer::Choice::ConsultFirst(candidate) => this.consult_first(&call, candidate),
+            }
+        });
+    }
+
+    /// Puts the call on hold and calls the transfer target.
+    fn consult_first(self: &Rc<Self>, call: &Rc<CallWindow>, candidate: calls::TransferCandidate) {
+        let held_name = call
+            .model()
+            .peer()
+            .map(|tile| tile.name)
+            .unwrap_or_else(|| call.model().info.title.clone());
+        call.send(calling::CallCommand::Hold(true));
+        call.window.set_visible(false);
+        self.current.borrow_mut().take();
+        *self.held.borrow_mut() = Some(call.clone());
+        let info = calls::consult_info(&candidate);
+        let handle = self.context.backend.calls.start_consult(&info);
+        self.open(info, handle);
+        if let Some(current) = self.current.borrow().as_ref() {
+            current.set_consult(Consult::new(candidate.person, held_name));
+        }
+    }
+
+    /// The consult bar's Transfer: the held call goes to the person you consulted.
+    pub(super) fn consult_transfer(&self) {
+        let current = self.current.borrow().clone();
+        let held = self.held.borrow().clone();
+        let (Some(current), Some(held)) = (current, held) else {
+            return;
+        };
+        let Some(consult) = current.consult() else {
+            return;
+        };
+        if !consult.ready_to_transfer(&current.model()) {
+            return;
+        }
+        current.update_consult(|consult| consult.transfer = ConsultTransfer::Pending);
+        held.send(calling::CallCommand::Transfer {
+            target: calling::Callee {
+                mri: consult.target.mri,
+                display_name: consult.target.name,
+            },
+            replaces: consult.replacement,
+        });
+    }
+
+    /// "Resume <name>": ends the consult call and takes the held one off hold.
+    pub(super) fn consult_resume(&self) {
+        if let Some(held) = self.held.borrow().as_ref() {
+            held.send(calling::CallCommand::Hold(false));
+        }
+        if let Some(current) = self.current.borrow().as_ref() {
+            current.hang_up();
+        }
+    }
+
+    /// Teams answered a transfer.
+    pub(super) fn transfer_result(&self, window: &CallWindow, succeeded: bool) {
+        let from_held = self
+            .held
+            .borrow()
+            .as_ref()
+            .is_some_and(|held| std::ptr::eq(held.as_ref(), window));
+        if !from_held {
+            // A blind transfer: on success the engine ends the call.
+            if succeeded {
+                self.notice(CALL_TRANSFERRED);
+            } else {
+                window.notice(TRANSFER_FAILED);
+            }
+            return;
+        }
+        let Some(current) = self.current.borrow().clone() else {
+            return;
+        };
+        if succeeded {
+            let target = current.consult().map(|consult| consult.target.name);
+            current.update_consult(|consult| consult.transfer = ConsultTransfer::Done);
+            current.hang_up();
+            self.notice(&match target {
+                Some(name) => format!("Call transferred to {name}"),
+                None => CALL_TRANSFERRED.to_owned(),
+            });
+        } else {
+            current.update_consult(|consult| consult.transfer = ConsultTransfer::Idle);
+            current.notice(TRANSFER_FAILED);
+        }
     }
 
     pub fn set_input(&self, choice: DeviceChoice) {
@@ -398,8 +571,8 @@ impl CallUi {
         let Some(ring) = self.signal(ring_id, RingSignal::Accept) else {
             return;
         };
-        // One call at a time: answering ends the running one.
-        self.hang_up();
+        // One call at a time: answering ends the running one and the held one, as in Rusty Teams.
+        self.hang_up_all();
         let info = CallInfo {
             video: mode == AcceptMode::Video,
             ..CallInfo::incoming(&ring)
