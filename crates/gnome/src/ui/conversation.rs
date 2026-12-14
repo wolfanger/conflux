@@ -159,12 +159,20 @@ impl Conversation {
 
     /// After the list grew: stay at the bottom, or keep the reading position when older messages
     /// came in above.
+    ///
+    /// GTK reports the new height while it lays out the list, and a value set then does not
+    /// move the view until something else changes size; so the value is set after the layout.
     fn settle(&self, adjustment: &gtk::Adjustment) {
-        if let Some(from_bottom) = self.anchor.take() {
+        let from_bottom = match self.anchor.take() {
+            Some(from_bottom) => Some(from_bottom),
+            None if self.stick.get() => None,
+            None => return,
+        };
+        let adjustment = adjustment.clone();
+        glib::idle_add_local_once(move || {
+            let from_bottom = from_bottom.unwrap_or_else(|| adjustment.page_size());
             adjustment.set_value(adjustment.upper() - from_bottom);
-        } else if self.stick.get() {
-            adjustment.set_value(adjustment.upper() - adjustment.page_size());
-        }
+        });
     }
 
     pub fn target(&self) -> Option<Target> {
