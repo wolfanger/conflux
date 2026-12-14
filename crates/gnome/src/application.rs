@@ -6,8 +6,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use crate::backend::{self, Backend, Command};
-use crate::settings::{self, Settings};
+use crate::backend::{self, Backend};
+use crate::settings::Settings;
+use crate::ui::call::CallUi;
 use crate::ui::window::Window;
 use crate::{APP_ID, APP_NAME, Arguments};
 
@@ -43,6 +44,7 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         app.connect_startup(move |app| {
             glib::set_application_name(APP_NAME);
             gtk::Window::set_default_icon_name(APP_ID);
+            crate::calls::sounds::init();
             crate::ui::load_css();
             add_actions(app, &state);
         });
@@ -64,10 +66,18 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
     app.run_with_args(&[program])
 }
 
-fn menu() -> gio::Menu {
+fn menu(demo: bool) -> gio::Menu {
     let menu = gio::Menu::new();
+    if demo {
+        let scenes = gio::Menu::new();
+        scenes.append(
+            Some("Simulate Incoming Call"),
+            Some("app.demo-incoming-call"),
+        );
+        menu.append_section(Some("Demo"), &scenes);
+    }
     let main = gio::Menu::new();
-    main.append(Some("_Preferences"), Some("app.preferences"));
+    main.append(Some("_Settings"), Some("app.preferences"));
     main.append(Some(&format!("_About {APP_NAME}")), Some("app.about"));
     menu.append_section(None, &main);
     let quit = gio::Menu::new();
@@ -101,7 +111,7 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         backend,
         events,
         state.settings.clone(),
-        &menu().upcast(),
+        &menu(state.arguments.demo).upcast(),
     );
     if !(first && state.arguments.background) {
         window.window.present();
@@ -131,15 +141,66 @@ fn fatal(app: &adw::Application, detail: &str) {
         .present();
 }
 
-fn add_actions(app: &adw::Application, state: &Rc<State>) {
-    let quit = gio::ActionEntry::builder("quit")
-        .activate(|app: &adw::Application, _, _| {
-            for window in app.windows() {
-                window.set_visible(false);
+fn quit_now(app: &adw::Application) {
+    for window in app.windows() {
+        window.set_visible(false);
+    }
+    app.quit();
+}
+
+/// Teams asks before quitting ends a call.
+fn quit(app: &adw::Application, state: &State) {
+    let calls = state.window.borrow().as_ref().map(|window| window.calls());
+    let Some(calls) = calls.filter(|calls| calls.in_call()) else {
+        quit_now(app);
+        return;
+    };
+    let dialog = adw::AlertDialog::new(
+        Some(&format!("Quit {APP_NAME}?")),
+        Some("You are still in a call. Quitting hangs up."),
+    );
+    dialog.add_responses(&[("cancel", "Cancel"), ("quit", "Hang up and quit")]);
+    dialog.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
+    dialog.set_close_response("cancel");
+    let parent = app.active_window();
+    let app = app.clone();
+    dialog.connect_response(Some("quit"), move |_, _| {
+        calls.hang_up();
+        // Give the hangup a moment to reach Teams.
+        let app = app.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+            quit_now(&app)
+        });
+    });
+    dialog.present(parent.as_ref());
+}
+
+fn ring_action(
+    name: &str,
+    state: &Rc<State>,
+    act: fn(&Rc<CallUi>, u64),
+) -> gio::ActionEntry<adw::Application> {
+    let state = state.clone();
+    gio::ActionEntry::builder(name)
+        .parameter_type(Some(glib::VariantTy::UINT64))
+        .activate(move |_: &adw::Application, _, parameter| {
+            let Some(ring_id) = parameter.and_then(|value| value.get::<u64>()) else {
+                return;
+            };
+            if let Some(window) = state.window.borrow().as_ref() {
+                act(&window.calls(), ring_id);
             }
-            app.quit();
         })
-        .build();
+        .build()
+}
+
+fn add_actions(app: &adw::Application, state: &Rc<State>) {
+    let quit = {
+        let state = state.clone();
+        gio::ActionEntry::builder("quit")
+            .activate(move |app: &adw::Application, _, _| quit(app, &state))
+            .build()
+    };
     let about = {
         let state = state.clone();
         gio::ActionEntry::builder("about")
@@ -167,8 +228,58 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build()
     };
-    app.add_action_entries([quit, about, preferences, open]);
+    let accept = ring_action("accept-call", state, |calls, ring_id| calls.accept(ring_id));
+    let decline = ring_action("decline-call", state, |calls, ring_id| {
+        calls.decline(ring_id)
+    });
+    let show_ring = ring_action("show-ring", state, |calls, ring_id| {
+        calls.show_ring(ring_id)
+    });
+    app.add_action_entries([quit, about, preferences, open, accept, decline, show_ring]);
+    // Teams' call shortcuts work in every window: the main one, the call and the ring.
+    type CallKey = fn(&Rc<CallUi>);
+    let call_keys: [(&str, &str, CallKey); 4] = [
+        ("call-mute", "<Control><Shift>m", |calls| {
+            calls.toggle_mute()
+        }),
+        ("call-hang-up", "<Control><Shift>h", |calls| calls.hang_up()),
+        ("ring-accept", "<Control><Shift>s", |calls| {
+            if let Some(ring_id) = calls.latest_ring() {
+                calls.accept(ring_id);
+            }
+        }),
+        ("ring-decline", "<Control><Shift>d", |calls| {
+            if let Some(ring_id) = calls.latest_ring() {
+                calls.decline(ring_id);
+            }
+        }),
+    ];
+    for (name, accel, act) in call_keys {
+        let state = state.clone();
+        let entry = gio::ActionEntry::builder(name)
+            .activate(move |_: &adw::Application, _, _| {
+                let calls = state.window.borrow().as_ref().map(|window| window.calls());
+                if let Some(calls) = calls {
+                    act(&calls);
+                }
+            })
+            .build();
+        app.add_action_entries([entry]);
+        app.set_accels_for_action(&format!("app.{name}"), &[accel]);
+    }
+    if state.arguments.demo {
+        let state = state.clone();
+        let demo_ring = gio::ActionEntry::builder("demo-incoming-call")
+            .activate(move |_: &adw::Application, _, _| {
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.calls().demo_ring();
+                }
+            })
+            .build();
+        app.add_action_entries([demo_ring]);
+    }
     app.set_accels_for_action("app.quit", &["<Control>q"]);
+    app.set_accels_for_action("win.audio-call", &["<Alt><Shift>a"]);
     app.set_accels_for_action("app.preferences", &["<Control>comma"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
 }
@@ -197,96 +308,8 @@ fn show_about(state: &State) {
     about.present(parent(state).as_ref());
 }
 
-fn switch_row(title: &str, subtitle: &str, active: bool) -> adw::SwitchRow {
-    adw::SwitchRow::builder()
-        .title(title)
-        .subtitle(subtitle)
-        .active(active)
-        .build()
-}
-
 fn show_preferences(state: &Rc<State>) {
-    let current = state.settings.borrow().clone();
-    let background = switch_row(
-        "Run in Background",
-        "Keep receiving messages and notifications after the window is closed",
-        current.run_in_background,
-    );
-    let autostart = switch_row(
-        "Start on Login",
-        "Start in the background when you log in",
-        current.autostart,
-    );
-    let notifications = switch_row(
-        "Desktop Notifications",
-        "New chat messages and @mentions in channels",
-        current.notifications,
-    );
-    let general = adw::PreferencesGroup::builder().title("Behavior").build();
-    general.add(&background);
-    general.add(&autostart);
-    let alerts = adw::PreferencesGroup::builder()
-        .title("Notifications")
-        .build();
-    alerts.add(&notifications);
-    let page = adw::PreferencesPage::new();
-    page.add(&general);
-    page.add(&alerts);
-
-    let demo = state
-        .backend
-        .borrow()
-        .as_ref()
-        .is_some_and(|backend| backend.demo);
-    if !demo {
-        let sign_in = adw::ButtonRow::builder()
-            .title("Show Sign-In Window")
-            .build();
-        let weak = Rc::downgrade(state);
-        sign_in.connect_activated(move |_| {
-            if let Some(state) = weak.upgrade()
-                && let Some(backend) = state.backend.borrow().as_ref()
-            {
-                backend.send(Command::ShowSignIn);
-            }
-        });
-        let account = adw::PreferencesGroup::builder()
-            .title("Account")
-            .description("Teams runs in a separate browser profile in the background. Its window opens when Microsoft asks you to sign in.")
-            .build();
-        account.add(&sign_in);
-        page.add(&account);
+    if let Some(window) = state.window.borrow().as_ref() {
+        window.show_preferences();
     }
-
-    let dialog = adw::PreferencesDialog::builder()
-        .title("Preferences")
-        .build();
-    dialog.add(&page);
-
-    let save = {
-        let state = state.clone();
-        let (background, autostart, notifications) =
-            (background.clone(), autostart.clone(), notifications.clone());
-        move || {
-            let new = Settings {
-                run_in_background: background.is_active(),
-                autostart: autostart.is_active(),
-                notifications: notifications.is_active(),
-            };
-            let old = state.settings.replace(new.clone());
-            if old.autostart != new.autostart {
-                settings::apply_autostart(new.autostart);
-            }
-            new.save();
-            if let Some(window) = state.window.borrow().as_ref() {
-                window.apply_settings();
-            }
-        }
-    };
-    let save = Rc::new(save);
-    for row in [&background, &autostart, &notifications] {
-        let save = save.clone();
-        row.connect_active_notify(move |_| save());
-    }
-    dialog.present(parent(state).as_ref());
 }

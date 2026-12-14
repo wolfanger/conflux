@@ -11,8 +11,10 @@ pub struct Settings {
     /// Closing the window hides it; the app keeps syncing and notifying.
     pub run_in_background: bool,
     pub notifications: bool,
-    /// Start hidden when the user logs in.
+    /// Start when the user logs in.
     pub autostart: bool,
+    /// Started on login: stay in the background instead of opening the window.
+    pub open_in_background: bool,
 }
 
 impl Default for Settings {
@@ -21,6 +23,7 @@ impl Default for Settings {
             run_in_background: true,
             notifications: true,
             autostart: false,
+            open_in_background: true,
         }
     }
 }
@@ -54,7 +57,7 @@ impl Settings {
 
 /// Writes or removes `~/.config/autostart/<app id>.desktop`. Inside Flatpak this needs the
 /// Background portal instead; the file approach covers installs on the host.
-pub fn apply_autostart(enabled: bool) {
+pub fn apply_autostart(enabled: bool, background: bool) {
     let directory = gtk::glib::user_config_dir().join("autostart");
     let file = directory.join(format!("{}.desktop", crate::APP_ID));
     if !enabled {
@@ -64,8 +67,9 @@ pub fn apply_autostart(enabled: bool) {
     let executable = std::env::current_exe()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|_| crate::PROJECT.to_owned());
+    let flag = if background { " --background" } else { "" };
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{executable}\" --background\nIcon={}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{executable}\"{flag}\nIcon={}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
         crate::APP_NAME,
         crate::APP_ID
     );

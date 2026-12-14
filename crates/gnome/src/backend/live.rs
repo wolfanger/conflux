@@ -44,19 +44,23 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
         host.start(store.clone())
     };
     let (engine_tx, engine_rx) = watch::channel(None);
+    let launcher = crate::calls::launcher::Launcher::new(crate::calls::load_mic(&store));
     crate::runtime::spawn(supervise(
         store.clone(),
         transport,
         events.clone(),
         live_retry,
         engine_tx,
+        launcher.clone(),
     ));
+    crate::calls::sounds::prefetch();
     crate::runtime::spawn(handle_commands(receiver, engine_rx, host.clone(), events));
     Ok((
         Backend {
             store,
             commands,
             demo: false,
+            calls: crate::calls::Calls::Live(launcher),
             host: Some(host),
             _keep: None,
         },
@@ -100,6 +104,7 @@ async fn supervise(
     events: EventSender,
     live_retry: Arc<Notify>,
     engine_tx: watch::Sender<Option<Arc<Engine>>>,
+    calls: Arc<crate::calls::launcher::Launcher>,
 ) {
     emit(&events, Event::Connection(Connection::Connecting));
     let session = loop {
@@ -115,6 +120,8 @@ async fn supervise(
         }
     };
     tokio::spawn(msal_key_loop(session.clone()));
+    // Signed in: register for calls, so this device rings too.
+    calls.begin(transport, events.clone());
     let engine = Arc::new(SyncEngine::new(Graph::new(session.clone()), store));
     let _ = engine_tx.send(Some(engine.clone()));
     tokio::spawn(forward_core_events(engine.clone(), events.clone()));

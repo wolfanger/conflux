@@ -18,7 +18,8 @@ use super::{Backend, Command, Connection, Event, EventSender, Events, emit, inco
 pub const ME: &str = "demo-me";
 const MY_NAME: &str = "Sam Sample";
 const ECHO_CHAT: &str = "demo-chat-echo";
-const ECHO_BOT: &str = "28:demo-echo-bot";
+/// Teams' Echo bot: its chat starts the test call, as in Teams.
+const ECHO_BOT: &str = crate::calls::ECHO_MRI;
 const SURPRISE_CHAT: &str = "demo-chat-release";
 const SURPRISE_DELAY: Duration = Duration::from_secs(20);
 const ECHO_DELAY: Duration = Duration::from_millis(1200);
@@ -42,6 +43,7 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
             store,
             commands,
             demo: true,
+            calls: crate::calls::Calls::Demo,
             host: None,
             _keep: Some(Arc::new(folder)),
         },

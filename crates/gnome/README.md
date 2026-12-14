@@ -1,10 +1,13 @@
 # teams-rs-gnome (crate `teams-rs-gnome`)
 
 The GTK 4 + libadwaita app. It reuses the Teams backend crates of this workspace
-(`session`, `browser`, `graph`, `chatsvc`, `store`, `teams-core`), which come from Rusty Teams.
+(`session`, `browser`, `graph`, `chatsvc`, `store`, `teams-core`, `calling`), which come from
+Rusty Teams.
 The Rusty Teams GPUI app in `crates/app` is left as it is, so upstream changes merge cleanly.
 
 <img src="data/screenshot.png" alt="Teams RS with demo data" width="900">
+
+<img src="data/screenshot-call.png" alt="A demo group call with three people" width="460">
 
 ## Run
 
@@ -16,7 +19,9 @@ crates/gnome/install.sh --uninstall
 ```
 
 The workspace links with `mold`. Without it, build with `RUSTFLAGS="-C link-arg=-fuse-ld=lld"`
-(`install.sh` does this for you).
+(`install.sh` does this for you). Besides GTK 4 and libadwaita the build needs the GStreamer
+development files (`gstreamer` on Arch, `libgstreamer1.0-dev` on Debian and Ubuntu); call tones
+in MP3 need GStreamer's MP3 decoder (`gst-plugins-good` or `gst-libav`) at run time.
 
 Sign-in works like Rusty Teams on Linux: a Chromium- or Firefox-based browser runs headless with
 its own profile (`teams-rs-gnome-chrome` or `-firefox`) and shows a window only when Microsoft
@@ -34,12 +39,29 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Sending (Markdown, like the GPUI composer), drafts per conversation, failed sends come back
 - Live updates over the Teams realtime socket, read state synced to Teams
 - Desktop notifications for chats and channel @mentions; clicking one opens the conversation
-- Runs in the background after the window is closed; start on login (Preferences)
+- Audio calls, on the Teams call engine from `crates/calling`:
+  - the call button in 1:1 and group chats (Alt+Shift+A); the Echo chat starts Teams' test call
+  - a call window, as in Teams: people with a speaking ring and a muted badge, the call's state
+    and length, Mute (Ctrl+Shift+M) and Leave (Ctrl+Shift+H), from any window
+  - microphone menu on the mute button's arrow: pick the microphone, a live level row, noise
+    suppression, automatic mic sensitivity and music mode; speaker menu next to it
+  - incoming calls ring with Teams' ringtone, a ring window and a notification with Decline and
+    Accept (Ctrl+Shift+D / Ctrl+Shift+S); a missed call leaves a notification
+  - ringtone, ringback and end tones play on the speaker chosen for calls
+- Settings laid out like Teams': General, Notifications, Devices (speaker, microphone, test
+  call, audio processing). Device and microphone choices are shared with the call menus and saved
+  per account, in the Rusty Teams format
+- Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: calls and meetings, calendar, activity feed, adding reactions, editing and deleting,
-images and file downloads, @mention picker, message search, presence, guest orgs, personal Teams
-accounts, Flatpak. Per `GUARDRAILS.md` there are no buttons for these until they work.
+Not yet: video, screen sharing, meetings (joining, Meet now), hold and transfer, calendar,
+activity feed, adding reactions, editing and deleting, images and file downloads, @mention
+picker, message search, presence, guest orgs, personal Teams accounts, Flatpak. Per
+`GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
+another one ends the first one; Teams would put it on hold.
+
+In `--demo`, calls are scripted (nothing is sent and no audio device is opened) and the main
+menu has "Simulate Incoming Call".
 
 ## How it is built
 
@@ -51,6 +73,9 @@ ui/conversation.rs  ui/composer.rs            realtime loop, refresh loop, comma
     │  reads the cache directly (Store)     backend/browser_host.rs  sign-in browser
     │  sends Command ────────────────────►  backend/demo.rs   seeded temp cache
     ◄──────────────── Event (async-channel)
+ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crates/calling)
+    │  CallCommand ──────────────────────►  calls/demo.rs      scripted calls
+    ◄───────────────── CallUpdate (per call)
 ```
 
 - The UI reads from `Store` synchronously (fast SQLite reads) and sends everything that touches
@@ -58,11 +83,18 @@ ui/conversation.rs  ui/composer.rs            realtime loop, refresh loop, comma
 - `backend/browser_host.rs` is a trimmed port of `crates/app/src/linux_browser.rs` and
   `backend/live.rs` follows `crates/app-state/src/backend.rs`. Those upstream files carry
   GPUI types, so they cannot be shared as they are. When upstream changes its sign-in or sync
-  supervisor, port the change here too.
+  supervisor, port the change here too. `calls/launcher.rs` is the same for
+  `crates/app-state/src/call/launcher.rs`.
+- `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
+  tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
+- Call tones come from the Teams CDN, as in Teams, and are cached in
+  `~/.cache/teams-rs-gnome/sounds`; until then (and in the demo) the freedesktop phone sounds
+  play. GStreamer plays them.
 - Lists use `GtkListBox` over a `gio::ListStore`; `ui::splice_diff` replaces only the changed
   middle of a list, so a new message does not rebuild the rest.
-- Preferences live in `~/.config/teams-rs-gnome/settings.json` (no GSettings schema to
+- App settings live in `~/.config/teams-rs-gnome/settings.json` (no GSettings schema to
   install for `cargo run`). They are app-only settings, never stored in the Teams account.
+  Call devices and microphone settings are kept in the account's cache, like Rusty Teams does.
 
 ## Keeping up with upstream
 

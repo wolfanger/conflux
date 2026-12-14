@@ -96,3 +96,72 @@
   border-radius: 999px;
   background-color: var(--accent-bg-color);
 }
+
+/* Calls */
+
+.call-tile .speaking-ring {
+  border-radius: 9999px;
+  padding: 4px;
+  transition: box-shadow 150ms ease-out;
+}
+
+.call-tile .speaking-ring.speaking {
+  box-shadow: 0 0 0 3px var(--accent-bg-color);
+}
+
+.call-tile .muted-badge {
+  padding: 5px;
+  margin: 2px;
+  border-radius: 9999px;
+  color: var(--window-fg-color);
+  background-color: var(--window-bg-color);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 25%, transparent);
+}
+
+.call-controls > button,
+.call-controls > splitbutton > button,
+.call-controls > menubutton > button {
+  min-height: 40px;
+  min-width: 40px;
+}
+
+.call-controls > splitbutton.muted > button:first-child {
+  color: var(--error-color);
+}
+
+.level-segment {
+  border-radius: 2px;
+  background-color: color-mix(in srgb, var(--window-fg-color) 15%, transparent);
+}
+
+.level-segment.lit {
+  background-color: var(--accent-bg-color);
+}
+
+.ring-window .ring-button {
+  -gtk-icon-size: 24px;
+}
+
+.ring-window avatar.ringing {
+  margin: 12px 0;
+}
+
+/* Teams' Leave button is solid red. */
+.call-controls > button.leave {
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+}
+
+.call-controls > button.leave:hover {
+  background-color: color-mix(in srgb, var(--destructive-bg-color) 88%, black);
+}
+
+.ring-window .ring-button.destructive-action {
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+}
+
+.ring-window .ring-button.success {
+  background-color: var(--success-bg-color);
+  color: var(--success-fg-color);
+}

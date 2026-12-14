@@ -25,3 +25,21 @@ where
 {
     runtime().spawn(future)
 }
+
+/// Runs `future` on the runtime and waits for it from the GLib main loop. `None` if it panicked.
+pub async fn run<F>(future: F) -> Option<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    runtime().spawn(future).await.ok()
+}
+
+/// Runs blocking work (device lists, file IO) off the main thread.
+pub async fn run_blocking<F, T>(work: F) -> Option<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    runtime().spawn_blocking(work).await.ok()
+}

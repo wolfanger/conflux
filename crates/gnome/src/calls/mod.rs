@@ -1,0 +1,452 @@
+//! Calls without the UI: who a chat calls, the saved devices and microphone settings, and the
+//! service that places and answers calls. Live calls run on the `calling` crate's engine
+//! ([`launcher`]), demo calls on a script ([`demo`]). Both hand the UI the same
+//! [`calling::CallHandle`]: commands in, updates out.
+
+pub mod demo;
+pub mod launcher;
+pub mod sounds;
+
+use std::sync::Arc;
+
+use calling::{
+    AcceptMode, CallHandle, CallSpec, Callee, DeviceChoice, DeviceLists, MicSettings, NoiseMode,
+};
+use store::{ChatRecord, Store};
+
+pub const ORGID_PREFIX: &str = "8:orgid:";
+pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
+/// Teams' names for the Echo test call.
+pub const TEST_CALL_TITLE: &str = "Test call";
+pub const ECHO_NAME: &str = "Teams echo";
+
+const ONE_ON_ONE_KIND: &str = "oneOnOne";
+const GROUP_KIND: &str = "group";
+const NOTES_PREFIX: &str = "48:notes";
+
+/// Store meta keys, the same as the Rusty Teams app uses.
+pub const INPUT_KEY: &str = "call_input";
+pub const OUTPUT_KEY: &str = "call_output";
+const MIC_KEY: &str = "call_mic";
+const DEFAULT_DEVICE: &str = "default";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub mri: String,
+    pub name: String,
+}
+
+impl Person {
+    /// The directory id, for the avatar.
+    pub fn user_id(&self) -> Option<&str> {
+        self.mri.strip_prefix(ORGID_PREFIX)
+    }
+}
+
+pub fn user_mri(user_id: &str) -> String {
+    if user_id.starts_with("8:") || user_id.starts_with("28:") {
+        user_id.to_owned()
+    } else {
+        format!("{ORGID_PREFIX}{user_id}")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallKind {
+    /// The Echo test call.
+    Test,
+    Direct,
+    Group,
+}
+
+/// What is known when a call starts. The engine's roster replaces `people` once connected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallInfo {
+    pub kind: CallKind,
+    pub title: String,
+    pub conversation_id: Option<String>,
+    pub people: Vec<Person>,
+    pub incoming: bool,
+}
+
+impl CallInfo {
+    pub fn test() -> CallInfo {
+        CallInfo {
+            kind: CallKind::Test,
+            title: TEST_CALL_TITLE.to_owned(),
+            conversation_id: None,
+            people: vec![Person {
+                mri: ECHO_MRI.to_owned(),
+                name: ECHO_NAME.to_owned(),
+            }],
+            incoming: false,
+        }
+    }
+
+    pub fn incoming(ring: &calling::IncomingRing) -> CallInfo {
+        let caller = Person {
+            mri: ring.caller.mri.clone(),
+            name: ring.caller.display_name.clone(),
+        };
+        CallInfo {
+            kind: if ring.is_group {
+                CallKind::Group
+            } else {
+                CallKind::Direct
+            },
+            title: ring
+                .subject
+                .clone()
+                .filter(|subject| !subject.trim().is_empty())
+                .unwrap_or_else(|| caller.name.clone()),
+            conversation_id: ring.thread_id.clone(),
+            people: vec![caller],
+            incoming: true,
+        }
+    }
+
+    pub fn spec(&self) -> CallSpec {
+        match self.kind {
+            CallKind::Test => CallSpec::Echo,
+            CallKind::Direct | CallKind::Group => CallSpec::People {
+                callees: self
+                    .people
+                    .iter()
+                    .map(|person| Callee {
+                        mri: person.mri.clone(),
+                        display_name: person.name.clone(),
+                    })
+                    .collect(),
+                thread_id: self.conversation_id.clone().unwrap_or_default(),
+            },
+        }
+    }
+}
+
+fn is_one_on_one(chat: &ChatRecord) -> bool {
+    chat.kind.eq_ignore_ascii_case(ONE_ON_ONE_KIND)
+}
+
+/// Teams starts the Echo test call from the Echo chat's call button.
+pub fn is_echo_chat(chat: &ChatRecord) -> bool {
+    let bare = ECHO_MRI.trim_start_matches("28:");
+    is_one_on_one(chat)
+        && (chat.id.contains(bare)
+            || chat.members.iter().any(|member| {
+                member
+                    .user_id
+                    .as_deref()
+                    .is_some_and(|id| id == ECHO_MRI || id == bare)
+            }))
+}
+
+/// The call a chat's call button places, like Teams: 1:1 and group chats with people in them.
+/// `None` for meeting chats, self chats and chats with only bots.
+pub fn plan_for_chat(chat: &ChatRecord, me: Option<&str>) -> Option<CallInfo> {
+    if chat.id.starts_with(NOTES_PREFIX) {
+        return None;
+    }
+    if is_echo_chat(chat) {
+        return Some(CallInfo {
+            conversation_id: Some(chat.id.clone()),
+            ..CallInfo::test()
+        });
+    }
+    let one_on_one = is_one_on_one(chat);
+    if !one_on_one && !chat.kind.eq_ignore_ascii_case(GROUP_KIND) {
+        return None;
+    }
+    let people: Vec<Person> = chat
+        .members
+        .iter()
+        .filter(|member| !member.is_bot())
+        .filter_map(|member| {
+            let user_id = member.user_id.as_deref()?;
+            (Some(user_id) != me).then(|| Person {
+                mri: user_mri(user_id),
+                name: member.display_name.clone(),
+            })
+        })
+        .collect();
+    let title = match people.as_slice() {
+        [] => return None,
+        [person] if one_on_one => person.name.clone(),
+        _ => chat.display_title(),
+    };
+    Some(CallInfo {
+        kind: if one_on_one {
+            CallKind::Direct
+        } else {
+            CallKind::Group
+        },
+        title,
+        conversation_id: Some(chat.id.clone()),
+        people,
+        incoming: false,
+    })
+}
+
+pub fn load_device(store: &Store, key: &str) -> DeviceChoice {
+    match store.meta(key).ok().flatten() {
+        Some(value) if !value.is_empty() && value != DEFAULT_DEVICE => DeviceChoice::Device(value),
+        _ => DeviceChoice::SystemDefault,
+    }
+}
+
+pub fn save_device(store: &Store, key: &str, choice: &DeviceChoice) {
+    let value = match choice {
+        DeviceChoice::SystemDefault => DEFAULT_DEVICE,
+        DeviceChoice::Device(value) => value,
+    };
+    if let Err(error) = store.set_meta(key, value) {
+        log::warn!("could not save the {key} device: {error}");
+    }
+}
+
+pub fn load_mic(store: &Store) -> MicSettings {
+    store
+        .meta(MIC_KEY)
+        .ok()
+        .flatten()
+        .map(|text| parse_mic(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_mic(store: &Store, settings: MicSettings) {
+    if let Err(error) = store.set_meta(MIC_KEY, &serialize_mic(settings)) {
+        log::warn!("could not save the microphone settings: {error}");
+    }
+}
+
+/// The Rusty Teams format, so both apps read the same setting.
+fn serialize_mic(settings: MicSettings) -> String {
+    format!(
+        "noise={}\nnoise_mode={}\ngain={}\nmusic={}",
+        if settings.noise_suppression {
+            "on"
+        } else {
+            "off"
+        },
+        settings.noise_mode.key(),
+        settings.auto_gain,
+        settings.music_mode
+    )
+}
+
+fn parse_mic(text: &str) -> MicSettings {
+    let mut settings = MicSettings::default();
+    for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+        match key {
+            "noise" => match value {
+                "on" | "auto" | "low" => settings.noise_suppression = true,
+                "off" => settings.noise_suppression = false,
+                _ => {}
+            },
+            "noise_mode" => settings.noise_mode = NoiseMode::from_key(value).unwrap_or_default(),
+            "gain" => settings.auto_gain = value != "false",
+            "music" => settings.music_mode = value == "true",
+            _ => {}
+        }
+    }
+    settings
+}
+
+/// Places and answers calls: the Teams call engine, or scripted calls in the demo.
+#[derive(Clone)]
+pub enum Calls {
+    Live(Arc<launcher::Launcher>),
+    Demo,
+}
+
+impl Calls {
+    pub fn start(&self, info: &CallInfo) -> CallHandle {
+        match self {
+            Calls::Live(launcher) => launcher.start_call(info.spec()),
+            Calls::Demo => demo::start(info.clone()),
+        }
+    }
+
+    /// Answers a ring with audio. `None` when the call is gone or the engine is not running.
+    pub async fn accept(&self, ring_id: u64, info: CallInfo) -> Option<CallHandle> {
+        match self {
+            Calls::Live(launcher) => {
+                let launcher = launcher.clone();
+                crate::runtime::run(async move {
+                    launcher.accept_ring(ring_id, AcceptMode::Audio).await
+                })
+                .await
+                .flatten()
+            }
+            Calls::Demo => Some(demo::start(info)),
+        }
+    }
+
+    /// The Decline button: Teams stops ringing on all of the user's devices.
+    pub fn decline(&self, ring_id: u64) {
+        if let Calls::Live(launcher) = self {
+            launcher.decline_ring(ring_id);
+        }
+    }
+
+    pub fn set_default_mic(&self, settings: MicSettings) {
+        if let Calls::Live(launcher) = self {
+            launcher.set_default_mic(settings);
+        }
+    }
+
+    /// Microphones and speakers, as the call engine sees them.
+    pub async fn devices(&self) -> DeviceLists {
+        match self {
+            Calls::Live(_) => crate::runtime::run_blocking(|| {
+                calling::devices::list_devices(&calling::devices::shared_factory())
+            })
+            .await
+            .unwrap_or_default(),
+            Calls::Demo => demo::devices(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use store::MemberRecord;
+
+    fn member(id: &str, name: &str) -> MemberRecord {
+        MemberRecord {
+            user_id: Some(id.to_owned()),
+            display_name: name.to_owned(),
+        }
+    }
+
+    fn chat(id: &str, kind: &str, members: Vec<MemberRecord>) -> ChatRecord {
+        ChatRecord {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            title: String::new(),
+            member_summary: "Ana, Ben".to_owned(),
+            members,
+            ..ChatRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_one_on_one_chat_calls_the_other_person() {
+        let chat = chat(
+            "19:a_b@unq.gbl.spaces",
+            "oneOnOne",
+            vec![member("me", "Me"), member("ana", "Ana")],
+        );
+        let plan = plan_for_chat(&chat, Some("me")).expect("callable");
+        assert_eq!(plan.kind, CallKind::Direct);
+        assert_eq!(plan.title, "Ana");
+        assert_eq!(
+            plan.people,
+            vec![Person {
+                mri: "8:orgid:ana".to_owned(),
+                name: "Ana".to_owned()
+            }]
+        );
+        let CallSpec::People { callees, thread_id } = plan.spec() else {
+            panic!("a people call");
+        };
+        assert_eq!(
+            callees,
+            vec![Callee {
+                mri: "8:orgid:ana".to_owned(),
+                display_name: "Ana".to_owned()
+            }]
+        );
+        assert_eq!(thread_id, "19:a_b@unq.gbl.spaces");
+    }
+
+    #[test]
+    fn a_group_chat_calls_everyone_but_me_and_bots() {
+        let chat = chat(
+            "19:group@thread.v2",
+            "group",
+            vec![
+                member("me", "Me"),
+                member("ana", "Ana"),
+                member("28:bot", "Bot"),
+                member("ben", "Ben"),
+            ],
+        );
+        let plan = plan_for_chat(&chat, Some("me")).expect("callable");
+        assert_eq!(plan.kind, CallKind::Group);
+        assert_eq!(plan.title, "Ana, Ben");
+        assert_eq!(plan.people.len(), 2);
+    }
+
+    #[test]
+    fn meeting_chats_notes_and_bot_only_chats_are_not_callable() {
+        let meeting = chat(
+            "19:meeting_x@thread.v2",
+            "meeting",
+            vec![member("ana", "Ana")],
+        );
+        assert_eq!(plan_for_chat(&meeting, Some("me")), None);
+        let notes = chat("48:notes", "oneOnOne", vec![member("me", "Me")]);
+        assert_eq!(plan_for_chat(&notes, Some("me")), None);
+        let bot = chat(
+            "19:bot",
+            "oneOnOne",
+            vec![member("me", "Me"), member("28:other-bot", "Bot")],
+        );
+        assert_eq!(plan_for_chat(&bot, Some("me")), None);
+    }
+
+    #[test]
+    fn the_echo_chat_starts_the_test_call() {
+        let echo = chat(
+            "19:echo",
+            "oneOnOne",
+            vec![member("me", "Me"), member(ECHO_MRI, "Echo")],
+        );
+        let plan = plan_for_chat(&echo, Some("me")).expect("callable");
+        assert_eq!(plan.kind, CallKind::Test);
+        assert!(matches!(plan.spec(), CallSpec::Echo));
+    }
+
+    #[test]
+    fn mic_settings_round_trip_in_the_rusty_teams_format() {
+        for auto_gain in [false, true] {
+            for noise_suppression in [false, true] {
+                for music_mode in [false, true] {
+                    let settings = MicSettings {
+                        auto_gain,
+                        noise_suppression,
+                        music_mode,
+                        ..MicSettings::default()
+                    };
+                    assert_eq!(parse_mic(&serialize_mic(settings)), settings);
+                }
+            }
+        }
+        assert!(!parse_mic("noise=off\ngain=true").noise_suppression);
+    }
+}
+
+#[cfg(test)]
+mod device_probe {
+    /// Lists this machine's audio devices as the call engine sees them. Opens no call.
+    /// `cargo test -p teams-rs-gnome device_probe -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a sound server"]
+    fn list_audio_devices() {
+        let lists = calling::devices::list_devices(&calling::devices::shared_factory());
+        for device in lists.inputs.iter().chain(&lists.outputs) {
+            println!(
+                "{:>2} key={:?} name={:?}",
+                device.index,
+                device.key(),
+                device.name
+            );
+        }
+        println!(
+            "{} inputs, {} outputs",
+            lists.inputs.len(),
+            lists.outputs.len()
+        );
+    }
+}

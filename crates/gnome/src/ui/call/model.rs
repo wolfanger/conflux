@@ -1,0 +1,443 @@
+//! What the call window shows, kept apart from the widgets: the engine's updates go in, texts
+//! and participant tiles come out. Texts are the Teams ones the Rusty Teams call view uses.
+
+use std::time::{Duration, Instant};
+
+use calling::{
+    CallState, CallUpdate, DeviceChoice, DeviceEntry, DeviceLists, EndKind, EndReason, HoldState,
+    MicSettings, Progress, RosterEntry,
+};
+
+use crate::calls::{CallInfo, CallKind};
+
+pub const CALLING: &str = "Calling...";
+pub const RINGING: &str = "Ringing";
+pub const CONNECTING: &str = "Connecting...";
+pub const RECONNECTING: &str = "Reconnecting...";
+pub const ON_HOLD: &str = "On hold";
+pub const YOU_ON_HOLD: &str = "You're on hold";
+pub const NO_MICROPHONE: &str = "No microphone found";
+/// Lit segments of the microphone level row, as in Teams.
+pub const SEGMENTS: u8 = 17;
+const FLOOR_DB: f32 = -60.;
+
+/// Which parts of the window an update touched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    Nothing,
+    Status,
+    People,
+    Muted,
+    Devices,
+    Level,
+    Notice(String),
+    Ended(EndReason),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tile {
+    pub mri: String,
+    pub name: String,
+    pub user_id: Option<String>,
+    pub muted: bool,
+    pub speaking: bool,
+    /// Under the name while the call is not connected yet.
+    pub caption: Option<&'static str>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CallModel {
+    pub info: CallInfo,
+    pub state: CallState,
+    pub progress: Option<Progress>,
+    pub muted: bool,
+    pub listen_only: bool,
+    pub devices: DeviceLists,
+    pub input: DeviceChoice,
+    pub output: DeviceChoice,
+    pub mic: MicSettings,
+    own_mri: Option<String>,
+    roster: Vec<RosterEntry>,
+    speakers: Vec<String>,
+    pub local_level: f32,
+    hold: HoldState,
+}
+
+impl CallModel {
+    pub fn new(
+        info: CallInfo,
+        input: DeviceChoice,
+        output: DeviceChoice,
+        mic: MicSettings,
+    ) -> Self {
+        CallModel {
+            info,
+            state: CallState::Connecting,
+            progress: None,
+            muted: false,
+            listen_only: false,
+            devices: DeviceLists::default(),
+            input,
+            output,
+            mic,
+            own_mri: None,
+            roster: Vec::new(),
+            speakers: Vec::new(),
+            local_level: 0.,
+            hold: HoldState::Active,
+        }
+    }
+
+    pub fn apply(&mut self, update: CallUpdate) -> Changed {
+        match update {
+            CallUpdate::State(CallState::Ended { reason }) => {
+                self.state = CallState::Ended {
+                    reason: reason.clone(),
+                };
+                Changed::Ended(reason)
+            }
+            CallUpdate::State(state) => {
+                self.state = state;
+                Changed::Status
+            }
+            CallUpdate::Progress(progress) => {
+                self.progress = Some(progress);
+                Changed::Status
+            }
+            CallUpdate::Hold(hold) => {
+                self.hold = hold;
+                Changed::Status
+            }
+            CallUpdate::Muted(muted) => {
+                self.muted = muted;
+                if muted {
+                    self.local_level = 0.;
+                }
+                Changed::Muted
+            }
+            CallUpdate::ListenOnly(listen_only) => {
+                self.listen_only = listen_only;
+                Changed::Muted
+            }
+            CallUpdate::Devices(devices) => {
+                self.devices = devices;
+                Changed::Devices
+            }
+            CallUpdate::Selected { input, output } => {
+                self.input = input;
+                self.output = output;
+                Changed::Devices
+            }
+            CallUpdate::Levels { local, .. } => {
+                self.local_level = if self.muted { 0. } else { local };
+                Changed::Level
+            }
+            CallUpdate::OwnIdentity { mri } => {
+                self.own_mri = Some(mri);
+                Changed::People
+            }
+            CallUpdate::Roster(roster) => {
+                self.roster = roster;
+                Changed::People
+            }
+            CallUpdate::Speakers(speakers) => {
+                if speakers == self.speakers {
+                    return Changed::Nothing;
+                }
+                self.speakers = speakers;
+                Changed::People
+            }
+            CallUpdate::Notice(text) => Changed::Notice(text),
+            _ => Changed::Nothing,
+        }
+    }
+
+    pub fn connected_since(&self) -> Option<Instant> {
+        match self.state {
+            CallState::Connected { since } | CallState::Reconnecting { since } => Some(since),
+            _ => None,
+        }
+    }
+
+    pub fn ended(&self) -> bool {
+        matches!(self.state, CallState::Ended { .. })
+    }
+
+    /// The far end rings: play the ringback tone.
+    pub fn ringing_out(&self) -> bool {
+        !self.info.incoming
+            && self.progress == Some(Progress::Ringing)
+            && matches!(self.state, CallState::Idle | CallState::Connecting)
+    }
+
+    pub fn can_unmute(&self) -> bool {
+        !self.listen_only
+    }
+
+    fn connecting_text(&self) -> &'static str {
+        match (self.info.kind, self.progress) {
+            _ if self.info.incoming => CONNECTING,
+            (CallKind::Test, _) => CALLING,
+            (_, Some(Progress::Ringing)) => RINGING,
+            _ => CALLING,
+        }
+    }
+
+    /// The title bar's second line: progress, the call's length or the hold state.
+    pub fn status(&self, now: Instant) -> String {
+        match self.hold {
+            HoldState::Local => return ON_HOLD.to_owned(),
+            HoldState::Remote => return YOU_ON_HOLD.to_owned(),
+            HoldState::Active => {}
+        }
+        match &self.state {
+            CallState::Idle | CallState::Connecting => self.connecting_text().to_owned(),
+            CallState::Connected { since } => duration_text(now.saturating_duration_since(*since)),
+            CallState::Reconnecting { .. } => RECONNECTING.to_owned(),
+            CallState::Ended { .. } => String::new(),
+        }
+    }
+
+    /// The people in the call without me: the roster once there is one, the people called
+    /// until then.
+    pub fn tiles(&self) -> Vec<Tile> {
+        let own = self.own_mri.as_deref();
+        let others: Vec<&RosterEntry> = self
+            .roster
+            .iter()
+            .filter(|entry| Some(entry.mri.as_str()) != own && !entry.in_lobby)
+            .collect();
+        if !others.is_empty() {
+            return others
+                .into_iter()
+                .map(|entry| {
+                    let known = self
+                        .info
+                        .people
+                        .iter()
+                        .find(|person| person.mri == entry.mri);
+                    let name = if entry.display_name.trim().is_empty() {
+                        known.map(|person| person.name.clone()).unwrap_or_default()
+                    } else {
+                        entry.display_name.clone()
+                    };
+                    Tile {
+                        user_id: crate::calls::Person {
+                            mri: entry.mri.clone(),
+                            name: name.clone(),
+                        }
+                        .user_id()
+                        .map(str::to_owned),
+                        mri: entry.mri.clone(),
+                        name,
+                        muted: entry.muted,
+                        speaking: self.speakers.contains(&entry.mri),
+                        caption: None,
+                    }
+                })
+                .collect();
+        }
+        let caption = (self.connected_since().is_none()).then(|| self.connecting_text());
+        self.info
+            .people
+            .iter()
+            .map(|person| Tile {
+                mri: person.mri.clone(),
+                name: person.name.clone(),
+                user_id: person.user_id().map(str::to_owned),
+                muted: false,
+                speaking: self.speakers.contains(&person.mri),
+                caption,
+            })
+            .collect()
+    }
+
+    pub fn input_entries(&self) -> Vec<DeviceEntry> {
+        self.devices.input_entries()
+    }
+
+    pub fn output_entries(&self) -> Vec<DeviceEntry> {
+        self.devices.output_entries()
+    }
+
+    /// The microphone switch is drawn as on: not muted and able to send.
+    pub fn mic_on(&self) -> bool {
+        !self.muted && !self.listen_only
+    }
+}
+
+/// `0:05`, `12:34`, `1:02:03`, as Teams shows a call's length.
+pub fn duration_text(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+/// Lit segments for a WebRTC `audioLevel` (0..1 linear), on a dB scale from -60 dBFS: normal
+/// speech lights about half of them.
+pub fn segments(level: f32) -> u8 {
+    if level.is_nan() || level <= 0. {
+        return 0;
+    }
+    let db = 20. * level.min(1.).log10();
+    let share = ((db - FLOOR_DB) / -FLOOR_DB).clamp(0., 1.);
+    (share * f32::from(SEGMENTS)).floor() as u8
+}
+
+/// The heading and text shown when a call ended by itself and can be tried again, as Teams
+/// does. `None` for endings that just close the window.
+pub fn end_screen(reason: &EndReason, kind: CallKind) -> Option<(&'static str, &'static str)> {
+    match reason {
+        EndReason::Dropped if matches!(kind, CallKind::Direct | CallKind::Test) => Some((
+            "Call dropped",
+            "Sorry we couldn't reconnect your call. Make sure you have an internet connection and try calling back.",
+        )),
+        EndReason::Dropped => Some((
+            "Call dropped",
+            "Sorry we couldn't get you back into the meeting. Make sure you have an internet connection and try to rejoin.",
+        )),
+        EndReason::Remote(EndKind::Removed) => Some((
+            "Removed from the call",
+            "Someone just removed you from the call. You can try to rejoin.",
+        )),
+        _ => None,
+    }
+}
+
+pub fn retry_label(kind: CallKind) -> &'static str {
+    match kind {
+        CallKind::Direct | CallKind::Test => "Call back",
+        CallKind::Group => "Rejoin",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calls::Person;
+
+    fn direct() -> CallModel {
+        CallModel::new(
+            CallInfo {
+                kind: CallKind::Direct,
+                title: "Ana".to_owned(),
+                conversation_id: Some("chat".to_owned()),
+                people: vec![Person {
+                    mri: "8:orgid:ana".to_owned(),
+                    name: "Ana".to_owned(),
+                }],
+                incoming: false,
+            },
+            DeviceChoice::SystemDefault,
+            DeviceChoice::SystemDefault,
+            MicSettings::default(),
+        )
+    }
+
+    #[test]
+    fn an_outgoing_call_says_calling_then_ringing_then_counts() {
+        let mut model = direct();
+        let now = Instant::now();
+        assert_eq!(model.status(now), CALLING);
+        assert_eq!(model.tiles()[0].caption, Some(CALLING));
+        model.apply(CallUpdate::Progress(Progress::Ringing));
+        assert_eq!(model.status(now), RINGING);
+        assert!(model.ringing_out());
+        model.apply(CallUpdate::State(CallState::Connected { since: now }));
+        assert!(!model.ringing_out());
+        assert_eq!(model.status(now + Duration::from_secs(65)), "01:05");
+        assert_eq!(model.tiles()[0].caption, None);
+    }
+
+    #[test]
+    fn hold_and_reconnecting_replace_the_timer() {
+        let mut model = direct();
+        let now = Instant::now();
+        model.apply(CallUpdate::State(CallState::Reconnecting { since: now }));
+        assert_eq!(model.status(now), RECONNECTING);
+        model.apply(CallUpdate::Hold(HoldState::Remote));
+        assert_eq!(model.status(now), YOU_ON_HOLD);
+    }
+
+    #[test]
+    fn the_roster_replaces_the_people_called_and_leaves_me_out() {
+        let mut model = direct();
+        model.apply(CallUpdate::OwnIdentity {
+            mri: "8:orgid:me".to_owned(),
+        });
+        model.apply(CallUpdate::Roster(vec![
+            RosterEntry {
+                mri: "8:orgid:me".to_owned(),
+                display_name: "Me".to_owned(),
+                ..RosterEntry::default()
+            },
+            RosterEntry {
+                mri: "8:orgid:ana".to_owned(),
+                display_name: String::new(),
+                muted: true,
+                ..RosterEntry::default()
+            },
+        ]));
+        assert_eq!(
+            model.apply(CallUpdate::Speakers(vec!["8:orgid:ana".to_owned()])),
+            Changed::People
+        );
+        let tiles = model.tiles();
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(tiles[0].name, "Ana");
+        assert_eq!(tiles[0].user_id.as_deref(), Some("ana"));
+        assert!(tiles[0].muted && tiles[0].speaking);
+        assert_eq!(
+            model.apply(CallUpdate::Speakers(vec!["8:orgid:ana".to_owned()])),
+            Changed::Nothing
+        );
+    }
+
+    #[test]
+    fn muting_silences_the_level_row() {
+        let mut model = direct();
+        model.apply(CallUpdate::Levels {
+            local: 0.1,
+            remote: 0.,
+        });
+        assert!(segments(model.local_level) > 0);
+        model.apply(CallUpdate::Muted(true));
+        model.apply(CallUpdate::Levels {
+            local: 0.1,
+            remote: 0.,
+        });
+        assert_eq!(segments(model.local_level), 0);
+        assert!(!model.mic_on());
+    }
+
+    #[test]
+    fn level_segments_follow_a_db_scale() {
+        assert_eq!(segments(0.), 0);
+        assert_eq!(segments(f32::NAN), 0);
+        assert_eq!(segments(1.), SEGMENTS);
+        assert_eq!(segments(0.000_5), 0);
+        let speech = segments(0.05);
+        assert!((7..=11).contains(&speech), "{speech}");
+    }
+
+    #[test]
+    fn call_lengths_read_like_teams() {
+        assert_eq!(duration_text(Duration::from_secs(5)), "00:05");
+        assert_eq!(duration_text(Duration::from_secs(754)), "12:34");
+        assert_eq!(duration_text(Duration::from_secs(3723)), "1:02:03");
+    }
+
+    #[test]
+    fn only_dropped_and_removed_calls_keep_the_window_open() {
+        assert!(end_screen(&EndReason::LocalHangup, CallKind::Direct).is_none());
+        assert!(end_screen(&EndReason::Remote(EndKind::Normal), CallKind::Direct).is_none());
+        let (heading, _) = end_screen(&EndReason::Dropped, CallKind::Direct).expect("screen");
+        assert_eq!(heading, "Call dropped");
+        assert_eq!(retry_label(CallKind::Direct), "Call back");
+        assert_eq!(retry_label(CallKind::Group), "Rejoin");
+    }
+}

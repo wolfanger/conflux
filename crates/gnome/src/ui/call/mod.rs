@@ -1,0 +1,373 @@
+//! Calls in the UI: placing a call from a chat, the call window, incoming rings with their
+//! notification and ringtone, and the saved microphone and speaker. One call at a time.
+
+pub mod model;
+mod ring;
+pub mod window;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use calling::{DeviceChoice, EndReason, IncomingRing, MicSettings, RingSignal, RingState};
+use gtk::prelude::*;
+use gtk::{gio, glib};
+
+use self::model::CallModel;
+use self::ring::RingWindow;
+use self::window::CallWindow;
+use crate::calls::sounds::{Player, Tone};
+use crate::calls::{self, CallInfo, INPUT_KEY, OUTPUT_KEY};
+use crate::ui::Ctx;
+
+/// Teams' texts.
+const NOT_CALLABLE: &str = "This chat cannot be called";
+const ANSWER_FAILED: &str = "Could not answer the call";
+const CALL_MISSED: &str = "Call missed";
+const RING_TICK: Duration = Duration::from_secs(1);
+
+type Toast = Box<dyn Fn(&str)>;
+
+pub fn ring_notification_id(ring_id: u64) -> String {
+    format!("ring-{ring_id}")
+}
+
+struct Ring {
+    ring: IncomingRing,
+    state: RingState,
+    window: Option<RingWindow>,
+}
+
+pub struct CallUi {
+    context: Ctx,
+    app: adw::Application,
+    current: RefCell<Option<Rc<CallWindow>>>,
+    rings: RefCell<Vec<Ring>>,
+    ringtone: RefCell<Option<Player>>,
+    /// The last one-shot tone, kept until the next one.
+    tone: RefCell<Option<Player>>,
+    ring_ticker: RefCell<Option<glib::SourceId>>,
+    toast: RefCell<Option<Toast>>,
+}
+
+impl CallUi {
+    pub fn new(app: &adw::Application, context: Ctx) -> Rc<CallUi> {
+        Rc::new(CallUi {
+            context,
+            app: app.clone(),
+            current: RefCell::default(),
+            rings: RefCell::default(),
+            ringtone: RefCell::default(),
+            tone: RefCell::default(),
+            ring_ticker: RefCell::default(),
+            toast: RefCell::default(),
+        })
+    }
+
+    /// Where call notices go: the main window's toasts.
+    pub fn set_toast(&self, toast: impl Fn(&str) + 'static) {
+        *self.toast.borrow_mut() = Some(Box::new(toast));
+    }
+
+    fn notice(&self, text: &str) {
+        if let Some(toast) = self.toast.borrow().as_ref() {
+            toast(text);
+        }
+    }
+
+    fn store(&self) -> &store::Store {
+        &self.context.backend.store
+    }
+
+    pub fn input(&self) -> DeviceChoice {
+        calls::load_device(self.store(), INPUT_KEY)
+    }
+
+    pub fn output(&self) -> DeviceChoice {
+        calls::load_device(self.store(), OUTPUT_KEY)
+    }
+
+    pub fn mic(&self) -> MicSettings {
+        calls::load_mic(self.store())
+    }
+
+    pub fn in_call(&self) -> bool {
+        self.current
+            .borrow()
+            .as_ref()
+            .is_some_and(|call| !call.ended())
+    }
+
+    pub fn present(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.window.present();
+        }
+    }
+
+    pub fn hang_up(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.hang_up();
+        }
+    }
+
+    pub fn toggle_mute(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.toggle_mute();
+        }
+    }
+
+    /// The ring the keyboard answers: the newest one.
+    pub fn latest_ring(&self) -> Option<u64> {
+        self.rings.borrow().last().map(|entry| entry.ring.ring_id)
+    }
+
+    /// The chat's call button: calls the chat's people, the Echo chat starts the test call.
+    pub fn call_chat(self: &Rc<Self>, conversation_id: &str) {
+        let chat = self.store().chat(conversation_id).ok().flatten();
+        let me = self.context.me();
+        match chat.and_then(|chat| calls::plan_for_chat(&chat, me.as_deref())) {
+            Some(info) => self.start(info),
+            None => self.notice(NOT_CALLABLE),
+        }
+    }
+
+    pub fn test_call(self: &Rc<Self>) {
+        self.start(CallInfo::test());
+    }
+
+    /// Places a call. With a call running, its window comes to the front instead.
+    pub fn start(self: &Rc<Self>, info: CallInfo) {
+        if self.in_call() {
+            self.present();
+            return;
+        }
+        let handle = self.context.backend.calls.start(&info);
+        self.open(info, handle);
+    }
+
+    fn open(self: &Rc<Self>, info: CallInfo, handle: calling::CallHandle) {
+        let mic = self.mic();
+        let (input, output) = (self.input(), self.output());
+        // The saved devices and microphone settings apply from the start, as in Rusty Teams.
+        if input != DeviceChoice::SystemDefault {
+            let _ = handle
+                .commands
+                .send(calling::CallCommand::SelectInput(input.clone()));
+        }
+        if output != DeviceChoice::SystemDefault {
+            let _ = handle
+                .commands
+                .send(calling::CallCommand::SelectOutput(output.clone()));
+        }
+        if mic != MicSettings::default() {
+            let _ = handle
+                .commands
+                .send(calling::CallCommand::SetMicSettings(mic));
+        }
+        let model = CallModel::new(info, input, output, mic);
+        let window = CallWindow::new(
+            &self.app,
+            self.context.clone(),
+            Rc::downgrade(self),
+            model,
+            handle,
+        );
+        window.window.present();
+        if let Some(old) = self.current.replace(Some(window)) {
+            old.window.close();
+        }
+    }
+
+    /// The call window says its call ended.
+    pub(super) fn call_ended(&self, reason: &EndReason, output: &DeviceChoice) {
+        if let EndReason::Failed(text) = reason {
+            self.notice(text);
+        }
+        if !matches!(reason, EndReason::Cancelled) {
+            *self.tone.borrow_mut() = Player::play(Tone::CallEnded, output);
+        }
+        // Keep the window object while its end page is up; it goes with the next call.
+    }
+
+    pub fn set_input(&self, choice: DeviceChoice) {
+        calls::save_device(self.store(), INPUT_KEY, &choice);
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.select_input(choice);
+        }
+    }
+
+    pub fn set_output(&self, choice: DeviceChoice) {
+        calls::save_device(self.store(), OUTPUT_KEY, &choice);
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.select_output(choice);
+        }
+    }
+
+    pub fn set_mic(&self, settings: MicSettings) {
+        calls::save_mic(self.store(), settings);
+        self.context.backend.calls.set_default_mic(settings);
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.set_mic(settings);
+        }
+    }
+
+    // Rings.
+
+    pub fn on_ring(self: &Rc<Self>, ring: IncomingRing) {
+        if self
+            .rings
+            .borrow()
+            .iter()
+            .any(|known| known.ring.ring_id == ring.ring_id)
+        {
+            return;
+        }
+        let ring_id = ring.ring_id;
+        let info = CallInfo::incoming(&ring);
+        let subtitle = ring::subtitle(&ring);
+        let notification = gio::Notification::new(&info.title);
+        notification.set_body(Some(subtitle));
+        notification.set_priority(gio::NotificationPriority::Urgent);
+        notification
+            .set_default_action_and_target_value("app.show-ring", Some(&ring_id.to_variant()));
+        notification.add_button_with_target_value(
+            "Decline",
+            "app.decline-call",
+            Some(&ring_id.to_variant()),
+        );
+        notification.add_button_with_target_value(
+            ring::accept_label(&ring),
+            "app.accept-call",
+            Some(&ring_id.to_variant()),
+        );
+        self.app
+            .send_notification(Some(&ring_notification_id(ring_id)), &notification);
+        let window = self
+            .app
+            .active_window()
+            .map(|_| RingWindow::new(&self.app, &self.context, &ring));
+        self.rings.borrow_mut().push(Ring {
+            ring,
+            state: RingState::start(Instant::now()),
+            window,
+        });
+        if self.ringtone.borrow().is_none() {
+            *self.ringtone.borrow_mut() = Player::play(Tone::Ringtone, &self.output());
+        }
+        self.start_ring_ticker();
+    }
+
+    /// The notification was clicked: show the ring window.
+    pub fn show_ring(self: &Rc<Self>, ring_id: u64) {
+        let mut rings = self.rings.borrow_mut();
+        let Some(entry) = rings.iter_mut().find(|entry| entry.ring.ring_id == ring_id) else {
+            return;
+        };
+        match &entry.window {
+            Some(window) => window.window.present(),
+            None => entry.window = Some(RingWindow::new(&self.app, &self.context, &entry.ring)),
+        }
+    }
+
+    fn start_ring_ticker(self: &Rc<Self>) {
+        if self.ring_ticker.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local(RING_TICK, move || {
+            let Some(this) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let expired: Vec<u64> = this
+                .rings
+                .borrow()
+                .iter()
+                .filter(|entry| {
+                    !entry
+                        .state
+                        .next(RingSignal::Tick, Instant::now())
+                        .is_ringing()
+                })
+                .map(|entry| entry.ring.ring_id)
+                .collect();
+            for ring_id in expired {
+                this.signal(ring_id, RingSignal::Tick);
+            }
+            if this.rings.borrow().is_empty() {
+                this.ring_ticker.borrow_mut().take();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+        *self.ring_ticker.borrow_mut() = Some(source);
+    }
+
+    /// Moves a ring on; when it stops ringing, its window, notification and tone go away.
+    fn signal(&self, ring_id: u64, signal: RingSignal) -> Option<IncomingRing> {
+        let mut rings = self.rings.borrow_mut();
+        let index = rings
+            .iter()
+            .position(|entry| entry.ring.ring_id == ring_id)?;
+        let state = rings[index].state.next(signal, Instant::now());
+        if state.is_ringing() {
+            rings[index].state = state;
+            return None;
+        }
+        let entry = rings.remove(index);
+        let empty = rings.is_empty();
+        drop(rings);
+        if let Some(window) = &entry.window {
+            window.window.close();
+        }
+        self.app
+            .withdraw_notification(&ring_notification_id(ring_id));
+        if empty {
+            self.ringtone.borrow_mut().take();
+        }
+        if state.is_missed() {
+            let notification = gio::Notification::new(CALL_MISSED);
+            notification.set_body(Some(&entry.ring.caller.display_name));
+            if let Some(thread) = &entry.ring.thread_id {
+                notification.set_default_action_and_target_value(
+                    "app.open-conversation",
+                    Some(&thread.to_variant()),
+                );
+            }
+            self.app
+                .send_notification(Some(&ring_notification_id(ring_id)), &notification);
+        }
+        Some(entry.ring)
+    }
+
+    pub fn on_ring_ended(&self, ring_id: u64, kind: calling::EndKind) {
+        self.signal(ring_id, RingSignal::Remote(kind));
+    }
+
+    pub fn accept(self: &Rc<Self>, ring_id: u64) {
+        let Some(ring) = self.signal(ring_id, RingSignal::Accept) else {
+            return;
+        };
+        // One call at a time: answering ends the running one.
+        self.hang_up();
+        let info = CallInfo::incoming(&ring);
+        let calls = self.context.backend.calls.clone();
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            match calls.accept(ring_id, info.clone()).await {
+                Some(handle) => this.open(info, handle),
+                None => this.notice(ANSWER_FAILED),
+            }
+        });
+    }
+
+    pub fn decline(&self, ring_id: u64) {
+        if self.signal(ring_id, RingSignal::Decline).is_some() {
+            self.context.backend.calls.decline(ring_id);
+        }
+    }
+
+    /// Demo only: Priya calls.
+    pub fn demo_ring(self: &Rc<Self>) {
+        self.on_ring(crate::calls::demo::ring());
+    }
+}

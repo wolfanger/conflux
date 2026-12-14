@@ -61,6 +61,13 @@ pub enum Event {
         markdown: String,
         error: String,
     },
+    /// Someone calls.
+    Ring(calling::IncomingRing),
+    /// A ring stopped: answered here or elsewhere, declined, or the caller gave up.
+    RingEnded {
+        ring_id: u64,
+        kind: calling::EndKind,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,21 +83,26 @@ pub struct Backend {
     pub store: Arc<Store>,
     commands: mpsc::UnboundedSender<Command>,
     pub demo: bool,
+    pub calls: crate::calls::Calls,
     host: Option<browser_host::BrowserHost>,
     /// Keeps the demo database folder alive for the process lifetime.
     _keep: Option<Arc<tempfile::TempDir>>,
 }
 
 pub type Events = async_channel::Receiver<Event>;
-type EventSender = async_channel::Sender<Event>;
+pub(crate) type EventSender = async_channel::Sender<Event>;
 
 impl Backend {
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
     }
 
-    /// Stops the sign-in browser so its profile is free for the next start. Blocks briefly.
+    /// Stops ringing on this device and the sign-in browser, so its profile is free for the next
+    /// start. Blocks briefly.
     pub fn shutdown(&self) {
+        if let crate::calls::Calls::Live(launcher) = &self.calls {
+            crate::runtime::runtime().block_on(launcher.stop());
+        }
         if let Some(host) = &self.host {
             crate::runtime::runtime().block_on(host.stop());
         }

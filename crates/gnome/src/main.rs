@@ -4,6 +4,7 @@
 
 mod application;
 mod backend;
+mod calls;
 mod format;
 mod markup;
 mod paths;

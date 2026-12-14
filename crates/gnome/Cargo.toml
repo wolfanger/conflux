@@ -15,12 +15,15 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
 async-channel = "2"
 browser.workspace = true
+calling.workspace = true
 chatsvc.workspace = true
 chrono.workspace = true
 clap.workspace = true
 env_logger = "0.11"
 graph.workspace = true
+gst = { package = "gstreamer", version = "0.25" }
 log = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
@@ -28,3 +31,6 @@ store.workspace = true
 teams-core.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use super::call::CallUi;
 use super::conversation::Conversation;
 use super::sidebar::Sidebar;
 use super::{Context, Ctx, Target};
@@ -29,6 +30,8 @@ pub struct Window {
     toasts: adw::ToastOverlay,
     connection: RefCell<Connection>,
     settings: Rc<RefCell<Settings>>,
+    calls: Rc<CallUi>,
+    call_action: gio::SimpleAction,
 }
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -67,6 +70,17 @@ impl Window {
         let conversation = Conversation::new(context.clone());
         let title = adw::WindowTitle::new("", "");
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
+        let call_button = gtk::Button::builder()
+            .icon_name("call-start-symbolic")
+            .tooltip_text("Audio call (Alt+Shift+A)")
+            .action_name("win.audio-call")
+            .visible(false)
+            .build();
+        content_header.pack_end(&call_button);
+        let call_action = gio::SimpleAction::new("audio-call", None);
+        call_action.set_enabled(false);
+        window.add_action(&call_action);
+        let calls = CallUi::new(app, context.clone());
         let banner = adw::Banner::new("");
         let empty = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
@@ -153,7 +167,26 @@ impl Window {
             toasts,
             connection: RefCell::new(Connection::Connecting),
             settings,
+            calls,
+            call_action,
         });
+        {
+            let weak = Rc::downgrade(&this);
+            this.calls.set_toast(move |text| {
+                if let Some(window) = weak.upgrade() {
+                    window.toasts.add_toast(adw::Toast::new(text));
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            this.call_action.connect_activate(move |_, _| {
+                if let Some(window) = weak.upgrade() {
+                    window.call_open_chat();
+                }
+            });
+            let button = call_button.clone();
+            this.call_action
+                .connect_enabled_notify(move |action| button.set_visible(action.is_enabled()));
+        }
         this.connect_signals();
         this.apply_settings();
         this.sidebar.refresh();
@@ -247,6 +280,8 @@ impl Window {
                 self.conversation.redraw();
             }
             Event::Incoming(incoming) => self.notify(incoming),
+            Event::Ring(ring) => self.calls.on_ring(ring),
+            Event::RingEnded { ring_id, kind } => self.calls.on_ring_ended(ring_id, kind),
             Event::SendFailed {
                 conversation_id,
                 markdown,
@@ -338,6 +373,7 @@ impl Window {
         }
         self.title.set_title(&target.title);
         self.title.set_subtitle(&target.subtitle);
+        self.call_action.set_enabled(self.callable(&target));
         self.content_stack.set_visible_child_name("conversation");
         self.conversation.open(target.clone());
         self.withdraw(&target.id);
@@ -350,6 +386,51 @@ impl Window {
             self.sidebar.mark_open(&target);
             self.open(target, true);
         }
+    }
+
+    pub fn calls(&self) -> Rc<CallUi> {
+        self.calls.clone()
+    }
+
+    /// Chats with people (and the Echo chat) get the call button, as in Teams.
+    fn callable(&self, target: &Target) -> bool {
+        if target.channel {
+            return false;
+        }
+        let me = self.context.me();
+        self.context
+            .backend
+            .store
+            .chat(&target.id)
+            .ok()
+            .flatten()
+            .is_some_and(|chat| crate::calls::plan_for_chat(&chat, me.as_deref()).is_some())
+    }
+
+    /// The call button: with a call running, its window comes up instead.
+    fn call_open_chat(&self) {
+        if self.calls.in_call() {
+            self.calls.present();
+            return;
+        }
+        if let Some(target) = self.conversation.target() {
+            self.calls.call_chat(&target.id);
+        }
+    }
+
+    pub fn show_preferences(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        super::preferences::show(
+            &self.window,
+            self.context.clone(),
+            self.calls.clone(),
+            self.settings.clone(),
+            move || {
+                if let Some(window) = weak.upgrade() {
+                    window.apply_settings();
+                }
+            },
+        );
     }
 
     fn withdraw(&self, id: &str) {
