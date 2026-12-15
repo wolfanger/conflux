@@ -50,7 +50,9 @@ struct RecapDialog {
     details: RefCell<Loaded<RecordingDetails>>,
     turns: RefCell<Loaded<Vec<TranscriptTurn>>>,
     attendees: RefCell<Loaded<Attendance>>,
-    saves: RefCell<HashMap<RecapFile, SaveState>>,
+    /// Each recording's downloads by its message id, kept while another recording is picked:
+    /// one still saving is not started again.
+    saves: RefCell<HashMap<(String, RecapFile), SaveState>>,
     /// The download buttons' contents and labels, relabelled as a download goes.
     downloads: RefCell<HashMap<RecapFile, (adw::ButtonContent, &'static str)>>,
     deleted: Deleted,
@@ -271,7 +273,6 @@ impl RecapDialog {
         self.details.replace(None);
         self.turns.replace(None);
         self.attendees.replace(None);
-        self.saves.borrow_mut().clear();
         self.show_recording();
         self.show_transcript();
         self.show_attendance();
@@ -414,7 +415,7 @@ impl RecapDialog {
 
     fn download_button(self: &Rc<Self>, file: RecapFile, label: &'static str) -> gtk::Button {
         let (button, content) = action_button("folder-download-symbolic", label);
-        content.set_label(&recap::download_text(label, self.saves.borrow().get(&file)));
+        content.set_label(&recap::download_text(label, self.save_state(file).as_ref()));
         self.downloads.borrow_mut().insert(file, (content, label));
         let weak = Rc::downgrade(self);
         button.connect_clicked(move |_| {
@@ -439,21 +440,32 @@ impl RecapDialog {
         self.transcript.set_header_suffix(Some(&downloads));
     }
 
+    /// How the picked recording's `file` downloads.
+    fn save_state(&self, file: RecapFile) -> Option<SaveState> {
+        let occurrence = self.selected_occurrence()?;
+        self.saves
+            .borrow()
+            .get(&(occurrence.message_id, file))
+            .cloned()
+    }
+
     fn relabel_downloads(&self) {
-        let saves = self.saves.borrow();
         for (file, (content, label)) in self.downloads.borrow().iter() {
-            content.set_label(&recap::download_text(label, saves.get(file)));
+            content.set_label(&recap::download_text(
+                label,
+                self.save_state(*file).as_ref(),
+            ));
         }
     }
 
-    fn set_save(&self, file: RecapFile, state: SaveState) {
-        self.saves.borrow_mut().insert(file, state);
+    fn set_save(&self, key: (String, RecapFile), state: SaveState) {
+        self.saves.borrow_mut().insert(key, state);
         self.relabel_downloads();
     }
 
     /// Asks where, then saves the recording or its transcript there.
     fn download(self: &Rc<Self>, file: RecapFile) {
-        if matches!(self.saves.borrow().get(&file), Some(SaveState::Saving(_))) {
+        if matches!(self.save_state(file), Some(SaveState::Saving(_))) {
             return;
         }
         let (Some(occurrence), Some(details)) = (self.selected_occurrence(), self.ready_details())
@@ -484,18 +496,18 @@ impl RecapDialog {
             if this.generation.get() != generation {
                 return;
             }
-            this.set_save(file, SaveState::Saving(0));
+            let key = (occurrence.message_id.clone(), file);
+            this.set_save(key.clone(), SaveState::Saving(0));
             let events = this
                 .context
                 .backend
                 .save_recap(file, &occurrence, &details, path);
             let weak = Rc::downgrade(&this);
             gtk::glib::spawn_future_local(async move {
+                // Follows the download while another recording is picked too, and ends with the
+                // dialog: a recording's download stops once nobody reads `events`.
                 while let Ok(event) = events.recv().await {
-                    let Some(this) = weak
-                        .upgrade()
-                        .filter(|this| this.generation.get() == generation)
-                    else {
+                    let Some(this) = weak.upgrade() else {
                         return;
                     };
                     let state = match event {
@@ -503,7 +515,7 @@ impl RecapDialog {
                         DownloadEvent::Done(Ok(_)) => SaveState::Saved,
                         DownloadEvent::Done(Err(reason)) => SaveState::Failed(reason),
                     };
-                    this.set_save(file, state);
+                    this.set_save(key.clone(), state);
                 }
             });
         });

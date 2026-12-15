@@ -40,6 +40,10 @@ const CAPTION_TICK: Duration = Duration::from_millis(100);
 const CAPTION_WIDTH: i32 = 720;
 /// The transcript follows new entries while scrolled this close to its end.
 const TRANSCRIPT_BOTTOM_SLACK: f64 = 4.;
+/// The recording notice's Accept is enabled once the notice has been drawn this many frames
+/// (libadwaita focuses its response on the second) and shown this long (microseconds).
+const CONSENT_FRAMES: u32 = 3;
+const CONSENT_DELAY_US: i64 = 500_000;
 
 pub fn choice_key(choice: &DeviceChoice) -> String {
     match choice {
@@ -834,6 +838,9 @@ impl CallWindow {
             .show_sidebar(false)
             .min_sidebar_width(320.0)
             .max_sidebar_width(420.0)
+            // Only the user opens and closes the panel: unpinned, libadwaita would show it by
+            // itself when the window gets wide (and hide it when narrow).
+            .pin_sidebar(true)
             .build();
         // The window's buttons sit in the rightmost header: the chat's while it is open.
         chat_split
@@ -1130,7 +1137,7 @@ impl CallWindow {
             talk.press(model.muted, model.can_unmute())
         };
         self.push_to_talk.set(talk);
-        self.push_to_talk_hint.set_visible(talk.is_held());
+        self.refresh_push_to_talk();
         if let Some(command) = command {
             self.send(CallCommand::Mute(command));
         }
@@ -1141,10 +1148,18 @@ impl CallWindow {
         let mut talk = self.push_to_talk.get();
         let command = talk.release();
         self.push_to_talk.set(talk);
-        self.push_to_talk_hint.set_visible(talk.is_held());
+        self.refresh_push_to_talk();
         if let Some(command) = command {
             self.send(CallCommand::Mute(command));
         }
+    }
+
+    /// The "Unmuted" chip, once the call says the held keys unmuted it: not while the recording
+    /// notice waits to be accepted, nor on hold.
+    fn refresh_push_to_talk(&self) {
+        let model = self.model.borrow();
+        self.push_to_talk_hint
+            .set_visible(self.push_to_talk.get().is_held() && model.mic_on() && !model.held());
     }
 
     pub fn toggle_camera(&self) {
@@ -2221,6 +2236,7 @@ impl CallWindow {
         }
         drop(model);
         self.refresh_more();
+        self.refresh_push_to_talk();
     }
 
     /// The More menu, as Rusty Teams' (`more_menu` in `call_organizer.rs`): Hold, Record and
@@ -2304,6 +2320,14 @@ impl CallWindow {
     /// Teams.
     pub fn set_recording_policy(&self, policy: teams_core::RecordingPolicy) {
         self.model.borrow_mut().recording_policy = policy;
+        self.refresh_more();
+    }
+
+    pub fn set_own_tenant(&self, tenant: Option<String>) {
+        if self.model.borrow().own_tenant == tenant {
+            return;
+        }
+        self.model.borrow_mut().own_tenant = tenant;
         self.refresh_more();
     }
 
@@ -2602,7 +2626,26 @@ impl CallWindow {
         );
         dialog.add_response("accept", "Accept");
         dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("accept"));
+        // Accept takes a click, as Rusty Teams' notice: no default response, and no focus on
+        // it when the dialog opens, so a Space or Enter meant for something else (typing in
+        // the chat panel, push to talk) does not accept. Libadwaita focuses the last enabled
+        // response once the dialog is up, so Accept is enabled only after a few frames.
+        dialog.set_response_enabled("accept", false);
+        let shown = Cell::new((0, 0));
+        dialog.add_tick_callback(move |dialog, clock| {
+            let (frames, since) = shown.get();
+            let since = if frames == 0 {
+                clock.frame_time()
+            } else {
+                since
+            };
+            shown.set((frames + 1, since));
+            if frames < CONSENT_FRAMES || clock.frame_time() - since < CONSENT_DELAY_US {
+                return glib::ControlFlow::Continue;
+            }
+            dialog.set_response_enabled("accept", true);
+            glib::ControlFlow::Break
+        });
         let weak = Rc::downgrade(self);
         dialog.connect_response(None, move |_, response| {
             let Some(this) = weak.upgrade() else {
@@ -2696,6 +2739,7 @@ impl CallWindow {
         }
         drop(model);
         self.meter.set(0.);
+        self.refresh_push_to_talk();
     }
 
     fn refresh_mic_actions(&self) {

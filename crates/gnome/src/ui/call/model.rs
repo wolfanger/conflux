@@ -130,6 +130,12 @@ pub struct CallModel {
     pub share_sources: Vec<ShareSource>,
     own_mri: Option<String>,
     roster: Vec<RosterEntry>,
+    /// Your meeting role and organizer flag, as the roster last listed you: kept while your
+    /// entry is briefly missing, as in Rusty Teams.
+    own_role: (Option<MeetingRole>, bool),
+    /// You organize the meeting, from what you joined (your id is its organizer's): Rusty
+    /// Teams' `can_end_meeting`, also before the roster says so.
+    pub join_organizer: bool,
     /// Your hand is up.
     pub own_hand: bool,
     /// The meeting's chat, as Teams names it once you joined.
@@ -187,6 +193,8 @@ impl CallModel {
             share_sources: Vec::new(),
             own_mri: None,
             roster: Vec::new(),
+            own_role: (None, false),
+            join_organizer: false,
             own_hand: false,
             meeting_chat: None,
             own_reactions: Vec::new(),
@@ -256,6 +264,9 @@ impl CallModel {
                 Changed::Level
             }
             CallUpdate::OwnIdentity { mri } => {
+                if let Some(entry) = self.roster.iter().find(|entry| entry.mri == mri) {
+                    self.own_role = (entry.role, entry.organizer);
+                }
                 self.own_mri = Some(mri);
                 Changed::People
             }
@@ -264,6 +275,7 @@ impl CallModel {
                 let own = self.own_mri.as_deref();
                 if let Some(entry) = roster.iter().find(|entry| Some(entry.mri.as_str()) == own) {
                     self.own_hand = entry.hand.is_some();
+                    self.own_role = (entry.role, entry.organizer);
                 }
                 self.roster = roster;
                 Changed::People
@@ -568,12 +580,9 @@ impl CallModel {
     }
 
     /// Your meeting role from the roster, and whether you organize the meeting (organizer or
-    /// co-organizer).
+    /// co-organizer): as last listed.
     pub fn own_role(&self) -> (Option<MeetingRole>, bool) {
-        self.own_mri
-            .as_deref()
-            .and_then(|own| self.roster.iter().find(|entry| entry.mri == own))
-            .map_or((None, false), |entry| (entry.role, entry.organizer))
+        self.own_role
     }
 
     /// Organizers, co-organizers and presenters admit from the lobby: Teams' default meeting

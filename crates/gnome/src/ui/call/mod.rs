@@ -91,8 +91,14 @@ impl CallUi {
         })
     }
 
+    /// The org list (re)loaded: running calls check it too, not only those opened after.
     pub fn set_home_tenant(&self, tenant: Option<String>) {
-        *self.home_tenant.borrow_mut() = tenant;
+        *self.home_tenant.borrow_mut() = tenant.clone();
+        for slot in [&self.current, &self.held] {
+            if let Some(call) = slot.borrow().as_ref() {
+                call.set_own_tenant(tenant.clone());
+            }
+        }
     }
 
     /// Where call notices go: the main window's toasts.
@@ -319,7 +325,15 @@ impl CallUi {
                 .commands
                 .send(calling::CallCommand::SetMicSettings(mic));
         }
+        // You organize the meeting you join when its link names you its organizer, as Rusty
+        // Teams' `join_resolved_meeting`.
+        let join_organizer = info
+            .meeting
+            .as_ref()
+            .zip(self.context.me())
+            .is_some_and(|(target, me)| me.eq_ignore_ascii_case(&target.organizer_id));
         let mut model = CallModel::new(info, input, output, mic, camera);
+        model.join_organizer = join_organizer;
         model.own_tenant = self.home_tenant.borrow().clone();
         let window = CallWindow::new(
             &self.app,

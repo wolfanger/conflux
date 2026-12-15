@@ -5,6 +5,7 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use chatsvc::{Attendance, Occurrence, Recap, RecordingDetails, TranscriptFormat, TranscriptTurn};
 use chrono::Utc;
@@ -13,6 +14,11 @@ use super::{Backend, DownloadEvent, Engine};
 use crate::recap::{RecordingsKey, demo};
 
 const FAILED: &str = "The request did not finish";
+
+/// The files Recap downloads are writing, in every Recap dialog: a second download to one of
+/// them fails instead of writing into it, and the first one's cleanup cannot remove the
+/// second one's file.
+static SAVING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// What a Recap download saves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,9 +137,22 @@ impl Backend {
                 return receiver;
             }
         };
+        {
+            let mut saving = SAVING.lock().expect("recap saves");
+            if saving.contains(&target) {
+                let in_use = "Another download is saving this file".to_owned();
+                let _ = sender.try_send(DownloadEvent::Done(Err(in_use)));
+                return receiver;
+            }
+            saving.push(target.clone());
+        }
         let (url, details) = (occurrence.recording_url.clone(), details.clone());
         crate::runtime::spawn(async move {
-            let outcome = save(&engine, file, &url, &details, target, &sender).await;
+            let outcome = save(&engine, file, &url, &details, target.clone(), &sender).await;
+            SAVING
+                .lock()
+                .expect("recap saves")
+                .retain(|path| *path != target);
             let _ = sender.send(DownloadEvent::Done(outcome)).await;
         });
         receiver
@@ -154,16 +173,26 @@ async fn save(
                 .transcript_file(details, format)
                 .await
                 .map_err(|error| error.to_string())?;
-            std::fs::write(&target, bytes).map_err(|error| error.to_string())?;
+            let mut output = std::fs::File::create(&target).map_err(|error| error.to_string())?;
+            if let Err(error) = output.write_all(&bytes) {
+                drop(output);
+                let _ = std::fs::remove_file(&target);
+                return Err(error.to_string());
+            }
         }
         RecapFile::Recording => {
             let mut output = std::fs::File::create(&target).map_err(|error| error.to_string())?;
             let progress = |percent| {
                 let _ = events.try_send(DownloadEvent::Progress(percent));
             };
-            let result = engine
-                .download_file(recording_url, |bytes| output.write_all(bytes), progress)
-                .await;
+            // The Recap closed: nobody follows the download any more, so it stops.
+            let write = |bytes: &[u8]| {
+                if events.is_closed() {
+                    return Err(std::io::Error::other("the Recap was closed"));
+                }
+                output.write_all(bytes)
+            };
+            let result = engine.download_file(recording_url, write, progress).await;
             if let Err(error) = result {
                 drop(output);
                 let _ = std::fs::remove_file(&target);

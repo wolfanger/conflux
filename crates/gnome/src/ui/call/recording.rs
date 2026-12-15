@@ -257,7 +257,7 @@ pub fn record_menu(model: &CallModel) -> RecordMenu {
 fn block(model: &CallModel, feature: RecordFeature) -> Option<RecordBlock> {
     let capability = model.capability;
     let (own_role, organizer) = model.own_role();
-    let organizer = own_role == Some(MeetingRole::Organizer) || organizer;
+    let organizer = own_role == Some(MeetingRole::Organizer) || organizer || model.join_organizer;
     if own_role == Some(MeetingRole::Attendee) {
         return Some(RecordBlock::Role);
     }
@@ -429,6 +429,38 @@ mod tests {
             model.capability = organizers_only;
             assert_eq!(record_block(&model), blocked);
         }
+    }
+
+    #[test]
+    fn the_organizer_you_joined_as_starts_and_stops_under_organizer_only() {
+        let mut model = with_role(meeting(), Some(MeetingRole::Presenter), false);
+        model.capability =
+            capability(|capability| capability.recorder_option = RecorderOption::OrganizersOnly);
+        model.join_organizer = true;
+        assert_eq!(record_block(&model), None);
+        assert!(action_allowed(
+            &model,
+            RecordAction::Start(RecordingKind::Video)
+        ));
+        model.recording = true;
+        assert!(action_allowed(
+            &model,
+            RecordAction::Stop(StopScope::RecordingOnly)
+        ));
+    }
+
+    #[test]
+    fn your_last_listed_role_holds_while_the_roster_leaves_you_out() {
+        let mut model = with_role(meeting(), Some(MeetingRole::Attendee), false);
+        model.apply(CallUpdate::Roster(vec![RosterEntry {
+            mri: "8:orgid:other".to_owned(),
+            ..RosterEntry::default()
+        }]));
+        assert_eq!(record_block(&model), Some(RecordBlock::Role));
+        assert!(!action_allowed(
+            &model,
+            RecordAction::Start(RecordingKind::Video)
+        ));
     }
 
     #[test]
