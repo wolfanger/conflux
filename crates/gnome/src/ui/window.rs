@@ -115,12 +115,13 @@ impl Window {
             .action_name("win.video-call")
             .visible(false)
             .build();
-        // Teams offers Join in every meeting chat; a running meeting turns it green.
+        // Teams offers Join in every meeting chat; a running meeting turns it green. A header
+        // bar button like its neighbours, so the title keeps its room in a narrow window.
         let join_button = gtk::Button::builder()
             .label("Join")
             .action_name("win.join-meeting")
             .valign(gtk::Align::Center)
-            .css_classes(["pill", "suggested-action", "join-button"])
+            .css_classes(["suggested-action", "join-button"])
             .visible(false)
             .build();
         // Teams' "Shared" tab of a chat: its files and links.
@@ -165,9 +166,11 @@ impl Window {
         content_view.add_top_bar(&content_header);
         content_view.add_top_bar(&banner);
         content_view.set_content(Some(&content_stack));
-        // The chat or the calendar, after the sidebar's tab.
+        // The chat or the calendar, after the sidebar's tab. Only the shown one sets the width,
+        // so the calendar's header does not keep the chat from narrowing.
         let content_root = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
+            .hhomogeneous(false)
             .build();
         content_root.add_named(&content_view, Some("chat"));
         content_root.add_named(&calendar.content, Some("calendar"));
@@ -230,10 +233,21 @@ impl Window {
         toasts.set_child(Some(&root_stack));
         window.set_content(Some(&toasts));
 
+        // Beside the sidebar (at least 314 px, the width of its month) the calendar's full
+        // header fits from about 780 px and shows its whole title from about 900: below that
+        // the calendar takes its narrow form.
+        let calendar_narrow = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse("max-width: 900sp").expect("valid condition"),
+        );
+        calendar.add_narrow_setters(&calendar_narrow);
+        window.add_breakpoint(calendar_narrow);
+        // Below 360 px for the content beside the sidebar, one pane at a time. The last
+        // breakpoint that fits wins, so this one keeps the calendar narrow too.
         let breakpoint = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse("max-width: 600sp").expect("valid condition"),
+            adw::BreakpointCondition::parse("max-width: 680sp").expect("valid condition"),
         );
         breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        calendar.add_narrow_setters(&breakpoint);
         window.add_breakpoint(breakpoint);
 
         let this = Rc::new(Window {

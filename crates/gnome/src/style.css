@@ -144,11 +144,26 @@
   background-color: var(--accent-bg-color);
 }
 
+/* One height for the row: with their own padding on top, the pill (Leave) and the split
+   buttons stood taller and the row stretched every control to 60 px. */
 .call-controls > button,
 .call-controls > splitbutton > button,
 .call-controls > menubutton > button {
   min-height: 40px;
   min-width: 40px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.call-controls > splitbutton > menubutton > button {
+  min-height: 40px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.call-controls > button.call-hand {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .call-controls > splitbutton.muted > button:first-child {
@@ -250,32 +265,36 @@ button.call-reaction {
   color: var(--success-fg-color);
 }
 
-/* Presence dots in Teams' colours. */
+/* Presence dots: Teams' meaning (available green, busy and do not disturb red, away yellow,
+   out of office purple, offline a grey ring) in libadwaita's colours, which follow the style. */
 .presence-dot {
   border-radius: 9999px;
-  box-shadow: 0 0 0 2px @headerbar_bg_color;
+  box-shadow: 0 0 0 2px var(--headerbar-bg-color);
   background: alpha(currentColor, 0.35);
 }
 popover .presence-dot {
-  box-shadow: 0 0 0 2px @popover_bg_color;
+  box-shadow: 0 0 0 2px var(--popover-bg-color);
 }
-.presence-dot.available { background: #6bb700; }
-.presence-dot.busy { background: #c4314b; }
+.presence-dot.available { background: var(--success-bg-color); }
+.presence-dot.busy { background: var(--error-bg-color); }
 .presence-dot.do-not-disturb {
-  background: #c4314b;
-  background-image: linear-gradient(to bottom, transparent 42%, white 42%, white 58%, transparent 58%);
+  background: var(--error-bg-color);
+  background-image: linear-gradient(to bottom, transparent 42%, var(--error-fg-color) 42%,
+      var(--error-fg-color) 58%, transparent 58%);
   background-size: 60% 100%;
   background-repeat: no-repeat;
   background-position: center;
 }
-.presence-dot.away { background: #f8d22a; }
-.presence-dot.out-of-office { background: #b4009e; }
+.presence-dot.away { background: var(--warning-bg-color); }
+.presence-dot.out-of-office { background: var(--purple-3); }
 .presence-dot.offline {
   background: transparent;
-  box-shadow: inset 0 0 0 2px #8a8886, 0 0 0 2px @headerbar_bg_color;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--window-fg-color) 55%, transparent),
+      0 0 0 2px var(--headerbar-bg-color);
 }
 popover .presence-dot.offline {
-  box-shadow: inset 0 0 0 2px #8a8886, 0 0 0 2px @popover_bg_color;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--window-fg-color) 55%, transparent),
+      0 0 0 2px var(--popover-bg-color);
 }
 .status-button { padding: 2px; min-width: 30px; }
 /* The organizations in the account menu. */
@@ -355,7 +374,7 @@ popover .presence-dot.offline {
       transparent 1px, transparent 56px);
 }
 .calendar-hour { padding: 2px 8px 0 0; }
-.calendar-day-name { padding: 6px; font-weight: bold; }
+.calendar-day-name { padding: 6px 0; font-weight: bold; }
 .calendar-day-name.today, .calendar-month-number.today { color: var(--accent-color); }
 .calendar-all-day { padding: 4px 0; }
 .calendar-event, .calendar-month-event {
@@ -442,5 +461,5 @@ button.reaction.mine {
   transition: background-color 600ms ease-out;
 }
 .messages > row.found {
-  background-color: alpha(@accent_bg_color, 0.15);
+  background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
 }

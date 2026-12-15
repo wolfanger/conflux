@@ -197,7 +197,12 @@ impl Composer {
             .valign(gtk::Align::End)
             .css_classes(["circular", "flat"])
             .build();
-        let format_row = gtk::Box::builder().spacing(2).margin_bottom(6).build();
+        // Wraps onto a second line in a narrow window instead of widening it.
+        let format_row = adw::WrapBox::builder()
+            .child_spacing(2)
+            .line_spacing(2)
+            .margin_bottom(6)
+            .build();
         let mut format_buttons = Vec::new();
         for (format, icon, tooltip) in [
             (Format::Bold, "format-text-bold-symbolic", "Bold (Ctrl+B)"),
@@ -257,7 +262,7 @@ impl Composer {
             .bind_property("active", &format_bar, "reveal-child")
             .sync_create()
             .build();
-        let input = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let input = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         input.append(&format_toggle);
         input.append(&attach_button);
         input.append(&emoji_button);
@@ -318,8 +323,10 @@ impl Composer {
         widget.append(&files_box);
         widget.append(&format_bar);
         widget.append(&input);
+        // As wide as the messages above it (`Conversation`'s clamp).
         let clamp = adw::Clamp::builder()
             .maximum_size(960)
+            .tightening_threshold(600)
             .child(&widget)
             .build();
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);

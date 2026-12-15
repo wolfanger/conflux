@@ -615,8 +615,8 @@ fn bubble(context: &Ctx, item: &MessageItem) -> gtk::Box {
 pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(10)
-        .margin_top(if item.first { 10 } else { 2 })
+        .spacing(12)
+        .margin_top(if item.first { 12 } else { 2 })
         .css_classes(["message"])
         .build();
     let content = gtk::Box::builder()
@@ -689,7 +689,7 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
 fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Overlay {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(10)
+        .spacing(12)
         .margin_top(if item.first { 8 } else { 0 })
         .build();
     if item.first {
@@ -764,7 +764,8 @@ pub fn post_widget(
         let thread = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
-            .margin_start(46)
+            // Under the post's text: its avatar (36) and the gap (12).
+            .margin_start(48)
             .css_classes(["replies"])
             .build();
         for reply in replies {
@@ -775,7 +776,8 @@ pub fn post_widget(
     let reply = gtk::Button::builder()
         .label("Reply")
         .halign(gtk::Align::Start)
-        .margin_start(42)
+        // Its label (after the button's 8 px padding) lines up with the post's text.
+        .margin_start(40)
         .css_classes(["flat", "reply-button"])
         .build();
     let (id, name) = (root.id.clone(), root.sender_name.clone());

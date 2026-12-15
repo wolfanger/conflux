@@ -25,6 +25,8 @@ const STARTING_CAMERA: &str = "Starting camera…";
 const JOIN_BY_ID: &str = "Join with a meeting ID";
 const PREVIEW_WIDTH: u32 = 640;
 const PREVIEW_SIZE: (i32, i32) = (400, 225);
+/// The preview in a narrow window, down to GNOME's 360 px.
+const PREVIEW_NARROW: (i32, i32) = (288, 162);
 const PREVIEW_TICK: Duration = Duration::from_millis(33);
 /// The demo paints a test pattern at this many ticks per frame instead of opening a camera.
 const DEMO_FRAME_TICKS: u32 = 3;
@@ -279,6 +281,8 @@ impl CallUi {
             .title(&title)
             .default_width(760)
             .default_height(680)
+            .width_request(360)
+            .height_request(400)
             .build();
         window.add_css_class("call-window");
         // Escape leaves, as Cancel does.
@@ -334,6 +338,15 @@ impl CallUi {
         stage.add_named(&failed, Some("failed"));
         let stage_box = sized(stage.upcast_ref(), PREVIEW_SIZE.0, PREVIEW_SIZE.1);
         stage.set_size_request(PREVIEW_SIZE.0, PREVIEW_SIZE.1);
+        // A narrow window shrinks the preview instead of cutting it off.
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            f64::from(PREVIEW_SIZE.0 + 60),
+            adw::LengthUnit::Sp,
+        ));
+        narrow.add_setter(&stage, "width-request", Some(&PREVIEW_NARROW.0.to_value()));
+        narrow.add_setter(&stage, "height-request", Some(&PREVIEW_NARROW.1.to_value()));
+        window.add_breakpoint(narrow);
 
         let camera = gtk::ToggleButton::builder()
             .css_classes(["circular"])

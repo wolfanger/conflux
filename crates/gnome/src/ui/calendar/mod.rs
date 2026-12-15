@@ -65,8 +65,11 @@ pub struct CalendarUi {
     /// The view with its header bar.
     pub content: gtk::Widget,
     title: adw::WindowTitle,
-    previous: gtk::Button,
-    next: gtk::Button,
+    /// Previous and Next in the header and in the narrow view's bottom bar.
+    previous: [gtk::Button; 2],
+    next: [gtk::Button; 2],
+    /// What `add_narrow_setters` changes.
+    narrow: Narrow,
     spans: adw::ToggleGroup,
     body: gtk::Stack,
     day_names: gtk::Box,
@@ -86,6 +89,16 @@ pub struct CalendarUi {
     now_line: RefCell<Option<(glib::WeakRef<gtk::Widget>, ColumnChildren)>>,
     toast: RefCell<Option<Toast>>,
     open_chat: RefCell<Option<OpenChat>>,
+}
+
+/// The view in a narrow pane: Today and the arrows go to a bottom bar and New Meeting shows its
+/// icon, so the header bar fits from 360 px.
+struct Narrow {
+    view: adw::ToolbarView,
+    today: gtk::Button,
+    arrows: gtk::Box,
+    new_meeting: gtk::Button,
+    new_meeting_icon: gtk::Button,
 }
 
 /// A child of a day column and where it goes.
@@ -132,33 +145,51 @@ impl CalendarUi {
         // The view: header, view switcher, grid or month.
         let title = adw::WindowTitle::new("", "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
-        let today_button = gtk::Button::builder()
-            .label("Today")
-            .action_name("calendar.today")
-            .build();
-        let previous = gtk::Button::builder()
-            .icon_name("go-previous-symbolic")
-            .tooltip_text("Previous")
-            .action_name("calendar.previous")
-            .build();
-        let next = gtk::Button::builder()
-            .icon_name("go-next-symbolic")
-            .tooltip_text("Next")
-            .action_name("calendar.next")
-            .build();
-        let arrows = gtk::Box::builder().css_classes(["linked"]).build();
-        arrows.append(&previous);
-        arrows.append(&next);
+        // Today and the arrows; a second set sits in the narrow view's bottom bar.
+        let navigation = || {
+            let today = gtk::Button::builder()
+                .label("Today")
+                .action_name("calendar.today")
+                .build();
+            let previous = gtk::Button::builder()
+                .icon_name("go-previous-symbolic")
+                .tooltip_text("Previous")
+                .action_name("calendar.previous")
+                .build();
+            let next = gtk::Button::builder()
+                .icon_name("go-next-symbolic")
+                .tooltip_text("Next")
+                .action_name("calendar.next")
+                .build();
+            let arrows = gtk::Box::builder().css_classes(["linked"]).build();
+            arrows.append(&previous);
+            arrows.append(&next);
+            (today, arrows, previous, next)
+        };
+        let (today_button, arrows, previous, next) = navigation();
         header.pack_start(&today_button);
         header.pack_start(&arrows);
+        let (bottom_today, bottom_arrows, bottom_previous, bottom_next) = navigation();
+        let bottom_navigation = gtk::Box::builder().spacing(6).build();
+        bottom_navigation.append(&bottom_today);
+        bottom_navigation.append(&bottom_arrows);
+        let bottom_bar = gtk::ActionBar::new();
+        bottom_bar.set_center_widget(Some(&bottom_navigation));
         let loading = adw::Spinner::builder().visible(false).build();
-        header.pack_end(
-            &gtk::Button::builder()
-                .label("New Meeting")
-                .action_name("calendar.new-meeting")
-                .css_classes(["suggested-action"])
-                .build(),
-        );
+        let new_meeting = gtk::Button::builder()
+            .label("New Meeting")
+            .action_name("calendar.new-meeting")
+            .css_classes(["suggested-action"])
+            .build();
+        let new_meeting_icon = gtk::Button::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text("New Meeting")
+            .action_name("calendar.new-meeting")
+            .visible(false)
+            .css_classes(["suggested-action"])
+            .build();
+        header.pack_end(&new_meeting);
+        header.pack_end(&new_meeting_icon);
         header.pack_end(
             &gtk::Button::builder()
                 .icon_name("camera-web-symbolic")
@@ -244,16 +275,25 @@ impl CalendarUi {
         view.add_top_bar(&header);
         view.add_top_bar(&spans);
         view.set_content(Some(&body));
+        view.add_bottom_bar(&bottom_bar);
+        view.set_reveal_bottom_bars(false);
 
         let this = Rc::new(CalendarUi {
             context,
             calls,
             settings,
             sidebar: sidebar.upcast(),
-            content: view.upcast(),
+            content: view.clone().upcast(),
             title,
-            previous,
-            next,
+            previous: [previous, bottom_previous],
+            next: [next, bottom_next],
+            narrow: Narrow {
+                view,
+                today: today_button,
+                arrows,
+                new_meeting,
+                new_meeting_icon,
+            },
             spans,
             body,
             day_names,
@@ -287,6 +327,17 @@ impl CalendarUi {
         this.refresh_agenda();
         this.start_timers();
         this
+    }
+
+    /// Lets `breakpoint` switch the view to its narrow header (see `Narrow`).
+    pub fn add_narrow_setters(&self, breakpoint: &adw::Breakpoint) {
+        let narrow = &self.narrow;
+        let (shown, hidden) = (true.to_value(), false.to_value());
+        breakpoint.add_setter(&narrow.today, "visible", Some(&hidden));
+        breakpoint.add_setter(&narrow.arrows, "visible", Some(&hidden));
+        breakpoint.add_setter(&narrow.new_meeting, "visible", Some(&hidden));
+        breakpoint.add_setter(&narrow.new_meeting_icon, "visible", Some(&shown));
+        breakpoint.add_setter(&narrow.view, "reveal-bottom-bars", Some(&shown));
     }
 
     pub fn set_toast(&self, toast: impl Fn(&str) + 'static) {
@@ -460,8 +511,12 @@ impl CalendarUi {
         let dates = span.dates(start);
         let (from, to) = calendar::dates_range(&dates, &Local);
         self.title.set_title(&span.title(start));
-        self.previous.set_tooltip_text(Some(span.previous_label()));
-        self.next.set_tooltip_text(Some(span.next_label()));
+        for previous in &self.previous {
+            previous.set_tooltip_text(Some(span.previous_label()));
+        }
+        for next in &self.next {
+            next.set_tooltip_text(Some(span.next_label()));
+        }
         let cached = self.context.backend.cached_events(from, to);
         let request = {
             let mut state = self.state.borrow_mut();
@@ -566,6 +621,7 @@ impl CalendarUi {
         for day in &days {
             let name = gtk::Label::builder()
                 .label(day.date.format("%a %-d").to_string())
+                .ellipsize(gtk::pango::EllipsizeMode::End)
                 .css_classes(["calendar-day-name"])
                 .build();
             if day.date == today {
@@ -701,6 +757,7 @@ impl CalendarUi {
             self.month.attach(
                 &gtk::Label::builder()
                     .label(date.format("%a").to_string())
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
                     .css_classes(["calendar-day-name"])
                     .build(),
                 column as i32,

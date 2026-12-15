@@ -932,7 +932,7 @@ fn team_header(name: &str, expanded: bool) -> gtk::ListBoxRow {
         "pan-end-symbolic"
     });
     let content = gtk::Box::builder()
-        .spacing(10)
+        .spacing(12)
         .margin_top(4)
         .margin_bottom(4)
         .build();
@@ -953,7 +953,8 @@ fn channel_row(channel: &ChannelItem) -> gtk::ListBoxRow {
         .xalign(0.0)
         .hexpand(true)
         .ellipsize(pango::EllipsizeMode::End)
-        .margin_start(38)
+        // Under the team's name: its avatar (28) and the gap (12).
+        .margin_start(40)
         .build();
     if channel.unread {
         label.add_css_class("heading");

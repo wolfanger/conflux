@@ -74,7 +74,8 @@ impl Conversation {
         composer.install_actions();
         let typing_label = gtk::Label::builder()
             .xalign(0.0)
-            .margin_start(24)
+            .margin_start(12)
+            .margin_end(12)
             .margin_top(2)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["caption", "dim-label", "typing"])
@@ -92,8 +93,8 @@ impl Conversation {
         let upload_box = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
-            .margin_start(24)
-            .margin_end(24)
+            .margin_start(12)
+            .margin_end(12)
             .margin_top(6)
             .build();
         upload_box.append(&upload_label);
@@ -106,7 +107,14 @@ impl Conversation {
             .build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.append(&scroller);
-        widget.append(&typing_label);
+        // The typing line, the upload and the composer line up with the messages' clamp.
+        widget.append(
+            &adw::Clamp::builder()
+                .maximum_size(960)
+                .tightening_threshold(600)
+                .child(&typing_label)
+                .build(),
+        );
         widget.append(&upload);
         widget.append(&composer.widget);
 

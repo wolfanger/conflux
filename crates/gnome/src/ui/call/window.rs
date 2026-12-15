@@ -590,19 +590,24 @@ impl CallWindow {
             .tooltip_text("Raise Your Hand (Ctrl+Shift+K)")
             .action_name("call.raise-hand")
             .visible(meeting)
-            .css_classes(["circular", "call-hand"])
+            .css_classes(["call-hand"])
             .build();
+        // Screen readers say what the button does, not the emoji on it (the button's label
+        // would name it otherwise).
+        hand_button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+        hand_button.update_property(&[gtk::accessible::Property::Label("Raise Your Hand")]);
         let reactions = gtk::Box::builder().spacing(4).build();
         for reaction in calling::Reaction::ALL {
-            reactions.append(
-                &gtk::Button::builder()
-                    .label(model::reaction_emoji(&reaction))
-                    .tooltip_text(reaction.name())
-                    .action_name("call.react")
-                    .action_target(&reaction.name().to_variant())
-                    .css_classes(["flat", "call-reaction"])
-                    .build(),
-            );
+            let button = gtk::Button::builder()
+                .label(model::reaction_emoji(&reaction))
+                .tooltip_text(reaction.name())
+                .action_name("call.react")
+                .action_target(&reaction.name().to_variant())
+                .css_classes(["flat", "call-reaction"])
+                .build();
+            button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+            button.update_property(&[gtk::accessible::Property::Label(reaction.name())]);
+            reactions.append(&button);
         }
         let react = gtk::MenuButton::builder()
             .icon_name("face-smile-symbolic")
@@ -731,6 +736,25 @@ impl CallWindow {
             .invert_boolean()
             .sync_create()
             .build();
+        // Narrow, the panel covers the call and its Chat button: Back returns to the call, as
+        // the back button of a page does (Escape and a swipe close it too).
+        for panel_header in [&chat_header, &transcript_header] {
+            let back = gtk::Button::builder()
+                .icon_name("go-previous-symbolic")
+                .tooltip_text("Back")
+                .build();
+            chat_split
+                .bind_property("collapsed", &back, "visible")
+                .sync_create()
+                .build();
+            let split = chat_split.downgrade();
+            back.connect_clicked(move |_| {
+                if let Some(split) = split.upgrade() {
+                    split.set_show_sidebar(false);
+                }
+            });
+            panel_header.pack_start(&back);
+        }
         stack.add_named(&chat_split, Some("call"));
         // In a narrow window the chat covers the call instead of squeezing it.
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
@@ -1640,11 +1664,14 @@ impl CallWindow {
             } else {
                 gtk::AccessibleTristate::False
             })]);
-        self.hand_button.set_tooltip_text(Some(if up {
-            "Lower Your Hand (Ctrl+Shift+K)"
+        let (label, tooltip) = if up {
+            ("Lower Your Hand", "Lower Your Hand (Ctrl+Shift+K)")
         } else {
-            "Raise Your Hand (Ctrl+Shift+K)"
-        }));
+            ("Raise Your Hand", "Raise Your Hand (Ctrl+Shift+K)")
+        };
+        self.hand_button.set_tooltip_text(Some(tooltip));
+        self.hand_button
+            .update_property(&[gtk::accessible::Property::Label(label)]);
     }
 
     /// "👏 Mei Lin" over the stage for a few seconds.
@@ -1858,8 +1885,11 @@ impl CallWindow {
             .css_classes(["circular"])
             .build();
         // The dark style goes on the button only: on the menu button, its menu would take it too.
+        // The button is what takes the focus: "Options", described by the person's name, so a
+        // screen reader tells the tiles apart.
         if let Some(button) = menu.first_child() {
             button.add_css_class("osd");
+            button.update_property(&[gtk::accessible::Property::Description(&tile.name)]);
         }
         media.add_overlay(&menu);
         widget.append(&sized(media.upcast_ref(), width, height));
@@ -1999,6 +2029,10 @@ impl CallWindow {
         };
         self.camera.set_icon_name(icon);
         self.camera.set_tooltip_text(Some(tooltip));
+        // The split button's own name is its arrow's ("Camera") otherwise.
+        self.camera
+            .upcast_ref::<gtk::Widget>()
+            .update_property(&[gtk::accessible::Property::Label(tooltip)]);
         if !on {
             self.self_view.set_visible(false);
             self.self_view.set_paintable(None::<&gdk::Paintable>);
@@ -2413,6 +2447,10 @@ impl CallWindow {
         };
         self.mic.set_icon_name(icon);
         self.mic.set_tooltip_text(Some(tooltip));
+        // The split button's own name is its arrow's ("Microphone") otherwise.
+        self.mic
+            .upcast_ref::<gtk::Widget>()
+            .update_property(&[gtk::accessible::Property::Label(tooltip)]);
         if model.mic_on() {
             self.mic.remove_css_class("muted");
         } else {
