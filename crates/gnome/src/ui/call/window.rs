@@ -196,6 +196,14 @@ pub struct CallWindow {
     held_page: adw::StatusPage,
     resume: gtk::Button,
     consult_bar: gtk::Box,
+    /// Who waits in the lobby, with Admit and Deny, for those who may admit.
+    lobby_bar: gtk::Box,
+    lobby_title: gtk::Label,
+    lobby_admit_all: gtk::Button,
+    lobby_list: gtk::ListBox,
+    /// Who was waiting at the last look, with their toast: a newcomer gets one, and it goes
+    /// when they are let in or turned away.
+    lobby_seen: RefCell<Vec<(String, adw::Toast)>>,
     consult_label: gtk::Label,
     consult_resume: gtk::Button,
     consult_transfer: gtk::Button,
@@ -358,6 +366,32 @@ impl CallWindow {
         consult_bar.append(&consult_resume);
         consult_bar.append(&consult_transfer);
 
+        let lobby_title = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .css_classes(["heading"])
+            .build();
+        let lobby_admit_all = gtk::Button::builder()
+            .label("Admit all")
+            .action_name("call.admit-all")
+            .css_classes(["pill", "suggested-action"])
+            .build();
+        let lobby_head = gtk::Box::builder().spacing(12).build();
+        lobby_head.append(&lobby_title);
+        lobby_head.append(&lobby_admit_all);
+        let lobby_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        let lobby_bar = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .visible(false)
+            .css_classes(["lobby-bar"])
+            .build();
+        lobby_bar.append(&lobby_head);
+        lobby_bar.append(&lobby_list);
+
         let meter = LevelMeter::new();
         let camera_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         let camera = adw::SplitButton::builder()
@@ -466,6 +500,7 @@ impl CallWindow {
         call_view.add_top_bar(&header);
         call_view.add_top_bar(&share_banner);
         call_view.add_top_bar(&consult_bar);
+        call_view.add_top_bar(&lobby_bar);
         call_view.set_content(Some(&stage_stack));
         call_view.add_bottom_bar(&controls);
 
@@ -540,6 +575,11 @@ impl CallWindow {
             held_page,
             resume,
             consult_bar,
+            lobby_bar,
+            lobby_title,
+            lobby_admit_all,
+            lobby_list,
+            lobby_seen: RefCell::default(),
             consult_label,
             consult_resume,
             consult_transfer,
@@ -719,6 +759,32 @@ impl CallWindow {
     }
 
     fn add_actions(self: &Rc<Self>) {
+        let admit = gio::SimpleAction::new("admit", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        admit.connect_activate(move |_, parameter| {
+            let mri = parameter.and_then(|value| value.get::<String>());
+            if let (Some(this), Some(mri)) = (weak.upgrade(), mri) {
+                this.send(CallCommand::Admit { mri });
+            }
+        });
+        self.actions.add_action(&admit);
+        let deny = gio::SimpleAction::new("deny", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        deny.connect_activate(move |_, parameter| {
+            let mri = parameter.and_then(|value| value.get::<String>());
+            if let (Some(this), Some(mri)) = (weak.upgrade(), mri) {
+                this.send(CallCommand::Deny { mri });
+            }
+        });
+        self.actions.add_action(&deny);
+        let admit_all = gio::SimpleAction::new("admit-all", None);
+        let weak = Rc::downgrade(self);
+        admit_all.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.send(CallCommand::AdmitAll);
+            }
+        });
+        self.actions.add_action(&admit_all);
         let raise_hand = gio::SimpleAction::new("raise-hand", None);
         let weak = Rc::downgrade(self);
         raise_hand.connect_activate(move |_, _| {
@@ -964,12 +1030,16 @@ impl CallWindow {
             Changed::Status => {
                 self.refresh_status();
                 self.refresh_people();
+                self.refresh_lobby();
                 self.refresh_camera();
                 self.refresh_share();
                 self.refresh_hold();
                 self.refresh_consult();
             }
-            Changed::People => self.refresh_people(),
+            Changed::People => {
+                self.refresh_people();
+                self.refresh_lobby();
+            }
             Changed::Muted => self.refresh_mute(),
             Changed::Devices => self.refresh_devices(),
             Changed::Level => self.meter.set(self.model.borrow().local_level),
@@ -1003,6 +1073,51 @@ impl CallWindow {
             }
         }
         false
+    }
+
+    /// The lobby bar, and a toast for each person who just started waiting there.
+    fn refresh_lobby(&self) {
+        let guests = self.model.borrow().lobby_guests();
+        let mut seen = self.lobby_seen.take();
+        seen.retain(|(mri, toast)| {
+            let waiting = guests.iter().any(|(guest, _)| guest == mri);
+            if !waiting {
+                toast.dismiss();
+            }
+            waiting
+        });
+        for (mri, name) in &guests {
+            if !seen.iter().any(|(known, _)| known == mri) {
+                let toast = adw::Toast::new(&format!("{name} is waiting in the lobby"));
+                self.toasts.add_toast(toast.clone());
+                seen.push((mri.clone(), toast));
+            }
+        }
+        *self.lobby_seen.borrow_mut() = seen;
+        self.lobby_list.remove_all();
+        for (mri, name) in &guests {
+            let row = adw::ActionRow::builder().title(name).build();
+            let deny = gtk::Button::builder()
+                .label("Deny")
+                .valign(gtk::Align::Center)
+                .action_name("call.deny")
+                .action_target(&mri.to_variant())
+                .build();
+            let admit = gtk::Button::builder()
+                .label("Admit")
+                .valign(gtk::Align::Center)
+                .action_name("call.admit")
+                .action_target(&mri.to_variant())
+                .css_classes(["suggested-action"])
+                .build();
+            row.add_suffix(&deny);
+            row.add_suffix(&admit);
+            self.lobby_list.append(&row);
+        }
+        self.lobby_title
+            .set_label(&format!("Waiting in the lobby ({})", guests.len()));
+        self.lobby_admit_all.set_visible(guests.len() > 1);
+        self.lobby_bar.set_visible(!guests.is_empty());
     }
 
     fn refresh_hand(&self) {

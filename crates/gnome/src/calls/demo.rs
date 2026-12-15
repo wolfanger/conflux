@@ -11,8 +11,8 @@ use calling::video_frame::{VideoKey, bgra_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
     AudioDevice, CallCommand, CallControl, CallHandle, CallState, CallUpdate, CameraDevice,
-    DeviceChoice, DeviceLists, EndReason, HoldState, MuteCommand, Progress, PublishedState,
-    Reaction, RosterEntry, ShareKind, ShareSource, call_channel,
+    DeviceChoice, DeviceLists, EndReason, HoldState, MeetingRole, MuteCommand, Progress,
+    PublishedState, Reaction, RosterEntry, ShareKind, ShareSource, call_channel,
 };
 
 use super::{CallInfo, CallKind, Person};
@@ -37,6 +37,11 @@ const LOBBY_WAIT: Duration = Duration::from_millis(4500);
 /// In meetings and group calls someone reacts after this, and the next person raises their hand.
 const REACTION_AFTER_TICKS: u32 = 30;
 const HAND_AFTER_TICKS: u32 = 45;
+/// In meetings, these people knock at the lobby one after the other.
+const LOBBY_GUESTS: [(&str, &str, u32); 2] = [
+    ("8:orgid:demo-ana", "Ana Costa", 70),
+    ("8:orgid:demo-lukas", "Lukas Brandt", 95),
+];
 const GUESTS: [(&str, &str); 4] = [
     ("demo-jonas", "Jonas Weber"),
     ("demo-mei", "Mei Lin"),
@@ -157,9 +162,11 @@ fn has_video(info: &CallInfo, index: usize) -> bool {
 }
 
 fn roster(info: &CallInfo, sharer: Option<&str>) -> Vec<RosterEntry> {
+    // Teams makes everyone in the organization a presenter by default, who may admit.
     let me = RosterEntry {
         mri: OWN_MRI.to_owned(),
         display_name: "Sam Sample".to_owned(),
+        role: (info.kind == CallKind::Meeting).then_some(MeetingRole::Presenter),
         ..RosterEntry::default()
     };
     std::iter::once(me)
@@ -192,6 +199,18 @@ fn with_hands(mut entries: Vec<RosterEntry>, hands: &[(String, u64)]) -> Vec<Ros
             });
     }
     entries
+}
+
+/// Everyone: the call's people, with their hands, then the guests (in the lobby or let in).
+fn scene(
+    info: &CallInfo,
+    sharer: Option<&str>,
+    hands: &[(String, u64)],
+    guests: &[RosterEntry],
+) -> Vec<RosterEntry> {
+    let mut entries = roster(info, sharer);
+    entries.extend(guests.iter().cloned());
+    with_hands(entries, hands)
 }
 
 fn end(control: &CallControl, reason: EndReason) {
@@ -331,6 +350,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
     let mut hands: Vec<(String, u64)> = Vec::new();
     let mut next_rank = 1u64;
+    let mut guests: Vec<RosterEntry> = Vec::new();
     loop {
         tokio::select! {
             command = control.recv() => match command {
@@ -399,11 +419,29 @@ async fn run(mut control: CallControl, info: CallInfo) {
                         control.send(CallUpdate::OwnHand(None));
                     }
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(with_hands(roster(&info, sharer), &hands)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
                 }
                 // Teams sends your reaction back to you, as here.
                 Some(CallCommand::SendReaction(reaction)) if meeting => {
                     control.send(CallUpdate::Reaction { mri: OWN_MRI.to_owned(), reaction });
+                }
+                Some(CallCommand::Admit { mri }) => {
+                    guests
+                        .iter_mut()
+                        .filter(|guest| guest.mri == mri)
+                        .for_each(|guest| guest.in_lobby = false);
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                }
+                Some(CallCommand::AdmitAll) => {
+                    guests.iter_mut().for_each(|guest| guest.in_lobby = false);
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                }
+                Some(CallCommand::Deny { mri }) => {
+                    guests.retain(|guest| guest.mri != mri);
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
                 }
                 Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });
@@ -431,7 +469,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     video.sharer = presenter.clone();
                     control.send(CallUpdate::ScreenShare(video.sharer.clone()));
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(with_hands(roster(&info, sharer), &hands)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
                 }
                 if meeting
                     && tick == REACTION_AFTER_TICKS
@@ -447,7 +485,20 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     hands.push((person.mri.clone(), next_rank));
                     next_rank += 1;
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(with_hands(roster(&info, sharer), &hands)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                }
+                let knocking = LOBBY_GUESTS.iter().find(|(_, _, after)| *after == tick);
+                if info.kind == CallKind::Meeting
+                    && let Some((mri, name, _)) = knocking
+                {
+                    guests.push(RosterEntry {
+                        mri: (*mri).to_owned(),
+                        display_name: (*name).to_owned(),
+                        in_lobby: true,
+                        ..RosterEntry::default()
+                    });
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
                 }
                 publish_video(&control, &info, &video, tick);
             }

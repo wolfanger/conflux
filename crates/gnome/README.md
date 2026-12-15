@@ -78,6 +78,9 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   lower it) and React (like, heart, applause, laugh, surprised). Raised hands show on their
   tiles with their place in the queue; reactions, yours included, float over the stage for three
   seconds
+- The lobby, for organizers and presenters (Teams' default "Who can admit from the lobby"): a
+  bar at the top of the call lists who waits, with Admit and Deny, and Admit all when two or
+  more wait; a toast says when someone starts waiting
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -102,7 +105,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: meeting features (chat, lobby admission), Google and CalDAV
+Not yet: meeting chat during a call, muting or removing people, Google and CalDAV
 calendars, activity feed, more reactions than the four defaults, rich-text editing (Edit keeps
 plain text, so messages that quote another cannot be edited), upload progress, a channel's Files tab
 (the SharePoint library), @mention picker, message search, guest orgs, personal Teams accounts,

@@ -442,6 +442,38 @@ impl CallModel {
         self.tiles().into_iter().next()
     }
 
+    /// Organizers, co-organizers and presenters admit from the lobby: Teams' default meeting
+    /// option "Who can admit from the lobby" (as Rusty Teams). Not while you wait there yourself.
+    pub fn can_admit(&self) -> bool {
+        let own = self
+            .own_mri
+            .as_deref()
+            .and_then(|own| self.roster.iter().find(|entry| entry.mri == own));
+        let allowed = own.is_some_and(|entry| {
+            entry.organizer
+                || matches!(
+                    entry.role,
+                    Some(calling::MeetingRole::Organizer | calling::MeetingRole::Presenter)
+                )
+        });
+        allowed
+            && self.info.kind == CallKind::Meeting
+            && matches!(self.state, CallState::Connected { .. })
+            && !self.lobby
+    }
+
+    /// Who waits in the lobby, as (mri, name), for those who may admit them.
+    pub fn lobby_guests(&self) -> Vec<(String, String)> {
+        if !self.can_admit() {
+            return Vec::new();
+        }
+        self.roster
+            .iter()
+            .filter(|entry| entry.in_lobby && Some(entry.mri.as_str()) != self.own_mri.as_deref())
+            .map(|entry| (entry.mri.clone(), self.name_of(&entry.mri)))
+            .collect()
+    }
+
     /// Camera and sharing need a connected call that is not on hold.
     pub fn media_ready(&self) -> bool {
         matches!(self.state, CallState::Connected { .. }) && !self.held() && !self.lobby
@@ -882,5 +914,41 @@ mod tests {
                 emoji: "\u{1F44F}".to_owned(),
             }
         );
+    }
+
+    #[test]
+    fn presenters_see_the_lobby_and_attendees_do_not() {
+        let mut model = direct();
+        model.info.kind = CallKind::Meeting;
+        model.apply(CallUpdate::OwnIdentity {
+            mri: "8:orgid:me".to_owned(),
+        });
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        let roster = |role: calling::MeetingRole| {
+            vec![
+                RosterEntry {
+                    mri: "8:orgid:me".to_owned(),
+                    display_name: "Me".to_owned(),
+                    role: Some(role),
+                    ..RosterEntry::default()
+                },
+                RosterEntry {
+                    mri: "8:orgid:guest".to_owned(),
+                    display_name: "Guest".to_owned(),
+                    in_lobby: true,
+                    ..RosterEntry::default()
+                },
+            ]
+        };
+        model.apply(CallUpdate::Roster(roster(calling::MeetingRole::Attendee)));
+        assert!(model.lobby_guests().is_empty());
+        model.apply(CallUpdate::Roster(roster(calling::MeetingRole::Presenter)));
+        assert_eq!(
+            model.lobby_guests(),
+            vec![("8:orgid:guest".to_owned(), "Guest".to_owned())]
+        );
+        assert!(model.tiles().iter().all(|tile| tile.mri != "8:orgid:guest"));
     }
 }
