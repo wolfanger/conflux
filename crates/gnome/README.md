@@ -41,7 +41,12 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,
   in "This week" and "Earlier", downloading like the cards
 - Channel posts as cards with their replies, Reply and new posts
-- Sending (Markdown, like the GPUI composer), drafts per conversation, failed sends come back
+- Formatted messages, as Teams' composer: Format (Ctrl+Shift+X) shows bold, italic, underline,
+  strikethrough, code, bulleted and numbered lists, quote and Insert link; Ctrl+B, Ctrl+I and
+  Ctrl+U work anyway. With the bar shown Enter starts a new line and Ctrl+Enter sends; lists go
+  on with Enter and end on an empty item. Edit keeps the formatting (offered when the box can
+  hold all of the message: not for colours, sizes, tables or a quoted message)
+- Sending, drafts per conversation (formatting kept), failed sends come back
 - On a hovered message: Teams' default reactions (👍 ❤ 😆 😮), More reactions (any emoji, with
   skin tones, from GTK's emoji picker) and More options (also right-click):
   Reply, Copy text, and on your own messages Edit and Delete. Reply quotes the message in a chat
@@ -110,8 +115,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
-calendars, activity feed, rich-text editing (Edit keeps
-plain text, so messages that quote another cannot be edited), upload progress, a channel's Files tab
+calendars, activity feed, upload progress, a channel's Files tab
 (the SharePoint library), @mention picker, message search, guest orgs, personal Teams accounts,
 Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in

@@ -36,6 +36,35 @@ pub(crate) type EngineWatch = watch::Receiver<Option<Arc<Engine>>>;
 pub const META_USER_ID: &str = "me_user_id";
 pub const META_DISPLAY_NAME: &str = "me_display_name";
 
+/// A message as the composer made it: Teams HTML with "@Name" where each mention goes, and the
+/// people those name (teams-core turns them into Teams mentions on sending).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Body {
+    pub html: String,
+    pub mentions: Vec<teams_core::MentionInput>,
+}
+
+impl Body {
+    /// Its text without formatting.
+    pub fn plain_text(&self) -> String {
+        if self.html.trim().is_empty() {
+            return String::new();
+        }
+        teams_core::Draft::from_pasted_html(&self.html)
+            .map(|pasted| pasted.draft().plain_text())
+            .unwrap_or_default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.plain_text().trim().is_empty()
+    }
+
+    /// The HTML with its mentions as Teams shows them, for messages the demo stores itself.
+    pub fn shown_html(&self) -> String {
+        teams_core::apply_mentions(&self.html, &self.mentions).0
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Command {
     /// A conversation was opened: fetch what is newer than the cache.
@@ -43,7 +72,7 @@ pub enum Command {
     LoadOlder(String),
     Send {
         conversation_id: String,
-        markdown: String,
+        body: Body,
         /// Channel reply: the post it answers.
         thread_root_id: Option<String>,
         /// Chat reply: the message it quotes, as Teams' Reply does in chats.
@@ -62,7 +91,7 @@ pub enum Command {
     Edit {
         conversation_id: String,
         message_id: String,
-        markdown: String,
+        body: Body,
     },
     /// Deletes your message; Teams keeps it restorable (`undo`).
     Delete {
@@ -80,12 +109,12 @@ pub enum Command {
     NewChat {
         people: Vec<String>,
         topic: Option<String>,
-        markdown: String,
+        body: Body,
     },
     /// New channel post, with files for the channel's folder.
     Post {
         channel_id: String,
-        markdown: String,
+        body: Body,
         files: Vec<std::path::PathBuf>,
     },
     MarkRead(String),
@@ -122,7 +151,7 @@ pub enum Event {
     /// Sending failed: the text goes back into the composer if it is still empty.
     SendFailed {
         conversation_id: String,
-        markdown: String,
+        body: Body,
         /// The files it carried, to attach again.
         files: Vec<std::path::PathBuf>,
         error: String,
@@ -146,7 +175,7 @@ pub enum Event {
     ChatCreated(String),
     /// A new chat could not be made: its first message goes back.
     NewChatFailed {
-        markdown: String,
+        body: Body,
         error: String,
     },
     /// Someone calls.

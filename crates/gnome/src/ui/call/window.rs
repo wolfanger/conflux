@@ -1191,7 +1191,7 @@ impl CallWindow {
     pub fn restore_unsent(
         &self,
         conversation_id: &str,
-        markdown: &str,
+        body: &crate::backend::Body,
         files: Vec<std::path::PathBuf>,
         error: &str,
     ) -> bool {
@@ -1199,7 +1199,7 @@ impl CallWindow {
             return false;
         }
         if let Some(chat) = self.chat.borrow().as_ref() {
-            chat.restore_unsent(conversation_id, markdown, files);
+            chat.restore_unsent(conversation_id, body, files);
         }
         self.chat_split.set_show_sidebar(true);
         let toast = adw::Toast::new(&format!("Message not sent: {error}"));
@@ -1882,10 +1882,10 @@ impl CallWindow {
         if let (Some(chat), Some(calls)) = (chat, self.calls.upgrade())
             && let Some(target) = chat.target()
         {
-            let text = chat.composer.draft_text();
+            let draft = chat.composer.draft_body();
             let files = chat.composer.attached();
-            if !text.trim().is_empty() || !files.is_empty() {
-                calls.keep_unsent(&target.id, &text, files);
+            if !draft.is_empty() || !files.is_empty() {
+                calls.keep_unsent(&target.id, &draft, files);
             }
         }
         self.self_view.set_visible(false);

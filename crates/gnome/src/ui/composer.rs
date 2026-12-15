@@ -1,21 +1,27 @@
 //! Message box at the bottom of a conversation. Enter sends, Shift+Enter starts a new line.
-//! Text is sent as Markdown, which the backend turns into the Teams HTML body.
+//! Format (Ctrl+Shift+X, as in Teams) shows the formatting bar; then Enter starts a new line
+//! and Ctrl+Enter sends. The text is sent as Teams HTML (see `rich_text`).
 //!
 //! Above the box: the message you reply to (with Escape to cancel), or "Editing message" while
 //! you change one of yours, and the files you attach. Files come from Attach, or are dropped on
 //! the conversation.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
+use teams_core::MentionInput;
+
+use super::rich_text::{self, BULLET, Format};
+use crate::backend::Body;
 
 /// What Send hands over.
 #[derive(Debug, Clone, Default)]
 pub struct Outgoing {
-    pub markdown: String,
+    pub body: Body,
     /// The message replied to: a channel post's thread, or the quoted chat message.
     pub reply_to: Option<String>,
     /// Your message that this text replaces.
@@ -33,7 +39,7 @@ enum Mode {
     /// The text that was in the box before is put back when the edit ends.
     Edit {
         id: String,
-        before: String,
+        before: Body,
     },
 }
 
@@ -57,6 +63,18 @@ pub struct Composer {
     quiet: Cell<bool>,
     on_send: RefCell<Option<SendHandler>>,
     on_typing: RefCell<Option<TypingHandler>>,
+    format_toggle: gtk::ToggleButton,
+    format_buttons: Vec<(Format, gtk::ToggleButton)>,
+    /// The buttons are being set to the text's formats: not a click.
+    syncing: Cell<bool>,
+    /// Formats chosen with nothing selected: the next typed text gets them.
+    pending: RefCell<Option<Vec<Format>>>,
+    /// Where the last insertion went (offset, characters), to format it once it is in.
+    inserted: Cell<Option<(i32, i32)>>,
+    /// Link addresses by their tag's name.
+    links: RefCell<HashMap<String, String>>,
+    /// The people mentions in the box may name.
+    people: RefCell<Vec<MentionInput>>,
 }
 
 impl Composer {
@@ -71,6 +89,7 @@ impl Composer {
             .css_classes(["composer-text"])
             .build();
         view.update_property(&[gtk::accessible::Property::Label("Message")]);
+        rich_text::install_tags(&view.buffer());
         let placeholder = gtk::Label::builder()
             .label("Type a message")
             .xalign(0.0)
@@ -117,7 +136,74 @@ impl Composer {
             .popover(&emoji_chooser)
             .css_classes(["circular", "flat"])
             .build();
+        let format_toggle = gtk::ToggleButton::builder()
+            .icon_name("format-text-rich-symbolic")
+            .tooltip_text("Format (Ctrl+Shift+X)")
+            .valign(gtk::Align::End)
+            .css_classes(["circular", "flat"])
+            .build();
+        let format_row = gtk::Box::builder().spacing(2).margin_bottom(6).build();
+        let mut format_buttons = Vec::new();
+        for (format, icon, tooltip) in [
+            (Format::Bold, "format-text-bold-symbolic", "Bold (Ctrl+B)"),
+            (
+                Format::Italic,
+                "format-text-italic-symbolic",
+                "Italic (Ctrl+I)",
+            ),
+            (
+                Format::Underline,
+                "format-text-underline-symbolic",
+                "Underline (Ctrl+U)",
+            ),
+            (
+                Format::Strike,
+                "format-text-strikethrough-symbolic",
+                "Strikethrough",
+            ),
+        ] {
+            let button = gtk::ToggleButton::builder()
+                .icon_name(icon)
+                .tooltip_text(tooltip)
+                .css_classes(["flat"])
+                .build();
+            format_row.append(&button);
+            format_buttons.push((format, button));
+        }
+        let code = gtk::ToggleButton::builder()
+            .label("</>")
+            .tooltip_text("Code")
+            .css_classes(["flat"])
+            .build();
+        format_row.append(&code);
+        format_buttons.push((Format::Code, code));
+        format_row.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        let line_button = |icon: Option<&str>, label: &str, tooltip: &str| {
+            let button = gtk::Button::builder()
+                .tooltip_text(tooltip)
+                .css_classes(["flat"])
+                .build();
+            match icon {
+                Some(icon) => button.set_icon_name(icon),
+                None => button.set_label(label),
+            }
+            format_row.append(&button);
+            button
+        };
+        let bullets = line_button(Some("view-list-bullet-symbolic"), "", "Bulleted list");
+        let numbers = line_button(Some("view-list-ordered-symbolic"), "", "Numbered list");
+        let quote = line_button(None, "\u{275D}", "Quote");
+        let link = line_button(Some("insert-link-symbolic"), "", "Insert link");
+        let format_bar = gtk::Revealer::builder()
+            .child(&format_row)
+            .transition_type(gtk::RevealerTransitionType::SlideUp)
+            .build();
+        format_toggle
+            .bind_property("active", &format_bar, "reveal-child")
+            .sync_create()
+            .build();
         let input = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        input.append(&format_toggle);
         input.append(&attach_button);
         input.append(&emoji_button);
         input.append(&field);
@@ -175,6 +261,7 @@ impl Composer {
             .build();
         widget.append(&context_bar);
         widget.append(&files_box);
+        widget.append(&format_bar);
         widget.append(&input);
         let clamp = adw::Clamp::builder()
             .maximum_size(960)
@@ -198,11 +285,79 @@ impl Composer {
             quiet: Cell::new(false),
             on_send: RefCell::default(),
             on_typing: RefCell::default(),
+            format_toggle,
+            format_buttons,
+            syncing: Cell::new(false),
+            pending: RefCell::default(),
+            inserted: Cell::new(None),
+            links: RefCell::default(),
+            people: RefCell::default(),
+        });
+
+        for (format, button) in &composer.format_buttons {
+            let (weak, format) = (Rc::downgrade(&composer), *format);
+            button.connect_toggled(move |_| {
+                if let Some(composer) = weak.upgrade()
+                    && !composer.syncing.get()
+                {
+                    composer.toggle_format(format);
+                }
+            });
+        }
+        // Typing goes on in the box after Format is switched.
+        let weak = Rc::downgrade(&composer);
+        composer.format_toggle.connect_toggled(move |_| {
+            if let Some(composer) = weak.upgrade() {
+                composer.view.grab_focus();
+            }
+        });
+        let weak = Rc::downgrade(&composer);
+        bullets.connect_clicked(move |_| {
+            if let Some(composer) = weak.upgrade() {
+                composer.toggle_list(false);
+            }
+        });
+        let weak = Rc::downgrade(&composer);
+        numbers.connect_clicked(move |_| {
+            if let Some(composer) = weak.upgrade() {
+                composer.toggle_list(true);
+            }
+        });
+        let weak = Rc::downgrade(&composer);
+        quote.connect_clicked(move |_| {
+            if let Some(composer) = weak.upgrade() {
+                composer.toggle_quote();
+            }
+        });
+        let weak = Rc::downgrade(&composer);
+        link.connect_clicked(move |_| {
+            if let Some(composer) = weak.upgrade() {
+                composer.ask_link();
+            }
+        });
+        let weak = Rc::downgrade(&composer);
+        composer
+            .view
+            .buffer()
+            .connect_insert_text(move |_, iter, text| {
+                if let Some(composer) = weak.upgrade() {
+                    composer
+                        .inserted
+                        .set(Some((iter.offset(), text.chars().count() as i32)));
+                }
+            });
+        let weak = Rc::downgrade(&composer);
+        composer.view.buffer().connect_mark_set(move |_, _, mark| {
+            let moved = matches!(mark.name().as_deref(), Some("insert" | "selection_bound"));
+            if moved && let Some(composer) = weak.upgrade() {
+                composer.sync_format_buttons();
+            }
         });
 
         let weak = Rc::downgrade(&composer);
         composer.view.buffer().connect_changed(move |buffer| {
             if let Some(composer) = weak.upgrade() {
+                composer.format_inserted();
                 composer.placeholder.set_visible(buffer.char_count() == 0);
                 composer.update_send();
                 let editing = matches!(*composer.mode.borrow(), Mode::Edit { .. });
@@ -244,22 +399,45 @@ impl Composer {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&composer);
         keys.connect_key_pressed(move |_, key, _, state| {
-            let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
-            let newline = state.intersects(
-                gdk::ModifierType::SHIFT_MASK
-                    | gdk::ModifierType::CONTROL_MASK
-                    | gdk::ModifierType::ALT_MASK,
-            );
-            if enter && !newline {
-                if let Some(composer) = weak.upgrade() {
-                    composer.submit();
-                }
+            let Some(composer) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let control = state.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+            let format = match key.to_lower() {
+                gdk::Key::b if control && !shift => Some(Format::Bold),
+                gdk::Key::i if control && !shift => Some(Format::Italic),
+                gdk::Key::u if control && !shift => Some(Format::Underline),
+                _ => None,
+            };
+            if let Some(format) = format {
+                composer.toggle_format(format);
                 return glib::Propagation::Stop;
             }
-            if key == gdk::Key::Escape
-                && let Some(composer) = weak.upgrade()
-                && *composer.mode.borrow() != Mode::New
-            {
+            if control && shift && key.to_lower() == gdk::Key::x {
+                let shown = composer.format_toggle.is_active();
+                composer.format_toggle.set_active(!shown);
+                return glib::Propagation::Stop;
+            }
+            if key == gdk::Key::BackSpace && state.is_empty() && composer.remove_marker() {
+                return glib::Propagation::Stop;
+            }
+            let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
+            // With the formatting bar Enter starts a new line and Ctrl+Enter sends, as in Teams.
+            let send = if composer.format_toggle.is_active() {
+                control
+            } else {
+                !state.intersects(
+                    gdk::ModifierType::SHIFT_MASK
+                        | gdk::ModifierType::CONTROL_MASK
+                        | gdk::ModifierType::ALT_MASK,
+                )
+            };
+            if enter && send {
+                composer.submit();
+                return glib::Propagation::Stop;
+            }
+            if key == gdk::Key::Escape && *composer.mode.borrow() != Mode::New {
                 composer.cancel();
                 return glib::Propagation::Stop;
             }
@@ -295,7 +473,7 @@ impl Composer {
         let mode = self.mode.borrow().clone();
         let editing = matches!(mode, Mode::Edit { .. });
         let outgoing = Outgoing {
-            markdown: self.text().trim_end().to_owned(),
+            body: self.body(),
             reply_to: match &mode {
                 Mode::Reply { id } => Some(id.clone()),
                 _ => None,
@@ -324,10 +502,10 @@ impl Composer {
         }
         let after = match mode {
             Mode::Edit { before, .. } => before,
-            _ => String::new(),
+            _ => Body::default(),
         };
         self.set_mode(Mode::New);
-        self.set_text(&after);
+        self.set_body(&after);
         self.draw_files();
     }
 
@@ -335,7 +513,7 @@ impl Composer {
     fn cancel(&self) {
         let mode = self.mode.replace(Mode::New);
         if let Mode::Edit { before, .. } = mode {
-            self.set_text(&before);
+            self.set_body(&before);
         }
         self.set_mode(Mode::New);
     }
@@ -357,11 +535,36 @@ impl Composer {
             .to_string()
     }
 
+    /// What the box holds, formatted, with its mentions.
+    pub fn body(&self) -> Body {
+        rich_text::read(
+            &self.view.buffer(),
+            &self.links.borrow(),
+            &self.people.borrow(),
+        )
+    }
+
+    /// Puts a message in the box, formatting and mentions included.
+    pub fn set_body(&self, body: &Body) {
+        {
+            let mut people = self.people.borrow_mut();
+            for input in &body.mentions {
+                if !people.contains(input) {
+                    people.push(input.clone());
+                }
+            }
+        }
+        self.quiet.set(true);
+        rich_text::write(&self.view.buffer(), body, &self.links);
+        self.quiet.set(false);
+        self.pending.replace(None);
+    }
+
     /// What to keep as the conversation's draft: while editing, what was in the box before.
-    pub fn draft_text(&self) -> String {
+    pub fn draft_body(&self) -> Body {
         match &*self.mode.borrow() {
             Mode::Edit { before, .. } => before.clone(),
-            _ => self.text(),
+            _ => self.body(),
         }
     }
 
@@ -388,7 +591,7 @@ impl Composer {
     /// Back to a new message: no reply, no edit, no files. For another conversation.
     pub fn reset(&self) {
         if let Mode::Edit { before, .. } = self.mode.replace(Mode::New) {
-            self.set_text(&before);
+            self.set_body(&before);
         }
         self.files.borrow_mut().clear();
         self.draw_files();
@@ -398,7 +601,7 @@ impl Composer {
     /// The next send answers this message: `(id, author, its text)`.
     pub fn set_reply(&self, id: String, author: &str, preview: &str) {
         if let Mode::Edit { before, .. } = self.mode.replace(Mode::New) {
-            self.set_text(&before);
+            self.set_body(&before);
         }
         self.context_title
             .set_label(&format!("Replying to {author}"));
@@ -410,19 +613,334 @@ impl Composer {
     }
 
     /// Puts your message in the box to change it; Send saves.
-    pub fn edit(&self, id: String, text: &str) {
+    pub fn edit(&self, id: String, body: &Body) {
         let before = match self.mode.replace(Mode::New) {
             Mode::Edit { before, .. } => before,
-            _ => self.text(),
+            _ => self.body(),
         };
         self.context_title.set_label("Editing message");
         self.context_detail.set_label("Enter saves, Escape cancels");
         self.context_detail.set_visible(true);
         self.set_mode(Mode::Edit { id, before });
-        self.set_text(text);
+        self.set_body(body);
         self.focus();
         let buffer = self.view.buffer();
         buffer.place_cursor(&buffer.end_iter());
+    }
+
+    /// Formats text just typed or pasted: it takes the formats chosen for it, or those of the
+    /// character before it, never a mention or link it touches. A new line stays in a quote and
+    /// continues a list.
+    fn format_inserted(self: &Rc<Self>) {
+        let Some((start, length)) = self.inserted.take() else {
+            return;
+        };
+        if self.quiet.get() {
+            return;
+        }
+        let buffer = self.view.buffer();
+        let from = buffer.iter_at_offset(start);
+        let to = buffer.iter_at_offset(start + length);
+        let formats = self.pending.take().unwrap_or_else(|| {
+            let mut before = from;
+            if from.starts_line() || !before.backward_char() {
+                Vec::new()
+            } else {
+                rich_text::formats_at(&before)
+            }
+        });
+        for format in Format::ALL {
+            if formats.contains(&format) {
+                buffer.apply_tag_by_name(format.tag(), &from, &to);
+            } else {
+                buffer.remove_tag_by_name(format.tag(), &from, &to);
+            }
+        }
+        buffer.remove_tag_by_name(rich_text::MENTION, &from, &to);
+        for name in self.links.borrow().keys() {
+            buffer.remove_tag_by_name(name, &from, &to);
+        }
+        let text = buffer.text(&from, &to, false);
+        if !text.contains('\n') {
+            return;
+        }
+        let line = from.line();
+        if buffer
+            .iter_at_line(line)
+            .is_some_and(|start| rich_text::is_quoted(&start))
+        {
+            for index in line..=to.line() {
+                rich_text::tag_line(&buffer, rich_text::QUOTE, index);
+            }
+        }
+        if text == "\n" {
+            // After this change has finished: the buffer must not change inside its signal.
+            let weak = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(composer) = weak.upgrade() {
+                    composer.continue_list(line);
+                }
+            });
+        }
+    }
+
+    fn line_text(&self, line: i32) -> String {
+        let buffer = self.view.buffer();
+        let Some(start) = buffer.iter_at_line(line) else {
+            return String::new();
+        };
+        let mut end = start;
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        buffer.text(&start, &end, false).to_string()
+    }
+
+    /// Enter in a list: the next item, or the end of the list after an empty one (as Teams).
+    fn continue_list(&self, line: i32) {
+        let text = self.line_text(line);
+        let marker = rich_text::marker_len(&text);
+        if marker == 0 {
+            return;
+        }
+        let buffer = self.view.buffer();
+        self.quiet.set(true);
+        if text.chars().skip(marker).all(char::is_whitespace) {
+            if let (Some(mut start), Some(mut next)) =
+                (buffer.iter_at_line(line), buffer.iter_at_line(line + 1))
+            {
+                buffer.delete(&mut start, &mut next);
+            }
+        } else if let Some(mut next) = buffer.iter_at_line(line + 1) {
+            let marker = match rich_text::numbered_marker(&text) {
+                Some((number, _)) => format!("{}. ", number + 1),
+                None => BULLET.to_owned(),
+            };
+            buffer.insert(&mut next, &marker);
+        }
+        self.quiet.set(false);
+    }
+
+    /// Backspace right after a list marker removes the marker. True when it did.
+    fn remove_marker(&self) -> bool {
+        let buffer = self.view.buffer();
+        if buffer.has_selection() {
+            return false;
+        }
+        let cursor = buffer.iter_at_mark(&buffer.get_insert());
+        let marker = rich_text::marker_len(&self.line_text(cursor.line()));
+        if marker == 0 || cursor.line_offset() != marker as i32 {
+            return false;
+        }
+        let Some(mut start) = buffer.iter_at_line(cursor.line()) else {
+            return false;
+        };
+        let mut end = cursor;
+        self.quiet.set(true);
+        buffer.delete(&mut start, &mut end);
+        self.quiet.set(false);
+        true
+    }
+
+    /// The formats at the cursor: those of the character before it.
+    fn formats_at_cursor(&self) -> Vec<Format> {
+        let buffer = self.view.buffer();
+        if let Some((start, _)) = buffer.selection_bounds() {
+            return rich_text::formats_at(&start);
+        }
+        let mut before = buffer.iter_at_mark(&buffer.get_insert());
+        if before.starts_line() || !before.backward_char() {
+            return Vec::new();
+        }
+        rich_text::formats_at(&before)
+    }
+
+    /// Bold and the like: on the selection, or for the text typed next.
+    fn toggle_format(&self, format: Format) {
+        let buffer = self.view.buffer();
+        if let Some((start, end)) = buffer.selection_bounds() {
+            let mut at = start;
+            let mut everywhere = true;
+            while at.offset() < end.offset() {
+                if !rich_text::formats_at(&at).contains(&format) {
+                    everywhere = false;
+                    break;
+                }
+                at.forward_char();
+            }
+            if everywhere {
+                buffer.remove_tag_by_name(format.tag(), &start, &end);
+            } else {
+                buffer.apply_tag_by_name(format.tag(), &start, &end);
+            }
+        } else {
+            let mut formats = self
+                .pending
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| self.formats_at_cursor());
+            match formats.iter().position(|chosen| *chosen == format) {
+                Some(index) => {
+                    formats.remove(index);
+                }
+                None => formats.push(format),
+            }
+            self.pending.replace(Some(formats));
+        }
+        self.sync_format_buttons();
+        self.view.grab_focus();
+    }
+
+    fn sync_format_buttons(&self) {
+        let formats = self
+            .pending
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| self.formats_at_cursor());
+        self.syncing.set(true);
+        for (format, button) in &self.format_buttons {
+            button.set_active(formats.contains(format));
+        }
+        self.syncing.set(false);
+    }
+
+    /// The lines the selection touches, or the cursor's line.
+    fn selected_lines(&self) -> std::ops::RangeInclusive<i32> {
+        let buffer = self.view.buffer();
+        match buffer.selection_bounds() {
+            Some((start, end)) => start.line()..=end.line(),
+            None => {
+                let line = buffer.iter_at_mark(&buffer.get_insert()).line();
+                line..=line
+            }
+        }
+    }
+
+    /// Bulleted or numbered list on the selected lines, or off when they all have it.
+    fn toggle_list(&self, ordered: bool) {
+        let lines = self.selected_lines();
+        let has = |text: &str| match ordered {
+            true => rich_text::numbered_marker(text).is_some(),
+            false => text.starts_with(BULLET),
+        };
+        let all = lines.clone().all(|line| has(&self.line_text(line)));
+        let buffer = self.view.buffer();
+        self.quiet.set(true);
+        for (index, line) in lines.enumerate() {
+            let marker = rich_text::marker_len(&self.line_text(line));
+            if let Some(mut start) = buffer.iter_at_line(line) {
+                let mut end = start;
+                end.forward_chars(marker as i32);
+                buffer.delete(&mut start, &mut end);
+            }
+            if !all && let Some(mut start) = buffer.iter_at_line(line) {
+                let marker = match ordered {
+                    true => format!("{}. ", index + 1),
+                    false => BULLET.to_owned(),
+                };
+                buffer.insert(&mut start, &marker);
+            }
+        }
+        self.quiet.set(false);
+        self.view.grab_focus();
+    }
+
+    /// Quote on the selected lines, or off when they all are quoted.
+    fn toggle_quote(&self) {
+        let lines = self.selected_lines();
+        let buffer = self.view.buffer();
+        let quoted = |line: i32| {
+            buffer
+                .iter_at_line(line)
+                .is_some_and(|start| rich_text::is_quoted(&start))
+        };
+        if lines.clone().all(quoted) {
+            if let Some(start) = buffer.iter_at_line(*lines.start()) {
+                let end = buffer
+                    .iter_at_line(lines.end() + 1)
+                    .unwrap_or_else(|| buffer.end_iter());
+                buffer.remove_tag_by_name(rich_text::QUOTE, &start, &end);
+            }
+        } else {
+            for line in lines {
+                rich_text::tag_line(&buffer, rich_text::QUOTE, line);
+            }
+        }
+        self.view.grab_focus();
+    }
+
+    /// Asks for the address (and the text, with nothing selected), then links it.
+    fn ask_link(self: &Rc<Self>) {
+        let buffer = self.view.buffer();
+        let selected = buffer
+            .selection_bounds()
+            .map(|(start, end)| (start.offset(), end.offset()));
+        let fields = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .build();
+        let shown = gtk::Entry::builder()
+            .placeholder_text("Text to display")
+            .build();
+        let address = gtk::Entry::builder()
+            .placeholder_text("Address")
+            .activates_default(true)
+            .build();
+        if selected.is_none() {
+            fields.append(&shown);
+        }
+        fields.append(&address);
+        let dialog = adw::AlertDialog::new(Some("Insert link"), None);
+        dialog.set_extra_child(Some(&fields));
+        dialog.add_responses(&[("cancel", "Cancel"), ("insert", "Insert")]);
+        dialog.set_response_appearance("insert", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("insert"));
+        dialog.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            if response == "insert"
+                && let Some(composer) = weak.upgrade()
+            {
+                composer.link(selected, &address.text(), &shown.text());
+            }
+        });
+        dialog.present(Some(&self.view));
+    }
+
+    fn link(&self, selected: Option<(i32, i32)>, address: &str, shown: &str) {
+        let address = address.trim();
+        if address.is_empty() {
+            return;
+        }
+        let url = if address.contains("://") {
+            address.to_owned()
+        } else {
+            format!("https://{address}")
+        };
+        let buffer = self.view.buffer();
+        let tag = rich_text::link_tag(&buffer, &self.links, &url);
+        let (start, end) = match selected {
+            Some(range) => range,
+            None => {
+                let text = if shown.trim().is_empty() {
+                    url.as_str()
+                } else {
+                    shown.trim()
+                };
+                let mut at = buffer.iter_at_mark(&buffer.get_insert());
+                let start = at.offset();
+                self.quiet.set(true);
+                buffer.insert(&mut at, text);
+                self.quiet.set(false);
+                (start, start + text.chars().count() as i32)
+            }
+        };
+        buffer.apply_tag(
+            &tag,
+            &buffer.iter_at_offset(start),
+            &buffer.iter_at_offset(end),
+        );
+        self.view.grab_focus();
     }
 
     /// The files attached and not sent yet.

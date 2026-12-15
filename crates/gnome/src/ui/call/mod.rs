@@ -8,6 +8,8 @@ mod transfer;
 pub mod window;
 
 use std::cell::RefCell;
+
+use crate::backend::Body;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -45,7 +47,7 @@ struct Ring {
     window: Option<RingWindow>,
 }
 
-type Leftover = Box<dyn Fn(&str, &str, Vec<std::path::PathBuf>)>;
+type Leftover = Box<dyn Fn(&str, &Body, Vec<std::path::PathBuf>)>;
 
 pub struct CallUi {
     context: Ctx,
@@ -153,14 +155,14 @@ impl CallUi {
         }
     }
 
-    pub fn set_leftover(&self, keep: impl Fn(&str, &str, Vec<std::path::PathBuf>) + 'static) {
+    pub fn set_leftover(&self, keep: impl Fn(&str, &Body, Vec<std::path::PathBuf>) + 'static) {
         *self.leftover.borrow_mut() = Some(Box::new(keep));
     }
 
     /// Text and files left in an ended call's chat panel, for the main window's chat.
-    pub fn keep_unsent(&self, conversation_id: &str, text: &str, files: Vec<std::path::PathBuf>) {
+    pub fn keep_unsent(&self, conversation_id: &str, body: &Body, files: Vec<std::path::PathBuf>) {
         if let Some(keep) = self.leftover.borrow().as_ref() {
-            keep(conversation_id, text, files);
+            keep(conversation_id, body, files);
         }
     }
 
@@ -187,12 +189,12 @@ impl CallUi {
     pub fn restore_unsent(
         &self,
         conversation_id: &str,
-        markdown: &str,
+        body: &Body,
         files: Vec<std::path::PathBuf>,
         error: &str,
     ) -> bool {
         let current = self.current.borrow().clone();
-        current.is_some_and(|call| call.restore_unsent(conversation_id, markdown, files, error))
+        current.is_some_and(|call| call.restore_unsent(conversation_id, body, files, error))
     }
 
     /// Messages changed: the call's Chat panel shows them when they are its chat's.

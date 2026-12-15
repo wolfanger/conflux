@@ -13,7 +13,7 @@ use teams_core::{CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::browser_host::BrowserHost;
-use super::{Backend, Command, Connection, Event, EventSender, Events, emit, incoming_for};
+use super::{Backend, Body, Command, Connection, Event, EventSender, Events, emit, incoming_for};
 
 type Engine = SyncEngine<Graph>;
 
@@ -439,27 +439,27 @@ async fn handle_commands(
         match command {
             Command::Send {
                 conversation_id,
-                markdown,
+                body,
                 files,
                 ..
             }
             | Command::Post {
                 channel_id: conversation_id,
-                markdown,
+                body,
                 files,
             } => emit(
                 &events,
                 Event::SendFailed {
                     conversation_id,
-                    markdown,
+                    body,
                     files,
                     error: NOT_CONNECTED.to_owned(),
                 },
             ),
-            Command::NewChat { markdown, .. } => emit(
+            Command::NewChat { body, .. } => emit(
                 &events,
                 Event::NewChatFailed {
-                    markdown,
+                    body,
                     error: NOT_CONNECTED.to_owned(),
                 },
             ),
@@ -497,7 +497,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         }
         Command::Send {
             conversation_id,
-            markdown,
+            body,
             thread_root_id,
             quote_id,
             files,
@@ -505,7 +505,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             let sent = send(
                 engine,
                 &conversation_id,
-                &markdown,
+                &body,
                 Placement::from(thread_root_id.as_deref(), quote_id.as_deref()),
                 &files,
             )
@@ -516,7 +516,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                     events,
                     Event::SendFailed {
                         conversation_id,
-                        markdown,
+                        body,
                         files,
                         error: shorten(&error.to_string()),
                     },
@@ -525,17 +525,17 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         }
         Command::Post {
             channel_id,
-            markdown,
+            body,
             files,
         } => {
-            let posted = send(engine, &channel_id, &markdown, Placement::Post, &files).await;
+            let posted = send(engine, &channel_id, &body, Placement::Post, &files).await;
             if let Err(error) = posted {
                 log::warn!("post not sent: {error}");
                 emit(
                     events,
                     Event::SendFailed {
                         conversation_id: channel_id,
-                        markdown,
+                        body,
                         files,
                         error: shorten(&error),
                     },
@@ -591,10 +591,10 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::Edit {
             conversation_id,
             message_id,
-            markdown,
+            body,
         } => {
             if let Err(error) = engine
-                .edit_message(&conversation_id, &message_id, &markdown)
+                .edit_message_html(&conversation_id, &message_id, &body.html, &body.mentions)
                 .await
             {
                 log::warn!("message not edited: {error}");
@@ -635,7 +635,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::NewChat {
             people,
             topic,
-            markdown,
+            body,
         } => {
             let created = match people.as_slice() {
                 [one] => engine.create_one_on_one(one).await,
@@ -648,7 +648,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                     emit(
                         events,
                         Event::NewChatFailed {
-                            markdown,
+                            body,
                             error: shorten(&error.to_string()),
                         },
                     );
@@ -657,13 +657,22 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             };
             emit(events, Event::SidebarChanged);
             emit(events, Event::ChatCreated(chat_id.clone()));
-            if let Err(error) = engine.send_message(&chat_id, &markdown, None).await {
+            if let Err(error) = engine
+                .send_message_with_extras(
+                    &chat_id,
+                    &body.html,
+                    None,
+                    &body.mentions,
+                    &teams_core::MessageExtras::default(),
+                )
+                .await
+            {
                 log::warn!("first message not sent: {error}");
                 emit(
                     events,
                     Event::SendFailed {
                         conversation_id: chat_id,
-                        markdown,
+                        body,
                         files: Vec::new(),
                         error: shorten(&error.to_string()),
                     },
@@ -702,7 +711,7 @@ impl<'a> Placement<'a> {
 async fn send(
     engine: &Engine,
     conversation_id: &str,
-    markdown: &str,
+    body: &Body,
     placement: Placement<'_>,
     files: &[std::path::PathBuf],
 ) -> Result<(), String> {
@@ -710,7 +719,7 @@ async fn send(
     let sent = send_uploading(
         engine,
         conversation_id,
-        markdown,
+        body,
         placement,
         files,
         &mut uploads,
@@ -729,7 +738,7 @@ async fn send(
 async fn send_uploading(
     engine: &Engine,
     conversation_id: &str,
-    markdown: &str,
+    body: &Body,
     placement: Placement<'_>,
     files: &[std::path::PathBuf],
     uploads: &mut Vec<teams_core::UploadedFile>,
@@ -762,25 +771,27 @@ async fn send_uploading(
         }
         extras.files.push(reference);
     }
-    let html = if markdown.trim().is_empty() {
+    // Files alone go without text, as Teams sends them.
+    let html = if body.is_empty() {
         String::new()
     } else {
-        teams_core::markdown_to_html(markdown)
+        body.html.clone()
     };
+    let mentions = &body.mentions;
     let sent = match placement {
         Placement::Quote(quote_id) => {
             engine
-                .reply_to_with_extras(conversation_id, quote_id, &html, &[], &extras)
+                .reply_to_with_extras(conversation_id, quote_id, &html, mentions, &extras)
                 .await
         }
         Placement::Message { thread_root_id } => {
             engine
-                .send_message_with_extras(conversation_id, &html, thread_root_id, &[], &extras)
+                .send_message_with_extras(conversation_id, &html, thread_root_id, mentions, &extras)
                 .await
         }
         Placement::Post => {
             engine
-                .post_to_channel_with_extras(conversation_id, &html, None, &[], &extras)
+                .post_to_channel_with_extras(conversation_id, &html, None, mentions, &extras)
                 .await
         }
     };

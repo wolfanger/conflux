@@ -188,15 +188,10 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
     }
 }
 
-/// Edit starts from the plain text and saves Markdown: offered only when that gives the same
-/// message back (no quote, mention, link target, formatting or Markdown signs that would change).
+/// Edit is offered when the message box can hold all of the message: formatting it does not
+/// offer (colours, sizes, tables) or a quoted message would be lost.
 fn editable(record: &MessageRecord) -> bool {
-    if record.deleted || !teams_core::quotes(record).is_empty() {
-        return false;
-    }
-    let mut saved = record.clone();
-    saved.body_html = teams_core::markdown_to_html(&teams_core::readable_text(record));
-    teams_core::message_spans(&saved) == teams_core::message_spans(record)
+    super::rich_text::body_of(record).is_some()
 }
 
 fn continues(previous: Option<&(Option<String>, DateTime<Utc>)>, record: &MessageRecord) -> bool {
@@ -909,16 +904,19 @@ mod tests {
     }
 
     #[test]
-    fn edit_is_offered_only_when_the_text_comes_back_the_same() {
+    fn edit_is_offered_when_the_box_can_hold_the_whole_message() {
         let mut plain = record("1", "me", noon(), None);
         plain.body_html = "<p>See you at ten</p>".to_owned();
         assert!(editable(&plain));
         let mut bold = plain.clone();
         bold.body_html = "<p>See you at <b>ten</b></p>".to_owned();
-        assert!(!editable(&bold));
+        assert!(editable(&bold));
         let mut link = plain.clone();
         link.body_html = "<p>See <a href=\"https://example.com\">the plan</a></p>".to_owned();
-        assert!(!editable(&link));
+        assert!(editable(&link));
+        let mut colored = plain.clone();
+        colored.body_html = "<p>See <span style=\"color:#ff0000\">red</span></p>".to_owned();
+        assert!(!editable(&colored));
     }
 
     #[test]

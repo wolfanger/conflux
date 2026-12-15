@@ -13,7 +13,7 @@ use gtk::{gdk, gio, glib};
 use super::composer::{Composer, Outgoing};
 use super::rows::{self, Row};
 use super::{Ctx, Target, splice_diff};
-use crate::backend::Command;
+use crate::backend::{Body, Command};
 use crate::typing;
 
 const PAGE: usize = 60;
@@ -34,7 +34,7 @@ pub struct Conversation {
     target: RefCell<Option<Target>>,
     limit: Cell<usize>,
     pub composer: Rc<Composer>,
-    drafts: RefCell<HashMap<String, String>>,
+    drafts: RefCell<HashMap<String, Body>>,
     /// "Mei Lin is typing..." above the composer.
     typing_label: gtk::Label,
     /// When your typing signal last went out, for the 20-second interval.
@@ -195,23 +195,19 @@ impl Conversation {
     pub fn open(&self, target: Target) {
         if let Some(previous) = self.target.borrow().as_ref() {
             // While editing, the draft is what was in the box before, not the edited message.
-            let text = self.composer.draft_text();
+            let draft = self.composer.draft_body();
             let mut drafts = self.drafts.borrow_mut();
-            if text.trim().is_empty() {
+            if draft.is_empty() {
                 drafts.remove(&previous.id);
             } else {
-                drafts.insert(previous.id.clone(), text);
+                drafts.insert(previous.id.clone(), draft);
             }
         }
         self.composer.reset();
         self.typing_sent.set(None);
         self.set_typing(None);
-        self.composer.set_text(
-            self.drafts
-                .borrow()
-                .get(&target.id)
-                .map_or("", String::as_str),
-        );
+        let draft = self.drafts.borrow().get(&target.id).cloned();
+        self.composer.set_body(&draft.unwrap_or_default());
         let unsent = self.unsent_files.borrow_mut().remove(&target.id);
         if let Some(files) = unsent {
             self.composer.add_files(files);
@@ -288,7 +284,7 @@ impl Conversation {
     /// A message that could not be sent goes back into the composer, unless the user is already
     /// writing something else there.
     /// Its files are attached again, at once or when the conversation opens.
-    pub fn restore_unsent(&self, conversation_id: &str, markdown: &str, files: Vec<PathBuf>) {
+    pub fn restore_unsent(&self, conversation_id: &str, body: &Body, files: Vec<PathBuf>) {
         let open = self
             .target
             .borrow()
@@ -296,14 +292,14 @@ impl Conversation {
             .is_some_and(|target| target.id == conversation_id);
         if open {
             if self.composer.text().trim().is_empty() {
-                self.composer.set_text(markdown);
+                self.composer.set_body(body);
             }
             self.composer.add_files(files);
         } else {
             self.drafts
                 .borrow_mut()
                 .entry(conversation_id.to_owned())
-                .or_insert_with(|| markdown.to_owned());
+                .or_insert_with(|| body.clone());
             if !files.is_empty() {
                 self.unsent_files
                     .borrow_mut()
@@ -341,7 +337,7 @@ impl Conversation {
             backend.send(Command::Edit {
                 conversation_id: target.id,
                 message_id,
-                markdown: outgoing.markdown,
+                body: outgoing.body,
             });
             return true;
         }
@@ -349,13 +345,13 @@ impl Conversation {
         let command = match (target.channel, outgoing.reply_to) {
             (true, None) => Command::Post {
                 channel_id: target.id,
-                markdown: outgoing.markdown,
+                body: outgoing.body,
                 files: outgoing.files,
             },
             // A channel reply goes into the post's thread.
             (true, thread_root_id) => Command::Send {
                 conversation_id: target.id,
-                markdown: outgoing.markdown,
+                body: outgoing.body,
                 thread_root_id,
                 quote_id: None,
                 files: outgoing.files,
@@ -363,7 +359,7 @@ impl Conversation {
             // A chat reply quotes the message, as Teams' Reply does.
             (false, quote_id) => Command::Send {
                 conversation_id: target.id,
-                markdown: outgoing.markdown,
+                body: outgoing.body,
                 thread_root_id: None,
                 quote_id,
                 files: outgoing.files,
@@ -446,11 +442,10 @@ impl Conversation {
             }
         });
         add("edit", id, |this, parameter| {
-            if let Some((_, record)) = parameter.get::<String>().and_then(|id| this.record(&id)) {
-                this.composer.edit(
-                    record.message_id.clone(),
-                    &teams_core::readable_text(&record),
-                );
+            if let Some((_, record)) = parameter.get::<String>().and_then(|id| this.record(&id))
+                && let Some(body) = super::rich_text::body_of(&record)
+            {
+                this.composer.edit(record.message_id.clone(), &body);
             }
         });
         add("delete", id, |this, parameter| {

@@ -6,6 +6,7 @@ mod device_row;
 pub mod files;
 pub mod new_chat;
 mod preferences;
+pub mod rich_text;
 mod rows;
 mod sidebar;
 mod status;

@@ -489,7 +489,7 @@ impl NewChat {
     /// False keeps the text in the box: nobody to send it to yet.
     fn send(&self, outgoing: Outgoing) -> bool {
         let picked = self.picked.borrow().clone();
-        if picked.is_empty() || outgoing.markdown.trim().is_empty() {
+        if picked.is_empty() || outgoing.body.is_empty() {
             self.entry.grab_focus();
             return false;
         }
@@ -498,7 +498,7 @@ impl NewChat {
         {
             self.context.backend.send(Command::Send {
                 conversation_id: chat_id.clone(),
-                markdown: outgoing.markdown,
+                body: outgoing.body,
                 thread_root_id: None,
                 quote_id: None,
                 files: Vec::new(),
@@ -515,15 +515,15 @@ impl NewChat {
                 .map(|pick| pick.person.user_id.clone())
                 .collect(),
             topic: (picked.len() > 1 && !topic.is_empty()).then_some(topic),
-            markdown: outgoing.markdown,
+            body: outgoing.body,
         });
         true
     }
 
     /// The chat could not be made: the message goes back.
-    pub fn restore(&self, markdown: &str) {
+    pub fn restore(&self, body: &crate::backend::Body) {
         if self.composer.text().trim().is_empty() {
-            self.composer.set_text(markdown);
+            self.composer.set_body(body);
         }
     }
 }

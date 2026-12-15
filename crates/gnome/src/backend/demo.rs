@@ -126,15 +126,15 @@ async fn run(
             }
             Command::Send {
                 conversation_id,
-                markdown,
+                body,
                 thread_root_id,
                 quote_id,
                 files,
             } => {
-                let mut html = if markdown.trim().is_empty() {
+                let mut html = if body.is_empty() {
                     String::new()
                 } else {
-                    teams_core::markdown_to_html(&markdown)
+                    body.shown_html()
                 };
                 if let Some(quoted) = quote_id.and_then(|id| find(&store, &conversation_id, &id)) {
                     html = format!("{}{html}", teams_core::quote_html(&quote_of(&quoted)));
@@ -159,7 +159,7 @@ async fn run(
                         tokio::time::sleep(ECHO_DELAY).await;
                         let reply = format!(
                             "<p>You said: {}</p>",
-                            teams_core::escape_html(markdown.trim())
+                            teams_core::escape_html(body.plain_text().trim())
                         );
                         let record = message(ECHO_CHAT, (ECHO_BOT, "Echo Bot"), Utc::now(), &reply);
                         arrive(&store, &events, record);
@@ -168,15 +168,10 @@ async fn run(
             }
             Command::Post {
                 channel_id,
-                markdown,
+                body,
                 files,
             } => {
-                let record = message(
-                    &channel_id,
-                    (ME, MY_NAME),
-                    Utc::now(),
-                    &teams_core::markdown_to_html(&markdown),
-                );
+                let record = message(&channel_id, (ME, MY_NAME), Utc::now(), &body.shown_html());
                 store_own(&store, &events, attach(record, &files));
             }
             Command::MarkRead(id) => {
@@ -212,9 +207,9 @@ async fn run(
             Command::Edit {
                 conversation_id,
                 message_id,
-                markdown,
+                body,
             } => change(&store, &events, &conversation_id, &message_id, |record| {
-                record.body_html = teams_core::markdown_to_html(&markdown);
+                record.body_html = body.shown_html();
                 record.edited_at = Some(Utc::now());
             }),
             Command::Delete {
@@ -227,7 +222,7 @@ async fn run(
             Command::NewChat {
                 people,
                 topic,
-                markdown,
+                body,
             } => {
                 let others: Vec<(&str, &str)> = people
                     .iter()
@@ -245,12 +240,7 @@ async fn run(
                 let _ = store.upsert_chats(&[record]);
                 emit(&events, Event::SidebarChanged);
                 emit(&events, Event::ChatCreated(id.clone()));
-                let first = message(
-                    &id,
-                    (ME, MY_NAME),
-                    Utc::now(),
-                    &teams_core::markdown_to_html(&markdown),
-                );
+                let first = message(&id, (ME, MY_NAME), Utc::now(), &body.shown_html());
                 store_own(&store, &events, first);
             }
             Command::Open(_)

@@ -299,9 +299,9 @@ impl Window {
         this.add_meeting_actions();
         this.add_chat_actions();
         let weak = Rc::downgrade(&this);
-        this.calls.set_leftover(move |id, text, files| {
+        this.calls.set_leftover(move |id, body, files| {
             if let Some(window) = weak.upgrade() {
-                window.conversation.restore_unsent(id, text, files);
+                window.conversation.restore_unsent(id, body, files);
             }
         });
         this.connect_signals();
@@ -470,22 +470,22 @@ impl Window {
                     self.open_id(&id);
                 }
             }
-            Event::NewChatFailed { markdown, error } => {
+            Event::NewChatFailed { body, error } => {
                 let toast = adw::Toast::new(&format!("Chat not created: {error}"));
                 toast.set_timeout(6);
                 self.toasts.add_toast(toast);
-                self.new_chat.restore(&markdown);
+                self.new_chat.restore(&body);
             }
             Event::SendFailed {
                 conversation_id,
-                markdown,
+                body,
                 files,
                 error,
             } => {
                 // Sent from the chat beside a call: it goes back there.
                 if self
                     .calls
-                    .restore_unsent(&conversation_id, &markdown, files.clone(), &error)
+                    .restore_unsent(&conversation_id, &body, files.clone(), &error)
                 {
                     return;
                 }
@@ -493,7 +493,7 @@ impl Window {
                 toast.set_timeout(6);
                 self.toasts.add_toast(toast);
                 self.conversation
-                    .restore_unsent(&conversation_id, &markdown, files);
+                    .restore_unsent(&conversation_id, &body, files);
             }
         }
     }
