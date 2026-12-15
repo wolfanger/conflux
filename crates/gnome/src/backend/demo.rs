@@ -141,30 +141,32 @@ async fn run(
                 }
                 let mut record = message(&conversation_id, (ME, MY_NAME), Utc::now(), &html);
                 record.reply_to_id = thread_root_id;
-                record = attach(record, &files);
-                store_own(&store, &events, record);
-                if conversation_id == ECHO_CHAT {
-                    let (store, events) = (store.clone(), events.clone());
-                    tokio::spawn(async move {
-                        // Echo Bot "types" first, so the indicator can be seen.
-                        emit(
-                            &events,
-                            Event::Typing {
-                                conversation_id: ECHO_CHAT.to_owned(),
-                                user_id: ECHO_BOT.to_owned(),
-                                name: "Echo Bot".to_owned(),
-                                active: true,
-                            },
-                        );
-                        tokio::time::sleep(ECHO_DELAY).await;
-                        let reply = format!(
-                            "<p>You said: {}</p>",
-                            teams_core::escape_html(body.plain_text().trim())
-                        );
-                        let record = message(ECHO_CHAT, (ECHO_BOT, "Echo Bot"), Utc::now(), &reply);
-                        arrive(&store, &events, record);
-                    });
-                }
+                let record = attach(record, &files);
+                let (store, events) = (store.clone(), events.clone());
+                tokio::spawn(async move {
+                    upload(&events, &conversation_id, &files).await;
+                    store_own(&store, &events, record);
+                    if conversation_id != ECHO_CHAT {
+                        return;
+                    }
+                    // Echo Bot "types" first, so the indicator can be seen.
+                    emit(
+                        &events,
+                        Event::Typing {
+                            conversation_id: ECHO_CHAT.to_owned(),
+                            user_id: ECHO_BOT.to_owned(),
+                            name: "Echo Bot".to_owned(),
+                            active: true,
+                        },
+                    );
+                    tokio::time::sleep(ECHO_DELAY).await;
+                    let reply = format!(
+                        "<p>You said: {}</p>",
+                        teams_core::escape_html(body.plain_text().trim())
+                    );
+                    let record = message(ECHO_CHAT, (ECHO_BOT, "Echo Bot"), Utc::now(), &reply);
+                    arrive(&store, &events, record);
+                });
             }
             Command::Post {
                 channel_id,
@@ -172,7 +174,12 @@ async fn run(
                 files,
             } => {
                 let record = message(&channel_id, (ME, MY_NAME), Utc::now(), &body.shown_html());
-                store_own(&store, &events, attach(record, &files));
+                let record = attach(record, &files);
+                let (store, events) = (store.clone(), events.clone());
+                tokio::spawn(async move {
+                    upload(&events, &channel_id, &files).await;
+                    store_own(&store, &events, record);
+                });
             }
             Command::MarkActivityRead(id) => {
                 change_activity(&store, &events, |snapshot| {
@@ -328,6 +335,27 @@ fn change(
     let _ = store.upsert_messages(std::slice::from_ref(&record));
     emit(events, Event::MessagesChanged(conversation_id.to_owned()));
     emit(events, Event::SidebarChanged);
+}
+
+/// Files take a moment to upload in the demo too, so the progress can be seen.
+async fn upload(events: &EventSender, conversation_id: &str, files: &[std::path::PathBuf]) {
+    for path in files {
+        let file = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        for percent in (0..=100).step_by(5) {
+            emit(
+                events,
+                Event::UploadProgress {
+                    conversation_id: conversation_id.to_owned(),
+                    file: file.clone(),
+                    percent,
+                },
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
 }
 
 fn store_own(store: &Store, events: &EventSender, record: MessageRecord) {

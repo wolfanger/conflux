@@ -427,6 +427,7 @@ impl Window {
                     .target()
                     .is_some_and(|target| target.id == id)
                 {
+                    self.conversation.message_shown();
                     self.conversation.reload();
                     self.mark_read_if_seen();
                     // A meeting starting or ending posts to its thread.
@@ -508,12 +509,32 @@ impl Window {
                 self.toasts.add_toast(toast);
                 self.new_chat.restore(&body);
             }
+            Event::UploadProgress {
+                conversation_id,
+                file,
+                percent,
+            } => {
+                if self
+                    .conversation
+                    .target()
+                    .is_some_and(|target| target.id == conversation_id)
+                {
+                    self.conversation.show_upload(&file, percent);
+                }
+            }
             Event::SendFailed {
                 conversation_id,
                 body,
                 files,
                 error,
             } => {
+                if self
+                    .conversation
+                    .target()
+                    .is_some_and(|target| target.id == conversation_id)
+                {
+                    self.conversation.hide_upload();
+                }
                 // Sent from the chat beside a call: it goes back there.
                 if self
                     .calls

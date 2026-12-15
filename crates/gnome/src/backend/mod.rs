@@ -147,6 +147,13 @@ pub enum Event {
     SidebarChanged,
     /// The stored activity feed changed.
     ActivityChanged,
+    /// A file of a message being sent is uploading: the file's name and how far, in percent.
+    /// The message is sent (or fails) after the last file's 100.
+    UploadProgress {
+        conversation_id: String,
+        file: String,
+        percent: u8,
+    },
     MessagesChanged(String),
     AvatarsChanged,
     /// A new message from someone else, for a desktop notification.

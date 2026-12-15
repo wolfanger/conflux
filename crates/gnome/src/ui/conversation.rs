@@ -46,6 +46,12 @@ pub struct Conversation {
     typing_sent: Cell<Option<Instant>>,
     /// Files of a message that failed in a conversation not open then.
     unsent_files: RefCell<HashMap<String, Vec<PathBuf>>>,
+    /// "Uploading “report.pdf”…" and its bar, above the composer while a message's files upload.
+    upload: adw::Clamp,
+    upload_label: gtk::Label,
+    upload_bar: gtk::ProgressBar,
+    /// The last file reached 100: the message is on its way, and goes when it shows.
+    uploaded: Cell<bool>,
 }
 
 impl Conversation {
@@ -75,9 +81,34 @@ impl Conversation {
             .css_classes(["caption", "dim-label", "typing"])
             .label(" ")
             .build();
+        let upload_label = gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .css_classes(["caption"])
+            .build();
+        let upload_bar = gtk::ProgressBar::new();
+        upload_bar.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
+            upload_label.upcast_ref()
+        ])]);
+        let upload_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_start(24)
+            .margin_end(24)
+            .margin_top(6)
+            .build();
+        upload_box.append(&upload_label);
+        upload_box.append(&upload_bar);
+        let upload = adw::Clamp::builder()
+            .maximum_size(960)
+            .tightening_threshold(600)
+            .child(&upload_box)
+            .visible(false)
+            .build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.append(&scroller);
         widget.append(&typing_label);
+        widget.append(&upload);
         widget.append(&composer.widget);
 
         let conversation = Rc::new(Conversation {
@@ -96,6 +127,10 @@ impl Conversation {
             typing_label,
             typing_sent: Cell::new(None),
             unsent_files: RefCell::default(),
+            upload,
+            upload_label,
+            upload_bar,
+            uploaded: Cell::new(false),
         });
         conversation.install_actions();
         conversation.accept_dropped_files();
@@ -230,6 +265,8 @@ impl Conversation {
             }
         }
         self.composer.reset();
+        // An upload of another conversation shows there again with its next step.
+        self.hide_upload();
         self.typing_sent.set(None);
         self.set_typing(None);
         let draft = self.drafts.borrow().get(&target.id).cloned();
@@ -340,6 +377,28 @@ impl Conversation {
             // Rows themselves take no focus: the first control in it, else the message box.
             self.composer.focus();
         }
+    }
+
+    /// How far a file of the message being sent has uploaded.
+    pub fn show_upload(&self, file: &str, percent: u8) {
+        self.upload_label.set_label(&format!("Uploading “{file}”…"));
+        self.upload_bar
+            .set_fraction(f64::from(percent.min(100)) / 100.0);
+        self.uploaded.set(percent >= 100);
+        self.upload.set_visible(true);
+    }
+
+    /// Called when the conversation's messages change: once every file is up, the message is
+    /// sent, and the bar goes. A message arriving in between leaves it.
+    pub fn message_shown(&self) {
+        if self.uploaded.get() {
+            self.hide_upload();
+        }
+    }
+
+    pub fn hide_upload(&self) {
+        self.upload.set_visible(false);
+        self.uploaded.set(false);
     }
 
     /// Shows a message found by search: older pages come from the cache until it is among the

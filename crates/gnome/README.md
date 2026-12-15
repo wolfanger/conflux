@@ -60,7 +60,8 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   Undo. A click on a reaction under a message adds yours or takes it back
 - "Name is typing..." under the messages, and Teams hears when you type (every 20 seconds at most)
 - Attach (or drop files on the conversation): files go up with the message, into your OneDrive
-  for chats and the channel's folder for channels, as Teams does
+  for chats and the channel's folder for channels, as Teams does; a bar above the box shows
+  each file's upload
 - New chat (pencil button, Ctrl+N): pick people from your chats or the directory in "To:", name a
   group if you like; the first message makes the chat. One person you already chat with gets
   the message in that chat
@@ -121,7 +122,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
-calendars, upload progress, a channel's Files tab
+calendars, a channel's Files tab
 (the SharePoint library), mentioning a channel, team or tag, guest orgs, personal Teams accounts,
 Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in

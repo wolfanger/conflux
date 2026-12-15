@@ -513,6 +513,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         } => {
             let sent = send(
                 engine,
+                events,
                 &conversation_id,
                 &body,
                 Placement::from(thread_root_id.as_deref(), quote_id.as_deref()),
@@ -537,7 +538,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             body,
             files,
         } => {
-            let posted = send(engine, &channel_id, &body, Placement::Post, &files).await;
+            let posted = send(engine, events, &channel_id, &body, Placement::Post, &files).await;
             if let Err(error) = posted {
                 log::warn!("post not sent: {error}");
                 emit(
@@ -729,6 +730,7 @@ impl<'a> Placement<'a> {
 /// are removed again, so nothing stays shared with the chat or the channel that was not sent.
 async fn send(
     engine: &Engine,
+    events: &EventSender,
     conversation_id: &str,
     body: &Body,
     placement: Placement<'_>,
@@ -737,6 +739,7 @@ async fn send(
     let mut uploads = Vec::new();
     let sent = send_uploading(
         engine,
+        events,
         conversation_id,
         body,
         placement,
@@ -756,6 +759,7 @@ async fn send(
 
 async fn send_uploading(
     engine: &Engine,
+    events: &EventSender,
     conversation_id: &str,
     body: &Body,
     placement: Placement<'_>,
@@ -773,7 +777,17 @@ async fn send_uploading(
             .await
             .map_err(|error| failed(&error))?;
         let uploaded = engine
-            .upload_attachment_file(conversation_id, &name, &bytes, |_| {})
+            .upload_attachment_file(conversation_id, &name, &bytes, {
+                let (events, conversation_id, file) =
+                    (events.clone(), conversation_id.to_owned(), name.clone());
+                move |percent| {
+                    let _ = events.try_send(Event::UploadProgress {
+                        conversation_id: conversation_id.clone(),
+                        file: file.clone(),
+                        percent,
+                    });
+                }
+            })
             .await
             .map_err(|error| failed(&error))?;
         uploads.push(uploaded.clone());
