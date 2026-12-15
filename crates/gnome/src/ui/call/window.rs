@@ -22,7 +22,8 @@ use super::CallUi;
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
-use crate::ui::Ctx;
+use crate::ui::conversation::Conversation;
+use crate::ui::{Ctx, Target};
 
 /// A reaction floats this long, as in Teams.
 const REACTION_SECONDS: u32 = 3;
@@ -216,6 +217,10 @@ pub struct CallWindow {
     hand_button: gtk::Button,
     /// Reactions float up here for a moment.
     floating: gtk::Box,
+    /// The chat beside the call, as Teams' Chat panel; made when first shown.
+    chat_view: adw::ToolbarView,
+    chat_button: gtk::ToggleButton,
+    chat: RefCell<Option<Rc<Conversation>>>,
     ticker: RefCell<Option<glib::SourceId>>,
     ringback: RefCell<Option<Player>>,
 }
@@ -491,6 +496,11 @@ impl CallWindow {
             .popover(&gtk::Popover::builder().child(&reactions).build())
             .visible(meeting)
             .build();
+        let chat_button = gtk::ToggleButton::builder()
+            .icon_name(format!("{}-chat-symbolic", crate::APP_ID))
+            .tooltip_text("Chat")
+            .build();
+        controls.append(&chat_button);
         controls.append(&hand_button);
         controls.append(&react);
         controls.append(&more);
@@ -532,7 +542,33 @@ impl CallWindow {
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();
-        stack.add_named(&call_view, Some("call"));
+        let chat_title = adw::WindowTitle::new("Chat", &info.title);
+        let chat_header = adw::HeaderBar::builder()
+            .title_widget(&chat_title)
+            .show_start_title_buttons(false)
+            .build();
+        let chat_view = adw::ToolbarView::new();
+        chat_view.add_top_bar(&chat_header);
+        let chat_split = adw::OverlaySplitView::builder()
+            .content(&call_view)
+            .sidebar(&chat_view)
+            .sidebar_position(gtk::PackType::End)
+            .show_sidebar(false)
+            .min_sidebar_width(320.0)
+            .max_sidebar_width(420.0)
+            .build();
+        chat_split
+            .bind_property("show-sidebar", &chat_button, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+        // The window's buttons sit in the rightmost header: the chat's while it is open.
+        chat_split
+            .bind_property("show-sidebar", &header, "show-end-title-buttons")
+            .invert_boolean()
+            .sync_create()
+            .build();
+        stack.add_named(&chat_split, Some("call"));
         stack.add_named(&end_view, Some("ended"));
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&stack));
@@ -591,11 +627,23 @@ impl CallWindow {
             toasts,
             hand_button,
             floating,
+            chat_view,
+            chat_button,
+            chat: RefCell::default(),
             ticker: RefCell::default(),
             ringback: RefCell::default(),
         });
         this.add_actions();
         this.window.insert_action_group("call", Some(&this.actions));
+        let weak = Rc::downgrade(&this);
+        this.chat_button.connect_active_notify(move |button| {
+            if button.is_active()
+                && let Some(this) = weak.upgrade()
+            {
+                this.show_chat();
+            }
+        });
+        this.refresh_chat();
         {
             let weak = Rc::downgrade(&this);
             this.share_banner.connect_button_clicked(move |_| {
@@ -1066,6 +1114,7 @@ impl CallWindow {
                 self.toasts.add_toast(adw::Toast::new(&text));
             }
             Changed::Hand => self.refresh_hand(),
+            Changed::Chat => self.refresh_chat(),
             Changed::Reaction { name, emoji } => self.float(&name, &emoji),
             Changed::Ended(reason) => {
                 self.finish(reason);
@@ -1073,6 +1122,68 @@ impl CallWindow {
             }
         }
         false
+    }
+
+    /// The Chat button shows when the call has a chat to show; a meeting's own chat, once
+    /// known, replaces the one it started from.
+    fn refresh_chat(&self) {
+        let id = self.model.borrow().chat_id();
+        let channel = id.as_deref().is_some_and(|id| self.is_channel(id));
+        self.chat_button.set_visible(id.is_some() && !channel);
+        let open = self.chat.borrow().as_ref().and_then(|chat| chat.target());
+        if let (Some(open), Some(id)) = (open, id)
+            && open.id != id
+            && let Some(chat) = self.chat.borrow().as_ref()
+        {
+            chat.open(self.chat_target(id));
+        }
+    }
+
+    /// Channel meetings talk in the channel's thread, which this panel does not show yet.
+    fn is_channel(&self, id: &str) -> bool {
+        let store = &self.context.backend.store;
+        !id.starts_with("19:meeting_") && store.chat(id).ok().flatten().is_none()
+    }
+
+    fn chat_target(&self, id: String) -> Target {
+        let title = self.model.borrow().info.title.clone();
+        Target {
+            id,
+            title,
+            subtitle: String::new(),
+            channel: false,
+        }
+    }
+
+    /// Opens the chat in the panel the first time it is shown.
+    fn show_chat(&self) {
+        if self.chat.borrow().is_some() {
+            return;
+        }
+        let Some(id) = self.model.borrow().chat_id() else {
+            return;
+        };
+        let chat = Conversation::new(self.context.clone());
+        self.chat_view.set_content(Some(&chat.widget));
+        chat.open(self.chat_target(id));
+        *self.chat.borrow_mut() = Some(chat);
+    }
+
+    /// New or changed messages: the panel reads them again when they are its chat's.
+    pub fn chat_changed(&self, conversation_id: &str) {
+        if let Some(chat) = self.chat.borrow().as_ref()
+            && chat
+                .target()
+                .is_some_and(|target| target.id == conversation_id)
+        {
+            chat.reload();
+        }
+    }
+
+    pub fn redraw_chat(&self) {
+        if let Some(chat) = self.chat.borrow().as_ref() {
+            chat.redraw();
+        }
     }
 
     /// The lobby bar, and a toast for each person who just started waiting there.

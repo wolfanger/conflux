@@ -381,6 +381,7 @@ impl Window {
                 self.update_root();
             }
             Event::MessagesChanged(id) => {
+                self.calls.chat_changed(&id);
                 if !self.typing.borrow().is_empty() {
                     self.typing_answered(&id);
                 }
@@ -402,6 +403,7 @@ impl Window {
                 self.status.identity_changed();
                 self.sidebar.redraw();
                 self.conversation.redraw();
+                self.calls.redraw_chat();
             }
             Event::Incoming(incoming) => self.notify(incoming),
             Event::OwnStatus(status) => {

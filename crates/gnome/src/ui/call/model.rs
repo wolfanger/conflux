@@ -50,6 +50,8 @@ pub enum Changed {
     Notice(String),
     /// Your hand went up or down.
     Hand,
+    /// The meeting's chat became known.
+    Chat,
     /// Someone reacted: shown floating over the stage for a moment.
     Reaction {
         name: String,
@@ -98,6 +100,8 @@ pub struct CallModel {
     roster: Vec<RosterEntry>,
     /// Your hand is up.
     pub own_hand: bool,
+    /// The meeting's chat, as Teams names it once you joined.
+    meeting_chat: Option<String>,
     /// Your reactions as you sent them: Teams' echo of one is not shown again.
     own_reactions: Vec<(calling::Reaction, std::time::Instant)>,
     speakers: Vec<String>,
@@ -135,6 +139,7 @@ impl CallModel {
             own_mri: None,
             roster: Vec::new(),
             own_hand: false,
+            meeting_chat: None,
             own_reactions: Vec::new(),
             speakers: Vec::new(),
             local_level: 0.,
@@ -262,6 +267,10 @@ impl CallModel {
                     },
                 }
             }
+            CallUpdate::MeetingChat(thread) => {
+                self.meeting_chat = Some(thread);
+                Changed::Chat
+            }
             _ => Changed::Nothing,
         }
     }
@@ -317,6 +326,13 @@ impl CallModel {
 
     /// The people in the call without me: the roster once there is one, the people called
     /// until then.
+    /// The chat the call's Chat panel shows: the meeting's, or the chat the call started from.
+    pub fn chat_id(&self) -> Option<String> {
+        self.meeting_chat
+            .clone()
+            .or_else(|| self.info.conversation_id.clone())
+    }
+
     /// Your reaction shows at once, as in Rusty Teams; its echo from Teams is then skipped.
     pub fn sent_reaction(&mut self, reaction: calling::Reaction) -> Changed {
         let emoji = reaction_emoji(&reaction);
@@ -950,5 +966,16 @@ mod tests {
             vec![("8:orgid:guest".to_owned(), "Guest".to_owned())]
         );
         assert!(model.tiles().iter().all(|tile| tile.mri != "8:orgid:guest"));
+    }
+
+    #[test]
+    fn the_chat_panel_shows_the_meetings_chat_once_known() {
+        let mut model = direct();
+        assert_eq!(model.chat_id().as_deref(), Some("chat"));
+        assert_eq!(
+            model.apply(CallUpdate::MeetingChat("19:meeting_x@thread.v2".to_owned())),
+            Changed::Chat
+        );
+        assert_eq!(model.chat_id().as_deref(), Some("19:meeting_x@thread.v2"));
     }
 }

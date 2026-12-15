@@ -15,6 +15,7 @@ files=(
   "share/metainfo/$APP_ID.metainfo.xml"
   "share/icons/hicolor/scalable/apps/$APP_ID.svg"
   "share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
+  "share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
 )
 
 refresh() {
@@ -50,5 +51,7 @@ install -Dm644 "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" \
   "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg" \
   "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
+install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg" \
+  "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
 refresh
 echo "Installed. Start \"Teams RS\" from the app grid, or run $PREFIX/bin/teams-rs-gnome."

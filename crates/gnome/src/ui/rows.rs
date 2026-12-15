@@ -343,7 +343,10 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
 
 /// Teams' bar on a hovered message: the quick reactions and More options. Right-click opens
 /// the same menu.
-fn hover_bar(item: &MessageItem, row: &gtk::Box) -> gtk::Box {
+/// Between a message and its floating bar.
+const BAR_GAP: i32 = 6;
+
+fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
     let bar = gtk::Box::builder()
         .spacing(2)
         .valign(gtk::Align::Start)
@@ -567,11 +570,31 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
         .orientation(gtk::Orientation::Vertical)
         .spacing(3)
         .build();
-    let bar = hover_bar(item, &row);
+    // The bar floats instead of taking room: beside the message where there is space, over its
+    // top corner where there is not, so a narrow list (the chat beside a call) keeps its width.
+    let line = gtk::Overlay::builder().child(&row).build();
+    let bar = hover_bar(item, &line);
+    line.add_overlay(&bar);
+    let (placed_row, own) = (row.downgrade(), item.own);
+    line.connect_get_child_position(move |line, bar| {
+        let row = placed_row.upgrade()?;
+        let (_, natural) = bar.preferred_size();
+        let (width, room) = (natural.width(), line.width());
+        let x = if own {
+            room - row.width() - width - BAR_GAP
+        } else {
+            (row.width() + BAR_GAP).min(room - width)
+        };
+        Some(gtk::gdk::Rectangle::new(
+            x.max(0),
+            row.margin_top(),
+            width,
+            natural.height(),
+        ))
+    });
     if item.own {
         row.set_halign(gtk::Align::End);
         content.set_halign(gtk::Align::End);
-        row.append(&bar);
         if item.first {
             let header = header(item, false);
             header.set_halign(gtk::Align::End);
@@ -604,10 +627,7 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
         content.append(&reactions);
     }
     row.append(&content);
-    if !item.own {
-        row.append(&bar);
-    }
-    row.upcast()
+    line.upcast()
 }
 
 fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Box {

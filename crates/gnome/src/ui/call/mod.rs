@@ -148,6 +148,19 @@ impl CallUi {
         }
     }
 
+    /// Messages changed: the call's Chat panel shows them when they are its chat's.
+    pub fn chat_changed(&self, conversation_id: &str) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.chat_changed(conversation_id);
+        }
+    }
+
+    pub fn redraw_chat(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.redraw_chat();
+        }
+    }
+
     pub fn toggle_hand(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.toggle_hand();
