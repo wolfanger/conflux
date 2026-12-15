@@ -680,6 +680,7 @@ impl Sidebar {
                 title: item.title,
                 subtitle: item.subtitle,
                 channel: false,
+                thread_root: None,
             },
             activated,
         );
@@ -852,6 +853,7 @@ impl Sidebar {
                     title: channel.name.clone(),
                     subtitle: team.name.clone(),
                     channel: true,
+                    thread_root: None,
                 }));
             }
         }
@@ -871,6 +873,7 @@ impl Sidebar {
                 title: item.title.clone(),
                 subtitle: item.subtitle.clone(),
                 channel: false,
+                thread_root: None,
             });
         }
         let teams = self.teams.borrow();
@@ -887,6 +890,7 @@ impl Sidebar {
             title: channel.name.clone(),
             subtitle: team.name.clone(),
             channel: true,
+            thread_root: None,
         })
     }
 

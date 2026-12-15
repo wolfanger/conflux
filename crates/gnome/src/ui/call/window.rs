@@ -29,6 +29,8 @@ use crate::ui::{Ctx, Target};
 /// A reaction floats this long, as in Teams.
 const REACTION_SECONDS: u32 = 3;
 const LEVEL_CHILD: &str = "level";
+/// A channel's newest messages searched for its meeting's post.
+const MEETING_POST_SCAN: usize = 200;
 
 pub fn choice_key(choice: &DeviceChoice) -> String {
     match choice {
@@ -1200,18 +1202,15 @@ impl CallWindow {
     /// known, replaces the one it started from.
     fn refresh_chat(&self) {
         let id = self.model.borrow().chat_id();
-        let channel = id.as_deref().is_some_and(|id| self.is_channel(id));
-        self.chat_button.set_visible(id.is_some() && !channel);
-        if channel {
-            self.chat_split.set_show_sidebar(false);
-            return;
-        }
-        let open = self.chat.borrow().as_ref().and_then(|chat| chat.target());
-        if let (Some(open), Some(id)) = (open, id)
-            && open.id != id
+        self.chat_button.set_visible(id.is_some());
+        if let Some(id) = id
             && let Some(chat) = self.chat.borrow().as_ref()
+            && let Some(open) = chat.target()
         {
-            chat.open(self.chat_target(id));
+            let target = self.chat_target(id);
+            if open != target {
+                chat.open(target);
+            }
         }
     }
 
@@ -1282,19 +1281,36 @@ impl CallWindow {
         }
     }
 
-    /// Channel meetings talk in the channel's thread, which this panel does not show yet.
+    /// A channel meeting's chat is in its channel, not a chat of its own.
     fn is_channel(&self, id: &str) -> bool {
         let store = &self.context.backend.store;
         !id.starts_with("19:meeting_") && store.chat(id).ok().flatten().is_none()
     }
 
+    /// In a channel, the meeting's chat is the reply thread of its post: the one its join link
+    /// names, else the newest meeting post in the channel. Without one the panel shows the
+    /// channel, as Rusty Teams does.
     fn chat_target(&self, id: String) -> Target {
-        let title = self.model.borrow().info.title.clone();
+        let (title, link_root) = {
+            let model = self.model.borrow();
+            (model.info.title.clone(), model.info.thread_root.clone())
+        };
+        let channel = self.is_channel(&id);
+        let thread_root = channel
+            .then(|| {
+                link_root.or_else(|| {
+                    let store = &self.context.backend.store;
+                    let messages = store.messages(&id, None, MEETING_POST_SCAN).ok()?;
+                    crate::calls::meeting::meeting_post(&messages)
+                })
+            })
+            .flatten();
         Target {
             id,
             title,
             subtitle: String::new(),
-            channel: false,
+            channel,
+            thread_root,
         }
     }
 

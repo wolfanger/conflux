@@ -725,6 +725,7 @@ mod tests {
                 incoming: false,
                 video: false,
                 meeting: None,
+                thread_root: None,
             },
             DeviceChoice::SystemDefault,
             DeviceChoice::SystemDefault,

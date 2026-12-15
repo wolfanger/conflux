@@ -74,6 +74,8 @@ pub struct CallInfo {
     pub video: bool,
     /// The meeting to join, for `CallKind::Meeting`.
     pub meeting: Option<calling::MeetingTarget>,
+    /// The channel post whose replies are a channel meeting's chat, from its join link.
+    pub thread_root: Option<String>,
 }
 
 impl CallInfo {
@@ -89,6 +91,7 @@ impl CallInfo {
             incoming: false,
             video: false,
             meeting: None,
+            thread_root: None,
         }
     }
 
@@ -113,6 +116,7 @@ impl CallInfo {
             incoming: true,
             video: false,
             meeting: None,
+            thread_root: None,
         }
     }
 
@@ -176,6 +180,7 @@ pub fn consult_info(candidate: &TransferCandidate) -> CallInfo {
         incoming: false,
         video: false,
         meeting: None,
+        thread_root: None,
     }
 }
 
@@ -241,6 +246,7 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&str>) -> Option<CallInfo> {
         incoming: false,
         video: false,
         meeting: None,
+        thread_root: None,
     })
 }
 

@@ -30,6 +30,9 @@ pub struct Target {
     pub title: String,
     pub subtitle: String,
     pub channel: bool,
+    /// One post of the channel and its replies, where messages go as replies: a channel
+    /// meeting's chat beside the call.
+    pub thread_root: Option<String>,
 }
 
 /// Shared by every view: the backend and the avatar pictures read from the cache.

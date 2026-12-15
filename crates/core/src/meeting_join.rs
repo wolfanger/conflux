@@ -27,6 +27,9 @@ pub struct ThreadMeeting {
     pub thread_id: String,
     pub tenant_id: String,
     pub organizer_id: String,
+    /// The channel post a channel meeting's chat replies to: the link's last segment, which is
+    /// `0` for a meeting with a chat of its own.
+    pub message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +73,10 @@ fn thread_meeting(url: &Url, segments: &[&str]) -> Option<ThreadMeeting> {
         thread_id: thread_id.into_owned(),
         tenant_id: text("Tid")?,
         organizer_id: text("Oid")?,
+        message_id: segments
+            .get(3)
+            .filter(|id| !id.is_empty() && **id != "0")
+            .map(|id| (*id).to_owned()),
     })
 }
 
@@ -176,6 +183,15 @@ mod tests {
         assert_eq!(meeting.thread_id, THREAD);
         assert_eq!(meeting.tenant_id, "tenant-1");
         assert_eq!(meeting.organizer_id, "organizer-1");
+        assert_eq!(meeting.message_id, None);
+    }
+
+    #[test]
+    fn a_channel_meeting_link_keeps_the_post_it_replies_to() {
+        let link = "https://teams.microsoft.com/l/meetup-join/19%3aabc%40thread.tacv2/1700000000123?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        let meeting = thread(parse_meeting_link(link));
+        assert_eq!(meeting.thread_id, "19:abc@thread.tacv2");
+        assert_eq!(meeting.message_id.as_deref(), Some("1700000000123"));
     }
 
     #[test]

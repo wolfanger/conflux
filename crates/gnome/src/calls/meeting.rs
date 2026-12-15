@@ -3,10 +3,10 @@
 //! screen.
 
 use calling::{CallCommand, MeetingTarget, MuteCommand};
-use store::{ChatRecord, Store};
+use store::{ChatRecord, MessageRecord, Store};
 use teams_core::{
     MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    parse_meeting_link,
+    meeting_link_in_html, parse_meeting_link,
 };
 
 use super::{CallInfo, CallKind};
@@ -52,6 +52,29 @@ fn from_meeting_link(link: MeetingLink) -> Join {
 /// A Teams meeting link, as in an invitation or a message.
 pub fn from_link(text: &str) -> Option<Join> {
     parse_meeting_link(text).map(from_meeting_link)
+}
+
+/// The channel post a channel meeting's link names (its last segment): the meeting's chat is
+/// that post's replies. None for a meeting with a chat of its own.
+pub fn thread_root(link: &str) -> Option<String> {
+    match parse_meeting_link(link)? {
+        MeetingLink::Thread(meeting) => meeting.message_id,
+        MeetingLink::Code(_) => None,
+    }
+}
+
+/// A channel meeting joined without its link (the channel's Join): its post is the newest of the
+/// channel's messages (oldest first) whose join link names that post itself.
+pub fn meeting_post(messages: &[MessageRecord]) -> Option<String> {
+    messages
+        .iter()
+        .rev()
+        .find(|message| {
+            meeting_link_in_html(&message.body_html)
+                .and_then(|link| thread_root(&link))
+                .is_some_and(|root| root == message.message_id)
+        })
+        .map(|post| post.message_id.clone())
 }
 
 /// "Join with a meeting ID": the ID field also takes a whole invitation link.
@@ -131,6 +154,7 @@ pub fn info(
     target: MeetingTarget,
     title: String,
     conversation_id: Option<String>,
+    thread_root: Option<String>,
     options: JoinOptions,
 ) -> CallInfo {
     CallInfo {
@@ -141,6 +165,7 @@ pub fn info(
         incoming: false,
         video: options.camera_on,
         meeting: Some(target),
+        thread_root,
     }
 }
 
@@ -159,6 +184,44 @@ mod tests {
         assert_eq!(target.tenant_id, "tenant-1");
         assert_eq!(target.organizer_id, "organizer-1");
         assert!(from_link("https://example.com/").is_none());
+    }
+
+    fn channel_link(post: &str) -> String {
+        format!(
+            "https://teams.microsoft.com/l/meetup-join/19%3achan%40thread.tacv2/{post}?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d"
+        )
+    }
+
+    fn post(id: &str, html: &str) -> MessageRecord {
+        MessageRecord {
+            message_id: id.to_owned(),
+            body_html: html.to_owned(),
+            ..MessageRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_channel_meeting_link_names_the_post_its_chat_replies_to() {
+        assert_eq!(thread_root(&channel_link("1700")).as_deref(), Some("1700"));
+        assert_eq!(thread_root(THREAD_LINK), None);
+        assert_eq!(
+            thread_root("https://teams.microsoft.com/meet/312456789012"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_meeting_post_is_the_newest_one_linking_to_itself() {
+        let link = |id| format!("<p><a href=\"{}\">Join</a></p>", channel_link(id));
+        let messages = [
+            post("1", &link("1")),
+            post("2", &link("2")),
+            // A reply passing the first meeting's link on is not a meeting post.
+            post("3", &link("1")),
+            post("4", "<p>Thanks</p>"),
+        ];
+        assert_eq!(meeting_post(&messages).as_deref(), Some("2"));
+        assert_eq!(meeting_post(&messages[2..]), None);
     }
 
     #[test]

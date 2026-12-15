@@ -106,8 +106,10 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   on) and Remove From Meeting..., which asks first; Mute Everyone sits above the tiles. Failures
   show as toasts
 - Chat during a call: the Chat button opens the meeting's chat (or the chat the call started
-  from) beside the call, with everything the main chat view has. Channel meetings are not
-  shown there yet
+  from) beside the call, with everything the main chat view has. A channel meeting's chat is
+  the thread of its post in the channel: the panel shows that post with its replies, live, and
+  what you write goes in as a reply. The post is the one the join link names, or else the
+  newest post in the channel whose join link names itself
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -132,15 +134,15 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: a channel meeting's thread beside the call, Google and CalDAV
-calendars, guest orgs, personal Teams accounts, Flatpak. Per
+Not yet: Google and CalDAV calendars, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
 
 In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
 opened) and the main menu has "Simulate Incoming Call". The "Weekly sync" chat has a running
 meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
-for a few seconds.
+for a few seconds. In Platform Team › General the "Sprint review" post is a running channel
+meeting, joined from its link or the channel's Join.
 
 ## How it is built
 

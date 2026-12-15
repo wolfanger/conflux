@@ -686,7 +686,7 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
     line.upcast()
 }
 
-fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Box {
+fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Overlay {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(10)
@@ -729,8 +729,13 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Box
         content.append(&reactions);
     }
     row.append(&content);
-    row.append(&hover_bar(item, &row));
-    row
+    // The bar floats over the top corner instead of taking room, as on chat messages, so a
+    // narrow list (a channel meeting's thread beside the call) keeps its width.
+    let line = gtk::Overlay::builder().child(&row).build();
+    let bar = hover_bar(item, &line);
+    bar.set_halign(gtk::Align::End);
+    line.add_overlay(&bar);
+    line
 }
 
 /// A channel post card. `on_reply` gets the post id and author for the composer.

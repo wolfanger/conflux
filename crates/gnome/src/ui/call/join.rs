@@ -122,7 +122,7 @@ impl CallUi {
         glib::spawn_future_local(async move {
             let backend = &this.context.backend;
             if let Some(target) = backend.calls.running_meeting(&chat_id).await {
-                this.prejoin(target, title, Some(chat_id));
+                this.prejoin(target, title, Some(chat_id), None);
                 return;
             }
             let url = backend.meeting_join_url(&chat_id).await;
@@ -136,25 +136,26 @@ impl CallUi {
     pub fn join_link(self: &Rc<Self>, link: &str) -> bool {
         match meeting::from_link(link) {
             Some(join) => {
-                self.join(join);
+                self.join(join, meeting::thread_root(link));
                 true
             }
             None => false,
         }
     }
 
-    fn join(self: &Rc<Self>, join: Join) {
+    /// `thread_root`: a channel meeting's post, from its link.
+    fn join(self: &Rc<Self>, join: Join, thread_root: Option<String>) {
         if self.in_call() {
             self.present();
             return;
         }
         match join {
-            Join::Target(target) => self.prejoin_known(target),
+            Join::Target(target) => self.prejoin_known(target, thread_root),
             Join::Code(code) => {
                 let this = self.clone();
                 glib::spawn_future_local(async move {
                     match this.context.backend.calls.resolve_meeting(&code).await {
-                        Ok(target) => this.prejoin_known(target),
+                        Ok(target) => this.prejoin_known(target, None),
                         Err(notice) => this.notice(&notice),
                     }
                 });
@@ -162,16 +163,19 @@ impl CallUi {
         }
     }
 
-    /// A meeting from a link or an ID: titled after its chat when you have it.
-    fn prejoin_known(self: &Rc<Self>, target: MeetingTarget) {
+    /// A meeting from a link or an ID: titled after its chat when you have it. A channel
+    /// meeting's chat is the channel's, in its post's thread.
+    fn prejoin_known(self: &Rc<Self>, target: MeetingTarget, thread_root: Option<String>) {
         let chat = self.store().chat(&target.thread_id).ok().flatten();
         let title = chat
             .as_ref()
             .map(|chat| chat.title.clone())
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| meeting::MEETING_TITLE.to_owned());
-        let conversation_id = chat.map(|chat| chat.id);
-        self.prejoin(target, title, conversation_id);
+        let conversation_id = chat
+            .map(|chat| chat.id)
+            .or_else(|| thread_root.is_some().then(|| target.thread_id.clone()));
+        self.prejoin(target, title, conversation_id, thread_root);
     }
 
     fn start_meeting(
@@ -179,13 +183,14 @@ impl CallUi {
         target: MeetingTarget,
         title: String,
         conversation_id: Option<String>,
+        thread_root: Option<String>,
         options: JoinOptions,
     ) {
         if self.in_call() {
             self.present();
             return;
         }
-        let info = meeting::info(target, title, conversation_id, options);
+        let info = meeting::info(target, title, conversation_id, thread_root, options);
         let handle = self.context.backend.calls.start(&info);
         for command in options.commands_after_join() {
             let _ = handle.commands.send(command);
@@ -248,7 +253,7 @@ impl CallUi {
         let this = self.clone();
         dialog.connect_response(Some("join"), move |_, _| {
             if let Ok(join) = meeting::from_id(&id.text(), &passcode.text()) {
-                this.join(join);
+                this.join(join, meeting::thread_root(&id.text()));
             }
         });
         dialog.present(Some(parent));
@@ -261,6 +266,7 @@ impl CallUi {
         target: MeetingTarget,
         title: String,
         conversation_id: Option<String>,
+        thread_root: Option<String>,
     ) {
         if self.in_call() {
             self.present();
@@ -551,6 +557,7 @@ impl CallUi {
                     target.clone(),
                     title.clone(),
                     conversation_id.clone(),
+                    thread_root.clone(),
                     chosen,
                 );
             });

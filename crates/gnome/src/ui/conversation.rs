@@ -274,11 +274,12 @@ impl Conversation {
         if let Some(files) = unsent {
             self.composer.add_files(files);
         }
-        self.composer.set_placeholder(if target.channel {
-            "Start a post"
-        } else {
-            "Type a message"
-        });
+        self.composer
+            .set_placeholder(match (target.channel, &target.thread_root) {
+                (true, Some(_)) => "Reply",
+                (true, None) => "Start a post",
+                (false, _) => "Type a message",
+            });
         self.limit.set(PAGE);
         self.stick.set(true);
         self.anchor.set(None);
@@ -303,12 +304,13 @@ impl Conversation {
         let Some(target) = self.target.borrow().clone() else {
             return 0;
         };
-        let records = match self
-            .context
-            .backend
-            .store
-            .messages(&target.id, None, self.limit.get())
-        {
+        let store = &self.context.backend.store;
+        let records = match &target.thread_root {
+            // One post and its replies.
+            Some(root) => store.thread_messages(&target.id, root),
+            None => store.messages(&target.id, None, self.limit.get()),
+        };
+        let records = match records {
             Ok(records) => records,
             Err(error) => {
                 log::warn!("messages not read from the cache: {error}");
@@ -442,17 +444,29 @@ impl Conversation {
             viewport.scroll_to(&row, Some(scroll));
         }
         row.add_css_class("found");
+        let found = row.downgrade();
         let row = row.downgrade();
         glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
             if let Some(row) = row.upgrade() {
                 row.remove_css_class("found");
             }
         });
-        // A message already in sight does not move the view, and only a move updates `stick`:
-        // once laid out, it is whether the view is at the bottom, as always.
+        // Rows above it can still change height once laid out at their width: it is shown
+        // again then. A message already in sight does not move the view, and only a move updates
+        // `stick`: once laid out, it is whether the view is at the bottom, as always.
         let weak = Rc::downgrade(self);
         glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
             if let Some(conversation) = weak.upgrade() {
+                if let Some(row) = found.upgrade()
+                    && let Some(viewport) = conversation
+                        .scroller
+                        .child()
+                        .and_downcast::<gtk::Viewport>()
+                {
+                    let scroll = gtk::ScrollInfo::new();
+                    scroll.set_enable_horizontal(false);
+                    viewport.scroll_to(&row, Some(scroll));
+                }
                 let adjustment = conversation.scroller.vadjustment();
                 let bottom = adjustment.upper() - adjustment.page_size();
                 conversation
@@ -513,7 +527,8 @@ impl Conversation {
         if adjustment.upper() <= adjustment.page_size() {
             return;
         }
-        if self.rows.borrow().is_empty() {
+        // A thread is read whole.
+        if self.rows.borrow().is_empty() || target.thread_root.is_some() {
             return;
         }
         self.limit.set(self.limit.get() + PAGE);
@@ -537,7 +552,9 @@ impl Conversation {
             return true;
         }
         self.stick.set(true);
-        let command = match (target.channel, outgoing.reply_to) {
+        // A one-thread view replies to its post, whatever Reply was clicked in it.
+        let reply_to = target.thread_root.or(outgoing.reply_to);
+        let command = match (target.channel, reply_to) {
             (true, None) => Command::Post {
                 channel_id: target.id,
                 body: outgoing.body,
@@ -576,7 +593,7 @@ impl Conversation {
         self.typing_sent.set(Some(now));
         // In a channel thread the signal goes to that thread.
         let thread_root_id = if target.channel {
-            self.composer.reply_to()
+            target.thread_root.or_else(|| self.composer.reply_to())
         } else {
             None
         };

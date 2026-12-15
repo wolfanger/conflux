@@ -653,7 +653,7 @@ fn seed_activity(store: &Store) {
             event_end_ms: None,
         }
     };
-    let handover = find("demo-ch-platform-general", "could you own");
+    let handover = find("19:demo-platform-general@thread.tacv2", "could you own");
     let call_me = find("demo-chat-priya", "Sure, call me");
     let mut missed = item(3, ("call", "missedCall"), ("", None), TOMAS, ("", None), 0);
     missed.timestamp_ms -= 26 * 3600 * 1000;
@@ -662,7 +662,7 @@ fn seed_activity(store: &Store) {
         item(
             1,
             ("mentionInCommunity", "person"),
-            ("demo-ch-platform-general", handover.as_ref()),
+            ("19:demo-platform-general@thread.tacv2", handover.as_ref()),
             JONAS,
             (
                 "Sam Sample could you own the on-call handover doc this week?",
@@ -866,7 +866,7 @@ pub fn seed(store: &Store) {
     };
     let _ = store.upsert_channels(&[
         channel(
-            "demo-ch-platform-general",
+            "19:demo-platform-general@thread.tacv2",
             "demo-team-platform",
             "General",
             true,
@@ -902,7 +902,7 @@ pub fn seed(store: &Store) {
         ),
     ]);
 
-    let general = "demo-ch-platform-general";
+    let general = "19:demo-platform-general@thread.tacv2";
     let post = message(
         general,
         TOMAS,
@@ -945,7 +945,31 @@ pub fn seed(store: &Store) {
         at(2, 13, 0),
         "<p>New icon set is up for review 🎨</p>",
     );
-    let _ = store.upsert_messages(&[post, reply, answer, second, deploy, design]);
+    // A channel meeting: its post carries the join link naming the post, and the meeting's
+    // chat is the post's replies.
+    let mut meeting = message(general, JONAS, at(0, 9, 30), "");
+    meeting.subject = Some("Sprint review".into());
+    meeting.body_html = format!(
+        "<p>Sprint review is on now. <a href=\"https://teams.microsoft.com/l/meetup-join/19%3ademo-platform-general%40thread.tacv2/{}?context=%7b%22Tid%22%3a%22demo-tenant%22%2c%22Oid%22%3a%22demo-jonas%22%7d\">Join the meeting</a></p>",
+        meeting.message_id
+    );
+    let mut notes = message(
+        general,
+        MEI,
+        at(0, 9, 32),
+        "<p>Demo notes are in the Files tab.</p>",
+    );
+    notes.reply_to_id = Some(meeting.message_id.clone());
+    let mut late = message(
+        general,
+        PRIYA,
+        at(0, 9, 34),
+        "<p>Two minutes late, sorry!</p>",
+    );
+    late.reply_to_id = Some(meeting.message_id.clone());
+    let _ = store.upsert_messages(&[
+        post, reply, answer, meeting, notes, late, second, deploy, design,
+    ]);
     seed_activity(store);
 }
 
@@ -1014,7 +1038,7 @@ pub mod library {
     fn seed(library: &mut Library, channel_id: &str, root_id: &str) {
         let mut root = Vec::new();
         match channel_id {
-            "demo-ch-platform-general" => {
+            "19:demo-platform-general@thread.tacv2" => {
                 for (name, by, days, content) in [
                     (
                         "Design",
@@ -1151,7 +1175,7 @@ pub mod library {
 
         #[test]
         fn the_general_channel_has_folders_and_files() {
-            let root = root("demo-ch-platform-general", "General");
+            let root = root("19:demo-platform-general@thread.tacv2", "General");
             assert_eq!(root.child_count, Some(5));
             let entries = children(&root.id);
             let folders: Vec<&str> = entries
@@ -1206,7 +1230,7 @@ mod mention_tests {
     #[test]
     fn a_channel_offers_itself_its_team_and_a_tag() {
         let (_folder, store) = seeded();
-        let found = mention_candidates(&store, "demo-ch-platform-general", "");
+        let found = mention_candidates(&store, "19:demo-platform-general@thread.tacv2", "");
         assert!(
             found
                 .iter()
@@ -1225,7 +1249,7 @@ mod mention_tests {
         assert_eq!(
             names(&mention_candidates(
                 &store,
-                "demo-ch-platform-general",
+                "19:demo-platform-general@thread.tacv2",
                 "desi"
             )),
             ["Designers"]

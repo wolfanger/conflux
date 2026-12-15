@@ -32,6 +32,8 @@ const PHASE: u32 = 97;
 /// The demo meeting chat whose meeting is running.
 const RUNNING_MEETING: &str = "demo-chat-sync";
 const MEETING_THREAD: &str = "19:meeting_demo@thread.v2";
+/// Platform Team › General, where the "Sprint review" meeting runs in a post's thread.
+const CHANNEL_MEETING: &str = "19:demo-platform-general@thread.tacv2";
 /// How long a meeting joined by its ID keeps you in the lobby.
 const LOBBY_WAIT: Duration = Duration::from_millis(4500);
 /// In meetings and group calls someone reacts after this, and the next person raises their hand.
@@ -101,7 +103,7 @@ fn share_sources() -> Vec<ShareSource> {
 }
 
 pub fn running_meeting(thread_id: &str) -> Option<calling::MeetingTarget> {
-    (thread_id == RUNNING_MEETING).then(|| calling::MeetingTarget {
+    matches!(thread_id, RUNNING_MEETING | CHANNEL_MEETING).then(|| calling::MeetingTarget {
         thread_id: thread_id.to_owned(),
         ..meeting_target(None)
     })
@@ -562,6 +564,7 @@ mod tests {
             incoming: false,
             video: false,
             meeting: None,
+            thread_root: None,
         }
     }
 
