@@ -326,10 +326,7 @@ impl Window {
         self.activity
             .connect_open(move |conversation_id, message_id| {
                 if let Some(window) = weak.upgrade() {
-                    window.open_id(conversation_id);
-                    if let Some(message_id) = message_id {
-                        window.conversation.reveal(message_id);
-                    }
+                    window.show_message(conversation_id, message_id);
                     // The feed stays in sight, for the next item.
                     window.sidebar.show_page("activity");
                 }
@@ -344,8 +341,7 @@ impl Window {
         self.sidebar
             .connect_found(move |conversation_id, message_id| {
                 if let Some(window) = weak.upgrade() {
-                    window.open_id(conversation_id);
-                    window.conversation.reveal(message_id);
+                    window.show_message(conversation_id, Some(message_id));
                     // The results stay in sight, for the next one.
                     window.sidebar.show_page("chat");
                 }
@@ -668,6 +664,23 @@ impl Window {
     }
 
     /// Opens a conversation by id, e.g. from a notification.
+    /// Opens a conversation at a message (search, Activity), or says why it cannot.
+    fn show_message(&self, conversation_id: &str, message_id: Option<&str>) {
+        self.open_id(conversation_id);
+        let opened = self
+            .conversation
+            .target()
+            .is_some_and(|target| target.id == conversation_id);
+        let shown = opened && message_id.is_none_or(|id| self.conversation.reveal(id));
+        if !shown {
+            self.toasts.add_toast(adw::Toast::new(if opened {
+                "Message not found"
+            } else {
+                "Conversation not found"
+            }));
+        }
+    }
+
     pub fn open_id(&self, id: &str) {
         if let Some(target) = self.sidebar.select(id) {
             self.sidebar.mark_open(&target);

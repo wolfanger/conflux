@@ -318,13 +318,15 @@ pub fn install_tags(buffer: &gtk::TextBuffer) {
     // Colours follow the accent colour and dark mode when they change.
     let weak = buffer.downgrade();
     let style = adw::StyleManager::default();
-    style.connect_notify_local(None, move |_, property| {
+    let handler = style.connect_notify_local(None, move |_, property| {
         if matches!(property.name(), "dark" | "accent-color" | "high-contrast")
             && let Some(buffer) = weak.upgrade()
         {
             restyle(&buffer);
         }
     });
+    // The style manager lives on; the handler goes with the box.
+    buffer.add_weak_ref_notify_local(move || style.disconnect(handler));
 }
 
 /// The accent colour as text: libadwaita's standalone accent, readable on the background.

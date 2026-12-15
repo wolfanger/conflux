@@ -144,6 +144,10 @@ impl Activity {
             .vexpand(true)
             .child(&list)
             .build();
+        // As in the conversation: the view does not chase the focus when rows are rebuilt.
+        if let Some(viewport) = scroller.child().and_downcast::<gtk::Viewport>() {
+            viewport.set_scroll_to_focus(false);
+        }
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.append(&mark_all);
         widget.append(&scroller);
@@ -188,9 +192,23 @@ impl Activity {
             teams_core::stored_activity_feed(&self.context.backend.store).unwrap_or_default();
         let mut items = snapshot.items.clone();
         items.sort_by_key(|item| std::cmp::Reverse(item.timestamp_ms));
+        // Opening an item marks it read, which rebuilds the rows: the focus stays in its place.
+        let focused = self
+            .list
+            .focus_child()
+            .and_downcast::<gtk::ListBoxRow>()
+            .map(|row| row.index());
+        if focused.is_some()
+            && let Some(root) = self.list.root()
+        {
+            root.set_focus(None::<&gtk::Widget>);
+        }
         self.list.remove_all();
         for item in &items {
             self.list.append(&self.row(item, !snapshot.is_read(item)));
+        }
+        if let Some(row) = focused.and_then(|index| self.list.row_at_index(index)) {
+            row.grab_focus();
         }
         let unread = items.iter().filter(|item| !snapshot.is_read(item)).count();
         self.mark_all.set_visible(unread > 0);

@@ -405,6 +405,16 @@ impl Sidebar {
                 sidebar.find_messages();
             }
         });
+        // Chats arriving while searching: the list shows again if one matches.
+        let weak = Rc::downgrade(&sidebar);
+        sidebar
+            .chat_filtered
+            .connect_items_changed(move |model, _, _, _| {
+                if let Some(sidebar) = weak.upgrade() {
+                    let found = !sidebar.found.borrow().is_empty();
+                    sidebar.chat_list.set_visible(model.n_items() > 0 || !found);
+                }
+            });
         let weak = Rc::downgrade(&sidebar);
         sidebar.found_list.connect_row_activated(move |_, row| {
             let Some(sidebar) = weak.upgrade() else {

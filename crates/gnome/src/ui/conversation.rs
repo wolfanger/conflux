@@ -113,7 +113,11 @@ impl Conversation {
         // closing, a row rebuilt) and the view jumped through the history with it. The list
         // keeps the row chosen with the arrow keys in sight with the adjustment instead; it
         // cannot find it itself inside the clamp.
-        if let Some(viewport) = conversation.scroller.child().and_downcast::<gtk::Viewport>() {
+        if let Some(viewport) = conversation
+            .scroller
+            .child()
+            .and_downcast::<gtk::Viewport>()
+        {
             viewport.set_scroll_to_focus(false);
         }
         list.set_adjustment(Some(&adjustment));
@@ -258,9 +262,10 @@ impl Conversation {
     }
 
     /// Reads the open conversation from the cache again and updates the rows that changed.
-    pub fn reload(&self) {
+    /// Gives how many messages it read: fewer than the limit means the cache has no more.
+    pub fn reload(&self) -> usize {
         let Some(target) = self.target.borrow().clone() else {
-            return;
+            return 0;
         };
         let records = match self
             .context
@@ -271,9 +276,10 @@ impl Conversation {
             Ok(records) => records,
             Err(error) => {
                 log::warn!("messages not read from the cache: {error}");
-                return;
+                return 0;
             }
         };
+        let read = records.len();
         let me = self.context.me();
         let rows = if target.channel {
             rows::channel_rows(&records, me.as_deref(), rows::today())
@@ -292,6 +298,7 @@ impl Conversation {
             let anchor = self.anchor.clone();
             glib::timeout_add_local_once(ANCHOR_WINDOW, move || anchor.set(None));
         }
+        read
     }
 
     /// Takes the keyboard focus out of the messages before rows change: when a focused row goes,
@@ -302,6 +309,10 @@ impl Conversation {
         let focus = root
             .focus()
             .filter(|widget| widget.is_ancestor(&self.list))?;
+        // An emoji chooser opened from a row: typing goes on there, new messages or not.
+        if focus.ancestor(gtk::Popover::static_type()).is_some() {
+            return None;
+        }
         let row = self
             .list
             .focus_child()
@@ -323,14 +334,18 @@ impl Conversation {
         let last = self.model.n_items() as i32 - 1;
         if last < 0 {
             self.composer.focus();
-        } else if let Some(row) = self.list.row_at_index(row.min(last)) {
-            row.grab_focus();
+        } else if let Some(row) = self.list.row_at_index(row.min(last))
+            && !row.child_focus(gtk::DirectionType::TabForward)
+        {
+            // Rows themselves take no focus: the first control in it, else the message box.
+            self.composer.focus();
         }
     }
 
     /// Shows a message found by search: older pages come from the cache until it is among the
     /// rows, then the view scrolls to it and marks it for a moment.
-    pub fn reveal(&self, message_id: &str) {
+    /// False when the message is not in the cache (or too far back).
+    pub fn reveal(self: &Rc<Self>, message_id: &str) -> bool {
         let holds = |row: &Row| match row {
             Row::Message(item) => item.id == message_id,
             Row::Post { root, replies } => {
@@ -339,24 +354,29 @@ impl Conversation {
             _ => false,
         };
         // Reading further up: new rows must not pull the view back down.
-        self.stick.set(false);
+        let (stick, limit) = (self.stick.replace(false), self.limit.get());
+        let give_up = || {
+            self.stick.set(stick);
+            self.limit.set(limit);
+            self.reload();
+            false
+        };
         let index = loop {
             if let Some(index) = self.rows.borrow().iter().position(holds) {
                 break index;
             }
-            let loaded = self.rows.borrow().len();
             if self.limit.get() >= REVEAL_LIMIT {
-                return;
+                return give_up();
             }
             self.limit.set(self.limit.get() + PAGE);
-            self.reload();
-            if self.rows.borrow().len() == loaded {
-                return;
+            // Fewer than asked for: the cache has nothing older.
+            if self.reload() < self.limit.get() && !self.rows.borrow().iter().any(holds) {
+                return give_up();
             }
         };
         self.anchor.set(None);
         let Some(row) = self.list.row_at_index(index as i32) else {
-            return;
+            return give_up();
         };
         if let Some(viewport) = self.scroller.child().and_downcast::<gtk::Viewport>() {
             let scroll = gtk::ScrollInfo::new();
@@ -370,6 +390,19 @@ impl Conversation {
                 row.remove_css_class("found");
             }
         });
+        // A message already in sight does not move the view, and only a move updates `stick`:
+        // once laid out, it is whether the view is at the bottom, as always.
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            if let Some(conversation) = weak.upgrade() {
+                let adjustment = conversation.scroller.vadjustment();
+                let bottom = adjustment.upper() - adjustment.page_size();
+                conversation
+                    .stick
+                    .set(adjustment.value() >= bottom - STICK_SLACK);
+            }
+        });
+        true
     }
 
     /// Builds the rows again for new pictures; skipped while the user reads further up, where
