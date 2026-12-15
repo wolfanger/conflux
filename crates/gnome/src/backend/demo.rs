@@ -271,6 +271,80 @@ async fn run(
 }
 
 /// The demo's people directory for New chat: (user id, name, email).
+/// What an "@" may name in the demo, after teams-core's `mention_candidates` and Rusty Teams'
+/// demo: a chat's members and Everyone in a group chat; in a channel the directory's people, the
+/// channel, its team and a "Designers" tag.
+pub fn mention_candidates(
+    store: &Store,
+    conversation_id: &str,
+    query: &str,
+) -> Vec<teams_core::MentionCandidate> {
+    use teams_core::{MentionCandidate, PersonCandidate, PersonSource};
+    let needle = query.trim().to_lowercase();
+    let matches = |name: &str| {
+        let name = name.to_lowercase();
+        name.starts_with(&needle)
+            || name
+                .split_whitespace()
+                .any(|word| word.starts_with(&needle))
+    };
+    let person = |user_id: &str, name: &str, source: PersonSource| {
+        MentionCandidate::Person(PersonCandidate {
+            user_id: user_id.to_owned(),
+            display_name: name.to_owned(),
+            mail: DIRECTORY
+                .iter()
+                .find(|(id, ..)| *id == user_id)
+                .map(|(.., mail)| (*mail).to_owned()),
+            job_title: None,
+            source,
+        })
+    };
+    let mut found = Vec::new();
+    if let Ok(Some(channel)) = store.channel(conversation_id) {
+        let team = store.team(&channel.team_id).ok().flatten();
+        found.push(MentionCandidate::Channel {
+            channel_id: channel.id.clone(),
+            name: channel.name.clone(),
+        });
+        if let Some(team) = team {
+            found.push(MentionCandidate::Team {
+                team_id: team.id.clone(),
+                name: team.name.clone(),
+            });
+        }
+        found.push(MentionCandidate::Tag {
+            tag_id: "demo-tag-designers".to_owned(),
+            name: "Designers".to_owned(),
+            member_count: Some(3),
+        });
+        // As teams-core: the channel's own entries come before people from the directory.
+        found.extend(
+            DIRECTORY
+                .iter()
+                .filter(|(id, ..)| *id != ME)
+                .map(|(id, name, _)| person(id, name, PersonSource::Directory)),
+        );
+        found.retain(|candidate| matches(candidate.display_name()));
+        return found;
+    }
+    let Ok(Some(chat)) = store.chat(conversation_id) else {
+        return found;
+    };
+    if !chat.kind.eq_ignore_ascii_case("oneOnOne") {
+        found.push(MentionCandidate::Everyone {
+            chat_id: conversation_id.to_owned(),
+        });
+    }
+    found.extend(chat.members.iter().filter_map(|member| {
+        let user_id = member.user_id.as_deref()?;
+        (user_id != ME && !member.is_bot())
+            .then(|| person(user_id, &member.display_name, PersonSource::Member))
+    }));
+    found.retain(|candidate| matches(candidate.display_name()));
+    found
+}
+
 pub const DIRECTORY: [(&str, &str, &str); 6] = [
     ("demo-priya", "Priya Natarajan", "priya@demo.example"),
     ("demo-jonas", "Jonas Weber", "jonas@demo.example"),
@@ -1109,5 +1183,67 @@ pub mod library {
             let specs = listed.iter().find(|entry| entry.id == first.id).unwrap();
             assert_eq!(specs.child_count, Some(2));
         }
+    }
+}
+
+#[cfg(test)]
+mod mention_tests {
+    use teams_core::MentionCandidate;
+
+    use super::*;
+
+    fn seeded() -> (tempfile::TempDir, Store) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("demo.db")).unwrap();
+        seed(&store);
+        (folder, store)
+    }
+
+    fn names(found: &[MentionCandidate]) -> Vec<&str> {
+        found.iter().map(MentionCandidate::display_name).collect()
+    }
+
+    #[test]
+    fn a_channel_offers_itself_its_team_and_a_tag() {
+        let (_folder, store) = seeded();
+        let found = mention_candidates(&store, "demo-ch-platform-general", "");
+        assert!(
+            found
+                .iter()
+                .any(|c| matches!(c, MentionCandidate::Channel { name, .. } if name == "General"))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|c| matches!(c, MentionCandidate::Team { .. }))
+        );
+        assert!(
+            found
+                .iter()
+                .any(|c| matches!(c, MentionCandidate::Tag { .. }))
+        );
+        assert_eq!(
+            names(&mention_candidates(
+                &store,
+                "demo-ch-platform-general",
+                "desi"
+            )),
+            ["Designers"]
+        );
+    }
+
+    #[test]
+    fn a_group_chat_offers_its_members_and_everyone_but_me() {
+        let (_folder, store) = seeded();
+        let found = mention_candidates(&store, "demo-chat-lunch", "");
+        assert_eq!(
+            found.first().map(MentionCandidate::display_name),
+            Some("Everyone")
+        );
+        assert!(found.iter().all(|candidate| match candidate {
+            MentionCandidate::Person(person) => person.user_id != ME,
+            _ => true,
+        }));
+        assert!(found.len() > 1);
     }
 }

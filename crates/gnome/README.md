@@ -55,8 +55,10 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   Ctrl+U work anyway. With the bar shown Enter starts a new line and Ctrl+Enter sends; lists go
   on with Enter and end on an empty item. Edit keeps the formatting (offered when the box can
   hold all of the message: not for colours, sizes, tables or a quoted message)
-- @mentions: typing "@" lists the chat's members (and Everyone in a group chat), or in a channel
-  the people a search finds; arrows, Enter or Tab pick, Escape closes
+- @mentions: typing "@" lists the chat's members (and Everyone in a group chat); in a channel
+  also the channel, its team and the team's tags; then people from the directory, each with a
+  line saying what it is (job title or email, Channel, Team, Tag); arrows, Enter or Tab pick,
+  Escape closes
 - Sending, drafts per conversation (formatting kept), failed sends come back
 - On a hovered message: Teams' default reactions (👍 ❤ 😆 😮), More reactions (any emoji, with
   skin tones, from GTK's emoji picker) and More options (also right-click):
@@ -127,7 +129,7 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
-calendars, mentioning a channel, team or tag, guest orgs, personal Teams accounts, Flatpak. Per
+calendars, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
 

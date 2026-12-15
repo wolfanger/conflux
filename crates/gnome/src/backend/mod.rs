@@ -230,6 +230,9 @@ pub struct Backend {
 }
 
 pub type Events = async_channel::Receiver<Event>;
+
+/// The most an "@" lists.
+const MENTION_CANDIDATES: usize = 8;
 pub(crate) type EventSender = async_channel::Sender<Event>;
 
 impl Backend {
@@ -352,6 +355,39 @@ impl Backend {
     }
 
     /// People in your organization's directory whose name or address matches, for New chat.
+    /// Who and what an "@" may name, ranked by teams-core as in Rusty Teams' message box: the
+    /// members (and Everyone in a group chat); in a channel also the channel, its team and the
+    /// team's tags; then people from the directory.
+    pub async fn mention_candidates(
+        &self,
+        conversation_id: &str,
+        query: &str,
+    ) -> Vec<teams_core::MentionCandidate> {
+        if self.demo {
+            return demo::mention_candidates(&self.store, conversation_id, query);
+        }
+        let Some(engine) = self
+            .engine
+            .as_ref()
+            .and_then(|engine| engine.borrow().clone())
+        else {
+            return Vec::new();
+        };
+        let (conversation_id, query) = (conversation_id.to_owned(), query.to_owned());
+        crate::runtime::run(async move {
+            engine
+                .mention_candidates(&conversation_id, &query, MENTION_CANDIDATES)
+                .await
+        })
+        .await
+        .and_then(|found| {
+            found
+                .inspect_err(|error| log::warn!("mention lookup failed: {error}"))
+                .ok()
+        })
+        .unwrap_or_default()
+    }
+
     pub async fn search_people(&self, query: &str) -> Vec<Found> {
         let query = query.trim().to_owned();
         if query.is_empty() {

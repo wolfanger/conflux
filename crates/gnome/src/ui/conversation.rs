@@ -10,10 +10,9 @@ use std::time::Instant;
 
 use gtk::{gdk, gio, glib};
 
-use super::composer::{Composer, Outgoing};
+use super::composer::{Composer, MentionChoice, Outgoing};
 use super::rows::{self, Row};
 use super::{Ctx, Target, splice_diff};
-use teams_core::MentionInput;
 
 use crate::backend::{Body, Command};
 use crate::typing;
@@ -654,59 +653,17 @@ impl Conversation {
     }
 
     /// A click on a reaction adds yours, or takes yours back when you already gave that emoji.
-    /// The people an "@" may name: the chat's members (and Everyone in a group chat, as Teams
-    /// offers), or in a channel the people a search finds.
-    fn mention_people(&self, query: String, reply: Box<dyn Fn(Vec<MentionInput>)>) {
+    /// What an "@" may name: the members and Everyone in a group chat; in a channel also the
+    /// channel, its team and the team's tags; and people from the directory.
+    fn mention_people(&self, query: String, reply: Box<dyn Fn(Vec<MentionChoice>)>) {
         let Some(target) = self.target.borrow().clone() else {
             return;
         };
-        let needle = query.to_lowercase();
-        let matches = |name: &str| {
-            let name = name.to_lowercase();
-            name.starts_with(&needle)
-                || name
-                    .split_whitespace()
-                    .any(|word| word.starts_with(&needle))
-        };
-        if target.channel {
-            if needle.trim().is_empty() {
-                reply(Vec::new());
-                return;
-            }
-            let context = self.context.clone();
-            glib::spawn_future_local(async move {
-                let found = context.backend.search_people(&query).await;
-                reply(
-                    found
-                        .into_iter()
-                        .map(|person| MentionInput::user(&person.user_id, &person.name))
-                        .collect(),
-                );
-            });
-            return;
-        }
-        let me = self.context.me();
-        let chat = self.context.backend.store.chat(&target.id).ok().flatten();
-        let Some(chat) = chat else {
-            reply(Vec::new());
-            return;
-        };
-        let mut people: Vec<MentionInput> = chat
-            .members
-            .iter()
-            .filter(|member| !member.is_bot() && member.user_id != me)
-            .filter(|member| matches(&member.display_name))
-            .filter_map(|member| {
-                Some(MentionInput::user(
-                    member.user_id.as_deref()?,
-                    &member.display_name,
-                ))
-            })
-            .collect();
-        if !chat.kind.eq_ignore_ascii_case("oneOnOne") && matches("Everyone") {
-            people.push(MentionInput::everyone(&target.id, "Everyone"));
-        }
-        reply(people);
+        let context = self.context.clone();
+        glib::spawn_future_local(async move {
+            let found = context.backend.mention_candidates(&target.id, &query).await;
+            reply(found.iter().map(MentionChoice::of).collect());
+        });
     }
 
     /// A short note in the window that shows this view (the main one or a call's).

@@ -47,7 +47,46 @@ enum Mode {
 type SendHandler = Box<dyn Fn(Outgoing) -> bool>;
 type TypingHandler = Box<dyn Fn()>;
 /// Finds people for "@query" and hands them to the callback (at once, or after a search).
-type MentionSource = Box<dyn Fn(String, Box<dyn Fn(Vec<MentionInput>)>)>;
+type MentionSource = Box<dyn Fn(String, Box<dyn Fn(Vec<MentionChoice>)>)>;
+
+/// One entry of the "@" list: what goes in the message, and a line under the name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MentionChoice {
+    pub input: MentionInput,
+    pub detail: String,
+}
+
+impl MentionChoice {
+    /// After Rusty Teams' list (`crates/app/src/views/composer/mentions.rs`): a person's job title
+    /// or email, "Channel", "Team", "Tag".
+    pub fn of(candidate: &teams_core::MentionCandidate) -> MentionChoice {
+        use teams_core::MentionCandidate;
+        let detail = match candidate {
+            MentionCandidate::Person(person) => person
+                .job_title
+                .clone()
+                .filter(|title| !title.trim().is_empty())
+                .or_else(|| person.mail.clone())
+                .unwrap_or_default(),
+            MentionCandidate::Channel { .. } => "Channel".to_owned(),
+            MentionCandidate::Team { .. } => "Team".to_owned(),
+            MentionCandidate::Tag {
+                member_count: Some(1),
+                ..
+            } => "Tag · 1 person".to_owned(),
+            MentionCandidate::Tag {
+                member_count: Some(count),
+                ..
+            } => format!("Tag · {count} people"),
+            MentionCandidate::Tag { .. } => "Tag".to_owned(),
+            MentionCandidate::Everyone { .. } => "Everyone in this chat".to_owned(),
+        };
+        MentionChoice {
+            input: candidate.to_mention(),
+            detail,
+        }
+    }
+}
 
 /// Suggestions shown for an "@" at most.
 const MENTION_LIMIT: usize = 8;
@@ -88,7 +127,7 @@ pub struct Composer {
     mention_source: RefCell<Option<MentionSource>>,
     /// The "@" being typed: its offset and the text after it.
     mention_query: RefCell<Option<(i32, String)>>,
-    mention_results: RefCell<Vec<MentionInput>>,
+    mention_results: RefCell<Vec<MentionChoice>>,
     /// Counts queries, so a late answer to an older one is dropped.
     mention_serial: Cell<u32>,
 }
@@ -1069,7 +1108,7 @@ impl Composer {
     /// Where people for "@" come from; without one, "@" is just text (New chat).
     pub fn set_mention_source(
         &self,
-        source: impl Fn(String, Box<dyn Fn(Vec<MentionInput>)>) + 'static,
+        source: impl Fn(String, Box<dyn Fn(Vec<MentionChoice>)>) + 'static,
     ) {
         *self.mention_source.borrow_mut() = Some(Box::new(source));
     }
@@ -1103,7 +1142,7 @@ impl Composer {
         let serial = self.mention_serial.get().wrapping_add(1);
         self.mention_serial.set(serial);
         let weak = Rc::downgrade(self);
-        let reply = Box::new(move |found: Vec<MentionInput>| {
+        let reply = Box::new(move |found: Vec<MentionChoice>| {
             if let Some(composer) = weak.upgrade()
                 && composer.mention_serial.get() == serial
             {
@@ -1115,23 +1154,38 @@ impl Composer {
         }
     }
 
-    fn show_mentions(&self, mut found: Vec<MentionInput>) {
+    fn show_mentions(&self, mut found: Vec<MentionChoice>) {
         found.truncate(MENTION_LIMIT);
         if found.is_empty() || self.mention_query.borrow().is_none() {
             self.hide_mentions();
             return;
         }
         self.mention_list.remove_all();
-        for input in &found {
-            let label = gtk::Label::builder()
-                .label(&input.text)
-                .xalign(0.0)
+        for choice in &found {
+            let row = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
                 .margin_top(6)
                 .margin_bottom(6)
                 .margin_start(10)
                 .margin_end(10)
                 .build();
-            self.mention_list.append(&label);
+            row.append(
+                &gtk::Label::builder()
+                    .label(&choice.input.text)
+                    .xalign(0.0)
+                    .build(),
+            );
+            if !choice.detail.is_empty() {
+                row.append(
+                    &gtk::Label::builder()
+                        .label(&choice.detail)
+                        .xalign(0.0)
+                        .ellipsize(gtk::pango::EllipsizeMode::End)
+                        .css_classes(["caption", "dim-label"])
+                        .build(),
+                );
+            }
+            self.mention_list.append(&row);
         }
         self.mention_list
             .select_row(self.mention_list.row_at_index(0).as_ref());
@@ -1180,7 +1234,11 @@ impl Composer {
 
     /// Puts "@Name" in place of what was typed after the "@", as a mention.
     fn pick_mention(&self, index: i32) {
-        let input = self.mention_results.borrow().get(index as usize).cloned();
+        let input = self
+            .mention_results
+            .borrow()
+            .get(index as usize)
+            .map(|choice| choice.input.clone());
         let query = self.mention_query.borrow().clone();
         let (Some(input), Some((offset, typed))) = (input, query) else {
             return;
@@ -1354,5 +1412,42 @@ impl Drop for Composer {
     /// The "@" list hangs off the box: GTK wants it detached before the box goes.
     fn drop(&mut self) {
         self.mention_popover.unparent();
+    }
+}
+
+#[cfg(test)]
+mod mention_choice_tests {
+    use teams_core::{MentionCandidate, PersonCandidate, PersonSource};
+
+    use super::MentionChoice;
+
+    #[test]
+    fn each_entry_says_what_it_is() {
+        let person = |job_title: Option<&str>| {
+            MentionCandidate::Person(PersonCandidate {
+                user_id: "u1".to_owned(),
+                display_name: "Mei Lin".to_owned(),
+                mail: Some("mei@demo.example".to_owned()),
+                job_title: job_title.map(str::to_owned),
+                source: PersonSource::Member,
+            })
+        };
+        let detail = |candidate: MentionCandidate| MentionChoice::of(&candidate).detail;
+        assert_eq!(detail(person(Some("Designer"))), "Designer");
+        assert_eq!(detail(person(Some(" "))), "mei@demo.example");
+        let tag = |member_count| MentionCandidate::Tag {
+            tag_id: "t".to_owned(),
+            name: "Designers".to_owned(),
+            member_count,
+        };
+        assert_eq!(detail(tag(Some(3))), "Tag · 3 people");
+        assert_eq!(detail(tag(Some(1))), "Tag · 1 person");
+        assert_eq!(detail(tag(None)), "Tag");
+        let channel = MentionCandidate::Channel {
+            channel_id: "c".to_owned(),
+            name: "General".to_owned(),
+        };
+        assert_eq!(detail(channel.clone()), "Channel");
+        assert_eq!(MentionChoice::of(&channel).input.text, "General");
     }
 }
