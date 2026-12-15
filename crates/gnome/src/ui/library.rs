@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::time::Instant;
+use std::time::SystemTime;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -51,6 +51,20 @@ impl Library {
         view.load(false);
     }
 
+    /// Lists every open folder again, quietly: an upload changed one of them, and the item
+    /// count of its parent.
+    fn reload_all(&self) {
+        let views: Vec<_> = self
+            .pages
+            .borrow()
+            .iter()
+            .map(|(_, view)| view.clone())
+            .collect();
+        for view in views {
+            view.load(true);
+        }
+    }
+
     /// Back on a page: what changed in its folder meanwhile shows (a new folder's count).
     fn popped(&self, page: &adw::NavigationPage) {
         self.pages.borrow_mut().retain(|(shown, _)| shown != page);
@@ -81,7 +95,7 @@ struct FolderView {
     /// Counts loads, so an older answer does not overwrite a newer one.
     generation: Cell<u64>,
     /// When the shown entries were listed: their download links are fresh for a while.
-    listed_at: Cell<Option<Instant>>,
+    listed_at: Cell<Option<SystemTime>>,
     /// "Uploading “name”…" and its bar, as in the conversation.
     upload: gtk::Box,
     upload_label: gtk::Label,
@@ -273,7 +287,7 @@ impl FolderView {
                     if view.folder.borrow().is_none() {
                         view.set_folder(folder);
                     }
-                    view.listed_at.set(Some(Instant::now()));
+                    view.listed_at.set(Some(SystemTime::now()));
                     view.show(&context, files::sorted_entries(entries));
                 }
                 Err(reason) if quiet => log::warn!("library not listed: {reason}"),
@@ -296,6 +310,18 @@ impl FolderView {
         }
         let group = adw::PreferencesGroup::new();
         let now = chrono::Local::now();
+        // Graph may leave a child's drive out of its parent reference: it is the folder's.
+        let drive_id = self
+            .folder
+            .borrow()
+            .as_ref()
+            .map(|folder| folder.drive_id.clone());
+        let mut entries = entries;
+        if let Some(drive_id) = drive_id {
+            for entry in entries.iter_mut().filter(|entry| entry.drive_id.is_empty()) {
+                entry.drive_id.clone_from(&drive_id);
+            }
+        }
         for entry in &entries {
             group.add(&self.row(context, entry, now));
         }
@@ -341,7 +367,16 @@ impl FolderView {
             .activates_default(true)
             .build();
         let dialog = adw::AlertDialog::new(Some("New Folder"), None);
-        dialog.set_extra_child(Some(&name));
+        let reason = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption", "dim-label"])
+            .visible(false)
+            .build();
+        let extra = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        extra.append(&name);
+        extra.append(&reason);
+        dialog.set_extra_child(Some(&extra));
         dialog.add_responses(&[("cancel", "Cancel"), ("create", "Create")]);
         dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
         dialog.set_response_enabled("create", false);
@@ -350,15 +385,21 @@ impl FolderView {
         {
             let dialog = dialog.downgrade();
             name.connect_changed(move |name| {
+                let problem = files::folder_name_problem(&name.text());
                 if let Some(dialog) = dialog.upgrade() {
-                    dialog.set_response_enabled("create", !name.text().trim().is_empty());
+                    dialog.set_response_enabled("create", problem.is_none());
                 }
+                // Nothing typed yet is not an error to point out.
+                let shown = problem.filter(|_| !name.text().is_empty());
+                reason.set_label(shown.unwrap_or_default());
+                reason.set_visible(shown.is_some());
+                name.set_css_classes(if shown.is_some() { &["error"] } else { &[] });
             });
         }
         let weak = Rc::downgrade(self);
         dialog.connect_response(Some("create"), move |_, _| {
             if let Some(view) = weak.upgrade() {
-                view.create_folder(name.text().trim());
+                view.create_folder(&name.text());
             }
         });
         dialog.present(Some(button));
@@ -371,7 +412,7 @@ impl FolderView {
         ) else {
             return;
         };
-        if name.is_empty() {
+        if files::folder_name_problem(name).is_some() {
             return;
         }
         let name = name.to_owned();
@@ -430,14 +471,16 @@ impl FolderView {
         if self.uploading.replace(true) {
             return;
         }
-        // Held until the queue is done, so a failure still shows after the page was left.
+        let Some(library) = self.library.upgrade() else {
+            self.uploading.set(false);
+            return;
+        };
+        // The page and the library are held until the queue is done, so it finishes and a
+        // failure still shows after the page was left or the dialog closed.
         let view = self.clone();
         glib::spawn_future_local(async move {
             loop {
-                let (Some(library), Some(folder)) = (
-                    view.library.upgrade(),
-                    view.folder.borrow().as_ref().map(DriveEntry::folder),
-                ) else {
+                let Some(folder) = view.folder.borrow().as_ref().map(DriveEntry::folder) else {
                     break;
                 };
                 let Some(path) = view.queue.borrow_mut().pop_front() else {
@@ -449,8 +492,6 @@ impl FolderView {
                     .unwrap_or_default();
                 view.show_upload(&name, 0);
                 let events = library.context.backend.upload_to_library(&folder, &path);
-                // Not held while the upload runs: the dialog may close meanwhile.
-                drop(library);
                 let mut outcome = Err("the upload stopped".to_owned());
                 while let Ok(event) = events.recv().await {
                     match event {
@@ -462,14 +503,12 @@ impl FolderView {
                     }
                 }
                 match outcome {
-                    Ok(()) => view.load(true),
+                    Ok(()) => library.reload_all(),
                     Err(reason) => {
                         log::warn!("upload failed: {reason}");
-                        if let Some(library) = view.library.upgrade() {
-                            library.toast(&format!(
-                                "Could not upload \u{201c}{name}\u{201d}: {reason}"
-                            ));
-                        }
+                        library.toast(&format!(
+                            "Could not upload \u{201c}{name}\u{201d}: {reason}"
+                        ));
                     }
                 }
             }

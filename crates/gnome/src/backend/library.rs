@@ -4,7 +4,7 @@
 //! those of file cards. The demo's libraries are made up and kept in memory (`demo::library`).
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use teams_core::{DriveEntry, DriveFolder, LibraryFile};
 
@@ -69,6 +69,9 @@ impl Backend {
         parent: &DriveFolder,
         name: &str,
     ) -> Result<DriveEntry, String> {
+        if let Some(problem) = crate::files::folder_name_problem(name) {
+            return Err(problem.to_owned());
+        }
         if self.demo {
             return Ok(demo::library::create_folder(&parent.item_id, name));
         }
@@ -109,11 +112,11 @@ impl Backend {
     pub fn download_library(
         &self,
         entry: &DriveEntry,
-        listed_at: Option<Instant>,
+        listed_at: Option<SystemTime>,
     ) -> async_channel::Receiver<DownloadEvent> {
         let (sender, receiver) = async_channel::unbounded();
         let directory = self.downloads_directory();
-        let file = crate::files::library_file(entry, listed_at, Instant::now());
+        let file = crate::files::library_file(entry, listed_at, SystemTime::now());
         let (demo, engine) = (self.demo, self.live_engine());
         crate::runtime::spawn(async move {
             let outcome = match (demo, engine) {
@@ -138,12 +141,27 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_else(|| "file".to_owned())
 }
 
+/// Uploads read the whole file and Graph takes it in base64 chunks: very large files are out.
+const MAX_UPLOAD_BYTES: u64 = 250 * 1024 * 1024;
+
+async fn check_size(path: &Path) -> Result<(), String> {
+    let size = tokio::fs::metadata(path)
+        .await
+        .map_err(|error| failed(&error))?
+        .len();
+    if size > MAX_UPLOAD_BYTES {
+        return Err("Files over 250 MB can't be uploaded here yet; use Open in Browser".to_owned());
+    }
+    Ok(())
+}
+
 async fn upload(
     engine: &Engine,
     folder: &DriveFolder,
     path: &Path,
     events: &async_channel::Sender<UploadEvent>,
 ) -> Result<(), String> {
+    check_size(path).await?;
     let bytes = tokio::fs::read(path)
         .await
         .map_err(|error| failed(&error))?;
@@ -166,6 +184,7 @@ async fn demo_upload(
     path: &Path,
     events: &async_channel::Sender<UploadEvent>,
 ) -> Result<(), String> {
+    check_size(path).await?;
     let size = tokio::fs::metadata(path)
         .await
         .map_err(|error| failed(&error))?

@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::SystemTime;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -555,6 +555,18 @@ fn shared_row(
     row
 }
 
+/// After a failed download the listing's link may have expired: the retry looks the file up.
+fn retry_at(
+    context: &Ctx,
+    entry: &DriveEntry,
+    listed_at: Option<SystemTime>,
+) -> Option<SystemTime> {
+    match context.downloads.state(&entry.web_url) {
+        Some(State::Failed(_)) => None,
+        _ => listed_at,
+    }
+}
+
 /// A file of a channel's library in its row, like its card in a message: a click downloads it
 /// with the progress beside the name, the next shows it in its folder; the menu has Open in
 /// Browser, Download and Copy Link. `listed_at` is when its folder was listed.
@@ -562,7 +574,7 @@ pub(super) fn library_file_row(
     context: &Ctx,
     row: &adw::ActionRow,
     entry: &DriveEntry,
-    listed_at: Option<Instant>,
+    listed_at: Option<SystemTime>,
 ) {
     let card = files::library_card(entry);
     let downloadable = files::downloadable(&card);
@@ -582,7 +594,9 @@ pub(super) fn library_file_row(
         let (context, card, entry) = (context.clone(), card.clone(), entry.clone());
         row.connect_activated(move |row| {
             activate(&context, row, &card, || {
-                context.backend.download_library(&entry, listed_at)
+                context
+                    .backend
+                    .download_library(&entry, retry_at(&context, &entry, listed_at))
             })
         });
     }
@@ -593,7 +607,8 @@ pub(super) fn library_file_row(
                 context.downloads.state(&entry.web_url),
                 Some(State::Saving(_))
             ) {
-                let events = context.backend.download_library(&entry, listed_at);
+                let at = retry_at(&context, &entry, listed_at);
+                let events = context.backend.download_library(&entry, at);
                 start_download(&context, &entry.web_url, events);
             }
         }) as Box<dyn Fn()>

@@ -4,7 +4,7 @@
 //! library lists its folders and files.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use store::MessageRecord;
@@ -234,9 +234,16 @@ pub fn group_label(created_at: DateTime<Utc>, today: NaiveDate) -> &'static str 
 
 /// A library file for the engine: the listing's download link while it is fresh, else the engine
 /// looks the file up (Rusty Teams' `library_file`).
-pub fn library_file(entry: &DriveEntry, listed_at: Option<Instant>, now: Instant) -> LibraryFile {
-    let fresh = listed_at
-        .is_some_and(|listed_at| now.saturating_duration_since(listed_at) < DOWNLOAD_URL_LIFETIME);
+/// Wall-clock times: a monotonic clock stands still while the computer sleeps.
+pub fn library_file(
+    entry: &DriveEntry,
+    listed_at: Option<SystemTime>,
+    now: SystemTime,
+) -> LibraryFile {
+    let fresh = listed_at.is_some_and(|listed_at| {
+        now.duration_since(listed_at)
+            .is_ok_and(|age| age < DOWNLOAD_URL_LIFETIME)
+    });
     LibraryFile {
         drive_id: entry.drive_id.clone(),
         item_id: entry.id.clone(),
@@ -244,6 +251,43 @@ pub fn library_file(entry: &DriveEntry, listed_at: Option<Instant>, now: Instant
         size: entry.size,
         cached_url: entry.download_url.clone().filter(|_| fresh),
     }
+}
+
+/// Why SharePoint would refuse `name` for a folder, if it would ("Restrictions and limitations
+/// in OneDrive and SharePoint"); `None` when it is fine.
+pub fn folder_name_problem(name: &str) -> Option<&'static str> {
+    const FORBIDDEN: [char; 9] = ['"', '*', ':', '<', '>', '?', '/', '\\', '|'];
+    const RESERVED: [&str; 5] = [".lock", "CON", "PRN", "AUX", "NUL"];
+    if name.trim().is_empty() {
+        return Some("Enter a name");
+    }
+    if name.contains(FORBIDDEN) {
+        return Some("A name can't contain \" * : < > ? / \\ |");
+    }
+    if name.starts_with(' ') || name.ends_with(' ') {
+        return Some("A name can't start or end with a space");
+    }
+    if name.ends_with('.') {
+        return Some("A name can't end with a period");
+    }
+    let upper = name.to_ascii_uppercase();
+    let device = |prefix: &str| {
+        upper
+            .strip_prefix(prefix)
+            .is_some_and(|rest| matches!(rest.as_bytes(), [b'0'..=b'9']))
+    };
+    if name.starts_with("~$")
+        || RESERVED
+            .iter()
+            .any(|reserved| upper == reserved.to_ascii_uppercase())
+        || device("COM")
+        || device("LPT")
+        || upper == "DESKTOP.INI"
+        || upper.contains("_VTI_")
+    {
+        return Some("SharePoint doesn't allow this name");
+    }
+    None
 }
 
 /// "1 item", "12 items".
@@ -381,7 +425,7 @@ mod tests {
     fn a_listed_download_link_is_used_until_it_nearly_expires() {
         let mut listed = entry("a.pdf", None, 5);
         listed.download_url = Some("https://example.com/download/a".to_owned());
-        let start = Instant::now();
+        let start = SystemTime::now();
         let url = |minutes: u64| {
             library_file(
                 &listed,
@@ -496,5 +540,39 @@ mod tests {
         assert_eq!(items[1].name(), "Plan.pdf");
         assert_eq!(items[1].post_label, "The plan");
         assert!(items[1].matches(Filter::Files) && !items[1].matches(Filter::Links));
+    }
+
+    #[test]
+    fn folder_names_sharepoint_refuses_are_rejected() {
+        for bad in [
+            "",
+            "  ",
+            "a:b",
+            "a/b",
+            "a\\b",
+            "a|b",
+            "a*",
+            "a?",
+            "a\"b",
+            "<a>",
+            " a",
+            "a ",
+            "a.",
+            "~$tmp",
+            ".lock",
+            "con",
+            "NUL",
+            "Com3",
+            "lpt0",
+            "Desktop.ini",
+            "x_vti_y",
+        ] {
+            assert!(folder_name_problem(bad).is_some(), "{bad:?}");
+        }
+        for good in [
+            "Design", "Q3 2024", "a.b", "COM10", "CONSOLE", "~tmp", "lock", ".hidden",
+        ] {
+            assert_eq!(folder_name_problem(good), None, "{good:?}");
+        }
     }
 }
