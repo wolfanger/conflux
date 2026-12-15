@@ -158,6 +158,7 @@ pub struct Sidebar {
     query: Rc<RefCell<String>>,
     suppress: Cell<bool>,
     on_open: RefCell<Option<OpenHandler>>,
+    activity_page: adw::ViewStackPage,
     /// Messages found by the search, under the chats it finds.
     found_section: gtk::Box,
     found_list: gtk::ListBox,
@@ -175,6 +176,7 @@ impl Sidebar {
         menu: &gio::MenuModel,
         status: &gtk::Widget,
         calendar: &gtk::Widget,
+        activity: &gtk::Widget,
     ) -> Rc<Sidebar> {
         let query = Rc::new(RefCell::new(String::new()));
         let chat_model = gio::ListStore::new::<glib::BoxedAnyObject>();
@@ -236,6 +238,13 @@ impl Sidebar {
         chat_page.append(&found_section);
 
         let stack = adw::ViewStack::new();
+        // First, as in Teams; the app still opens on Chat.
+        let activity_page = stack.add_titled_with_icon(
+            activity,
+            Some("activity"),
+            "Activity",
+            "preferences-system-notifications-symbolic",
+        );
         stack.add_titled_with_icon(
             &gtk::ScrolledWindow::builder()
                 .hscrollbar_policy(gtk::PolicyType::Never)
@@ -260,12 +269,15 @@ impl Sidebar {
             "Calendar",
             "x-office-calendar-symbolic",
         );
+        stack.set_visible_child_name("chat");
 
-        // Below the header bar, so both pages keep their labels at any sidebar width.
+        // Below the header bar, the full width of the sidebar.
         let switcher = adw::InlineViewSwitcher::builder()
             .stack(&stack)
-            .display_mode(adw::InlineViewSwitcherDisplayMode::Both)
-            .homogeneous(false)
+            // Four tabs do not fit with their names in a sidebar: icons, the names as tooltips
+            // and accessible names.
+            .display_mode(adw::InlineViewSwitcherDisplayMode::Icons)
+            .homogeneous(true)
             .margin_start(12)
             .margin_end(12)
             .margin_bottom(6)
@@ -334,6 +346,7 @@ impl Sidebar {
             query,
             suppress: Cell::new(false),
             on_open: RefCell::default(),
+            activity_page,
             found_section,
             found_list,
             found: RefCell::default(),
@@ -403,6 +416,12 @@ impl Sidebar {
             }
         });
         sidebar
+    }
+
+    /// New activity on the Activity tab's badge, as Teams' bell count.
+    pub fn set_activity_count(&self, count: u32) {
+        self.activity_page.set_badge_number(count);
+        self.activity_page.set_needs_attention(count > 0);
     }
 
     /// Ctrl+F: the search bar, its entry focused (a second Ctrl+F selects what is typed).

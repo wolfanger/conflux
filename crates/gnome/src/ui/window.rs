@@ -41,6 +41,7 @@ pub struct Window {
     join_check: Rc<Cell<u64>>,
     status: Rc<StatusMenu>,
     calendar: Rc<CalendarUi>,
+    activity: Rc<super::activity::Activity>,
     content_root: gtk::Stack,
     new_chat: Rc<NewChat>,
     /// Who types where (from Teams' typing signals).
@@ -79,11 +80,13 @@ impl Window {
         let status = StatusMenu::new(context.clone());
         let calls = CallUi::new(app, context.clone());
         let calendar = CalendarUi::new(context.clone(), calls.clone(), settings.clone());
+        let activity = super::activity::Activity::new(context.clone());
         let sidebar = Sidebar::new(
             context.clone(),
             menu,
             status.button.upcast_ref(),
             &calendar.sidebar,
+            activity.widget.upcast_ref(),
         );
         let sidebar_page = adw::NavigationPage::builder()
             .title(crate::APP_NAME)
@@ -240,6 +243,7 @@ impl Window {
             join_check: Rc::default(),
             status,
             calendar,
+            activity,
             content_root,
             new_chat,
             typing: RefCell::default(),
@@ -318,6 +322,24 @@ impl Window {
     fn connect_signals(self: &Rc<Self>) {
         GtkWindowExt::set_focus(&self.window, Some(&self.sidebar.initial_focus));
         self.sidebar.capture_search_keys();
+        let weak = Rc::downgrade(self);
+        self.activity
+            .connect_open(move |conversation_id, message_id| {
+                if let Some(window) = weak.upgrade() {
+                    window.open_id(conversation_id);
+                    if let Some(message_id) = message_id {
+                        window.conversation.reveal(message_id);
+                    }
+                    // The feed stays in sight, for the next item.
+                    window.sidebar.show_page("activity");
+                }
+            });
+        let weak = Rc::downgrade(self);
+        self.activity.connect_count(move |count| {
+            if let Some(window) = weak.upgrade() {
+                window.sidebar.set_activity_count(count);
+            }
+        });
         let weak = Rc::downgrade(self);
         self.sidebar
             .connect_found(move |conversation_id, message_id| {
@@ -417,6 +439,7 @@ impl Window {
                     }
                 }
             }
+            Event::ActivityChanged => self.activity.reload(),
             Event::AvatarsChanged => {
                 self.context.avatars_changed();
                 self.status.identity_changed();

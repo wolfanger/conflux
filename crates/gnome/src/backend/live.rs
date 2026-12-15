@@ -197,6 +197,7 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
             CoreEvent::AvatarsChanged { .. } => Some(Event::AvatarsChanged),
             CoreEvent::PresenceStatusChanged(status) => Some(Event::OwnStatus(status)),
             CoreEvent::PresenceChanged => Some(Event::PresenceChanged),
+            CoreEvent::ActivityChanged => Some(Event::ActivityChanged),
             CoreEvent::Error { message } => {
                 log::warn!("sync: {message}");
                 None
@@ -300,9 +301,17 @@ async fn realtime_loop(
             Ok(mut realtime) => {
                 log::info!("live updates connected");
                 let _ = nudge.send(());
+                // The feed is read once connected, then again on each push to it.
+                let activity = engine.clone();
+                tokio::spawn(async move { activity.refresh_activity().await });
                 while let Some(event) = realtime.recv().await {
                     match event {
                         RealtimeEvent::Message(message) => {
+                            if message.conversation_id.as_deref() == Some(chatsvc::ACTIVITY_FEED_ID)
+                            {
+                                let activity = engine.clone();
+                                tokio::spawn(async move { activity.refresh_activity().await });
+                            }
                             let receipts = engine.clone();
                             let receipt_event = message.clone();
                             tokio::spawn(async move {
@@ -545,6 +554,16 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::MarkRead(id) => {
             if let Err(error) = engine.mark_read(&id).await {
                 log::debug!("not marked read: {error}");
+            }
+        }
+        Command::MarkActivityRead(id) => {
+            if let Err(error) = engine.mark_activity_read(&id).await {
+                log::debug!("activity not marked read: {error}");
+            }
+        }
+        Command::MarkAllActivityRead => {
+            if let Err(error) = engine.mark_all_activity_read().await {
+                log::debug!("activity not marked read: {error}");
             }
         }
         Command::FetchAvatars(user_ids) => {

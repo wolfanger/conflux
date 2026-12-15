@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod calendar;
 pub mod call;
 mod composer;

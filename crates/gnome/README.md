@@ -32,6 +32,8 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 ## What works
 
 - Chat list with unread, muted and meeting chats, previews and times; search
+- Activity, as Teams' feed: mentions, replies, reactions, missed calls and more, new ones in
+  bold with a count on the tab; opening one shows the message and marks it read; Mark All as Read
 - Search (Ctrl+F): chats and channels by name, and the messages holding every word typed
   (in the cache, newest first; `from:name` for a sender). A found message opens marked
 - Teams and channels, collapsible, unread channels in bold
@@ -119,7 +121,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
-calendars, activity feed, upload progress, a channel's Files tab
+calendars, upload progress, a channel's Files tab
 (the SharePoint library), mentioning a channel, team or tag, guest orgs, personal Teams accounts,
 Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in

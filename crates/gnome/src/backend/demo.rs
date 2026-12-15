@@ -174,6 +174,17 @@ async fn run(
                 let record = message(&channel_id, (ME, MY_NAME), Utc::now(), &body.shown_html());
                 store_own(&store, &events, attach(record, &files));
             }
+            Command::MarkActivityRead(id) => {
+                change_activity(&store, &events, |snapshot| {
+                    snapshot.mark_read(&id);
+                });
+            }
+            Command::MarkAllActivityRead => {
+                let now = Utc::now().timestamp_millis();
+                change_activity(&store, &events, |snapshot| {
+                    snapshot.mark_all_read(now);
+                });
+            }
             Command::MarkRead(id) => {
                 let result = if store.channel(&id).ok().flatten().is_some() {
                     store.mark_channel_read(&id)
@@ -481,6 +492,101 @@ const MEI: (&str, &str) = ("demo-mei", "Mei Lin");
 const TOMAS: (&str, &str) = ("demo-tomas", "Tomás Ortega");
 const ME_PAIR: (&str, &str) = (ME, MY_NAME);
 
+/// Where teams-core keeps the feed (its `META_ACTIVITY_FEED`).
+const ACTIVITY_META: &str = "activity_feed";
+
+fn change_activity(
+    store: &Store,
+    events: &async_channel::Sender<Event>,
+    change: impl FnOnce(&mut chatsvc::ActivitySnapshot),
+) {
+    let mut snapshot = teams_core::stored_activity_feed(store).unwrap_or_default();
+    change(&mut snapshot);
+    if let Ok(text) = serde_json::to_string(&snapshot) {
+        let _ = store.set_meta(ACTIVITY_META, &text);
+    }
+    let _ = events.send_blocking(Event::ActivityChanged);
+}
+
+/// A few items pointing at demo messages: a mention, a reaction and a missed call.
+fn seed_activity(store: &Store) {
+    let find = |conversation: &str, text: &str| {
+        store
+            .messages(conversation, None, 500)
+            .ok()?
+            .into_iter()
+            .find(|record| record.body_html.contains(text))
+    };
+    let item = |number: i64,
+                (activity_type, subtype): (&str, &str),
+                (thread, message): (&str, Option<&store::MessageRecord>),
+                (user_id, name): (&str, &str),
+                (preview, topic): (&str, Option<&str>),
+                minutes_later: i64| {
+        let at = message.map_or_else(Utc::now, |record| record.created_at)
+            + chrono::Duration::minutes(minutes_later);
+        chatsvc::ActivityItem {
+            message_id: format!("demo-activity-{number}"),
+            activity_id: format!("demo-activity-{number}"),
+            activity_type: activity_type.to_owned(),
+            activity_subtype: subtype.to_owned(),
+            source_thread_id: thread.to_owned(),
+            source_message_id: message.map(|record| record.message_id.clone()),
+            source_reply_chain_id: None,
+            source_user_id: Some(user_id.to_owned()),
+            source_user_name: name.to_owned(),
+            source_app_name: None,
+            preview: preview.to_owned(),
+            preview_template: String::new(),
+            thread_topic: topic.map(str::to_owned),
+            thread_type: None,
+            count: 1,
+            timestamp_ms: at.timestamp_millis(),
+            version_ms: at.timestamp_millis(),
+            read_flag: false,
+            tap_url: None,
+            meeting_thread_id: None,
+            template_parameters: Default::default(),
+            event_start_ms: None,
+            event_end_ms: None,
+        }
+    };
+    let handover = find("demo-ch-platform-general", "could you own");
+    let call_me = find("demo-chat-priya", "Sure, call me");
+    let mut missed = item(3, ("call", "missedCall"), ("", None), TOMAS, ("", None), 0);
+    missed.timestamp_ms -= 26 * 3600 * 1000;
+    missed.read_flag = true;
+    let items = vec![
+        item(
+            1,
+            ("mentionInCommunity", "person"),
+            ("demo-ch-platform-general", handover.as_ref()),
+            JONAS,
+            (
+                "Sam Sample could you own the on-call handover doc this week?",
+                Some("General"),
+            ),
+            1,
+        ),
+        item(
+            2,
+            ("reactionInChat", "like"),
+            ("demo-chat-priya", call_me.as_ref()),
+            PRIYA,
+            ("Sure, call me when you're ready.", None),
+            1,
+        ),
+        missed,
+    ];
+    let snapshot = chatsvc::ActivitySnapshot {
+        items,
+        ..Default::default()
+    };
+    if let Ok(text) = serde_json::to_string(&snapshot) {
+        let _ = store.set_meta(ACTIVITY_META, &text);
+    }
+}
+
 pub fn seed(store: &Store) {
     let _ = store.set_meta(super::META_USER_ID, ME);
     let _ = store.set_meta(super::META_DISPLAY_NAME, MY_NAME);
@@ -738,4 +844,5 @@ pub fn seed(store: &Store) {
         "<p>New icon set is up for review 🎨</p>",
     );
     let _ = store.upsert_messages(&[post, reply, answer, second, deploy, design]);
+    seed_activity(store);
 }

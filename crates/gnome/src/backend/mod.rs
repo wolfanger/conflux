@@ -116,6 +116,9 @@ pub enum Command {
         files: Vec<std::path::PathBuf>,
     },
     MarkRead(String),
+    /// An activity item was opened: by the id of its message in the feed.
+    MarkActivityRead(String),
+    MarkAllActivityRead,
     FetchAvatars(Vec<String>),
     ShowSignIn,
     /// Sets your Teams status, or resets it with `None`.
@@ -142,6 +145,8 @@ pub enum Connection {
 pub enum Event {
     Connection(Connection),
     SidebarChanged,
+    /// The stored activity feed changed.
+    ActivityChanged,
     MessagesChanged(String),
     AvatarsChanged,
     /// A new message from someone else, for a desktop notification.
