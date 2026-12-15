@@ -74,6 +74,10 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   main menu (the ID field also takes an invitation link). The pre-join screen shows your camera,
   turns camera and microphone on or off and picks the devices before "Join now"; the choices are
   remembered. A meeting with a lobby shows "Waiting in the lobby..." until you are let in
+- In meetings and group calls: Raise your hand (Ctrl+Shift+K, the button stays lit until you
+  lower it) and React (like, heart, applause, laugh, surprised). Raised hands show on their
+  tiles with their place in the queue; reactions, yours included, float over the stage for three
+  seconds
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -98,7 +102,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: meeting features (chat, raise hand, reactions, lobby admission), Google and CalDAV
+Not yet: meeting features (chat, lobby admission), Google and CalDAV
 calendars, activity feed, more reactions than the four defaults, rich-text editing (Edit keeps
 plain text, so messages that quote another cannot be edited), upload progress, a channel's Files tab
 (the SharePoint library), @mention picker, message search, guest orgs, personal Teams accounts,

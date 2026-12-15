@@ -284,7 +284,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     ]);
     // Teams' call shortcuts work in every window: the main one, the call and the ring.
     type CallKey = fn(&Rc<CallUi>);
-    let call_keys: [(&str, &str, CallKey); 7] = [
+    let call_keys: [(&str, &str, CallKey); 8] = [
         ("call-mute", "<Control><Shift>m", |calls| {
             calls.toggle_mute()
         }),
@@ -295,6 +295,9 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             calls.toggle_share()
         }),
         ("call-hang-up", "<Control><Shift>h", |calls| calls.hang_up()),
+        ("call-hand", "<Control><Shift>k", |calls| {
+            calls.toggle_hand()
+        }),
         ("ring-accept", "<Control><Shift>s", |calls| {
             if let Some(ring_id) = calls.latest_ring() {
                 calls.accept(ring_id, AcceptMode::Audio);

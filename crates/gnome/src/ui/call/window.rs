@@ -24,6 +24,8 @@ use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
 use crate::ui::Ctx;
 
+/// A reaction floats this long, as in Teams.
+const REACTION_SECONDS: u32 = 3;
 const LEVEL_CHILD: &str = "level";
 
 pub fn choice_key(choice: &DeviceChoice) -> String {
@@ -203,6 +205,9 @@ pub struct CallWindow {
     end_page: adw::StatusPage,
     retry: gtk::Button,
     toasts: adw::ToastOverlay,
+    hand_button: gtk::Button,
+    /// Reactions float up here for a moment.
+    floating: gtk::Box,
     ticker: RefCell<Option<glib::SourceId>>,
     ringback: RefCell<Option<Player>>,
 }
@@ -298,6 +303,16 @@ impl CallWindow {
         self_view_box.set_margin_end(12);
         self_view_box.set_margin_bottom(12);
         stage_overlay.add_overlay(&self_view_box);
+        let floating = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .valign(gtk::Align::End)
+            .halign(gtk::Align::Start)
+            .margin_start(16)
+            .margin_bottom(16)
+            .can_target(false)
+            .build();
+        stage_overlay.add_overlay(&floating);
         let share_banner = adw::Banner::builder().button_label("Stop sharing").build();
         // On hold the stage says so, with Resume when you held the call.
         let resume = gtk::Button::builder()
@@ -414,6 +429,36 @@ impl CallWindow {
         controls.append(&share);
         controls.append(&stop_share);
         controls.append(&speaker);
+        // Raise hand and React: meetings and group calls, as in Teams.
+        let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
+        let hand_button = gtk::Button::builder()
+            .label("\u{270B}")
+            .tooltip_text("Raise your hand (Ctrl+Shift+K)")
+            .action_name("call.raise-hand")
+            .visible(meeting)
+            .css_classes(["circular", "call-hand"])
+            .build();
+        let reactions = gtk::Box::builder().spacing(4).build();
+        for reaction in calling::Reaction::ALL {
+            reactions.append(
+                &gtk::Button::builder()
+                    .label(model::reaction_emoji(&reaction))
+                    .tooltip_text(reaction.name())
+                    .action_name("call.react")
+                    .action_target(&reaction.name().to_variant())
+                    .css_classes(["flat", "call-reaction"])
+                    .build(),
+            );
+        }
+        let react = gtk::MenuButton::builder()
+            .icon_name("face-smile-symbolic")
+            .tooltip_text("React")
+            .direction(gtk::ArrowType::Up)
+            .popover(&gtk::Popover::builder().child(&reactions).build())
+            .visible(meeting)
+            .build();
+        controls.append(&hand_button);
+        controls.append(&react);
         controls.append(&more);
         controls.append(&leave);
 
@@ -504,6 +549,8 @@ impl CallWindow {
             end_page,
             retry,
             toasts,
+            hand_button,
+            floating,
             ticker: RefCell::default(),
             ringback: RefCell::default(),
         });
@@ -570,6 +617,18 @@ impl CallWindow {
 
     pub fn send(&self, command: CallCommand) {
         let _ = self.commands.send(command);
+    }
+
+    /// Raises or lowers your hand; only in meetings and group calls, as in Teams.
+    pub fn toggle_hand(&self) {
+        let (meeting, up) = {
+            let model = self.model.borrow();
+            let meeting = matches!(model.info.kind, CallKind::Meeting | CallKind::Group);
+            (meeting, !model.own_hand)
+        };
+        if meeting {
+            self.send(CallCommand::SetHand(up));
+        }
     }
 
     pub fn model(&self) -> std::cell::Ref<'_, CallModel> {
@@ -660,6 +719,29 @@ impl CallWindow {
     }
 
     fn add_actions(self: &Rc<Self>) {
+        let raise_hand = gio::SimpleAction::new("raise-hand", None);
+        let weak = Rc::downgrade(self);
+        raise_hand.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.toggle_hand();
+            }
+        });
+        self.actions.add_action(&raise_hand);
+        let react = gio::SimpleAction::new("react", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        react.connect_activate(move |_, parameter| {
+            let reaction = parameter
+                .and_then(|value| value.get::<String>())
+                .and_then(|name| calling::Reaction::from_name(&name));
+            if let (Some(this), Some(reaction)) = (weak.upgrade(), reaction) {
+                let shown = this.model.borrow_mut().sent_reaction(reaction.clone());
+                if let model::Changed::Reaction { name, emoji } = shown {
+                    this.float(&name, &emoji);
+                }
+                this.send(CallCommand::SendReaction(reaction));
+            }
+        });
+        self.actions.add_action(&react);
         let weak = Rc::downgrade(self);
         let mute = gio::SimpleAction::new("mute", None);
         mute.connect_activate(move |_, _| {
@@ -913,12 +995,43 @@ impl CallWindow {
             Changed::Notice(text) => {
                 self.toasts.add_toast(adw::Toast::new(&text));
             }
+            Changed::Hand => self.refresh_hand(),
+            Changed::Reaction { name, emoji } => self.float(&name, &emoji),
             Changed::Ended(reason) => {
                 self.finish(reason);
                 return true;
             }
         }
         false
+    }
+
+    fn refresh_hand(&self) {
+        let up = self.model.borrow().own_hand;
+        if up {
+            self.hand_button.add_css_class("raised");
+        } else {
+            self.hand_button.remove_css_class("raised");
+        }
+        self.hand_button.set_tooltip_text(Some(if up {
+            "Lower your hand (Ctrl+Shift+K)"
+        } else {
+            "Raise your hand (Ctrl+Shift+K)"
+        }));
+    }
+
+    /// "👏 Mei Lin" over the stage for a few seconds.
+    fn float(&self, name: &str, emoji: &str) {
+        let label = gtk::Label::builder()
+            .label(format!("{emoji} {name}"))
+            .css_classes(["call-floating-reaction"])
+            .build();
+        self.floating.append(&label);
+        let (floating, label) = (self.floating.downgrade(), label.downgrade());
+        glib::timeout_add_seconds_local_once(REACTION_SECONDS, move || {
+            if let (Some(floating), Some(label)) = (floating.upgrade(), label.upgrade()) {
+                floating.remove(&label);
+            }
+        });
     }
 
     fn refresh_status(self: &Rc<Self>) {
@@ -1088,8 +1201,15 @@ impl CallWindow {
         }
         widgets.muted.set_visible(tile.muted);
         widgets.sharing.set_visible(tile.sharing);
-        widgets.caption.set_label(tile.caption.unwrap_or_default());
-        widgets.caption.set_visible(tile.caption.is_some());
+        // A raised hand shows under the name with its place in the queue, as in Teams.
+        let caption = tile
+            .caption
+            .map(str::to_owned)
+            .or_else(|| tile.hand.map(|place| format!("\u{270B} {place}")));
+        widgets
+            .caption
+            .set_label(caption.as_deref().unwrap_or_default());
+        widgets.caption.set_visible(caption.is_some());
         if !tile.video {
             Self::show_avatar(widgets);
         }

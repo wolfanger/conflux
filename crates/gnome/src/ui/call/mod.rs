@@ -148,6 +148,12 @@ impl CallUi {
         }
     }
 
+    pub fn toggle_hand(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.toggle_hand();
+        }
+    }
+
     pub fn toggle_share(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.toggle_share();

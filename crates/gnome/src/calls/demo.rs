@@ -11,8 +11,8 @@ use calling::video_frame::{VideoKey, bgra_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
     AudioDevice, CallCommand, CallControl, CallHandle, CallState, CallUpdate, CameraDevice,
-    DeviceChoice, DeviceLists, EndReason, HoldState, MuteCommand, Progress, RosterEntry, ShareKind,
-    ShareSource, call_channel,
+    DeviceChoice, DeviceLists, EndReason, HoldState, MuteCommand, Progress, PublishedState,
+    Reaction, RosterEntry, ShareKind, ShareSource, call_channel,
 };
 
 use super::{CallInfo, CallKind, Person};
@@ -34,6 +34,9 @@ const RUNNING_MEETING: &str = "demo-chat-sync";
 const MEETING_THREAD: &str = "19:meeting_demo@thread.v2";
 /// How long a meeting joined by its ID keeps you in the lobby.
 const LOBBY_WAIT: Duration = Duration::from_millis(4500);
+/// In meetings and group calls someone reacts after this, and the next person raises their hand.
+const REACTION_AFTER_TICKS: u32 = 30;
+const HAND_AFTER_TICKS: u32 = 45;
 const GUESTS: [(&str, &str); 4] = [
     ("demo-jonas", "Jonas Weber"),
     ("demo-mei", "Mei Lin"),
@@ -177,6 +180,20 @@ fn roster(info: &CallInfo, sharer: Option<&str>) -> Vec<RosterEntry> {
         .collect()
 }
 
+/// The raised hands (mri, rank) on the roster.
+fn with_hands(mut entries: Vec<RosterEntry>, hands: &[(String, u64)]) -> Vec<RosterEntry> {
+    for entry in &mut entries {
+        entry.hand = hands
+            .iter()
+            .find(|(mri, _)| *mri == entry.mri)
+            .map(|(_, rank)| PublishedState {
+                state_id: format!("demo-hand-{rank}"),
+                rank: *rank,
+            });
+    }
+    entries
+}
+
 fn end(control: &CallControl, reason: EndReason) {
     control.send(CallUpdate::State(CallState::Ended { reason }));
 }
@@ -311,6 +328,9 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let mut tick = 0u32;
     let mut speaking: Option<String> = None;
     let mut held = false;
+    let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
+    let mut hands: Vec<(String, u64)> = Vec::new();
+    let mut next_rank = 1u64;
     loop {
         tokio::select! {
             command = control.recv() => match command {
@@ -369,6 +389,22 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     }
                     control.send(CallUpdate::Hold(if held { HoldState::Local } else { HoldState::Active }));
                 }
+                Some(CallCommand::SetHand(up)) if meeting => {
+                    hands.retain(|(mri, _)| mri != OWN_MRI);
+                    if up {
+                        hands.push((OWN_MRI.to_owned(), next_rank));
+                        control.send(CallUpdate::OwnHand(Some(next_rank)));
+                        next_rank += 1;
+                    } else {
+                        control.send(CallUpdate::OwnHand(None));
+                    }
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(with_hands(roster(&info, sharer), &hands)));
+                }
+                // Teams sends your reaction back to you, as here.
+                Some(CallCommand::SendReaction(reaction)) if meeting => {
+                    control.send(CallUpdate::Reaction { mri: OWN_MRI.to_owned(), reaction });
+                }
                 Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });
                     end(&control, EndReason::Remote(calling::EndKind::Forwarded));
@@ -394,7 +430,24 @@ async fn run(mut control: CallControl, info: CallInfo) {
                 if tick == SHARE_AFTER_TICKS && presenter.is_some() {
                     video.sharer = presenter.clone();
                     control.send(CallUpdate::ScreenShare(video.sharer.clone()));
-                    control.send(CallUpdate::Roster(roster(&info, video.sharer.as_deref())));
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(with_hands(roster(&info, sharer), &hands)));
+                }
+                if meeting
+                    && tick == REACTION_AFTER_TICKS
+                    && let Some(person) = info.people.first()
+                {
+                    let mri = person.mri.clone();
+                    control.send(CallUpdate::Reaction { mri, reaction: Reaction::Applause });
+                }
+                if meeting
+                    && tick == HAND_AFTER_TICKS
+                    && let Some(person) = info.people.get(1).or(info.people.first())
+                {
+                    hands.push((person.mri.clone(), next_rank));
+                    next_rank += 1;
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(with_hands(roster(&info, sharer), &hands)));
                 }
                 publish_video(&control, &info, &video, tick);
             }

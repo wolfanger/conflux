@@ -48,6 +48,13 @@ pub enum Changed {
     /// The link a consulted transfer replaces.
     Replacement(Replacement),
     Notice(String),
+    /// Your hand went up or down.
+    Hand,
+    /// Someone reacted: shown floating over the stage for a moment.
+    Reaction {
+        name: String,
+        emoji: String,
+    },
     Ended(EndReason),
 }
 
@@ -63,6 +70,8 @@ pub struct Tile {
     pub sharing: bool,
     /// Under the name while the call is not connected yet.
     pub caption: Option<&'static str>,
+    /// Their hand is up: its place in the queue of raised hands, from 1.
+    pub hand: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +96,10 @@ pub struct CallModel {
     pub share_sources: Vec<ShareSource>,
     own_mri: Option<String>,
     roster: Vec<RosterEntry>,
+    /// Your hand is up.
+    pub own_hand: bool,
+    /// Your reactions as you sent them: Teams' echo of one is not shown again.
+    own_reactions: Vec<(calling::Reaction, std::time::Instant)>,
     speakers: Vec<String>,
     pub local_level: f32,
     pub hold: HoldState,
@@ -121,6 +134,8 @@ impl CallModel {
             share_sources: Vec::new(),
             own_mri: None,
             roster: Vec::new(),
+            own_hand: false,
+            own_reactions: Vec::new(),
             speakers: Vec::new(),
             local_level: 0.,
             hold: HoldState::Active,
@@ -220,6 +235,33 @@ impl CallModel {
             CallUpdate::TransferResult { succeeded } => Changed::Transfer { succeeded },
             CallUpdate::ReplacementLink(replacement) => Changed::Replacement(replacement),
             CallUpdate::Notice(text) => Changed::Notice(text),
+            CallUpdate::OwnHand(hand) => {
+                self.own_hand = hand.is_some();
+                Changed::Hand
+            }
+            CallUpdate::Reaction { mri, reaction } => {
+                let now = std::time::Instant::now();
+                self.own_reactions
+                    .retain(|(_, at)| now.saturating_duration_since(*at) < OWN_ECHO_WINDOW);
+                let own = self.own_mri.as_deref() == Some(mri.as_str());
+                let echo = own
+                    .then(|| {
+                        self.own_reactions
+                            .iter()
+                            .position(|(sent, _)| *sent == reaction)
+                    })
+                    .flatten();
+                match echo {
+                    Some(index) => {
+                        self.own_reactions.remove(index);
+                        Changed::Nothing
+                    }
+                    None => Changed::Reaction {
+                        name: self.name_of(&mri),
+                        emoji: reaction_emoji(&reaction),
+                    },
+                }
+            }
             _ => Changed::Nothing,
         }
     }
@@ -275,8 +317,40 @@ impl CallModel {
 
     /// The people in the call without me: the roster once there is one, the people called
     /// until then.
+    /// Your reaction shows at once, as in Rusty Teams; its echo from Teams is then skipped.
+    pub fn sent_reaction(&mut self, reaction: calling::Reaction) -> Changed {
+        let emoji = reaction_emoji(&reaction);
+        self.own_reactions
+            .push((reaction, std::time::Instant::now()));
+        Changed::Reaction {
+            name: "You".to_owned(),
+            emoji,
+        }
+    }
+
+    /// "You", or their name from the roster or the call's people.
+    pub fn name_of(&self, mri: &str) -> String {
+        if self.own_mri.as_deref() == Some(mri) {
+            return "You".to_owned();
+        }
+        self.roster
+            .iter()
+            .find(|entry| entry.mri == mri)
+            .map(|entry| entry.display_name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| {
+                self.info
+                    .people
+                    .iter()
+                    .find(|person| person.mri == mri)
+                    .map(|person| person.name.clone())
+            })
+            .unwrap_or_else(|| "Someone".to_owned())
+    }
+
     pub fn tiles(&self) -> Vec<Tile> {
         let own = self.own_mri.as_deref();
+        let roster_hands = &raised_hands(&self.roster);
         let others: Vec<&RosterEntry> = self
             .roster
             .iter()
@@ -309,6 +383,7 @@ impl CallModel {
                         speaking: self.speakers.contains(&entry.mri),
                         video: entry.has_video,
                         sharing: entry.sharing,
+                        hand: hand_place(roster_hands, &entry.mri),
                         caption: None,
                     }
                 })
@@ -327,6 +402,7 @@ impl CallModel {
                 video: false,
                 sharing: false,
                 caption,
+                hand: None,
             })
             .collect()
     }
@@ -468,6 +544,44 @@ pub fn segments(level: f32) -> u8 {
 
 /// The heading and text shown when a call ended by itself and can be tried again, as Teams
 /// does. `None` for endings that just close the window.
+/// Teams echoes your own reaction back within this time (Rusty Teams' window).
+const OWN_ECHO_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Teams' meeting reactions as emoji.
+pub fn reaction_emoji(reaction: &calling::Reaction) -> String {
+    match reaction {
+        calling::Reaction::Like => "\u{1F44D}",
+        calling::Reaction::Heart => "\u{2764}\u{FE0F}",
+        calling::Reaction::Applause => "\u{1F44F}",
+        calling::Reaction::Laugh => "\u{1F606}",
+        calling::Reaction::Surprised => "\u{1F62E}",
+        calling::Reaction::Other(name) => name.as_str(),
+    }
+    .to_owned()
+}
+
+/// The raised hands in the order they went up (Teams' rank), as (mri, rank).
+fn raised_hands(roster: &[calling::RosterEntry]) -> Vec<(String, u64)> {
+    let mut hands: Vec<(String, u64)> = roster
+        .iter()
+        .filter_map(|entry| {
+            entry
+                .hand
+                .as_ref()
+                .map(|hand| (entry.mri.clone(), hand.rank))
+        })
+        .collect();
+    hands.sort_by_key(|(_, rank)| *rank);
+    hands
+}
+
+fn hand_place(hands: &[(String, u64)], mri: &str) -> Option<usize> {
+    hands
+        .iter()
+        .position(|(raised, _)| raised == mri)
+        .map(|index| index + 1)
+}
+
 pub fn end_screen(reason: &EndReason, kind: CallKind) -> Option<(&'static str, &'static str)> {
     match reason {
         EndReason::Dropped if matches!(kind, CallKind::Direct | CallKind::Test) => Some((
@@ -719,5 +833,54 @@ mod tests {
         assert_eq!(heading, "Call dropped");
         assert_eq!(retry_label(CallKind::Direct), "Call back");
         assert_eq!(retry_label(CallKind::Group), "Rejoin");
+    }
+
+    #[test]
+    fn raised_hands_show_their_place_and_your_reaction_shows_once() {
+        let mut model = direct();
+        model.apply(CallUpdate::OwnIdentity {
+            mri: "8:orgid:me".to_owned(),
+        });
+        let entry = |mri: &str, rank: Option<u64>| RosterEntry {
+            mri: mri.to_owned(),
+            display_name: mri.to_owned(),
+            hand: rank.map(|rank| calling::PublishedState {
+                state_id: format!("hand-{rank}"),
+                rank,
+            }),
+            ..RosterEntry::default()
+        };
+        model.apply(CallUpdate::Roster(vec![
+            entry("8:orgid:me", None),
+            entry("8:orgid:ana", Some(9)),
+            entry("8:orgid:ben", Some(4)),
+        ]));
+        let places: Vec<Option<usize>> = model.tiles().iter().map(|tile| tile.hand).collect();
+        assert_eq!(places, vec![Some(2), Some(1)]);
+
+        assert_eq!(
+            model.sent_reaction(calling::Reaction::Heart),
+            Changed::Reaction {
+                name: "You".to_owned(),
+                emoji: "\u{2764}\u{FE0F}".to_owned(),
+            }
+        );
+        let echo = CallUpdate::Reaction {
+            mri: "8:orgid:me".to_owned(),
+            reaction: calling::Reaction::Heart,
+        };
+        assert_eq!(model.apply(echo.clone()), Changed::Nothing);
+        // A second heart from you, not sent from here, shows.
+        assert!(matches!(model.apply(echo), Changed::Reaction { .. }));
+        assert_eq!(
+            model.apply(CallUpdate::Reaction {
+                mri: "8:orgid:ana".to_owned(),
+                reaction: calling::Reaction::Applause,
+            }),
+            Changed::Reaction {
+                name: "8:orgid:ana".to_owned(),
+                emoji: "\u{1F44F}".to_owned(),
+            }
+        );
     }
 }
