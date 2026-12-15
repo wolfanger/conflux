@@ -4,18 +4,30 @@
 #   crates/gnome/install.sh --uninstall remove it again (cache and sign-in profile stay)
 set -euo pipefail
 
-APP_ID=io.github.teamsrsgnome.TeamsRs
+APP_ID=io.github.wolfanger.Conflux
 PREFIX="${PREFIX:-$HOME/.local}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DATA="$ROOT/crates/gnome/data"
 
 files=(
-  "bin/teams-rs-gnome"
+  "bin/conflux"
   "share/applications/$APP_ID.desktop"
   "share/metainfo/$APP_ID.metainfo.xml"
   "share/icons/hicolor/scalable/apps/$APP_ID.svg"
   "share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
   "share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
+  "share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
+)
+# Conflux was Teams RS until 2026-12-15: an install under the old names goes. Its cache and
+# sign-in profile move to the new names when Conflux first starts.
+OLD_ID=io.github.teamsrsgnome.TeamsRs
+old_files=(
+  "bin/teams-rs-gnome"
+  "share/applications/$OLD_ID.desktop"
+  "share/metainfo/$OLD_ID.metainfo.xml"
+  "share/icons/hicolor/scalable/apps/$OLD_ID.svg"
+  "share/icons/hicolor/scalable/actions/$OLD_ID-send-symbolic.svg"
+  "share/icons/hicolor/scalable/actions/$OLD_ID-chat-symbolic.svg"
 )
 
 refresh() {
@@ -27,7 +39,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   for file in "${files[@]}"; do rm -f "$PREFIX/$file"; done
   rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop"
   refresh
-  echo "Removed. The cache stays in ~/.local/share/teams-rs-gnome*, the sign-in browser profile next to the browser's other profiles."
+  echo "Removed. The cache stays in ~/.local/share/conflux*, the sign-in browser profile next to the browser's other profiles."
   exit 0
 fi
 
@@ -41,11 +53,11 @@ if ! command -v mold >/dev/null && [[ -z "${RUSTFLAGS:-}" ]]; then
   fi
 fi
 
-cargo build --release -p teams-rs-gnome --manifest-path "$ROOT/Cargo.toml"
+cargo build --release -p conflux --manifest-path "$ROOT/Cargo.toml"
 
-install -Dm755 "$ROOT/target/release/teams-rs-gnome" "$PREFIX/bin/teams-rs-gnome"
+install -Dm755 "$ROOT/target/release/conflux" "$PREFIX/bin/conflux"
 install -Dm644 "$DATA/$APP_ID.desktop" "$PREFIX/share/applications/$APP_ID.desktop"
-sed -i "s|^Exec=.*|Exec=$PREFIX/bin/teams-rs-gnome|" "$PREFIX/share/applications/$APP_ID.desktop"
+sed -i "s|^Exec=.*|Exec=$PREFIX/bin/conflux|" "$PREFIX/share/applications/$APP_ID.desktop"
 install -Dm644 "$DATA/$APP_ID.metainfo.xml" "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
 install -Dm644 "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" \
   "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg"
@@ -53,5 +65,8 @@ install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg" 
   "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
 install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg" \
   "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
+install -Dm644 "$DATA/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg" \
+  "$PREFIX/share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
+for file in "${old_files[@]}"; do rm -f "$PREFIX/$file"; done
 refresh
-echo "Installed. Start \"Teams RS\" from the app grid, or run $PREFIX/bin/teams-rs-gnome."
+echo "Installed. Start \"Conflux\" from the app grid, or run $PREFIX/bin/conflux."

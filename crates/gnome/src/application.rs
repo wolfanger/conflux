@@ -363,8 +363,10 @@ fn show_about(state: &State) {
         .application_name(APP_NAME)
         .application_icon(APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
-        .developer_name("teams-rs-gnome contributors")
-        .comments("Unofficial Microsoft Teams client for GNOME. Not affiliated with Microsoft.")
+        .developer_name("Conflux contributors")
+        .comments(
+            "An unofficial Microsoft Teams client.\n\nConflux is an independent community project and is not affiliated with, endorsed by, or sponsored by Microsoft. Microsoft Teams is a trademark of the Microsoft group of companies.",
+        )
         .license_type(gtk::License::MitX11)
         .build();
     about.add_credit_section(

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.wolfanger.Conflux</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Conflux</name>
+  <summary>An unofficial Microsoft Teams client</summary>
+  <description>
+    <p>
+      Many voices. One workspace. Conflux brings Microsoft Teams chats and channel posts to the
+      GNOME desktop in a native app built with Rust, GTK 4 and libadwaita. It starts from a local
+      cache, syncs live, and shows desktop notifications.
+    </p>
+    <p>
+      Conflux is an independent community project and is not affiliated with, endorsed by, or
+      sponsored by Microsoft. Microsoft Teams is a trademark of the Microsoft group of companies.
+    </p>
+    <p>
+      Built on the Teams backend of Rusty Teams.
+    </p>
+  </description>
+  <!-- Add <url type="homepage"> once the project has a public page. -->
+  <launchable type="desktop-id">io.github.wolfanger.Conflux.desktop</launchable>
+  <!-- The app was called Teams RS before it was renamed Conflux. -->
+  <replaces>
+    <id>io.github.teamsrsgnome.TeamsRs</id>
+  </replaces>
+  <provides>
+    <binary>conflux</binary>
+  </provides>
+  <developer id="io.github.wolfanger">
+    <name>Conflux contributors</name>
+  </developer>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+</component>

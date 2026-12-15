@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Conflux: two overlapping conversation bubbles (conflux-handoff, icons/conflux.svg), fitted
+       to the GNOME app icon grid: a 96 px square at (16,12) with an 8 px darker side below. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="12" x2="0" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7274b4"/>
+      <stop offset="1" stop-color="#444b80"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="20" width="96" height="96" rx="20" fill="#303352"/>
+  <rect x="16" y="12" width="96" height="96" rx="20" fill="url(#body)"/>
+  <g transform="translate(16 5) scale(0.9231) translate(-12 -6)">
+    <path d="M26 37Q26 26 37 26H70Q81 26 81 37V57Q81 68 70 68H47L34 80V68Q26 68 26 57Z" fill="#c0b9fa"/>
+    <path d="M52 62Q52 51 63 51H94Q105 51 105 62V82Q105 93 94 93H91V105L76 93H63Q52 93 52 82Z" fill="#9283ed" stroke="#444b80" stroke-width="3"/>
+    <g fill="#f3f0ff"><circle cx="66" cy="72" r="3.5"/><circle cx="78" cy="72" r="3.5"/><circle cx="90" cy="72" r="3.5"/></g>
+  </g>
+</svg>

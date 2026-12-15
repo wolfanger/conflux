@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Teams RS
-Comment=Chats and channels from Microsoft Teams
-Exec=teams-rs-gnome
-Icon=io.github.teamsrsgnome.TeamsRs
+Name=Conflux
+Comment=An unofficial Microsoft Teams client
+Exec=conflux
+Icon=io.github.wolfanger.Conflux
 Terminal=false
 Type=Application
 Categories=Network;InstantMessaging;Chat;GTK;

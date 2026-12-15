@@ -225,7 +225,7 @@ fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
         .any(|tab| tab.app == Some(browser::App::Teams) && !tab.parked)
 }
 
-/// This app's own profile folder (`teams-rs-gnome-chrome`, ...), never the GPUI app's.
+/// This app's own profile folder (`conflux-chrome`, ...), never the GPUI app's.
 fn profile_config(config: browser::Config) -> browser::Config {
     let engine = match config.engine {
         browser::Engine::Chromium => "chrome",

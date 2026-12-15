@@ -565,7 +565,7 @@ async fn demo_download(
             .await;
     }
     let mut part = part_file(directory, name)?;
-    part.write_all(b"A file from the Teams RS demo.\n")
+    part.write_all(b"A file from the Conflux demo.\n")
         .map_err(|error| error.to_string())?;
     finish_part(part, directory, name)
 }

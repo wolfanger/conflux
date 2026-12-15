@@ -1,9 +1,9 @@
 # AGENTS.md
 
-This repository is **teams-rs-gnome**: a GNOME (GTK 4 + libadwaita) Teams client in `crates/gnome`
-(package `teams-rs-gnome`), built on the backend crates of Rusty Teams, merged from `upstream`.
+This repository is **Conflux** (formerly conflux): a GNOME (GTK 4 + libadwaita) Teams client in `crates/gnome`
+(package `conflux`), built on the backend crates of Rusty Teams, merged from `upstream`.
 Work on the GNOME app happens in `crates/gnome`; its README explains the structure. Run it with
-`cargo run -p teams-rs-gnome -- --demo`. On machines without `mold`, set
+`cargo run -p conflux -- --demo`. On machines without `mold`, set
 `RUSTFLAGS="-C link-arg=-fuse-ld=lld"`. The rest of this file is Rusty Teams' own guide, which
 still holds for the backend crates and for how the app must behave.
 

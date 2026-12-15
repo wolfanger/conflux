@@ -599,7 +599,7 @@ mod tests {
 #[cfg(test)]
 mod device_probe {
     /// Lists this machine's audio devices as the call engine sees them. Opens no call.
-    /// `cargo test -p teams-rs-gnome device_probe -- --ignored --nocapture`
+    /// `cargo test -p conflux device_probe -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a sound server"]
     fn list_audio_devices() {

@@ -21,7 +21,7 @@ pub fn set_account(account: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// `teams-rs-gnome` or `teams-rs-gnome-<account>`.
+/// `conflux` or `conflux-<account>`.
 pub fn scope() -> &'static str {
     SCOPE.get().map_or(PROJECT, String::as_str)
 }

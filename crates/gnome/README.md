@@ -1,19 +1,19 @@
-# teams-rs-gnome (crate `teams-rs-gnome`)
+# Conflux (crate `conflux`)
 
 The GTK 4 + libadwaita app. It reuses the Teams backend crates of this workspace
 (`session`, `browser`, `graph`, `chatsvc`, `store`, `teams-core`, `calling`), which come from
 Rusty Teams.
 The Rusty Teams GPUI app in `crates/app` is left as it is, so upstream changes merge cleanly.
 
-<img src="data/screenshot.png" alt="Teams RS with demo data" width="900">
+<img src="data/screenshot.png" alt="Conflux with demo data" width="900">
 
 <img src="data/screenshot-call.png" alt="A demo group call with three people" width="460">
 
 ## Run
 
 ```sh
-cargo run -p teams-rs-gnome -- --demo     # made-up data, no account, nothing is sent
-cargo run -p teams-rs-gnome            # your Teams account
+cargo run -p conflux -- --demo     # made-up data, no account, nothing is sent
+cargo run -p conflux            # your Teams account
 crates/gnome/install.sh                # release build into ~/.local, with menu entry and icon
 crates/gnome/install.sh --uninstall
 ```
@@ -24,10 +24,10 @@ development files (`gstreamer` on Arch, `libgstreamer1.0-dev` on Debian and Ubun
 in MP3 need GStreamer's MP3 decoder (`gst-plugins-good` or `gst-libav`) at run time.
 
 Sign-in works like Rusty Teams on Linux: a Chromium- or Firefox-based browser runs headless with
-its own profile (`teams-rs-gnome-chrome` or `-firefox`) and shows a window only when Microsoft
-asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preferences in
-`~/.config/teams-rs-gnome`, so nothing is shared with an installed Rusty Teams.
-`--account work` gives a second, separate account (`teams-rs-gnome-work`).
+its own profile (`conflux-chrome` or `-firefox`) and shows a window only when Microsoft
+asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
+`~/.config/conflux`, so nothing is shared with an installed Rusty Teams.
+`--account work` gives a second, separate account (`conflux-work`).
 
 ## What works
 
@@ -166,11 +166,11 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
 - `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
   tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
 - Call tones come from the Teams CDN, as in Teams, and are cached in
-  `~/.cache/teams-rs-gnome/sounds`; until then (and in the demo) the freedesktop phone sounds
+  `~/.cache/conflux/sounds`; until then (and in the demo) the freedesktop phone sounds
   play. GStreamer plays them.
 - Lists use `GtkListBox` over a `gio::ListStore`; `ui::splice_diff` replaces only the changed
   middle of a list, so a new message does not rebuild the rest.
-- App settings live in `~/.config/teams-rs-gnome/settings.json` (no GSettings schema to
+- App settings live in `~/.config/conflux/settings.json` (no GSettings schema to
   install for `cargo run`). They are app-only settings, never stored in the Teams account.
   Call devices and microphone settings are kept in the account's cache, like Rusty Teams does.
 
@@ -179,9 +179,11 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
 ```sh
 git fetch upstream
 git merge upstream/main       # backend fixes; conflicts stay in README.md and AGENTS.md
-cargo test -p teams-rs-gnome
+cargo test -p conflux
 ```
 
-The application id `io.github.teamsrsgnome.TeamsRs` is a placeholder. Change it to
-`io.github.<your GitHub user>.TeamsRs` before publishing: `APP_ID` in `src/main.rs`, the file
-names in `data/`, and `install.sh`.
+The application id is `io.github.wolfanger.Conflux`: `APP_ID` in `src/main.rs`, the file names
+in `data/`, and `install.sh`. Until 2026-12-15 the app was Teams RS (`io.github.teamsrsgnome.TeamsRs`,
+program and folders `teams-rs-gnome`). On its first start under the new name, Conflux moves the
+old cache, preferences, sign-in browser profile and auto-start entry to the new names
+(`src/migrate.rs`).

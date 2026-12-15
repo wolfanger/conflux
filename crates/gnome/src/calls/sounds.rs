@@ -227,7 +227,7 @@ mod tests {
     }
 
     /// Finds the sink for a speaker named like WebRTC names it. Plays nothing.
-    /// `TONE_SINK="<speaker name>" cargo test -p teams-rs-gnome sink_lookup -- --ignored`
+    /// `TONE_SINK="<speaker name>" cargo test -p conflux sink_lookup -- --ignored`
     #[test]
     #[ignore = "needs a sound server and TONE_SINK"]
     fn sink_lookup_finds_the_speaker_by_its_name() {

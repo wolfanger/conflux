@@ -1,24 +1,27 @@
 <div align="center">
 
-<img src="crates/gnome/data/icons/hicolor/scalable/apps/io.github.teamsrsgnome.TeamsRs.svg" alt="" width="96">
+<img src="crates/gnome/data/icons/hicolor/scalable/apps/io.github.wolfanger.Conflux.svg" alt="" width="96">
 
-# teams-rs-gnome
+# Conflux
 
-**Teams RS: a native GNOME client for Microsoft Teams, written in Rust with GTK 4 and libadwaita.**
+**An unofficial Microsoft Teams client for GNOME, written in Rust with GTK 4 and libadwaita.**
 
-<img src="crates/gnome/data/screenshot.png" alt="Teams RS with demo data" width="900">
+*Many voices. One workspace.*
+
+<img src="crates/gnome/data/screenshot.png" alt="Conflux with demo data" width="900">
 
 </div>
 
 > [!NOTE]
-> Unofficial, not affiliated with Microsoft. It uses the same web APIs as the Teams web app,
-> which can change at any time.
+> Conflux is an independent community project and is not affiliated with, endorsed by, or
+> sponsored by Microsoft. Microsoft Teams is a trademark of the Microsoft group of companies.
+> It uses the same web APIs as the Teams web app, which can change at any time.
 
 ## Run
 
 ```sh
-cargo run -p teams-rs-gnome -- --demo    # made-up data, no account needed
-cargo run -p teams-rs-gnome              # your work or school account
+cargo run -p conflux -- --demo    # made-up data, no account needed
+cargo run -p conflux              # your work or school account
 crates/gnome/install.sh                  # install to ~/.local with a menu entry
 ```
 

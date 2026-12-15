@@ -988,7 +988,7 @@ mod day_layout {
 
     #[glib::object_subclass]
     impl ObjectSubclass for DayLayout {
-        const NAME: &'static str = "TeamsRsDayLayout";
+        const NAME: &'static str = "ConfluxDayLayout";
         type Type = super::DayLayout;
         type ParentType = gtk::LayoutManager;
     }

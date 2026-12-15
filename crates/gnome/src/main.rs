@@ -1,4 +1,4 @@
-//! teams-rs-gnome: a GNOME (GTK 4 + libadwaita) Microsoft Teams client. The Teams backend crates
+//! Conflux: an unofficial GNOME (GTK 4 + libadwaita) Microsoft Teams client. The Teams backend crates
 //! (`session`, `browser`, `graph`, `chatsvc`, `store`, `teams-core`) come from Rusty Teams; this
 //! crate is the app around them.
 
@@ -9,6 +9,7 @@ mod calls;
 mod files;
 mod format;
 mod markup;
+mod migrate;
 mod paths;
 mod runtime;
 mod settings;
@@ -19,16 +20,16 @@ mod ui;
 use clap::Parser;
 
 /// Reverse-DNS application id: desktop file, notifications and single-instance name derive from it.
-pub const APP_ID: &str = "io.github.teamsrsgnome.TeamsRs";
-pub const APP_NAME: &str = "Teams RS";
+pub const APP_ID: &str = "io.github.wolfanger.Conflux";
+pub const APP_NAME: &str = "Conflux";
 /// The project name: binary, folders and the sign-in browser profile use it.
-pub const PROJECT: &str = "teams-rs-gnome";
+pub const PROJECT: &str = "conflux";
 
 #[derive(Parser, Debug, Clone)]
 #[command(
-    name = "teams-rs-gnome",
+    name = "conflux",
     version,
-    about = "Microsoft Teams client for GNOME"
+    about = "An unofficial Microsoft Teams client"
 )]
 pub struct Arguments {
     /// Run with built-in demo data. Needs no Teams account and sends nothing.
@@ -44,10 +45,14 @@ pub struct Arguments {
 
 fn main() -> gtk::glib::ExitCode {
     env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("teams_rs_gnome=info,warn"),
+        env_logger::Env::default().default_filter_or("conflux=info,warn"),
     )
     .init();
     let arguments = Arguments::parse();
+    // The demo reads none of the app's folders.
+    if !arguments.demo {
+        migrate::run();
+    }
     if !arguments.demo
         && let Err(error) = paths::set_account(arguments.account.as_deref())
     {
