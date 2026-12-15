@@ -175,6 +175,44 @@ button.call-reaction {
   font-size: 1.15em;
 }
 
+/* Live captions: readable over video, as Rusty Teams' band (black at 72 %). */
+.call-captions {
+  padding: 8px 16px;
+  border-radius: 10px;
+  color: white;
+  background-color: rgb(0 0 0 / 72%);
+  font-size: 1.15em;
+}
+
+.call-captions .caption-speaker {
+  font-weight: bold;
+}
+
+.call-captions .caption-hint {
+  opacity: 0.8;
+}
+
+/* The meeting is recorded (red) or only transcribed (accent), in the call's header. */
+.call-recording {
+  color: var(--error-color);
+  font-weight: bold;
+}
+
+.call-recording.transcribing {
+  color: var(--accent-color);
+}
+
+.call-recording-dot {
+  min-width: 9px;
+  min-height: 9px;
+  border-radius: 999px;
+  background-color: currentColor;
+}
+
+.transcript {
+  background: none;
+}
+
 .level-segment {
   border-radius: 2px;
   background-color: color-mix(in srgb, var(--window-fg-color) 15%, transparent);

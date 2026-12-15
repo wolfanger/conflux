@@ -1,6 +1,7 @@
 //! Calls in the UI: placing a call from a chat, the call window, incoming rings with their
 //! notification and ringtone, and the saved microphone and speaker. One call at a time.
 
+mod captions;
 mod join;
 pub mod model;
 mod ring;
@@ -219,6 +220,12 @@ impl CallUi {
     pub fn toggle_share(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.toggle_share();
+        }
+    }
+
+    pub fn toggle_captions(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.toggle_captions();
         }
     }
 

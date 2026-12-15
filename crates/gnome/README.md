@@ -110,6 +110,18 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   the thread of its post in the channel: the panel shows that post with its replies, live, and
   what you write goes in as a reply. The post is the one the join link names, or else the
   newest post in the channel whose join link names itself
+- Live captions in meetings, as in Rusty Teams: Turn On Live Captions in the call's More menu
+  (Alt+Shift+C). Teams' captions service joins the meeting; the two newest lines show over the
+  bottom of the stage on a dark band, the speaker in bold, growing word by word while Teams
+  recognizes them and fading four seconds after the last word. Spoken Language in the same menu
+  tells Teams which language is spoken (twelve languages, as Rusty Teams offers)
+- The live transcript: Show Transcript in the More menu opens it beside the call, in the Chat
+  panel's place (and turns the captions on, which it is made of): everything said since, who said
+  it and when, with a search and Jump to Latest. It lasts as long as the call
+- Recording and transcription notices: while a meeting is recorded or transcribed the call's
+  header says Recording, Recording audio or Transcribing, as Teams shows everyone. Where the
+  organization asks for consent, "This Meeting Is Being Recorded" keeps microphone and camera off
+  until you accept
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -142,17 +154,20 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: Google and CalDAV calendars, personal Teams accounts, Flatpak. Per
-`GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
-another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
+Not yet: Google and CalDAV calendars, personal Teams accounts, Flatpak; from Rusty Teams'
+calls, starting a recording or transcription (organizers), caption size and position, and a
+meeting's recorded transcript after it ended (the recap). Per `GUARDRAILS.md` there are no
+buttons for these until they work. Answering a call while in another one ends the first one
+(and a held one), as Rusty Teams does; Teams would put it on hold.
 
 In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
 opened) and the main menu has "Simulate Incoming Call". The "Weekly sync" chat has a running
 meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
-for a few seconds. In Platform Team › General the "Sprint review" post is a running channel
-meeting, joined from its link or the channel's Join. The account is also a guest in Northwind
-Traders (its own chats and a team, two unread in the status menu) and in Fabrikam, which asks for
-a sign-in and offers the way back.
+for a few seconds. Live captions in a demo meeting show what the person talking says, word by
+word until the sentence is final. In Platform Team › General the "Sprint review" post is a running
+channel meeting, joined from its link or the channel's Join. The account is also a guest in
+Northwind Traders (its own chats and a team, two unread in the status menu) and in Fabrikam, which
+asks for a sign-in and offers the way back.
 
 ## How it is built
 
@@ -194,6 +209,9 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   and a new window replaces the old one.
 - `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
   tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
+  `ui/call/captions.rs` keeps the caption lines and the transcript after
+  `crates/app-call-model/src/{model,transcript}.rs`; the engine (`calling::captions`) invites
+  Teams' captions bot and reads its results.
 - Call tones come from the Teams CDN, as in Teams, and are cached in
   `~/.cache/conflux/sounds`; until then (and in the demo) the freedesktop phone sounds
   play. GStreamer plays them.

@@ -7,18 +7,19 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use calling::video_frame::{VideoHub, VideoKey, VideoPicture};
 use calling::{
-    CallCommand, CallHandle, CallUpdate, DeviceChoice, EndReason, HoldState, MuteCommand,
-    ShareKind, SharePicker, VideoWant,
+    CallCommand, CallHandle, CallUpdate, CaptionState, DeviceChoice, EndReason, HoldState,
+    MuteCommand, SPOKEN_LANGUAGES, ShareKind, SharePicker, VideoWant,
 };
 use gtk::{gdk, gio, glib};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::CallUi;
+use super::captions;
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use crate::backend::Command;
 use crate::calls::sounds::{Player, Tone};
@@ -31,6 +32,12 @@ const REACTION_SECONDS: u32 = 3;
 const LEVEL_CHILD: &str = "level";
 /// A channel's newest messages searched for its meeting's post.
 const MEETING_POST_SCAN: usize = 200;
+/// How often the caption band looks again while its lines fade.
+const CAPTION_TICK: Duration = Duration::from_millis(100);
+/// The caption band is at most this wide, as in Rusty Teams.
+const CAPTION_WIDTH: i32 = 720;
+/// The transcript follows new entries while scrolled this close to its end.
+const TRANSCRIPT_BOTTOM_SLACK: f64 = 4.;
 
 pub fn choice_key(choice: &DeviceChoice) -> String {
     match choice {
@@ -231,6 +238,26 @@ pub struct CallWindow {
     chat_view: adw::ToolbarView,
     chat_button: gtk::ToggleButton,
     chat: RefCell<Option<Rc<Conversation>>>,
+    /// The side panel holds the chat or the transcript, one at a time.
+    panel_stack: gtk::Stack,
+    /// Live captions over the bottom of the stage: the newest lines, or that they start.
+    captions_band: adw::Clamp,
+    caption_rows: Vec<(gtk::Box, gtk::Label, gtk::Label)>,
+    caption_hint: gtk::Label,
+    caption_ticker: RefCell<Option<glib::SourceId>>,
+    /// The meeting's live transcript: rows made from the first time it is shown.
+    transcript_list: gtk::ListBox,
+    transcript_rows: RefCell<Vec<(gtk::ListBoxRow, gtk::Label, gtk::Label)>>,
+    transcript_built: Cell<bool>,
+    transcript_search: gtk::SearchEntry,
+    transcript_placeholder: gtk::Label,
+    transcript_latest: gtk::Button,
+    /// Scrolled to the end: new entries keep it there.
+    transcript_follow: Cell<bool>,
+    /// "Recording" or "Transcribing" in the header, for everyone in the meeting.
+    recording: gtk::Box,
+    recording_label: gtk::Label,
+    consent: RefCell<Option<adw::AlertDialog>>,
     ticker: RefCell<Option<glib::SourceId>>,
     ringback: RefCell<Option<Player>>,
 }
@@ -260,6 +287,22 @@ impl CallWindow {
 
         let title = adw::WindowTitle::new(&info.title, "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
+        // Teams tells everyone in the meeting that it is recorded or transcribed.
+        let recording_label = gtk::Label::new(None);
+        let recording = gtk::Box::builder()
+            .spacing(6)
+            .valign(gtk::Align::Center)
+            .visible(false)
+            .css_classes(["call-recording"])
+            .build();
+        recording.append(
+            &gtk::Box::builder()
+                .valign(gtk::Align::Center)
+                .css_classes(["call-recording-dot"])
+                .build(),
+        );
+        recording.append(&recording_label);
+        header.pack_start(&recording);
         let people = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             // The tiles only show who is there; focus belongs to the controls.
@@ -340,13 +383,59 @@ impl CallWindow {
         let floating = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
-            .valign(gtk::Align::End)
             .halign(gtk::Align::Start)
             .margin_start(16)
+            .build();
+        // Live captions: a dark band over the bottom of the stage, readable over video.
+        let caption_hint = gtk::Label::builder()
+            .label(captions::STARTING)
+            .xalign(0.0)
+            .css_classes(["caption-hint"])
+            .build();
+        let caption_column = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .css_classes(["call-captions"])
+            .build();
+        caption_column.append(&caption_hint);
+        let caption_rows: Vec<_> = (0..2)
+            .map(|_| {
+                let speaker = gtk::Label::builder()
+                    .valign(gtk::Align::Start)
+                    .css_classes(["caption-speaker"])
+                    .build();
+                let text = gtk::Label::builder()
+                    .wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar)
+                    .xalign(0.0)
+                    .hexpand(true)
+                    .build();
+                let row = gtk::Box::builder().spacing(8).build();
+                row.append(&speaker);
+                row.append(&text);
+                caption_column.append(&row);
+                (row, speaker, text)
+            })
+            .collect();
+        let captions_band = adw::Clamp::builder()
+            .maximum_size(CAPTION_WIDTH)
+            .tightening_threshold(CAPTION_WIDTH)
+            .child(&caption_column)
+            .margin_start(24)
+            .margin_end(24)
+            .visible(false)
+            .build();
+        // Reactions float above the captions, so neither hides the other.
+        let stage_bottom = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .valign(gtk::Align::End)
             .margin_bottom(16)
             .can_target(false)
             .build();
-        stage_overlay.add_overlay(&floating);
+        stage_bottom.append(&floating);
+        stage_bottom.append(&captions_band);
+        stage_overlay.add_overlay(&stage_bottom);
         let share_banner = adw::Banner::builder().button_label("Stop Sharing").build();
         // On hold the stage says so, with Resume when you held the call.
         let resume = gtk::Button::builder()
@@ -449,7 +538,7 @@ impl CallWindow {
             .tooltip_text("More")
             .direction(gtk::ArrowType::Up)
             .popover(&more_popover)
-            .visible(info.kind == CallKind::Direct)
+            .visible(matches!(info.kind, CallKind::Direct | CallKind::Meeting))
             .build();
         let mic = adw::SplitButton::builder()
             .icon_name("microphone-sensitivity-high-symbolic")
@@ -575,18 +664,66 @@ impl CallWindow {
             .build();
         let chat_view = adw::ToolbarView::new();
         chat_view.add_top_bar(&chat_header);
+        // The live transcript, as Rusty Teams' Transcript panel: who said what and when.
+        let transcript_header = adw::HeaderBar::builder()
+            .title_widget(&adw::WindowTitle::new("Transcript", &info.title))
+            .show_start_title_buttons(false)
+            .build();
+        let transcript_search = gtk::SearchEntry::builder()
+            .placeholder_text("Search transcript")
+            .hexpand(true)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_bottom(6)
+            .build();
+        let transcript_placeholder = gtk::Label::builder()
+            .label(captions::TRANSCRIPT_EMPTY)
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .margin_top(24)
+            .margin_start(24)
+            .margin_end(24)
+            .css_classes(["dim-label"])
+            .build();
+        let transcript_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["transcript"])
+            .build();
+        transcript_list.set_placeholder(Some(&transcript_placeholder));
+        let transcript_scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&transcript_list)
+            .build();
+        let transcript_latest = gtk::Button::builder()
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("go-bottom-symbolic")
+                    .label("Jump to Latest")
+                    .build(),
+            )
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::End)
+            .margin_bottom(12)
+            .visible(false)
+            .css_classes(["pill", "suggested-action"])
+            .build();
+        let transcript_overlay = gtk::Overlay::builder().child(&transcript_scroller).build();
+        transcript_overlay.add_overlay(&transcript_latest);
+        let transcript_view = adw::ToolbarView::new();
+        transcript_view.add_top_bar(&transcript_header);
+        transcript_view.add_top_bar(&transcript_search);
+        transcript_view.set_content(Some(&transcript_overlay));
+        let panel_stack = gtk::Stack::new();
+        panel_stack.add_named(&chat_view, Some("chat"));
+        panel_stack.add_named(&transcript_view, Some("transcript"));
         let chat_split = adw::OverlaySplitView::builder()
             .content(&call_view)
-            .sidebar(&chat_view)
+            .sidebar(&panel_stack)
             .sidebar_position(gtk::PackType::End)
             .show_sidebar(false)
             .min_sidebar_width(320.0)
             .max_sidebar_width(420.0)
-            .build();
-        chat_split
-            .bind_property("show-sidebar", &chat_button, "active")
-            .bidirectional()
-            .sync_create()
             .build();
         // The window's buttons sit in the rightmost header: the chat's while it is open.
         chat_split
@@ -667,6 +804,21 @@ impl CallWindow {
             chat_view,
             chat_button,
             chat: RefCell::default(),
+            panel_stack,
+            captions_band,
+            caption_rows,
+            caption_hint,
+            caption_ticker: RefCell::default(),
+            transcript_list,
+            transcript_rows: RefCell::default(),
+            transcript_built: Cell::new(false),
+            transcript_search,
+            transcript_placeholder,
+            transcript_latest,
+            transcript_follow: Cell::new(true),
+            recording,
+            recording_label,
+            consent: RefCell::default(),
             ticker: RefCell::default(),
             ringback: RefCell::default(),
         });
@@ -674,13 +826,30 @@ impl CallWindow {
         this.window.insert_action_group("call", Some(&this.actions));
         let weak = Rc::downgrade(&this);
         this.chat_button.connect_active_notify(move |button| {
-            if button.is_active()
-                && let Some(this) = weak.upgrade()
-            {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if button.is_active() {
+                this.panel_stack.set_visible_child_name("chat");
+                this.chat_split.set_show_sidebar(true);
+                this.set_transcript_state(false);
                 this.show_chat();
                 this.mark_chat_read();
+            } else if this.panel_stack.visible_child_name().as_deref() == Some("chat") {
+                this.chat_split.set_show_sidebar(false);
             }
         });
+        // The panel closed (in a narrow window, also by a click beside it): nothing is open.
+        let weak = Rc::downgrade(&this);
+        this.chat_split.connect_show_sidebar_notify(move |split| {
+            if !split.shows_sidebar()
+                && let Some(this) = weak.upgrade()
+            {
+                this.chat_button.set_active(false);
+                this.set_transcript_state(false);
+            }
+        });
+        this.connect_transcript(&transcript_scroller);
         this.refresh_chat();
         {
             let weak = Rc::downgrade(&this);
@@ -755,6 +924,17 @@ impl CallWindow {
         };
         if meeting {
             self.send(CallCommand::SetHand(up));
+        }
+    }
+
+    /// Turns live captions on or off: in meetings you are in, as Rusty Teams.
+    pub fn toggle_captions(&self) {
+        let (allowed, on) = {
+            let model = self.model.borrow();
+            (model.can_caption(), model.captions.on())
+        };
+        if allowed {
+            self.send(CallCommand::SetCaptions(!on));
         }
     }
 
@@ -1076,6 +1256,39 @@ impl CallWindow {
                 calls.consult_transfer();
             }
         });
+        let weak = Rc::downgrade(self);
+        let captions = gio::SimpleAction::new("captions", None);
+        captions.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.toggle_captions();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        let language = gio::SimpleAction::new_stateful(
+            "caption-language",
+            Some(glib::VariantTy::STRING),
+            &String::new().to_variant(),
+        );
+        language.connect_activate(move |action, parameter| {
+            let (Some(this), Some(tag)) = (
+                weak.upgrade(),
+                parameter.and_then(|value| value.get::<String>()),
+            ) else {
+                return;
+            };
+            this.choose_caption_language(&tag);
+            action.set_state(&tag.to_variant());
+        });
+        let weak = Rc::downgrade(self);
+        let transcript = gio::SimpleAction::new_stateful("transcript", None, &false.to_variant());
+        transcript.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.toggle_transcript();
+            }
+        });
+        self.actions.add_action(&captions);
+        self.actions.add_action(&language);
+        self.actions.add_action(&transcript);
         self.actions.add_action(&hold);
         self.actions.add_action(&transfer);
         self.actions.add_action(&consult_resume);
@@ -1186,7 +1399,25 @@ impl CallWindow {
             Changed::Notice(text) => {
                 self.toasts
                     .add_toast(adw::Toast::new(model::notice_text(&text)));
+                if text == calling::notices::CONSENT_FIRST_NOTICE {
+                    self.refresh_consent();
+                }
             }
+            Changed::Captions => {
+                let failed = matches!(self.model.borrow().captions.state, CaptionState::Failed(_));
+                if failed {
+                    self.toasts.add_toast(adw::Toast::new(captions::FAILED));
+                }
+                self.send_ready_caption_language();
+                self.refresh_more();
+                self.refresh_captions();
+            }
+            Changed::Caption(place) => {
+                self.refresh_captions();
+                self.sync_transcript(Some(place));
+            }
+            Changed::Recording => self.refresh_recording(),
+            Changed::Consent => self.refresh_consent(),
             Changed::Hand => self.refresh_hand(),
             Changed::Chat => self.refresh_chat(),
             Changed::Reaction { name, emoji } => self.float(&name, &emoji),
@@ -1219,6 +1450,7 @@ impl CallWindow {
         self.window.is_visible()
             && self.window.is_active()
             && self.chat_split.shows_sidebar()
+            && self.panel_stack.visible_child_name().as_deref() == Some("chat")
             && self.panel_chat().as_deref() == Some(conversation_id)
     }
 
@@ -1252,7 +1484,7 @@ impl CallWindow {
         if let Some(chat) = self.chat.borrow().as_ref() {
             chat.restore_unsent(conversation_id, body, files);
         }
-        self.chat_split.set_show_sidebar(true);
+        self.chat_button.set_active(true);
         let toast = adw::Toast::new(&format!("Message not sent: {error}"));
         toast.set_timeout(6);
         self.toasts.add_toast(toast);
@@ -1789,15 +2021,6 @@ impl CallWindow {
                 self.stage_stack.set_visible_child_name("held");
             }
         }
-        let menu = gio::Menu::new();
-        let section = gio::Menu::new();
-        section.append(
-            Some(if local { "Resume" } else { "Hold" }),
-            Some("call.hold"),
-        );
-        section.append(Some("Transfer…"), Some("call.transfer"));
-        menu.append_section(None, &section);
-        self.more_popover.set_menu_model(Some(&menu));
         let consulting = self.consult.borrow().is_some();
         if let Some(action) = self.action("hold") {
             action.set_enabled(model.can_hold());
@@ -1805,6 +2028,324 @@ impl CallWindow {
         if let Some(action) = self.action("transfer") {
             action.set_enabled(model.can_transfer() && !consulting);
         }
+        drop(model);
+        self.refresh_more();
+    }
+
+    /// The More menu: Hold and Transfer in a 1:1 call; live captions, their spoken language
+    /// and the transcript in a meeting, as Rusty Teams' meeting menu.
+    fn refresh_more(&self) {
+        let model = self.model.borrow();
+        let section = gio::Menu::new();
+        match model.info.kind {
+            CallKind::Direct => {
+                let local = model.hold == HoldState::Local;
+                section.append(
+                    Some(if local { "Resume" } else { "Hold" }),
+                    Some("call.hold"),
+                );
+                section.append(Some("Transfer…"), Some("call.transfer"));
+            }
+            CallKind::Meeting => {
+                let label = if model.captions.on() {
+                    captions::TURN_OFF
+                } else {
+                    captions::TURN_ON
+                };
+                section.append(Some(label), Some("call.captions"));
+                let languages = gio::Menu::new();
+                for (tag, name) in SPOKEN_LANGUAGES {
+                    let item = gio::MenuItem::new(Some(name), None);
+                    item.set_action_and_target_value(
+                        Some("call.caption-language"),
+                        Some(&tag.to_variant()),
+                    );
+                    languages.append_item(&item);
+                }
+                section.append_submenu(Some("Spoken Language"), &languages);
+                section.append(Some("Show Transcript"), Some("call.transcript"));
+            }
+            CallKind::Group | CallKind::Test => {}
+        }
+        let menu = gio::Menu::new();
+        menu.append_section(None, &section);
+        self.more_popover.set_menu_model(Some(&menu));
+        let live = model.can_caption();
+        for name in ["captions", "caption-language", "transcript"] {
+            if let Some(action) = self.action(name) {
+                action.set_enabled(live);
+            }
+        }
+    }
+
+    fn choose_caption_language(&self, tag: &str) {
+        let on = {
+            let mut model = self.model.borrow_mut();
+            if !model.can_caption() {
+                return;
+            }
+            model.captions.choose_language(tag);
+            model.captions.on()
+        };
+        if !on {
+            self.send(CallCommand::SetCaptions(true));
+        }
+        self.send_ready_caption_language();
+    }
+
+    /// The spoken language picked goes to the engine once the captions are on.
+    fn send_ready_caption_language(&self) {
+        let language = self.model.borrow_mut().captions.take_ready_language();
+        if let Some(language) = language {
+            self.send(CallCommand::SetCaptionLanguage(language));
+        }
+    }
+
+    /// The band shows the newest caption lines, fading out four seconds after their last
+    /// words, or that the captions start. While lines show it looks again every moment.
+    fn refresh_captions(self: &Rc<Self>) {
+        let model = self.model.borrow();
+        let lines = model.captions.visible(Instant::now());
+        for (index, (row, speaker, text)) in self.caption_rows.iter().enumerate() {
+            match lines.get(index) {
+                Some((line, opacity)) => {
+                    speaker.set_label(&format!("{}:", line.speaker));
+                    text.set_label(&line.text);
+                    row.set_opacity(*opacity);
+                    row.set_visible(true);
+                }
+                None => row.set_visible(false),
+            }
+        }
+        let starting = model.captions.state == CaptionState::Starting;
+        self.caption_hint.set_visible(starting && lines.is_empty());
+        self.captions_band
+            .set_visible(!lines.is_empty() || starting);
+        let showing = !lines.is_empty();
+        drop(model);
+        if showing && self.caption_ticker.borrow().is_none() {
+            let weak = Rc::downgrade(self);
+            let source = glib::timeout_add_local(CAPTION_TICK, move || {
+                let Some(this) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                this.refresh_captions();
+                let gone = this
+                    .model
+                    .borrow()
+                    .captions
+                    .visible(Instant::now())
+                    .is_empty();
+                if gone {
+                    this.caption_ticker.borrow_mut().take();
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+            *self.caption_ticker.borrow_mut() = Some(source);
+        }
+    }
+
+    fn set_transcript_state(&self, open: bool) {
+        if let Some(action) = self.action("transcript") {
+            action.set_state(&open.to_variant());
+        }
+    }
+
+    fn showing_transcript(&self) -> bool {
+        self.chat_split.shows_sidebar()
+            && self.panel_stack.visible_child_name().as_deref() == Some("transcript")
+    }
+
+    /// Show Transcript: the panel takes the chat's place, and turns the captions on, which the
+    /// transcript is made of (as Rusty Teams).
+    fn toggle_transcript(&self) {
+        if self.showing_transcript() {
+            self.chat_split.set_show_sidebar(false);
+            return;
+        }
+        let (allowed, on) = {
+            let model = self.model.borrow();
+            (model.can_caption(), model.captions.on())
+        };
+        if !allowed {
+            return;
+        }
+        self.transcript_built.set(true);
+        self.sync_transcript(None);
+        self.panel_stack.set_visible_child_name("transcript");
+        self.chat_split.set_show_sidebar(true);
+        self.chat_button.set_active(false);
+        self.set_transcript_state(true);
+        if !on {
+            self.send(CallCommand::SetCaptions(true));
+        }
+    }
+
+    /// The search filters the entries; the list follows new ones while scrolled to its end,
+    /// else Jump to Latest brings it there.
+    fn connect_transcript(self: &Rc<Self>, scroller: &gtk::ScrolledWindow) {
+        let weak = Rc::downgrade(self);
+        self.transcript_list.set_filter_func(move |row| {
+            let Some(this) = weak.upgrade() else {
+                return true;
+            };
+            let query = this.transcript_search.text();
+            let model = this.model.borrow();
+            usize::try_from(row.index())
+                .ok()
+                .and_then(|index| model.captions.transcript().get(index))
+                .is_none_or(|entry| captions::matches(entry, &query))
+        });
+        let weak = Rc::downgrade(self);
+        self.transcript_search.connect_search_changed(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.transcript_list.invalidate_filter();
+                this.refresh_transcript_placeholder();
+            }
+        });
+        let adjustment = scroller.vadjustment();
+        let weak = Rc::downgrade(self);
+        adjustment.connect_value_changed(move |adjustment| {
+            if let Some(this) = weak.upgrade() {
+                let end = adjustment.upper() - adjustment.page_size();
+                let follow = adjustment.value() >= end - TRANSCRIPT_BOTTOM_SLACK;
+                this.transcript_follow.set(follow);
+                this.transcript_latest.set_visible(!follow);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        adjustment.connect_changed(move |adjustment| {
+            if weak
+                .upgrade()
+                .is_some_and(|this| this.transcript_follow.get())
+            {
+                adjustment.set_value(adjustment.upper() - adjustment.page_size());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.transcript_latest.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.transcript_follow.set(true);
+                adjustment.set_value(adjustment.upper() - adjustment.page_size());
+            }
+        });
+    }
+
+    /// Adds the transcript's new entries as rows and updates the one at `changed`; nothing
+    /// until the transcript was first shown.
+    fn sync_transcript(&self, changed: Option<usize>) {
+        if !self.transcript_built.get() {
+            return;
+        }
+        let model = self.model.borrow();
+        let entries = model.captions.transcript();
+        let mut rows = self.transcript_rows.borrow_mut();
+        if let Some(place) = changed
+            && let (Some((row, speaker, text)), Some(entry)) = (rows.get(place), entries.get(place))
+        {
+            speaker.set_label(&entry.speaker);
+            text.set_label(&entry.text);
+            row.changed();
+        }
+        for entry in entries.iter().skip(rows.len()) {
+            let speaker = gtk::Label::builder()
+                .label(&entry.speaker)
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .css_classes(["heading"])
+                .build();
+            let time = gtk::Label::builder()
+                .label(captions::clock_label(entry.offset))
+                .css_classes(["caption", "dim-label", "numeric"])
+                .build();
+            let head = gtk::Box::builder().spacing(8).build();
+            head.append(&speaker);
+            head.append(&time);
+            let text = gtk::Label::builder()
+                .label(&entry.text)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .xalign(0.0)
+                .selectable(true)
+                .build();
+            let column = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(2)
+                .margin_top(6)
+                .margin_bottom(6)
+                .margin_start(12)
+                .margin_end(12)
+                .build();
+            column.append(&head);
+            column.append(&text);
+            let row = gtk::ListBoxRow::builder()
+                .activatable(false)
+                .focusable(false)
+                .child(&column)
+                .build();
+            self.transcript_list.append(&row);
+            rows.push((row, speaker, text));
+        }
+        drop(rows);
+        drop(model);
+        self.refresh_transcript_placeholder();
+    }
+
+    fn refresh_transcript_placeholder(&self) {
+        let empty = self.model.borrow().captions.transcript().is_empty();
+        self.transcript_placeholder.set_label(if empty {
+            captions::TRANSCRIPT_EMPTY
+        } else {
+            captions::NO_MATCH
+        });
+    }
+
+    fn refresh_recording(&self) {
+        let label = self.model.borrow().recording_label();
+        self.recording.set_visible(label.is_some());
+        if let Some((text, transcribing)) = label {
+            self.recording_label.set_label(text);
+            if transcribing {
+                self.recording.add_css_class("transcribing");
+            } else {
+                self.recording.remove_css_class("transcribing");
+            }
+        }
+    }
+
+    /// The tenant asks you to accept the recording notice: microphone and camera stay off
+    /// until you do, as in Rusty Teams. Asked again when you try to unmute.
+    fn refresh_consent(self: &Rc<Self>) {
+        if !self.model.borrow().consent_required {
+            let dialog = self.consent.borrow_mut().take();
+            if let Some(dialog) = dialog {
+                dialog.force_close();
+            }
+            return;
+        }
+        if self.consent.borrow().is_some() {
+            return;
+        }
+        let dialog = adw::AlertDialog::new(
+            Some("This Meeting Is Being Recorded"),
+            Some("Your microphone and camera stay off until you accept."),
+        );
+        dialog.add_response("accept", "Accept");
+        dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("accept"));
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(None, move |_, response| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            this.consent.borrow_mut().take();
+            if response == "accept" && this.model.borrow().consent_required {
+                this.send(CallCommand::ConsentToRecording);
+            }
+        });
+        dialog.present(Some(&self.window));
+        *self.consent.borrow_mut() = Some(dialog);
     }
 
     fn refresh_consult(&self) {
@@ -2012,6 +2553,14 @@ impl CallWindow {
     fn finish(self: &Rc<Self>, reason: EndReason) {
         if let Some(source) = self.ticker.borrow_mut().take() {
             source.remove();
+        }
+        if let Some(source) = self.caption_ticker.borrow_mut().take() {
+            source.remove();
+        }
+        self.captions_band.set_visible(false);
+        let consent = self.consent.borrow_mut().take();
+        if let Some(dialog) = consent {
+            dialog.force_close();
         }
         self.ringback.borrow_mut().take();
         // What was typed in the chat beside the call goes to the main window's chat, not away.

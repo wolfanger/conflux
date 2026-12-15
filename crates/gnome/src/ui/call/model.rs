@@ -10,6 +10,7 @@ use calling::{
     ShareSource, TileDetail, VideoWant,
 };
 
+use super::captions::Captions;
 use crate::calls::{CallInfo, CallKind};
 
 pub const CALLING: &str = "Calling…";
@@ -28,6 +29,8 @@ pub fn notice_text(notice: &str) -> &str {
         "calls.notice.mute_participant_failed" => "Could not mute that person",
         "calls.notice.mute_all_failed" => "Could not mute everyone",
         "calls.notice.remove_participant_failed" => "Could not remove that person",
+        "calls.notice.caption_language_failed" => "Could not change the spoken language",
+        "calls.notice.consent_first" => "Accept the recording notice first",
         other => other,
     }
 }
@@ -68,6 +71,14 @@ pub enum Changed {
         name: String,
         emoji: String,
     },
+    /// The live captions went on, off, or could not start.
+    Captions,
+    /// A caption came: the band changed, and the transcript entry at this place.
+    Caption(usize),
+    /// The meeting's recording or transcription started or stopped.
+    Recording,
+    /// Whether you must accept the recording notice first changed.
+    Consent,
     Ended(EndReason),
 }
 
@@ -124,6 +135,15 @@ pub struct CallModel {
     pub hold: HoldState,
     /// Waiting in a meeting's lobby until someone lets you in.
     pub lobby: bool,
+    pub captions: Captions,
+    /// The meeting is recorded (only its sound when `recording_audio_only`) or transcribed: the
+    /// meeting's state, as everyone in it sees it.
+    pub recording: bool,
+    pub recording_audio_only: bool,
+    pub transcribing: bool,
+    /// The tenant wants you to accept the recording notice; microphone and camera stay off
+    /// until you do.
+    pub consent_required: bool,
 }
 
 impl CallModel {
@@ -160,6 +180,11 @@ impl CallModel {
             local_level: 0.,
             hold: HoldState::Active,
             lobby: false,
+            captions: Captions::default(),
+            recording: false,
+            recording_audio_only: false,
+            transcribing: false,
+            consent_required: false,
         }
     }
 
@@ -291,6 +316,33 @@ impl CallModel {
             CallUpdate::MeetingChat(thread) if self.info.kind == CallKind::Meeting => {
                 self.meeting_chat = Some(thread);
                 Changed::Chat
+            }
+            CallUpdate::Captions(state) => {
+                self.captions.set_state(state);
+                Changed::Captions
+            }
+            CallUpdate::Caption(entry) => {
+                let since = self.connected_since();
+                match self.captions.note(entry, Instant::now(), since) {
+                    Some(place) => Changed::Caption(place),
+                    None => Changed::Nothing,
+                }
+            }
+            CallUpdate::Recording(on) => {
+                self.recording = on;
+                Changed::Recording
+            }
+            CallUpdate::RecordingAudioOnly(audio_only) => {
+                self.recording_audio_only = audio_only;
+                Changed::Recording
+            }
+            CallUpdate::Transcribing(on) => {
+                self.transcribing = on;
+                Changed::Recording
+            }
+            CallUpdate::ConsentRequired(required) => {
+                self.consent_required = required;
+                Changed::Consent
             }
             _ => Changed::Nothing,
         }
@@ -574,6 +626,23 @@ impl CallModel {
     /// The microphone switch is drawn as on: not muted and able to send.
     pub fn mic_on(&self) -> bool {
         !self.muted && !self.listen_only
+    }
+
+    /// Live captions and the transcript belong to meetings you are in, as in Rusty Teams
+    /// (`toggle_call_captions`): the engine needs the meeting's chat for its captions bot.
+    pub fn can_caption(&self) -> bool {
+        self.info.kind == CallKind::Meeting && self.can_react()
+    }
+
+    /// The header's sign that the meeting is recorded or transcribed (Rusty Teams'
+    /// `recording_chip`), and whether it is the transcription alone.
+    pub fn recording_label(&self) -> Option<(&'static str, bool)> {
+        match (self.recording, self.recording_audio_only, self.transcribing) {
+            (true, true, _) => Some(("Recording audio", false)),
+            (true, false, _) => Some(("Recording", false)),
+            (false, _, true) => Some(("Transcribing", true)),
+            (false, _, false) => None,
+        }
     }
 }
 
@@ -1118,5 +1187,71 @@ mod tests {
             ..RosterEntry::default()
         }]));
         assert!(!model.own_hand);
+    }
+
+    #[test]
+    fn captions_belong_to_meetings_you_are_in_and_reach_the_band_and_transcript() {
+        let caption = |text: &str| {
+            CallUpdate::Caption(calling::CaptionEntry {
+                id: "u1".to_owned(),
+                user_id: "8:orgid:ana".to_owned(),
+                display_name: "Ana".to_owned(),
+                text: text.to_owned(),
+                is_final: false,
+            })
+        };
+        let mut model = direct();
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(!model.can_caption(), "not in a 1:1 call");
+        model.info.kind = CallKind::Meeting;
+        assert!(model.can_caption());
+        model.apply(CallUpdate::Lobby(true));
+        assert!(!model.can_caption(), "not from the lobby");
+        model.apply(CallUpdate::Lobby(false));
+        assert_eq!(model.apply(caption("Hi")), Changed::Nothing, "off");
+        assert_eq!(
+            model.apply(CallUpdate::Captions(calling::CaptionState::On)),
+            Changed::Captions
+        );
+        assert_eq!(model.apply(caption("Hi")), Changed::Caption(0));
+        assert_eq!(model.apply(caption("Hi there")), Changed::Caption(0));
+        assert_eq!(model.captions.transcript()[0].text, "Hi there");
+        assert_eq!(model.captions.visible(Instant::now()).len(), 1);
+    }
+
+    #[test]
+    fn recording_wins_over_transcription_in_the_header() {
+        let mut model = direct();
+        assert_eq!(model.recording_label(), None);
+        assert_eq!(
+            model.apply(CallUpdate::Transcribing(true)),
+            Changed::Recording
+        );
+        assert_eq!(model.recording_label(), Some(("Transcribing", true)));
+        model.apply(CallUpdate::Recording(true));
+        assert_eq!(model.recording_label(), Some(("Recording", false)));
+        model.apply(CallUpdate::RecordingAudioOnly(true));
+        assert_eq!(model.recording_label(), Some(("Recording audio", false)));
+        model.apply(CallUpdate::Recording(false));
+        model.apply(CallUpdate::Transcribing(false));
+        assert_eq!(model.recording_label(), None);
+    }
+
+    #[test]
+    fn the_recording_notice_waits_for_your_answer() {
+        let mut model = direct();
+        assert_eq!(
+            model.apply(CallUpdate::ConsentRequired(true)),
+            Changed::Consent
+        );
+        assert!(model.consent_required);
+        model.apply(CallUpdate::ConsentRequired(false));
+        assert!(!model.consent_required);
+        assert_eq!(
+            notice_text("calls.notice.consent_first"),
+            "Accept the recording notice first"
+        );
     }
 }

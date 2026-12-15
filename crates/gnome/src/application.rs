@@ -442,7 +442,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     ]);
     // Teams' call shortcuts work in every window: the main one, the call and the ring.
     type CallKey = fn(&Rc<CallUi>);
-    let call_keys: [(&str, &str, CallKey); 8] = [
+    let call_keys: [(&str, &str, CallKey); 9] = [
         ("call-mute", "<Control><Shift>m", |calls| {
             calls.toggle_mute()
         }),
@@ -455,6 +455,10 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
         ("call-hang-up", "<Control><Shift>h", |calls| calls.hang_up()),
         ("call-hand", "<Control><Shift>k", |calls| {
             calls.toggle_hand()
+        }),
+        // Rusty Teams' "Toggle live captions".
+        ("call-captions", "<Alt><Shift>c", |calls| {
+            calls.toggle_captions()
         }),
         ("ring-accept", "<Control><Shift>s", |calls| {
             if let Some(ring_id) = calls.latest_ring() {

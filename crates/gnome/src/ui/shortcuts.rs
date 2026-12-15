@@ -44,6 +44,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Camera On or Off", "<Control><Shift>o"),
             ("Share Screen", "<Control><Shift>e"),
             ("Raise or Lower Hand", "<Control><Shift>k"),
+            ("Live Captions On or Off", "<Alt><Shift>c"),
             ("Leave or Hang Up", "<Control><Shift>h"),
             ("Accept Call", "<Control><Shift>s"),
             ("Accept With Video", "<Control><Shift>a"),

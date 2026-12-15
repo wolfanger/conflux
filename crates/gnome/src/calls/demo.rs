@@ -1,6 +1,6 @@
 //! Scripted calls for `--demo`: they ring, connect, show made-up audio levels, test-pattern
-//! video and someone talking, and answer mute, camera, sharing, hold, transfer, device switches
-//! and hangup like the engine does. The "Weekly sync" chat has a running meeting; a meeting
+//! video and someone talking, and answer mute, camera, sharing, hold, transfer, device switches,
+//! live captions (what the person talking says, word by word) and hangup like the engine does. The "Weekly sync" chat has a running meeting; a meeting
 //! joined by its ID waits in the lobby first. Nothing leaves the machine; no microphone, camera
 //! or screen is opened.
 
@@ -11,8 +11,9 @@ use calling::video_frame::{VideoKey, bgra_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
     AudioDevice, CallCommand, CallControl, CallHandle, CallState, CallUpdate, CameraDevice,
-    DeviceChoice, DeviceLists, EndReason, HoldState, MeetingRole, MuteCommand, Progress,
-    PublishedState, Reaction, RosterEntry, ShareKind, ShareSource, call_channel,
+    CaptionEntry, CaptionState, DeviceChoice, DeviceLists, EndReason, HoldState, MeetingRole,
+    MuteCommand, Progress, PublishedState, Reaction, RosterEntry, ShareKind, ShareSource,
+    call_channel,
 };
 
 use super::{CallInfo, CallKind, Person};
@@ -43,6 +44,22 @@ const HAND_AFTER_TICKS: u32 = 45;
 const LOBBY_GUESTS: [(&str, &str, u32); 2] = [
     ("8:orgid:demo-ana", "Ana Costa", 70),
     ("8:orgid:demo-lukas", "Lukas Brandt", 95),
+];
+/// Live captions come on this many ticks after they are asked for (the engine's captions bot
+/// joins first).
+const CAPTIONS_START_TICKS: u32 = 12;
+/// A partial caption result every this many ticks, with this many more words, then the final one.
+const CAPTION_EVERY_TICKS: u32 = 3;
+const CAPTION_WORDS: usize = 2;
+/// What the person talking says, one sentence per turn (the first two are Rusty Teams' demo).
+const CAPTION_SENTENCES: [&str; 7] = [
+    "Thanks everyone for joining, let us start with the release status.",
+    "The build is green and the new call controls are ready for review.",
+    "I still have two open issues on the calendar view.",
+    "Can we move the design review to Thursday afternoon?",
+    "I will share the numbers in the chat after the meeting.",
+    "Sounds good, let us take the rest offline.",
+    "One more thing, the captions now work in the GNOME app too.",
 ];
 const GUESTS: [(&str, &str); 4] = [
     ("demo-jonas", "Jonas Weber"),
@@ -227,6 +244,31 @@ fn scene(
     with_hands(entries, hands)
 }
 
+/// The caption result to send at `tick` while `speaker` has the turn: the turn's sentence grows
+/// by a few words every few ticks, partial until the last word. Nothing between updates and
+/// once the sentence is out.
+fn demo_caption(tick: u32, speaker: &Person) -> Option<CaptionEntry> {
+    let turn = tick / TURN_TICKS;
+    let within = tick % TURN_TICKS;
+    if !within.is_multiple_of(CAPTION_EVERY_TICKS) {
+        return None;
+    }
+    let sentence = CAPTION_SENTENCES[turn as usize % CAPTION_SENTENCES.len()];
+    let words: Vec<&str> = sentence.split(' ').collect();
+    let step = (within / CAPTION_EVERY_TICKS) as usize;
+    if step * CAPTION_WORDS >= words.len() {
+        return None;
+    }
+    let shown = ((step + 1) * CAPTION_WORDS).min(words.len());
+    Some(CaptionEntry {
+        id: format!("demo-caption-{turn}"),
+        user_id: speaker.mri.clone(),
+        display_name: speaker.name.clone(),
+        text: words[..shown].join(" "),
+        is_final: shown == words.len(),
+    })
+}
+
 fn end(control: &CallControl, reason: EndReason) {
     control.send(CallUpdate::State(CallState::Ended { reason }));
 }
@@ -366,6 +408,8 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let mut next_rank = 1u64;
     let mut guests: Vec<RosterEntry> = Vec::new();
     let mut moderated = Moderated::default();
+    // The tick from which live captions are on, once asked for (meetings only, as the engine).
+    let mut captions_from: Option<u32> = None;
     loop {
         tokio::select! {
             command = control.recv() => match command {
@@ -481,6 +525,16 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     let sharer = video.sharer.as_deref();
                     control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
+                Some(CallCommand::SetCaptions(on)) if info.kind == CallKind::Meeting => {
+                    let state = if on {
+                        captions_from = Some(tick + CAPTIONS_START_TICKS);
+                        CaptionState::Starting
+                    } else {
+                        captions_from = None;
+                        CaptionState::Off
+                    };
+                    control.send(CallUpdate::Captions(state));
+                }
                 Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });
                     end(&control, EndReason::Remote(calling::EndKind::Forwarded));
@@ -502,6 +556,17 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     .filter(|mri| !moderated.removed.contains(mri) && !moderated.muted.contains(mri));
                 let remote = if turn.is_some() { speech(tick, 0.0) } else { 0.002 };
                 control.send(CallUpdate::Levels { local, remote });
+                if captions_from == Some(tick) {
+                    control.send(CallUpdate::Captions(CaptionState::On));
+                }
+                let talking = turn
+                    .as_ref()
+                    .and_then(|mri| info.people.iter().find(|person| person.mri == *mri));
+                if captions_from.is_some_and(|from| tick >= from)
+                    && let Some(entry) = talking.and_then(|person| demo_caption(tick, person))
+                {
+                    control.send(CallUpdate::Caption(entry));
+                }
                 if turn != speaking {
                     speaking = turn;
                     control.send(CallUpdate::Speakers(speaking.iter().cloned().collect()));
@@ -629,6 +694,60 @@ mod tests {
             }
         }
         assert_eq!(last, Some(headset));
+    }
+
+    #[test]
+    fn a_demo_caption_grows_word_by_word_until_its_final_result() {
+        let ana = Person {
+            mri: "8:orgid:ana".to_owned(),
+            name: "Ana".to_owned(),
+        };
+        let results: Vec<CaptionEntry> = (0..TURN_TICKS)
+            .filter_map(|tick| demo_caption(tick, &ana))
+            .collect();
+        let sentence = CAPTION_SENTENCES[0];
+        assert!(results.iter().all(|entry| entry.id == "demo-caption-0"));
+        assert_eq!(results[0].text, "Thanks everyone");
+        assert!(
+            results[..results.len() - 1]
+                .iter()
+                .all(|entry| !entry.is_final)
+        );
+        let last = results.last().expect("a final result");
+        assert!(last.is_final);
+        assert_eq!(last.text, sentence);
+        assert_eq!(last.display_name, "Ana");
+        let next = demo_caption(TURN_TICKS, &ana).expect("the next turn starts");
+        assert_eq!(next.id, "demo-caption-1");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn captions_start_then_stream_in_a_meeting() {
+        let (mut handle, control) = call_channel();
+        let mut meeting = info(CallKind::Meeting);
+        meeting.people = Vec::new();
+        tokio::spawn(run(control, with_guests(meeting)));
+        loop {
+            if let Some(CallUpdate::State(CallState::Connected { .. })) =
+                handle.updates.recv().await
+            {
+                break;
+            }
+        }
+        handle
+            .commands
+            .send(CallCommand::SetCaptions(true))
+            .expect("captions");
+        let mut states = Vec::new();
+        let caption = loop {
+            match handle.updates.recv().await.expect("update") {
+                CallUpdate::Captions(state) => states.push(state),
+                CallUpdate::Caption(entry) => break entry,
+                _ => {}
+            }
+        };
+        assert_eq!(states, [CaptionState::Starting, CaptionState::On]);
+        assert!(!caption.display_name.is_empty() && !caption.text.is_empty());
     }
 
     #[tokio::test(start_paused = true)]
