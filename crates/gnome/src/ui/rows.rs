@@ -325,6 +325,7 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     for reaction in &item.reactions {
         let pill = gtk::Button::builder()
+            .focus_on_click(false)
             .label(format!("{} {}", reaction.emoji, reaction.count))
             .tooltip_text(if reaction.mine {
                 "Remove your reaction"
@@ -365,6 +366,7 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
         bar.append(
             &gtk::Button::builder()
                 .label(emoji)
+                .focus_on_click(false)
                 .tooltip_text(reaction_name(key))
                 .action_name("msg.react")
                 .action_target(&(item.id.as_str(), key).to_variant())
@@ -477,6 +479,7 @@ fn deleted_line(item: &MessageItem) -> gtk::Box {
         line.append(
             &gtk::Button::builder()
                 .label("Undo")
+                .focus_on_click(false)
                 .valign(gtk::Align::Center)
                 .action_name("msg.undo-delete")
                 .action_target(&item.id.to_variant())

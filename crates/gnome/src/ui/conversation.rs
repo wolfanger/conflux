@@ -29,6 +29,7 @@ pub struct Conversation {
     model: gio::ListStore,
     rows: RefCell<Vec<Row>>,
     scroller: gtk::ScrolledWindow,
+    list: gtk::ListBox,
     /// Keep the newest message in view while the list grows.
     stick: Cell<bool>,
     /// Distance from the bottom to restore after older messages were added above.
@@ -83,6 +84,7 @@ impl Conversation {
             model,
             rows: RefCell::default(),
             scroller,
+            list: list.clone(),
             stick: Cell::new(true),
             anchor: Rc::new(Cell::new(None)),
             target: RefCell::default(),
@@ -270,7 +272,9 @@ impl Conversation {
         };
         let adjustment = self.scroller.vadjustment();
         let from_bottom = adjustment.upper() - adjustment.value();
+        let focus = self.take_list_focus();
         let (prefix, suffix) = splice_diff(&self.model, &mut self.rows.borrow_mut(), rows);
+        self.restore_list_focus(focus);
         // Rows added above the reading position (older messages): keep what the user reads in
         // place. Changes further down leave the top where it is anyway.
         if !self.stick.get() && suffix > 0 && prefix <= 1 {
@@ -280,15 +284,51 @@ impl Conversation {
         }
     }
 
+    /// Takes the keyboard focus out of the messages before rows change: when a focused row goes,
+    /// GTK hands the focus to another row and the view scrolls to it, far from where you read.
+    /// Gives the focused widget and its row's place.
+    fn take_list_focus(&self) -> Option<(gtk::Widget, i32)> {
+        let root = self.list.root()?;
+        let focus = root
+            .focus()
+            .filter(|widget| widget.is_ancestor(&self.list))?;
+        let row = self
+            .list
+            .focus_child()
+            .and_downcast::<gtk::ListBoxRow>()
+            .map_or(0, |row| row.index());
+        root.set_focus(None::<&gtk::Widget>);
+        Some((focus, row))
+    }
+
+    /// Focus back where it was: the same widget if its row stayed, else the row now in its place.
+    fn restore_list_focus(&self, focus: Option<(gtk::Widget, i32)>) {
+        let Some((widget, row)) = focus else {
+            return;
+        };
+        if widget.is_ancestor(&self.list) {
+            widget.grab_focus();
+            return;
+        }
+        let last = self.model.n_items() as i32 - 1;
+        if last < 0 {
+            self.composer.focus();
+        } else if let Some(row) = self.list.row_at_index(row.min(last)) {
+            row.grab_focus();
+        }
+    }
+
     /// Builds the rows again for new pictures; skipped while the user reads further up, where
     /// a rebuild would move the text.
     pub fn redraw(&self) {
         if !self.stick.get() {
             return;
         }
+        let focus = self.take_list_focus();
         self.model.remove_all();
         self.rows.borrow_mut().clear();
         self.reload();
+        self.restore_list_focus(focus);
     }
 
     /// A message that could not be sent goes back into the composer, unless the user is already
