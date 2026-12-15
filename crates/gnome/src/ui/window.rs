@@ -69,6 +69,9 @@ impl Window {
             .width_request(360)
             .height_request(320)
             .build();
+        // Gives the window `win.show-help-overlay` (Ctrl+?).
+        #[allow(deprecated)]
+        window.set_help_overlay(super::shortcuts::window().as_ref());
         if context.backend.demo {
             window.add_css_class("devel");
         }
@@ -579,6 +582,10 @@ impl Window {
     fn open(&self, target: Target, activated: bool) {
         if activated {
             self.split.set_show_content(true);
+        }
+        // Narrow, the page title is what the back button and screen readers name.
+        if let Some(page) = self.split.content() {
+            page.set_title(&target.title);
         }
         let from_new_chat = self.content_stack.visible_child_name().as_deref() == Some("new-chat");
         if self.conversation.target().as_ref() == Some(&target) && !from_new_chat {

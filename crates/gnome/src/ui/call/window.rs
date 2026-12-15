@@ -460,11 +460,16 @@ impl CallWindow {
             .tooltip_text("Leave (Ctrl+Shift+H)")
             .css_classes(["destructive-action", "pill", "leave"])
             .build();
-        let controls = gtk::Box::builder()
-            .spacing(12)
+        // Wraps onto a second line in a narrow window instead of widening it.
+        let controls = adw::WrapBox::builder()
+            .child_spacing(12)
+            .line_spacing(12)
+            .align(0.5)
             .halign(gtk::Align::Center)
             .margin_top(12)
             .margin_bottom(18)
+            .margin_start(12)
+            .margin_end(12)
             .css_classes(["call-controls"])
             .build();
         controls.append(&camera);

@@ -308,13 +308,55 @@ pub fn install_tags(buffer: &gtk::TextBuffer) {
     strike.set_strikethrough(true);
     let code = gtk::TextTag::new(Some(Format::Code.tag()));
     code.set_family(Some("monospace"));
-    code.set_background_rgba(Some(&gdk::RGBA::new(0.5, 0.5, 0.5, 0.18)));
+
     let quote = gtk::TextTag::new(Some(QUOTE));
     quote.set_left_margin(28);
-    quote.set_foreground_rgba(Some(&gdk::RGBA::new(0.5, 0.5, 0.5, 1.0)));
     for tag in [bold, italic, underline, strike, code, quote] {
         table.add(&tag);
     }
+    restyle(buffer);
+    // Colours follow the accent colour and dark mode when they change.
+    let weak = buffer.downgrade();
+    let style = adw::StyleManager::default();
+    style.connect_notify_local(None, move |_, property| {
+        if matches!(property.name(), "dark" | "accent-color" | "high-contrast")
+            && let Some(buffer) = weak.upgrade()
+        {
+            restyle(&buffer);
+        }
+    });
+}
+
+/// The accent colour as text: libadwaita's standalone accent, readable on the background.
+fn accent_text() -> gdk::RGBA {
+    let style = adw::StyleManager::default();
+    style.accent_color().to_standalone_rgba(style.is_dark())
+}
+
+/// Text or a background at some strength of the foreground: grey that works light and dark.
+fn faded(alpha: f32) -> gdk::RGBA {
+    let level = if adw::StyleManager::default().is_dark() {
+        1.0
+    } else {
+        0.0
+    };
+    gdk::RGBA::new(level, level, level, alpha)
+}
+
+/// Sets the colours of the box's tags: links and mentions in the accent colour, quotes and code
+/// in the foreground faded.
+pub fn restyle(buffer: &gtk::TextBuffer) {
+    let accent = accent_text();
+    buffer.tag_table().foreach(|tag| {
+        let name = tag.name().unwrap_or_default();
+        if name.starts_with(LINK_PREFIX) || name.starts_with(MENTION_PREFIX) {
+            tag.set_foreground_rgba(Some(&accent));
+        } else if name == QUOTE {
+            tag.set_foreground_rgba(Some(&faded(0.6)));
+        } else if name == Format::Code.tag() {
+            tag.set_background_rgba(Some(&faded(0.1)));
+        }
+    });
 }
 
 /// A tag for one link, its address kept in `links` by the tag's name.
@@ -325,7 +367,7 @@ pub fn link_tag(
 ) -> gtk::TextTag {
     let name = format!("{LINK_PREFIX}{}", links.borrow().len());
     let tag = gtk::TextTag::new(Some(&name));
-    tag.set_foreground_rgba(Some(&gdk::RGBA::new(0.21, 0.52, 0.89, 1.0)));
+    tag.set_foreground_rgba(Some(&accent_text()));
     tag.set_underline(pango::Underline::Single);
     buffer.tag_table().add(&tag);
     links.borrow_mut().insert(name, url.to_owned());
@@ -345,7 +387,7 @@ pub fn mention_tag(
     }
     let name = format!("{MENTION_PREFIX}{number}");
     let tag = gtk::TextTag::new(Some(&name));
-    tag.set_foreground_rgba(Some(&gdk::RGBA::new(0.21, 0.52, 0.89, 1.0)));
+    tag.set_foreground_rgba(Some(&accent_text()));
     tag.set_weight(600);
     table.add(&tag);
     mentions.borrow_mut().insert(name, input.clone());

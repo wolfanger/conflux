@@ -82,6 +82,7 @@ fn menu(demo: bool) -> gio::Menu {
     menu.append_section(None, &meetings);
     let main = gio::Menu::new();
     main.append(Some("_Settings"), Some("app.preferences"));
+    main.append(Some("_Keyboard Shortcuts"), Some("win.show-help-overlay"));
     main.append(Some(&format!("_About {APP_NAME}")), Some("app.about"));
     menu.append_section(None, &main);
     let quit = gio::Menu::new();
@@ -344,6 +345,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     app.set_accels_for_action("win.shared", &["<Alt><Shift>s"]);
     app.set_accels_for_action("win.new-chat", &["<Control>n"]);
     app.set_accels_for_action("win.search", &["<Control>f"]);
+    app.set_accels_for_action("win.show-help-overlay", &["<Control>question"]);
     app.set_accels_for_action("app.preferences", &["<Control>comma"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
 }

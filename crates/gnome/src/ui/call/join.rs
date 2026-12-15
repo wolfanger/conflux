@@ -275,6 +275,13 @@ impl CallUi {
             .default_height(680)
             .build();
         window.add_css_class("call-window");
+        // Escape leaves, as Cancel does.
+        let keys = gtk::ShortcutController::new();
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Escape"),
+            Some(gtk::NamedAction::new("window.close")),
+        ));
+        window.add_controller(keys);
 
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
