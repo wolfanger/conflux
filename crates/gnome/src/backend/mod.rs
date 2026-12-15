@@ -12,6 +12,8 @@ mod library;
 pub use library::UploadEvent;
 pub mod live;
 mod org_watch;
+mod recap;
+pub use recap::RecapFile;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -324,6 +326,24 @@ impl Backend {
             }
         }
         found
+    }
+
+    /// The org's policy on recording and transcribing calls and meetings, as Rusty Teams reads it
+    /// (`refresh_recording_policy`). `None` while unknown, and in the demo, where all is allowed.
+    pub async fn recording_policy(&self) -> Option<teams_core::RecordingPolicy> {
+        if self.demo {
+            return None;
+        }
+        let engine = self.live_engine().ok()?;
+        crate::runtime::run(async move {
+            engine
+                .recording_policy()
+                .await
+                .inspect_err(|error| log::debug!("recording policy not read: {error}"))
+                .ok()
+        })
+        .await
+        .flatten()
     }
 
     /// Where downloads go: the Downloads folder; the demo keeps its own in the temp folder.

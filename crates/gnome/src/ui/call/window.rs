@@ -22,6 +22,7 @@ use super::CallUi;
 use super::captions;
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use super::push_to_talk::{self, PushToTalk};
+use super::recording::{self, Blocked, RecordAction, RecordMenu};
 use crate::backend::Command;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
@@ -164,6 +165,93 @@ fn tile_size(count: usize, content: bool) -> (i32, i32, i32) {
     }
 }
 
+/// What the More menu shows: it is built again only when this changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MoreMenu {
+    kind: CallKind,
+    held: bool,
+    captions_on: bool,
+    record: RecordMenu,
+}
+
+/// A reason row under an entry of the More menu's first page, beside entries with a check box
+/// (Show Transcript), starts this much further in to line up with the entry's text.
+const CHECK_INDENT: i32 = 21;
+
+/// Record and Transcribe: a submenu with the starts or stops, or the entry alone, greyed out,
+/// when neither may start. Under each blocked entry a custom row says why; `reasons` collects
+/// their ids for the popover, and whether they sit on the first page.
+fn append_record(
+    menu: &gio::Menu,
+    record: &RecordMenu,
+    reasons: &mut Vec<(String, Blocked, bool)>,
+) {
+    let mut reason = |menu: &gio::Menu, blocked: Blocked, first_page: bool| {
+        let id = format!("record-reason-{}", reasons.len());
+        let item = gio::MenuItem::new(None, None);
+        item.set_attribute_value("custom", Some(&id.to_variant()));
+        menu.append_item(&item);
+        reasons.push((id, blocked, first_page));
+    };
+    match record {
+        RecordMenu::Hidden => {}
+        RecordMenu::Blocked(blocked) => {
+            menu.append(Some(recording::MENU_LABEL), Some("call.record-blocked"));
+            reason(menu, *blocked, true);
+        }
+        RecordMenu::Entries(entries) => {
+            let submenu = gio::Menu::new();
+            for entry in entries {
+                match entry.blocked {
+                    Some(blocked) => {
+                        submenu.append(Some(entry.label), Some("call.record-blocked"));
+                        reason(&submenu, blocked, false);
+                    }
+                    None => {
+                        let item = gio::MenuItem::new(Some(entry.label), None);
+                        item.set_action_and_target_value(
+                            Some("call.record"),
+                            Some(&entry.action.key().to_variant()),
+                        );
+                        submenu.append_item(&item);
+                    }
+                }
+            }
+            menu.append_submenu(Some(recording::MENU_LABEL), &submenu);
+        }
+    }
+}
+
+/// Why an entry is greyed out, small and dim under it; a lock unless a start is on its way.
+fn reason_row(blocked: Blocked, indent: i32) -> gtk::Widget {
+    let row = gtk::Box::builder()
+        .spacing(6)
+        .margin_start(12 + indent)
+        .margin_end(12)
+        .margin_bottom(6)
+        .css_classes(["dim-label"])
+        .build();
+    if blocked.locked {
+        row.append(
+            &gtk::Image::builder()
+                .icon_name("system-lock-screen-symbolic")
+                .pixel_size(12)
+                .valign(gtk::Align::Start)
+                .build(),
+        );
+    }
+    row.append(
+        &gtk::Label::builder()
+            .label(blocked.reason)
+            .wrap(true)
+            .max_width_chars(30)
+            .xalign(0.)
+            .css_classes(["caption"])
+            .build(),
+    );
+    row.upcast()
+}
+
 struct TileWidgets {
     media: gtk::Overlay,
     stack: gtk::Stack,
@@ -206,7 +294,10 @@ pub struct CallWindow {
     share_popover: gtk::PopoverMenu,
     stop_share: gtk::Button,
     speaker_popover: gtk::PopoverMenu,
+    more: gtk::MenuButton,
     more_popover: gtk::PopoverMenu,
+    /// What the More menu was built from: it is built again only when that changes.
+    more_built: RefCell<Option<MoreMenu>>,
     stage_stack: gtk::Stack,
     held_page: adw::StatusPage,
     resume: gtk::Button,
@@ -815,7 +906,9 @@ impl CallWindow {
             share_popover,
             stop_share,
             speaker_popover,
+            more,
             more_popover,
+            more_built: RefCell::default(),
             stage_stack,
             held_page,
             resume,
@@ -1356,6 +1449,19 @@ impl CallWindow {
                 this.toggle_transcript();
             }
         });
+        let weak = Rc::downgrade(self);
+        let record = gio::SimpleAction::new("record", Some(glib::VariantTy::STRING));
+        record.connect_activate(move |_, parameter| {
+            let action = parameter.and_then(|value| value.str().and_then(RecordAction::from_key));
+            if let (Some(this), Some(action)) = (weak.upgrade(), action) {
+                this.run_record_action(action);
+            }
+        });
+        // Entries you may not pick show greyed out, with why under them.
+        let record_blocked = gio::SimpleAction::new("record-blocked", None);
+        record_blocked.set_enabled(false);
+        self.actions.add_action(&record);
+        self.actions.add_action(&record_blocked);
         self.actions.add_action(&captions);
         self.actions.add_action(&language);
         self.actions.add_action(&transcript);
@@ -1443,6 +1549,8 @@ impl CallWindow {
                 self.refresh_people();
                 self.refresh_lobby();
                 self.refresh_hand();
+                // Your role decides whether you may record.
+                self.refresh_more();
             }
             Changed::Muted => self.refresh_mute(),
             Changed::Devices => self.refresh_devices(),
@@ -1486,7 +1594,10 @@ impl CallWindow {
                 self.refresh_captions();
                 self.sync_transcript(Some(place));
             }
-            Changed::Recording => self.refresh_recording(),
+            Changed::Recording => {
+                self.refresh_recording();
+                self.refresh_more();
+            }
             Changed::Consent => self.refresh_consent(),
             Changed::Hand => self.refresh_hand(),
             Changed::Chat => self.refresh_chat(),
@@ -2112,22 +2223,47 @@ impl CallWindow {
         self.refresh_more();
     }
 
-    /// The More menu: Hold and Transfer in a 1:1 call; live captions, their spoken language
-    /// and the transcript in a meeting, as Rusty Teams' meeting menu.
+    /// The More menu, as Rusty Teams' (`more_menu` in `call_organizer.rs`): Hold, Record and
+    /// Transcribe and Transfer in a 1:1 call; Record and Transcribe, live captions, their spoken
+    /// language and the transcript in a meeting; Record and Transcribe in a group call. Built
+    /// again only when what it shows changed, so an open menu stays open while people talk.
     fn refresh_more(&self) {
         let model = self.model.borrow();
+        let shown = MoreMenu {
+            kind: model.info.kind,
+            held: model.hold == HoldState::Local,
+            captions_on: model.captions.on(),
+            record: recording::record_menu(&model),
+        };
+        let live = model.can_caption();
+        drop(model);
+        for name in ["captions", "caption-language", "transcript"] {
+            if let Some(action) = self.action(name) {
+                action.set_enabled(live);
+            }
+        }
+        if self.more_built.borrow().as_ref() == Some(&shown) {
+            return;
+        }
+        self.more.set_visible(match shown.kind {
+            CallKind::Direct | CallKind::Meeting => true,
+            CallKind::Group => shown.record != RecordMenu::Hidden,
+            CallKind::Test => false,
+        });
         let section = gio::Menu::new();
-        match model.info.kind {
+        let mut reasons = Vec::new();
+        match shown.kind {
             CallKind::Direct => {
-                let local = model.hold == HoldState::Local;
                 section.append(
-                    Some(if local { "Resume" } else { "Hold" }),
+                    Some(if shown.held { "Resume" } else { "Hold" }),
                     Some("call.hold"),
                 );
+                append_record(&section, &shown.record, &mut reasons);
                 section.append(Some("Transfer…"), Some("call.transfer"));
             }
             CallKind::Meeting => {
-                let label = if model.captions.on() {
+                append_record(&section, &shown.record, &mut reasons);
+                let label = if shown.captions_on {
                     captions::TURN_OFF
                 } else {
                     captions::TURN_ON
@@ -2145,17 +2281,70 @@ impl CallWindow {
                 section.append_submenu(Some("Spoken Language"), &languages);
                 section.append(Some("Show Transcript"), Some("call.transcript"));
             }
-            CallKind::Group | CallKind::Test => {}
+            CallKind::Group => append_record(&section, &shown.record, &mut reasons),
+            CallKind::Test => {}
         }
         let menu = gio::Menu::new();
         menu.append_section(None, &section);
         self.more_popover.set_menu_model(Some(&menu));
-        let live = model.can_caption();
-        for name in ["captions", "caption-language", "transcript"] {
-            if let Some(action) = self.action(name) {
-                action.set_enabled(live);
-            }
+        let checks = shown.kind == CallKind::Meeting;
+        for (id, blocked, first_page) in reasons {
+            let indent = if first_page && checks {
+                CHECK_INDENT
+            } else {
+                0
+            };
+            self.more_popover
+                .add_child(&reason_row(blocked, indent), &id);
         }
+        *self.more_built.borrow_mut() = Some(shown);
+    }
+
+    /// Your org's recording policy, once read: until then everything is allowed, as in Rusty
+    /// Teams.
+    pub fn set_recording_policy(&self, policy: teams_core::RecordingPolicy) {
+        self.model.borrow_mut().recording_policy = policy;
+        self.refresh_more();
+    }
+
+    /// A start goes at once; a stop asks first, as in Rusty Teams (`confirm_record_action`).
+    fn run_record_action(self: &Rc<Self>, action: RecordAction) {
+        if !recording::action_allowed(&self.model.borrow(), action) {
+            return;
+        }
+        let Some(title) = action.confirm_title() else {
+            self.send_record(action);
+            return;
+        };
+        let alert = adw::AlertDialog::new(Some(title), Some(recording::STOP_DETAIL));
+        alert.add_response("cancel", "Cancel");
+        alert.add_response("stop", "Stop");
+        alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
+        alert.set_default_response(Some("cancel"));
+        alert.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        alert.connect_response(Some("stop"), move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.send_record(action);
+            }
+        });
+        alert.present(Some(&self.window));
+    }
+
+    fn send_record(&self, action: RecordAction) {
+        let model = self.model.borrow();
+        if !recording::action_allowed(&model, action) {
+            return;
+        }
+        let command = match action {
+            RecordAction::Start(kind) => CallCommand::StartRecording {
+                kind,
+                title: model.info.title.clone(),
+            },
+            RecordAction::Stop(scope) => CallCommand::StopRecording { scope },
+        };
+        drop(model);
+        self.send(command);
     }
 
     fn choose_caption_language(&self, tag: &str) {

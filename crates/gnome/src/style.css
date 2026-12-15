@@ -471,3 +471,16 @@ button.reaction.mine {
 .messages > row.found {
   background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
 }
+
+/* The Recap's recording card: dark like a video, the play sign in a light circle. */
+.recap-card {
+  background-color: #121212;
+  border-radius: 12px;
+  color: white;
+}
+
+.recap-play {
+  background-color: alpha(white, 0.18);
+  border-radius: 999px;
+  color: white;
+}

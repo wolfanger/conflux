@@ -122,10 +122,24 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - The live transcript: Show Transcript in the More menu opens it beside the call, in the Chat
   panel's place (and turns the captions on, which it is made of): everything said since, who said
   it and when, with a search and Jump to Latest. It lasts as long as the call
-- Recording and transcription notices: while a meeting is recorded or transcribed the call's
-  header says Recording, Recording audio or Transcribing, as Teams shows everyone. Where the
-  organization asks for consent, "This Meeting Is Being Recorded" keeps microphone and camera off
-  until you accept
+- Recording and transcription, as in Rusty Teams: Record and Transcribe in the call's More menu
+  (meetings, group and 1:1 calls) offers Start Recording (with its transcript), Record Audio Only
+  and Start Transcription Only; while something runs, Stop Recording, Stop Transcription or Stop
+  Both, which ask first. Who may is Teams' rule, checked in its order: not attendees (organizers,
+  co-organizers and presenters may), the meeting's "Who can record" option, not in a meeting of
+  another organization, and your organization's recording policy, for calls and meetings apart.
+  What you may not use is greyed out with Teams' reason under it, and "Starting…" while the
+  recorder joins. While a meeting is recorded or transcribed the call's header says Recording,
+  Recording audio or Transcribing, as Teams shows everyone. Where the organization asks for
+  consent, "This Meeting Is Being Recorded" keeps microphone and camera off until you accept
+- Recap, Teams' tab of a meeting chat with a recording (the header button): pick the meeting, then
+  its recording (length, Audio only, when it expires, as a warning within a week; Play in the
+  browser, Download with a save dialog and progress, and Delete for its organizer, which asks
+  first), its transcript with a search that marks the hits and Download .vtt and .docx, who
+  attended (Name, Joined, Left, Duration, or that the organization turned the reports off), and
+  the files shared in the chat. A meeting that was only transcribed shows its transcript without
+  a recording. Listing a chat's recordings reads its whole history, so it runs once per chat and
+  session until a new recording arrives
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -159,17 +173,20 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: Google and CalDAV calendars, personal Teams accounts, Flatpak; from Rusty Teams'
-calls, starting a recording or transcription (organizers), caption size and position, and a
-meeting's recorded transcript after it ended (the recap). Per `GUARDRAILS.md` there are no
-buttons for these until they work. Answering a call while in another one ends the first one
+Not yet: Google and CalDAV calendars, personal Teams accounts, Flatpak; from Rusty Teams' calls,
+caption size and position; a recording's line in the chat does not open the Recap at its
+meeting. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
 (and a held one), as Rusty Teams does; Teams would put it on hold.
 
 In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
 opened) and the main menu has "Simulate Incoming Call". The "Weekly sync" chat has a running
 meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
 for a few seconds. Live captions in a demo meeting show what the person talking says, word by
-word until the sentence is final. In Platform Team › General the "Sprint review" post is a running
+word until the sentence is final. You organize the demo meetings, so Record and Transcribe starts
+a recording or transcription (after three seconds of "Starting…") and stops it, and the header
+follows. The Weekly sync chat's Recap has its last three meetings, a week apart: the oldest
+recorded only its sound and the older two expire within the week; a download writes a short note
+and Delete takes one out for the session. In Platform Team › General the "Sprint review" post is a running
 channel meeting, joined from its link or the channel's Join. The account is also a guest in
 Northwind Traders (its own chats and a team, two unread in the status menu) and in Fabrikam, which
 asks for a sign-in and offers the way back.
@@ -218,7 +235,15 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   (`crates/app-call-model/src/push_to_talk.rs`) with the keys for both windows.
   `ui/call/captions.rs` keeps the caption lines and the transcript after
   `crates/app-call-model/src/{model,transcript}.rs`; the engine (`calling::captions`) invites
-  Teams' captions bot and reads its results.
+  Teams' captions bot and reads its results. `ui/call/recording.rs` decides who may start or
+  stop a recording or transcription and what Record and Transcribe offers, after
+  `crates/app-call-model/src/{record_rights,recording_menu}.rs`; the engine's recorder bot does
+  the rest. The org's policy comes from `Backend::recording_policy` (Rusty Teams'
+  `record_load.rs`).
+- `recap.rs` holds the Recap's rules without GTK (labels, expiry, the transcript search, file
+  names, the listing cache, the demo's recordings) after `crates/app-base/src/{recap,demo_recap}.rs`;
+  `backend/recap.rs` reads and deletes through `chatsvc::Recap` and saves the files, and
+  `ui/recap.rs` draws the dialog after `crates/app/src/views/{recap_tab,conversation/recap}.rs`.
 - Call tones come from the Teams CDN, as in Teams, and are cached in
   `~/.cache/conflux/sounds`; until then (and in the demo) the freedesktop phone sounds
   play. GStreamer plays them.

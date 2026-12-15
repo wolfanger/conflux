@@ -12,6 +12,7 @@ mod markup;
 mod migrate;
 mod orgs;
 mod paths;
+mod recap;
 mod runtime;
 mod settings;
 mod status;

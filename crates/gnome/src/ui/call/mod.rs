@@ -5,11 +5,12 @@ mod captions;
 mod join;
 pub mod model;
 pub mod push_to_talk;
+mod recording;
 mod ring;
 mod transfer;
 pub mod window;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::backend::Body;
 use std::rc::Rc;
@@ -65,6 +66,11 @@ pub struct CallUi {
     toast: RefCell<Option<Toast>>,
     /// Gives text left in a call's chat panel to the main window's chat when the call ends.
     leftover: RefCell<Option<Leftover>>,
+    /// Your home organization: a meeting of another one may not be recorded by you. Calls run
+    /// on the home tenant, also while a guest org is open (Rusty Teams' `apply_recording_rights`).
+    home_tenant: RefCell<Option<String>>,
+    /// The org's recording policy, read once per session.
+    recording_policy: Cell<Option<teams_core::RecordingPolicy>>,
 }
 
 impl CallUi {
@@ -80,7 +86,13 @@ impl CallUi {
             ring_ticker: RefCell::default(),
             toast: RefCell::default(),
             leftover: RefCell::default(),
+            home_tenant: RefCell::default(),
+            recording_policy: Cell::default(),
         })
+    }
+
+    pub fn set_home_tenant(&self, tenant: Option<String>) {
+        *self.home_tenant.borrow_mut() = tenant;
     }
 
     /// Where call notices go: the main window's toasts.
@@ -307,7 +319,8 @@ impl CallUi {
                 .commands
                 .send(calling::CallCommand::SetMicSettings(mic));
         }
-        let model = CallModel::new(info, input, output, mic, camera);
+        let mut model = CallModel::new(info, input, output, mic, camera);
+        model.own_tenant = self.home_tenant.borrow().clone();
         let window = CallWindow::new(
             &self.app,
             self.context.clone(),
@@ -316,9 +329,31 @@ impl CallUi {
             handle,
         );
         window.window.present();
+        self.apply_recording_policy(&window);
         if let Some(old) = self.current.replace(Some(window)) {
             old.window.close();
         }
+    }
+
+    /// Who may record follows the org's policy, read when the first call starts.
+    fn apply_recording_policy(self: &Rc<Self>, window: &Rc<CallWindow>) {
+        if let Some(policy) = self.recording_policy.get() {
+            window.set_recording_policy(policy);
+            return;
+        }
+        let (this, window) = (Rc::downgrade(self), Rc::downgrade(window));
+        let backend = self.context.backend.clone();
+        glib::spawn_future_local(async move {
+            let Some(policy) = backend.recording_policy().await else {
+                return;
+            };
+            if let Some(this) = this.upgrade() {
+                this.recording_policy.set(Some(policy));
+            }
+            if let Some(window) = window.upgrade() {
+                window.set_recording_policy(policy);
+            }
+        });
     }
 
     /// A call window says its call ended.

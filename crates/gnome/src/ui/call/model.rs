@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use calling::video_frame::VideoKey;
 use calling::{
     CallState, CallUpdate, CameraDevice, DeviceChoice, DeviceEntry, DeviceLists, EndKind,
-    EndReason, HoldState, MicSettings, Progress, Replacement, RosterEntry, SharePicker,
-    ShareSource, TileDetail, VideoWant,
+    EndReason, HoldState, MeetingCapability, MeetingRole, MicSettings, Progress, Replacement,
+    RosterEntry, SharePicker, ShareSource, TileDetail, VideoWant,
 };
+use teams_core::RecordingPolicy;
 
 use super::captions::Captions;
 use crate::calls::{CallInfo, CallKind};
@@ -31,6 +32,11 @@ pub fn notice_text(notice: &str) -> &str {
         "calls.notice.remove_participant_failed" => "Could not remove that person",
         "calls.notice.caption_language_failed" => "Could not change the spoken language",
         "calls.notice.consent_first" => "Accept the recording notice first",
+        "calls.notice.recording_join_failed" => "The recording service could not join",
+        "calls.notice.confirm_recording_failed" => "Could not confirm the recording notice",
+        "calls.notice.recording_not_started" => "The recording did not start",
+        "calls.notice.recording_start_failed" => "The recording could not start",
+        "calls.notice.recording_stop_failed" => "The recording could not be stopped",
         other => other,
     }
 }
@@ -75,7 +81,7 @@ pub enum Changed {
     Captions,
     /// A caption came: the band changed, and the transcript entry at this place.
     Caption(usize),
-    /// The meeting's recording or transcription started or stopped.
+    /// The meeting's recording or transcription started or stopped, or who may start it changed.
     Recording,
     /// Whether you must accept the recording notice first changed.
     Consent,
@@ -144,6 +150,14 @@ pub struct CallModel {
     /// The tenant wants you to accept the recording notice; microphone and camera stay off
     /// until you do.
     pub consent_required: bool,
+    /// What decides who may start a recording or transcription (`super::recording`): the
+    /// meeting's own switches, a start on its way, the meeting's org and yours, and your org's
+    /// policy (everything allowed until it is known, as in Rusty Teams).
+    pub capability: MeetingCapability,
+    pub record_pending: bool,
+    pub meeting_tenant: Option<String>,
+    pub own_tenant: Option<String>,
+    pub recording_policy: RecordingPolicy,
 }
 
 impl CallModel {
@@ -185,6 +199,11 @@ impl CallModel {
             recording_audio_only: false,
             transcribing: false,
             consent_required: false,
+            capability: MeetingCapability::default(),
+            record_pending: false,
+            meeting_tenant: None,
+            own_tenant: None,
+            recording_policy: RecordingPolicy::default(),
         }
     }
 
@@ -343,6 +362,18 @@ impl CallModel {
             CallUpdate::ConsentRequired(required) => {
                 self.consent_required = required;
                 Changed::Consent
+            }
+            CallUpdate::RecordingPending(pending) => {
+                self.record_pending = pending;
+                Changed::Recording
+            }
+            CallUpdate::Capability(capability) => {
+                self.capability = capability;
+                Changed::Recording
+            }
+            CallUpdate::MeetingTenant(tenant) => {
+                self.meeting_tenant = Some(tenant);
+                Changed::Recording
             }
             _ => Changed::Nothing,
         }
@@ -534,6 +565,15 @@ impl CallModel {
     /// The other person of a 1:1 call.
     pub fn peer(&self) -> Option<Tile> {
         self.tiles().into_iter().next()
+    }
+
+    /// Your meeting role from the roster, and whether you organize the meeting (organizer or
+    /// co-organizer).
+    pub fn own_role(&self) -> (Option<MeetingRole>, bool) {
+        self.own_mri
+            .as_deref()
+            .and_then(|own| self.roster.iter().find(|entry| entry.mri == own))
+            .map_or((None, false), |entry| (entry.role, entry.organizer))
     }
 
     /// Organizers, co-organizers and presenters admit from the lobby: Teams' default meeting

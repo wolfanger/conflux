@@ -8,6 +8,7 @@ pub mod files;
 mod library;
 pub mod new_chat;
 mod preferences;
+mod recap;
 pub mod rich_text;
 mod rows;
 pub mod shortcuts;

@@ -40,6 +40,11 @@ pub struct Window {
     join_button: gtk::Button,
     /// Bumped on every conversation change, so a late running-meeting answer is dropped.
     join_check: Rc<Cell<u64>>,
+    /// Recap, for a meeting chat with a recording (Teams' Recap tab).
+    recap_button: gtk::Button,
+    recap: Rc<RefCell<RecapState>>,
+    /// Bumped on every conversation change, so a late listing of recordings is dropped.
+    recap_check: Rc<Cell<u64>>,
     status: Rc<StatusMenu>,
     calendar: Rc<CalendarUi>,
     activity: Rc<super::activity::Activity>,
@@ -52,6 +57,14 @@ pub struct Window {
     /// Unread chats and sign-in signs of the other organizations.
     marks: RefCell<Marks>,
     switching: adw::StatusPage,
+}
+
+/// The open meeting chat's recordings, and those listed this session with the recording events
+/// they were listed at.
+#[derive(Default)]
+struct RecapState {
+    listed: crate::recap::Listed<(crate::recap::RecordingsKey, Vec<chatsvc::Occurrence>)>,
+    shown: Vec<chatsvc::Occurrence>,
 }
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -130,9 +143,17 @@ impl Window {
             .tooltip_text("Shared Files and Links (Alt+Shift+S)")
             .action_name("win.shared")
             .build();
+        // Teams' Recap tab of a meeting chat with a recording.
+        let recap_button = gtk::Button::builder()
+            .icon_name("folder-videos-symbolic")
+            .tooltip_text(crate::recap::TITLE)
+            .action_name("win.recap")
+            .visible(false)
+            .build();
         content_header.pack_end(&call_button);
         content_header.pack_end(&video_button);
         content_header.pack_end(&shared_button);
+        content_header.pack_end(&recap_button);
         content_header.pack_end(&join_button);
         let shared_action = gio::SimpleAction::new("shared", None);
         shared_action.set_enabled(false);
@@ -271,6 +292,9 @@ impl Window {
             video_action,
             join_button,
             join_check: Rc::default(),
+            recap_button,
+            recap: Rc::default(),
+            recap_check: Rc::default(),
             status,
             calendar,
             activity,
@@ -724,6 +748,14 @@ impl Window {
             (orgs::rows(&orgs, &marks), marks.any_needs_sign_in(&orgs))
         };
         self.status.set_orgs(&rows, sign_in);
+        let home = self
+            .orgs
+            .borrow()
+            .list
+            .iter()
+            .find(|org| !org.guest)
+            .map(|org| org.id.clone());
+        self.calls.set_home_tenant(home);
         self.update_root();
         self.update_banner();
     }
@@ -804,6 +836,7 @@ impl Window {
         self.video_action.set_enabled(callable);
         self.enable_shared();
         self.refresh_join(&target);
+        self.refresh_recap(&target);
         self.content_stack.set_visible_child_name("conversation");
         self.conversation.open(target.clone());
         self.withdraw(&target.id);
@@ -924,6 +957,8 @@ impl Window {
         self.call_action.set_enabled(false);
         self.video_action.set_enabled(false);
         self.join_button.set_visible(false);
+        self.recap_check.set(self.recap_check.get() + 1);
+        self.recap_button.set_visible(false);
         self.content_stack.set_visible_child_name("new-chat");
         self.split.set_show_content(true);
         self.new_chat.reset();
@@ -1031,6 +1066,16 @@ impl Window {
                 window.calls.join_link(link);
             }
         });
+        let recap = gio::SimpleAction::new("recap", None);
+        let weak = Rc::downgrade(self);
+        recap.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade()
+                && let Some(target) = window.conversation.target()
+            {
+                window.open_recap(&target);
+            }
+        });
+        self.window.add_action(&recap);
         self.window.add_action(&join);
         self.window.add_action(&by_id);
         self.window.add_action(&link);
@@ -1066,6 +1111,88 @@ impl Window {
                 show_join(&button, meeting_chat || running, running);
             }
         });
+    }
+
+    /// Recap for meeting chats with a recording, as Rusty Teams shows its tab. Listing walks the
+    /// chat's messages, so it runs once per chat and session until a recording event arrives.
+    fn refresh_recap(&self, target: &Target) {
+        let check = self.recap_check.get() + 1;
+        self.recap_check.set(check);
+        self.recap_button.set_visible(false);
+        self.recap.borrow_mut().shown.clear();
+        let backend = &self.context.backend;
+        let meeting_chat = !target.channel
+            && backend
+                .store
+                .chat(&target.id)
+                .ok()
+                .flatten()
+                .is_some_and(|chat| crate::calls::meeting::is_meeting_chat(&chat));
+        if !meeting_chat {
+            return;
+        }
+        let key = backend.recording_events(&target.id);
+        let cached = self
+            .recap
+            .borrow()
+            .listed
+            .get(&target.id)
+            .filter(|(listed_with, _)| Some(listed_with) == key.as_ref())
+            .map(|(_, occurrences)| occurrences.clone());
+        if let Some(occurrences) = cached {
+            self.recap_button.set_visible(!occurrences.is_empty());
+            self.recap.borrow_mut().shown = occurrences;
+            return;
+        }
+        let (backend, id) = (backend.clone(), target.id.clone());
+        let (button, state, recap_check) = (
+            self.recap_button.clone(),
+            self.recap.clone(),
+            self.recap_check.clone(),
+        );
+        glib::spawn_future_local(async move {
+            let occurrences = match backend.recap_occurrences(&id).await {
+                Ok(occurrences) => occurrences,
+                Err(error) => {
+                    log::debug!("recordings not listed: {error}");
+                    return;
+                }
+            };
+            let mut state = state.borrow_mut();
+            if let Some(key) = key {
+                state.listed.insert(id, (key, occurrences.clone()));
+            }
+            if recap_check.get() == check {
+                button.set_visible(!occurrences.is_empty());
+                state.shown = occurrences;
+            }
+        });
+    }
+
+    fn open_recap(&self, target: &Target) {
+        let occurrences = self.recap.borrow().shown.clone();
+        if occurrences.is_empty() {
+            return;
+        }
+        let (state, button, recap_check) = (
+            self.recap.clone(),
+            self.recap_button.clone(),
+            self.recap_check.clone(),
+        );
+        let (check, id) = (recap_check.get(), target.id.clone());
+        let key = self.context.backend.recording_events(&id);
+        let deleted = Box::new(move |remaining: Vec<chatsvc::Occurrence>| {
+            let mut state = state.borrow_mut();
+            match key {
+                Some(key) => state.listed.insert(id.clone(), (key, remaining.clone())),
+                None => state.listed.remove(&id),
+            }
+            if recap_check.get() == check {
+                button.set_visible(!remaining.is_empty());
+                state.shown = remaining;
+            }
+        });
+        super::recap::show(&self.context, &self.window, target, occurrences, deleted);
     }
 
     /// The call buttons: with a call running, its window comes up instead.

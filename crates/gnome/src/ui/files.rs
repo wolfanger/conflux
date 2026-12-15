@@ -387,7 +387,7 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
 }
 
 /// Messages read for the Shared view, as Rusty Teams does.
-const SHARED_SCAN: usize = 5000;
+pub(super) const SHARED_SCAN: usize = 5000;
 const EMPTY_SHARED: &str = "No files or links shared here yet.";
 pub(super) const SHARED_WIDTH: i32 = 520;
 pub(super) const SHARED_HEIGHT: i32 = 580;
@@ -497,7 +497,7 @@ fn shared_in_messages(context: &Ctx, target: &super::Target) -> (adw::ToggleGrou
 
 /// The file or link, who shared it and when; in a channel also the post: "Mei Lin in “Release
 /// checklist”".
-fn shared_row(
+pub(super) fn shared_row(
     context: &Ctx,
     item: &files::SharedItem,
     channel: bool,

@@ -1,6 +1,7 @@
 //! Scripted calls for `--demo`: they ring, connect, show made-up audio levels, test-pattern
 //! video and someone talking, and answer mute, camera, sharing, hold, transfer, device switches,
-//! live captions (what the person talking says, word by word) and hangup like the engine does. The "Weekly sync" chat has a running meeting; a meeting
+//! live captions (what the person talking says, word by word), starting and stopping a recording
+//! or transcription, and hangup like the engine does. The "Weekly sync" chat has a running meeting; a meeting
 //! joined by its ID waits in the lobby first. Nothing leaves the machine; no microphone, camera
 //! or screen is opened.
 
@@ -12,8 +13,8 @@ use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
     AudioDevice, CallCommand, CallControl, CallHandle, CallState, CallUpdate, CameraDevice,
     CaptionEntry, CaptionState, DeviceChoice, DeviceLists, EndReason, HoldState, MeetingRole,
-    MuteCommand, Progress, PublishedState, Reaction, RosterEntry, ShareKind, ShareSource,
-    call_channel,
+    MuteCommand, Progress, PublishedState, Reaction, RecordingKind, RosterEntry, ShareKind,
+    ShareSource, StopScope, call_channel,
 };
 
 use super::{CallInfo, CallKind, Person};
@@ -48,6 +49,9 @@ const LOBBY_GUESTS: [(&str, &str, u32); 2] = [
 /// Live captions come on this many ticks after they are asked for (the engine's captions bot
 /// joins first).
 const CAPTIONS_START_TICKS: u32 = 12;
+/// A recording or transcription runs this many ticks after it is asked for (the engine's recorder
+/// bot joins first; meanwhile the menu says it is starting).
+const RECORDING_START_TICKS: u32 = 30;
 /// A partial caption result every this many ticks, with this many more words, then the final one.
 const CAPTION_EVERY_TICKS: u32 = 3;
 const CAPTION_WORDS: usize = 2;
@@ -410,6 +414,9 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let mut moderated = Moderated::default();
     // The tick from which live captions are on, once asked for (meetings only, as the engine).
     let mut captions_from: Option<u32> = None;
+    // What runs, and the start on its way (at which tick, what), as in Rusty Teams' demo.
+    let (mut recording_on, mut transcribing_on) = (false, false);
+    let mut recording_start: Option<(u32, RecordingKind)> = None;
     loop {
         tokio::select! {
             command = control.recv() => match command {
@@ -535,6 +542,16 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     };
                     control.send(CallUpdate::Captions(state));
                 }
+                Some(CallCommand::StartRecording { kind, .. }) if info.kind != CallKind::Test => {
+                    control.send(CallUpdate::RecordingPending(true));
+                    recording_start = Some((tick + RECORDING_START_TICKS, kind));
+                }
+                Some(CallCommand::StopRecording { scope }) if info.kind != CallKind::Test => {
+                    recording_on &= scope == StopScope::TranscriptionOnly;
+                    transcribing_on &= scope == StopScope::RecordingOnly;
+                    control.send(CallUpdate::Recording(recording_on));
+                    control.send(CallUpdate::Transcribing(transcribing_on));
+                }
                 Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });
                     end(&control, EndReason::Remote(calling::EndKind::Forwarded));
@@ -544,6 +561,19 @@ async fn run(mut control: CallControl, info: CallInfo) {
             },
             _ = ticker.tick() => {
                 tick += 1;
+                // A recording starts with its transcription, as Teams does; "Start Transcription
+                // Only" leaves the recording off.
+                if let Some((at, kind)) = recording_start
+                    && at <= tick
+                {
+                    recording_start = None;
+                    recording_on = kind != RecordingKind::TranscriptOnly;
+                    transcribing_on = true;
+                    control.send(CallUpdate::Recording(recording_on));
+                    control.send(CallUpdate::RecordingAudioOnly(kind == RecordingKind::AudioOnly));
+                    control.send(CallUpdate::Transcribing(true));
+                    control.send(CallUpdate::RecordingPending(false));
+                }
                 if held {
                     control.send(CallUpdate::Levels { local: 0.0, remote: 0.0 });
                     continue;
@@ -748,6 +778,61 @@ mod tests {
         };
         assert_eq!(states, [CaptionState::Starting, CaptionState::On]);
         assert!(!caption.display_name.is_empty() && !caption.text.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_recording_starts_with_its_transcript_and_stops_in_parts() {
+        let (mut handle, control) = call_channel();
+        let mut meeting = info(CallKind::Meeting);
+        meeting.people = Vec::new();
+        tokio::spawn(run(control, with_guests(meeting)));
+        loop {
+            if let Some(CallUpdate::State(CallState::Connected { .. })) =
+                handle.updates.recv().await
+            {
+                break;
+            }
+        }
+        let send = |command| handle.commands.send(command).expect("command");
+        send(CallCommand::StartRecording {
+            kind: RecordingKind::AudioOnly,
+            title: "Weekly sync".to_owned(),
+        });
+        let mut seen = Vec::new();
+        while seen.last() != Some(&CallUpdate::RecordingPending(false)) {
+            if let update @ (CallUpdate::RecordingPending(_)
+            | CallUpdate::Recording(_)
+            | CallUpdate::RecordingAudioOnly(_)
+            | CallUpdate::Transcribing(_)) = handle.updates.recv().await.expect("update")
+            {
+                seen.push(update);
+            }
+        }
+        assert_eq!(
+            seen,
+            [
+                CallUpdate::RecordingPending(true),
+                CallUpdate::Recording(true),
+                CallUpdate::RecordingAudioOnly(true),
+                CallUpdate::Transcribing(true),
+                CallUpdate::RecordingPending(false),
+            ]
+        );
+        send(CallCommand::StopRecording {
+            scope: StopScope::TranscriptionOnly,
+        });
+        let mut stopped = Vec::new();
+        while stopped.len() < 2 {
+            if let update @ (CallUpdate::Recording(_) | CallUpdate::Transcribing(_)) =
+                handle.updates.recv().await.expect("update")
+            {
+                stopped.push(update);
+            }
+        }
+        assert_eq!(
+            stopped,
+            [CallUpdate::Recording(true), CallUpdate::Transcribing(false)]
+        );
     }
 
     #[tokio::test(start_paused = true)]
