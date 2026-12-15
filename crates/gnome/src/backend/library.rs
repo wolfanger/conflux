@@ -1,0 +1,202 @@
+//! A channel's files, its SharePoint library, after Rusty Teams
+//! (`crates/app/src/views/conversation/shared.rs` over `crates/core/src/library.rs`): the
+//! channel's folder, a folder's entries, New folder, Upload with its progress, and downloads like
+//! those of file cards. The demo's libraries are made up and kept in memory (`demo::library`).
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use teams_core::{DriveEntry, DriveFolder, LibraryFile};
+
+use super::{Backend, DownloadEvent, Engine, demo, demo_download, finish_part, part_file};
+
+/// How an upload into a library goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UploadEvent {
+    Progress(u8),
+    Done(Result<(), String>),
+}
+
+const STOPPED: &str = "The request stopped";
+const DEMO_UPLOAD_STEPS: u8 = 10;
+const DEMO_UPLOAD_STEP: Duration = Duration::from_millis(120);
+
+impl Backend {
+    /// The channel's folder in its team's library.
+    pub async fn library_root(&self, channel_id: &str) -> Result<DriveEntry, String> {
+        if self.demo {
+            let name = self
+                .store
+                .channel(channel_id)
+                .ok()
+                .flatten()
+                .map(|channel| channel.name)
+                .unwrap_or_default();
+            return Ok(demo::library::root(channel_id, &name));
+        }
+        let engine = self.live_engine()?;
+        let channel_id = channel_id.to_owned();
+        crate::runtime::run(async move {
+            engine
+                .channel_library_root(&channel_id)
+                .await
+                .map_err(|error| failed(&error))
+        })
+        .await
+        .unwrap_or_else(|| Err(STOPPED.to_owned()))
+    }
+
+    /// A folder's folders and files, unsorted.
+    pub async fn library_children(&self, folder: &DriveFolder) -> Result<Vec<DriveEntry>, String> {
+        if self.demo {
+            return Ok(demo::library::children(&folder.item_id));
+        }
+        let engine = self.live_engine()?;
+        let folder = folder.clone();
+        crate::runtime::run(async move {
+            engine
+                .library_children(&folder)
+                .await
+                .map_err(|error| failed(&error))
+        })
+        .await
+        .unwrap_or_else(|| Err(STOPPED.to_owned()))
+    }
+
+    /// A new folder; a taken name gets a number, as SharePoint does.
+    pub async fn create_library_folder(
+        &self,
+        parent: &DriveFolder,
+        name: &str,
+    ) -> Result<DriveEntry, String> {
+        if self.demo {
+            return Ok(demo::library::create_folder(&parent.item_id, name));
+        }
+        let engine = self.live_engine()?;
+        let (parent, name) = (parent.clone(), name.to_owned());
+        crate::runtime::run(async move {
+            engine
+                .create_library_folder(&parent, &name)
+                .await
+                .map_err(|error| failed(&error))
+        })
+        .await
+        .unwrap_or_else(|| Err(STOPPED.to_owned()))
+    }
+
+    /// Uploads a file into the folder, telling how far it got.
+    pub fn upload_to_library(
+        &self,
+        folder: &DriveFolder,
+        path: &Path,
+    ) -> async_channel::Receiver<UploadEvent> {
+        let (sender, receiver) = async_channel::unbounded();
+        let (folder, path, demo) = (folder.clone(), path.to_owned(), self.demo);
+        let engine = self.live_engine();
+        crate::runtime::spawn(async move {
+            let outcome = match (demo, engine) {
+                (true, _) => demo_upload(&folder, &path, &sender).await,
+                (false, Ok(engine)) => upload(&engine, &folder, &path, &sender).await,
+                (false, Err(error)) => Err(error),
+            };
+            let _ = sender.send(UploadEvent::Done(outcome)).await;
+        });
+        receiver
+    }
+
+    /// Downloads a library file into the downloads folder, like a file card's download. The
+    /// listing's download link is used while it is fresh (`listed_at`).
+    pub fn download_library(
+        &self,
+        entry: &DriveEntry,
+        listed_at: Option<Instant>,
+    ) -> async_channel::Receiver<DownloadEvent> {
+        let (sender, receiver) = async_channel::unbounded();
+        let directory = self.downloads_directory();
+        let file = crate::files::library_file(entry, listed_at, Instant::now());
+        let (demo, engine) = (self.demo, self.live_engine());
+        crate::runtime::spawn(async move {
+            let outcome = match (demo, engine) {
+                (true, _) => demo_download(&directory, &file.name, &sender).await,
+                (false, Ok(engine)) => save(&engine, &file, &directory, &sender).await,
+                (false, Err(error)) => Err(error),
+            };
+            let _ = sender.send(DownloadEvent::Done(outcome)).await;
+        });
+        receiver
+    }
+}
+
+/// The error, short enough for a toast or the failure page.
+fn failed(error: &dyn std::fmt::Display) -> String {
+    super::live::shorten(&error.to_string())
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_owned())
+}
+
+async fn upload(
+    engine: &Engine,
+    folder: &DriveFolder,
+    path: &Path,
+    events: &async_channel::Sender<UploadEvent>,
+) -> Result<(), String> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|error| failed(&error))?;
+    let progress = {
+        let events = events.clone();
+        move |percent| {
+            let _ = events.try_send(UploadEvent::Progress(percent));
+        }
+    };
+    engine
+        .upload_to_library(folder, &file_name(path), &bytes, progress)
+        .await
+        .map(|_| ())
+        .map_err(|error| failed(&error))
+}
+
+/// The demo pretends to upload, then lists the file.
+async fn demo_upload(
+    folder: &DriveFolder,
+    path: &Path,
+    events: &async_channel::Sender<UploadEvent>,
+) -> Result<(), String> {
+    let size = tokio::fs::metadata(path)
+        .await
+        .map_err(|error| failed(&error))?
+        .len();
+    let _ = events.send(UploadEvent::Progress(0)).await;
+    for step in 1..=DEMO_UPLOAD_STEPS {
+        tokio::time::sleep(DEMO_UPLOAD_STEP).await;
+        let percent = (u16::from(step) * 100 / u16::from(DEMO_UPLOAD_STEPS)) as u8;
+        let _ = events.send(UploadEvent::Progress(percent)).await;
+    }
+    demo::library::add_file(&folder.item_id, &file_name(path), size);
+    Ok(())
+}
+
+async fn save(
+    engine: &Engine,
+    file: &LibraryFile,
+    directory: &Path,
+    events: &async_channel::Sender<DownloadEvent>,
+) -> Result<PathBuf, String> {
+    use std::io::Write;
+    let mut part = part_file(directory, &file.name)?;
+    {
+        let target = part.as_file_mut();
+        let progress = |percent| {
+            let _ = events.try_send(DownloadEvent::Progress(percent));
+        };
+        engine
+            .download_library_file(file, |bytes| target.write_all(bytes), progress)
+            .await
+            .map_err(|error| failed(&error))?;
+    }
+    finish_part(part, directory, &file.name)
+}

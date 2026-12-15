@@ -24,7 +24,7 @@ const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
 
 impl Backend {
-    fn live_engine(&self) -> Result<Arc<Engine>, String> {
+    pub(super) fn live_engine(&self) -> Result<Arc<Engine>, String> {
         self.engine
             .as_ref()
             .and_then(|engine| engine.borrow().clone())

@@ -1,17 +1,21 @@
 //! Files and links shared in conversations, after Rusty Teams (`crates/app-base/src/downloads.rs`,
-//! `channel_files.rs`, `format.rs`): where a download goes and under what name, size labels, and
-//! the list of what a chat shared, newest first in "This week" and "Earlier".
+//! `channel_files.rs`, `format.rs`): where a download goes and under what name, size labels, the
+//! list of what a chat shared, newest first in "This week" and "Earlier", and how a channel's
+//! library lists its folders and files.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use store::MessageRecord;
-use teams_core::{FileCard, FileKind};
+use teams_core::{DriveEntry, FileCard, FileKind, LibraryFile};
 
 const FALLBACK_FILE_NAME: &str = "download";
 const MAX_EXTENSION_BYTES: usize = 10;
 const WEEK_DAYS: i64 = 6;
 const EXCERPT_WORDS: usize = 6;
+/// A listing's download link is used this long, as Rusty Teams does (it expires after an hour).
+const DOWNLOAD_URL_LIFETIME: Duration = Duration::from_secs(50 * 60);
 
 /// A name that is safe on every file system: no path separators, control or reserved characters.
 pub fn safe_file_name(name: &str) -> String {
@@ -228,9 +232,171 @@ pub fn group_label(created_at: DateTime<Utc>, today: NaiveDate) -> &'static str 
     }
 }
 
+/// A library file for the engine: the listing's download link while it is fresh, else the engine
+/// looks the file up (Rusty Teams' `library_file`).
+pub fn library_file(entry: &DriveEntry, listed_at: Option<Instant>, now: Instant) -> LibraryFile {
+    let fresh = listed_at
+        .is_some_and(|listed_at| now.saturating_duration_since(listed_at) < DOWNLOAD_URL_LIFETIME);
+    LibraryFile {
+        drive_id: entry.drive_id.clone(),
+        item_id: entry.id.clone(),
+        name: entry.name.clone(),
+        size: entry.size,
+        cached_url: entry.download_url.clone().filter(|_| fresh),
+    }
+}
+
+/// "1 item", "12 items".
+pub fn count_label(count: u64) -> String {
+    match count {
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    }
+}
+
+/// A folder's item count, else the file's size.
+pub fn entry_size_label(entry: &DriveEntry) -> String {
+    match entry.child_count {
+        Some(count) => count_label(count),
+        None => size_label(entry.size),
+    }
+}
+
+/// Folders first, then by name without regard to case.
+pub fn sorted_entries(mut entries: Vec<DriveEntry>) -> Vec<DriveEntry> {
+    entries.sort_by_cached_key(|entry| (!entry.is_folder(), entry.name.to_lowercase()));
+    entries
+}
+
+/// What a library row says under the name: "Yesterday by Mei Lin · 47 KB".
+pub fn entry_subtitle(entry: &DriveEntry, now: DateTime<Local>) -> String {
+    let by = entry
+        .modified_by
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let modified = match (entry.modified_at, by) {
+        (Some(at), Some(name)) => format!("{} by {name}", crate::format::list_time(at, now)),
+        (Some(at), None) => crate::format::list_time(at, now),
+        (None, Some(name)) => name.to_owned(),
+        (None, None) => String::new(),
+    };
+    let size = entry_size_label(entry);
+    if modified.is_empty() {
+        size
+    } else {
+        format!("{modified} \u{b7} {size}")
+    }
+}
+
+/// A folder's icon, or the file's by its kind.
+pub fn entry_icon(entry: &DriveEntry) -> &'static str {
+    if entry.is_folder() {
+        "folder-symbolic"
+    } else {
+        icon_name(FileKind::from_name(&entry.name))
+    }
+}
+
+/// A library file as a file card: its kind, size and link.
+pub fn library_card(entry: &DriveEntry) -> FileCard {
+    FileCard {
+        kind: FileKind::from_name(&entry.name),
+        name: entry.name.clone(),
+        content_type: None,
+        size: Some(entry.size),
+        open_url: entry.web_url.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(name: &str, child_count: Option<u64>, size: u64) -> DriveEntry {
+        DriveEntry {
+            drive_id: "drive".to_owned(),
+            id: format!("id-{name}"),
+            name: name.to_owned(),
+            web_url: format!("https://example.com/{name}"),
+            size,
+            modified_at: None,
+            modified_by: None,
+            child_count,
+            download_url: None,
+        }
+    }
+
+    #[test]
+    fn folders_sort_before_files_by_name() {
+        let sorted = sorted_entries(vec![
+            entry("b.pdf", None, 1),
+            entry("Zeta", Some(0), 0),
+            entry("a.pdf", None, 1),
+            entry("alpha", Some(0), 0),
+        ]);
+        let names: Vec<&str> = sorted.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["alpha", "Zeta", "a.pdf", "b.pdf"]);
+    }
+
+    #[test]
+    fn library_sizes_and_item_counts() {
+        assert_eq!(entry_size_label(&entry("a", Some(0), 0)), "0 items");
+        assert_eq!(entry_size_label(&entry("a", Some(1), 0)), "1 item");
+        assert_eq!(entry_size_label(&entry("a", Some(12), 0)), "12 items");
+        assert_eq!(entry_size_label(&entry("a.pdf", None, 48_213)), "47 KB");
+        assert_eq!(entry_icon(&entry("a", Some(0), 0)), "folder-symbolic");
+        assert_eq!(
+            entry_icon(&entry("Budget.xlsx", None, 1)),
+            "x-office-spreadsheet-symbolic"
+        );
+    }
+
+    #[test]
+    fn library_rows_say_when_who_and_how_big() {
+        let now = chrono::TimeZone::from_local_datetime(
+            &Local,
+            &NaiveDate::from_ymd_opt(2026, 12, 14)
+                .unwrap()
+                .and_hms_opt(15, 0, 0)
+                .unwrap(),
+        )
+        .unwrap();
+        let yesterday = (now - chrono::Duration::days(1)).with_timezone(&Utc);
+        let mut file = entry("Plan.pdf", None, 48_213);
+        assert_eq!(entry_subtitle(&file, now), "47 KB");
+        file.modified_at = Some(yesterday);
+        assert_eq!(entry_subtitle(&file, now), "Yesterday \u{b7} 47 KB");
+        file.modified_by = Some("Mei Lin".to_owned());
+        assert_eq!(
+            entry_subtitle(&file, now),
+            "Yesterday by Mei Lin \u{b7} 47 KB"
+        );
+        let mut folder = entry("Design", Some(2), 0);
+        folder.modified_by = Some("Jonas Weber".to_owned());
+        assert_eq!(entry_subtitle(&folder, now), "Jonas Weber \u{b7} 2 items");
+    }
+
+    #[test]
+    fn a_listed_download_link_is_used_until_it_nearly_expires() {
+        let mut listed = entry("a.pdf", None, 5);
+        listed.download_url = Some("https://example.com/download/a".to_owned());
+        let start = Instant::now();
+        let url = |minutes: u64| {
+            library_file(
+                &listed,
+                Some(start),
+                start + Duration::from_secs(minutes * 60),
+            )
+            .cached_url
+        };
+        assert_eq!(url(49).as_deref(), Some("https://example.com/download/a"));
+        assert_eq!(url(51), None);
+        assert_eq!(library_file(&listed, None, start).cached_url, None);
+        let card = library_card(&listed);
+        assert_eq!(card.kind, FileKind::Pdf);
+        assert_eq!(card.open_url, "https://example.com/a.pdf");
+    }
 
     #[test]
     fn names_are_safe_and_numbered_before_the_extension() {

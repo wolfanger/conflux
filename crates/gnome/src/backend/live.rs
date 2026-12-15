@@ -75,7 +75,7 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
     ))
 }
 
-fn shorten(text: &str) -> String {
+pub(super) fn shorten(text: &str) -> String {
     text.chars().take(MAX_ERROR_CHARS).collect()
 }
 

@@ -8,6 +8,8 @@ pub use calendar::{
     DELETE_FAILED, LOAD_FAILED as CALENDAR_LOAD_FAILED, MEET_NOW_FAILED, RESPONSE_FAILED,
 };
 pub mod demo;
+mod library;
+pub use library::UploadEvent;
 pub mod live;
 
 use std::collections::HashMap;

@@ -874,3 +874,240 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&[post, reply, answer, second, deploy, design]);
     seed_activity(store);
 }
+
+/// The demo channels' files (their SharePoint libraries), made up and kept in memory: New Folder
+/// and Upload change them until the demo ends.
+pub mod library {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+    use chrono::{DateTime, Utc};
+    use teams_core::DriveEntry;
+
+    use super::{JONAS, MEI, MY_NAME, PRIYA, TOMAS, at};
+
+    const SITE: &str = "https://example.com/sites/demo";
+    const DRIVE: &str = "demo-drive";
+
+    #[derive(Default)]
+    struct Library {
+        /// A folder's entries, by the folder's id.
+        children: HashMap<String, Vec<DriveEntry>>,
+        next_id: u64,
+    }
+
+    fn state() -> MutexGuard<'static, Library> {
+        static STATE: LazyLock<Mutex<Library>> = LazyLock::new(Mutex::default);
+        STATE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn entry(
+        id: &str,
+        name: &str,
+        folder: bool,
+        size: u64,
+        (_, by): (&str, &str),
+        modified_at: DateTime<Utc>,
+    ) -> DriveEntry {
+        DriveEntry {
+            drive_id: DRIVE.to_owned(),
+            id: id.to_owned(),
+            name: name.to_owned(),
+            web_url: format!("{SITE}/{id}"),
+            size,
+            modified_at: Some(modified_at),
+            modified_by: Some(by.to_owned()),
+            child_count: folder.then_some(0),
+            download_url: None,
+        }
+    }
+
+    /// A file: (name, size in bytes, who changed it last, days ago).
+    type Seed = (&'static str, u64, (&'static str, &'static str), i64);
+
+    fn files(folder_id: &str, seeds: &[Seed]) -> Vec<DriveEntry> {
+        seeds
+            .iter()
+            .map(|(name, size, by, days)| {
+                let id = format!("{folder_id}-{}", name.to_lowercase().replace(' ', "-"));
+                entry(&id, name, false, *size, *by, at(*days, 10, 30))
+            })
+            .collect()
+    }
+
+    /// Platform Team's General channel has folders and files; a few others have files, the rest
+    /// nothing yet.
+    fn seed(library: &mut Library, channel_id: &str, root_id: &str) {
+        let mut root = Vec::new();
+        match channel_id {
+            "demo-ch-platform-general" => {
+                for (name, by, days, content) in [
+                    (
+                        "Design",
+                        MEI,
+                        3,
+                        [
+                            ("Dashboard mockups.pdf", 2_306_867, MEI, 3),
+                            ("Status page.fig", 812_000, MEI, 8),
+                        ],
+                    ),
+                    (
+                        "Runbooks",
+                        TOMAS,
+                        1,
+                        [
+                            ("Database failover.docx", 64_300, TOMAS, 1),
+                            ("Incident checklist.pdf", 205_000, JONAS, 12),
+                        ],
+                    ),
+                ] {
+                    let id = format!("{root_id}-{}", name.to_lowercase());
+                    library.children.insert(id.clone(), files(&id, &content));
+                    root.push(entry(&id, name, true, 0, by, at(days, 9, 15)));
+                }
+                root.extend(files(
+                    root_id,
+                    &[
+                        ("Roadmap 2027.pptx", 3_412_000, PRIYA, 2),
+                        ("On-call handover.docx", 91_400, JONAS, 0),
+                        ("Budget.xlsx", 48_213, PRIYA, 6),
+                    ],
+                ));
+            }
+            "demo-ch-platform-deploy" => root.extend(files(
+                root_id,
+                &[
+                    ("Release notes 1.4.2.docx", 38_900, PRIYA, 1),
+                    ("Rollback plan.pdf", 120_500, TOMAS, 9),
+                ],
+            )),
+            "demo-ch-design-general" => root.extend(files(
+                root_id,
+                &[
+                    ("Icon set v3.zip", 12_880_000, MEI, 2),
+                    ("Brand colours.pdf", 1_048_576, MEI, 20),
+                ],
+            )),
+            _ => {}
+        }
+        library.children.insert(root_id.to_owned(), root);
+    }
+
+    /// The channel's folder, filled the first time.
+    pub fn root(channel_id: &str, channel_name: &str) -> DriveEntry {
+        let id = format!("{channel_id}-files");
+        let mut library = state();
+        if !library.children.contains_key(&id) {
+            seed(&mut library, channel_id, &id);
+        }
+        let mut root = entry(&id, channel_name, true, 0, PRIYA, at(0, 9, 0));
+        root.child_count = Some(library.children[&id].len() as u64);
+        root
+    }
+
+    /// A folder's entries, folders with their item count.
+    pub fn children(folder_id: &str) -> Vec<DriveEntry> {
+        let library = state();
+        let count = |id: &str| library.children.get(id).map_or(0, Vec::len) as u64;
+        library
+            .children
+            .get(folder_id)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|entry| DriveEntry {
+                        child_count: entry.child_count.map(|_| count(&entry.id)),
+                        ..entry.clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// A taken name gets a number, as SharePoint renames: "Design 1", "Budget 1.xlsx".
+    fn free_name(library: &Library, parent_id: &str, name: &str, folder: bool) -> String {
+        let taken = |candidate: &str| {
+            library.children.get(parent_id).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.name.eq_ignore_ascii_case(candidate))
+            })
+        };
+        let (stem, extension) = match name.rfind('.') {
+            Some(dot) if dot > 0 && !folder => name.split_at(dot),
+            _ => (name, ""),
+        };
+        (0..)
+            .map(|number| match number {
+                0 => name.to_owned(),
+                number => format!("{stem} {number}{extension}"),
+            })
+            .find(|candidate| !taken(candidate))
+            .expect("the numbering never runs out")
+    }
+
+    fn add(parent_id: &str, name: &str, folder: bool, size: u64) -> DriveEntry {
+        let mut library = state();
+        library.next_id += 1;
+        let id = format!("{parent_id}-new-{}", library.next_id);
+        let name = free_name(&library, parent_id, name, folder);
+        let created = entry(&id, &name, folder, size, (super::ME, MY_NAME), Utc::now());
+        library
+            .children
+            .entry(parent_id.to_owned())
+            .or_default()
+            .push(created.clone());
+        if folder {
+            library.children.insert(id, Vec::new());
+        }
+        created
+    }
+
+    pub fn create_folder(parent_id: &str, name: &str) -> DriveEntry {
+        add(parent_id, name, true, 0)
+    }
+
+    pub fn add_file(parent_id: &str, name: &str, size: u64) -> DriveEntry {
+        add(parent_id, name, false, size)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_general_channel_has_folders_and_files() {
+            let root = root("demo-ch-platform-general", "General");
+            assert_eq!(root.child_count, Some(5));
+            let entries = children(&root.id);
+            let folders: Vec<&str> = entries
+                .iter()
+                .filter(|entry| entry.is_folder())
+                .map(|entry| entry.name.as_str())
+                .collect();
+            assert_eq!(folders, ["Design", "Runbooks"]);
+            let design = entries.iter().find(|entry| entry.name == "Design").unwrap();
+            assert_eq!(design.child_count, Some(2));
+            assert_eq!(children(&design.id).len(), 2);
+        }
+
+        #[test]
+        fn new_folders_and_uploads_show_up_under_free_names() {
+            let root = root("demo-test-channel", "Test");
+            assert_eq!(children(&root.id), Vec::new());
+            let first = create_folder(&root.id, "Specs");
+            let second = create_folder(&root.id, "specs");
+            assert_eq!(
+                (first.name.as_str(), second.name.as_str()),
+                ("Specs", "specs 1")
+            );
+            add_file(&first.id, "Plan.pdf", 10);
+            let again = add_file(&first.id, "Plan.pdf", 12);
+            assert_eq!(again.name, "Plan 1.pdf");
+            assert_eq!(again.modified_by.as_deref(), Some(MY_NAME));
+            let listed = children(&root.id);
+            let specs = listed.iter().find(|entry| entry.id == first.id).unwrap();
+            assert_eq!(specs.child_count, Some(2));
+        }
+    }
+}

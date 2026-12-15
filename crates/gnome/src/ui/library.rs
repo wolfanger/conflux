@@ -1,0 +1,610 @@
+//! A channel's files, its SharePoint library, in the Shared dialog: Teams' Files tab after Rusty
+//! Teams (`crates/app/src/views/shared_tab.rs`, `views/conversation/shared.rs`). "In Library"
+//! (the default) and "In Messages" switch at the top. The library starts at the channel's
+//! folder; a folder opens as a page of its own, whose back button takes Rusty's breadcrumbs'
+//! place. Folders come first, then files by name. A file downloads like its card in a message;
+//! each folder page has New Folder…, Upload… and Open in Browser.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::time::Instant;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use teams_core::DriveEntry;
+
+use super::Ctx;
+use crate::backend::UploadEvent;
+use crate::files;
+
+/// The dialog's library: its pages and what they show.
+struct Library {
+    context: Ctx,
+    channel_id: String,
+    navigation: adw::NavigationView,
+    toasts: adw::ToastOverlay,
+    /// The folder shown on each page; the root page first.
+    pages: RefCell<Vec<(adw::NavigationPage, Rc<FolderView>)>>,
+}
+
+impl Library {
+    fn toast(&self, text: &str) {
+        self.toasts
+            .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+    }
+
+    /// Opens a folder on a page of its own.
+    fn push(self: &Rc<Self>, entry: &DriveEntry) {
+        let view = FolderView::new(self, Some(entry.clone()));
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.set_content(Some(&view.content));
+        toolbar.add_bottom_bar(&view.actions);
+        let page = adw::NavigationPage::builder()
+            .title(&entry.name)
+            .child(&toolbar)
+            .build();
+        self.pages.borrow_mut().push((page.clone(), view.clone()));
+        self.navigation.push(&page);
+        view.load(false);
+    }
+
+    /// Back on a page: what changed in its folder meanwhile shows (a new folder's count).
+    fn popped(&self, page: &adw::NavigationPage) {
+        self.pages.borrow_mut().retain(|(shown, _)| shown != page);
+        let Some(visible) = self.navigation.visible_page() else {
+            return;
+        };
+        let view = self
+            .pages
+            .borrow()
+            .iter()
+            .find(|(shown, _)| *shown == visible)
+            .map(|(_, view)| view.clone());
+        if let Some(view) = view {
+            view.load(true);
+        }
+    }
+}
+
+/// One folder: its entries, or loading, failed and empty; uploads; its page actions.
+struct FolderView {
+    library: Weak<Library>,
+    /// Unknown for the channel's folder until it is loaded.
+    folder: RefCell<Option<DriveEntry>>,
+    stack: gtk::Stack,
+    failed: adw::StatusPage,
+    list: adw::PreferencesPage,
+    group: RefCell<Option<adw::PreferencesGroup>>,
+    /// Counts loads, so an older answer does not overwrite a newer one.
+    generation: Cell<u64>,
+    /// When the shown entries were listed: their download links are fresh for a while.
+    listed_at: Cell<Option<Instant>>,
+    /// "Uploading “name”…" and its bar, as in the conversation.
+    upload: gtk::Box,
+    upload_label: gtk::Label,
+    upload_bar: gtk::ProgressBar,
+    queue: RefCell<VecDeque<PathBuf>>,
+    uploading: Cell<bool>,
+    /// The folder's entries with the upload bar below.
+    content: gtk::Box,
+    actions: gtk::ActionBar,
+    /// New Folder…, Upload… and Open in Browser: usable once the folder is known.
+    buttons: Vec<gtk::Button>,
+}
+
+fn action_button(icon: &str, label: &str) -> gtk::Button {
+    gtk::Button::builder()
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name(icon)
+                .label(label)
+                .can_shrink(true)
+                .build(),
+        )
+        .sensitive(false)
+        .build()
+}
+
+impl FolderView {
+    fn new(library: &Rc<Library>, folder: Option<DriveEntry>) -> Rc<FolderView> {
+        let spinner = adw::Spinner::builder()
+            .width_request(32)
+            .height_request(32)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
+        let retry = gtk::Button::builder()
+            .label("Retry")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .build();
+        let failed = adw::StatusPage::builder()
+            .icon_name("dialog-error-symbolic")
+            .title("Could Not Load Files")
+            .child(&retry)
+            .css_classes(["compact"])
+            .build();
+        let empty = adw::StatusPage::builder()
+            .icon_name("folder-symbolic")
+            .title("No Files")
+            .description("Upload files to share them here")
+            .css_classes(["compact"])
+            .build();
+        let list = adw::PreferencesPage::new();
+        let stack = gtk::Stack::builder()
+            .vexpand(true)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        stack.add_named(&spinner, Some("loading"));
+        stack.add_named(&failed, Some("failed"));
+        stack.add_named(&empty, Some("empty"));
+        stack.add_named(&list, Some("items"));
+
+        let upload_label = gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .css_classes(["caption"])
+            .build();
+        let upload_bar = gtk::ProgressBar::new();
+        upload_bar.update_relation(&[gtk::accessible::Relation::LabelledBy(&[
+            upload_label.upcast_ref()
+        ])]);
+        let upload = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(6)
+            .margin_bottom(6)
+            .visible(false)
+            .build();
+        upload.append(&upload_label);
+        upload.append(&upload_bar);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&stack);
+        content.append(&upload);
+
+        let new_folder = action_button("folder-new-symbolic", "New Folder…");
+        let upload_button = action_button("document-send-symbolic", "Upload…");
+        let browser = action_button("web-browser-symbolic", "Open in Browser");
+        let actions = gtk::ActionBar::new();
+        actions.pack_start(&new_folder);
+        actions.pack_start(&upload_button);
+        actions.pack_end(&browser);
+
+        let view = Rc::new(FolderView {
+            library: Rc::downgrade(library),
+            folder: RefCell::new(None),
+            stack,
+            failed,
+            list,
+            group: RefCell::default(),
+            generation: Cell::new(0),
+            listed_at: Cell::new(None),
+            upload,
+            upload_label,
+            upload_bar,
+            queue: RefCell::default(),
+            uploading: Cell::new(false),
+            content,
+            actions,
+            buttons: vec![new_folder.clone(), upload_button.clone(), browser.clone()],
+        });
+        if let Some(folder) = folder {
+            view.set_folder(folder);
+        }
+        let weak = Rc::downgrade(&view);
+        retry.connect_clicked(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.load(false);
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        new_folder.connect_clicked(move |button| {
+            if let Some(view) = weak.upgrade() {
+                view.ask_folder_name(button);
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        upload_button.connect_clicked(move |button| {
+            if let Some(view) = weak.upgrade() {
+                view.pick_files(button);
+            }
+        });
+        let weak = Rc::downgrade(&view);
+        browser.connect_clicked(move |button| {
+            if let Some(view) = weak.upgrade()
+                && let Some(folder) = view.folder.borrow().as_ref()
+            {
+                super::files::open_in_browser(button, &folder.web_url);
+            }
+        });
+        view
+    }
+
+    fn set_folder(&self, folder: DriveEntry) {
+        *self.folder.borrow_mut() = Some(folder);
+        for button in &self.buttons {
+            button.set_sensitive(true);
+        }
+    }
+
+    /// Lists the folder (the channel's own, the first time). `quiet` keeps the shown list until
+    /// the new one is there, and keeps it when the listing fails.
+    fn load(self: &Rc<Self>, quiet: bool) {
+        let Some(library) = self.library.upgrade() else {
+            return;
+        };
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
+        let listed = matches!(
+            self.stack.visible_child_name().as_deref(),
+            Some("items" | "empty")
+        );
+        let quiet = quiet && listed;
+        if !quiet {
+            self.stack.set_visible_child_name("loading");
+        }
+        let context = library.context.clone();
+        let channel_id = library.channel_id.clone();
+        let folder = self.folder.borrow().clone();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let outcome = async {
+                let folder = match folder {
+                    Some(folder) => folder,
+                    None => context.backend.library_root(&channel_id).await?,
+                };
+                let entries = context.backend.library_children(&folder.folder()).await?;
+                Ok::<_, String>((folder, entries))
+            }
+            .await;
+            let Some(view) = weak.upgrade() else {
+                return;
+            };
+            if view.generation.get() != generation {
+                return;
+            }
+            match outcome {
+                Ok((folder, entries)) => {
+                    if view.folder.borrow().is_none() {
+                        view.set_folder(folder);
+                    }
+                    view.listed_at.set(Some(Instant::now()));
+                    view.show(&context, files::sorted_entries(entries));
+                }
+                Err(reason) if quiet => log::warn!("library not listed: {reason}"),
+                Err(reason) => {
+                    log::warn!("library not listed: {reason}");
+                    view.failed.set_description(Some(&reason));
+                    view.stack.set_visible_child_name("failed");
+                }
+            }
+        });
+    }
+
+    fn show(self: &Rc<Self>, context: &Ctx, entries: Vec<DriveEntry>) {
+        if let Some(group) = self.group.take() {
+            self.list.remove(&group);
+        }
+        if entries.is_empty() {
+            self.stack.set_visible_child_name("empty");
+            return;
+        }
+        let group = adw::PreferencesGroup::new();
+        let now = chrono::Local::now();
+        for entry in &entries {
+            group.add(&self.row(context, entry, now));
+        }
+        self.list.add(&group);
+        *self.group.borrow_mut() = Some(group);
+        self.stack.set_visible_child_name("items");
+    }
+
+    fn row(
+        self: &Rc<Self>,
+        context: &Ctx,
+        entry: &DriveEntry,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> adw::ActionRow {
+        let row = adw::ActionRow::builder()
+            .title(&entry.name)
+            .subtitle(files::entry_subtitle(entry, now))
+            .use_markup(false)
+            .title_lines(1)
+            .subtitle_lines(1)
+            .activatable(true)
+            .build();
+        row.add_prefix(&gtk::Image::from_icon_name(files::entry_icon(entry)));
+        if !entry.is_folder() {
+            super::files::library_file_row(context, &row, entry, self.listed_at.get());
+            return row;
+        }
+        row.add_suffix(&folder_menu(&row, &entry.web_url));
+        row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        let (library, entry) = (self.library.clone(), entry.clone());
+        row.connect_activated(move |_| {
+            if let Some(library) = library.upgrade() {
+                library.push(&entry);
+            }
+        });
+        row
+    }
+
+    /// New Folder…: asks for the name, creates the folder and lists it.
+    fn ask_folder_name(self: &Rc<Self>, button: &gtk::Button) {
+        let name = gtk::Entry::builder()
+            .placeholder_text("Folder Name")
+            .activates_default(true)
+            .build();
+        let dialog = adw::AlertDialog::new(Some("New Folder"), None);
+        dialog.set_extra_child(Some(&name));
+        dialog.add_responses(&[("cancel", "Cancel"), ("create", "Create")]);
+        dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
+        dialog.set_response_enabled("create", false);
+        dialog.set_default_response(Some("create"));
+        dialog.set_close_response("cancel");
+        {
+            let dialog = dialog.downgrade();
+            name.connect_changed(move |name| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.set_response_enabled("create", !name.text().trim().is_empty());
+                }
+            });
+        }
+        let weak = Rc::downgrade(self);
+        dialog.connect_response(Some("create"), move |_, _| {
+            if let Some(view) = weak.upgrade() {
+                view.create_folder(name.text().trim());
+            }
+        });
+        dialog.present(Some(button));
+    }
+
+    fn create_folder(self: &Rc<Self>, name: &str) {
+        let (Some(library), Some(parent)) = (
+            self.library.upgrade(),
+            self.folder.borrow().as_ref().map(DriveEntry::folder),
+        ) else {
+            return;
+        };
+        if name.is_empty() {
+            return;
+        }
+        let name = name.to_owned();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let outcome = library
+                .context
+                .backend
+                .create_library_folder(&parent, &name)
+                .await;
+            match outcome {
+                Ok(_) => {
+                    if let Some(view) = weak.upgrade() {
+                        view.load(true);
+                    }
+                }
+                Err(reason) => {
+                    log::warn!("folder not created: {reason}");
+                    library.toast(&format!("Could not create the folder: {reason}"));
+                }
+            }
+        });
+    }
+
+    /// Upload…: picks files and uploads them one after another.
+    fn pick_files(self: &Rc<Self>, button: &gtk::Button) {
+        let dialog = gtk::FileDialog::builder()
+            .title("Upload")
+            .accept_label("Upload")
+            .modal(true)
+            .build();
+        let window = button.root().and_downcast::<gtk::Window>();
+        let weak = Rc::downgrade(self);
+        dialog.open_multiple(window.as_ref(), gio::Cancellable::NONE, move |result| {
+            let (Some(view), Ok(list)) = (weak.upgrade(), result) else {
+                return;
+            };
+            let paths = (0..list.n_items())
+                .filter_map(|index| list.item(index).and_downcast::<gio::File>())
+                .filter_map(|file| file.path());
+            view.upload(paths.collect());
+        });
+    }
+
+    fn show_upload(&self, name: &str, percent: u8) {
+        self.upload_label
+            .set_label(&format!("Uploading \u{201c}{name}\u{201d}…"));
+        self.upload_bar
+            .set_fraction(f64::from(percent.min(100)) / 100.0);
+        self.upload.set_visible(true);
+    }
+
+    /// Uploads the files after those already waiting; the list shows each one once it is up.
+    fn upload(self: &Rc<Self>, paths: Vec<PathBuf>) {
+        self.queue.borrow_mut().extend(paths);
+        if self.uploading.replace(true) {
+            return;
+        }
+        // Held until the queue is done, so a failure still shows after the page was left.
+        let view = self.clone();
+        glib::spawn_future_local(async move {
+            loop {
+                let (Some(library), Some(folder)) = (
+                    view.library.upgrade(),
+                    view.folder.borrow().as_ref().map(DriveEntry::folder),
+                ) else {
+                    break;
+                };
+                let Some(path) = view.queue.borrow_mut().pop_front() else {
+                    break;
+                };
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                view.show_upload(&name, 0);
+                let events = library.context.backend.upload_to_library(&folder, &path);
+                // Not held while the upload runs: the dialog may close meanwhile.
+                drop(library);
+                let mut outcome = Err("the upload stopped".to_owned());
+                while let Ok(event) = events.recv().await {
+                    match event {
+                        UploadEvent::Progress(percent) => view.show_upload(&name, percent),
+                        UploadEvent::Done(done) => {
+                            outcome = done;
+                            break;
+                        }
+                    }
+                }
+                match outcome {
+                    Ok(()) => view.load(true),
+                    Err(reason) => {
+                        log::warn!("upload failed: {reason}");
+                        if let Some(library) = view.library.upgrade() {
+                            library.toast(&format!(
+                                "Could not upload \u{201c}{name}\u{201d}: {reason}"
+                            ));
+                        }
+                    }
+                }
+            }
+            view.queue.borrow_mut().clear();
+            view.uploading.set(false);
+            view.upload.set_visible(false);
+        });
+    }
+}
+
+/// A folder's menu: Open in Browser and Copy Link.
+fn folder_menu(row: &adw::ActionRow, url: &str) -> gtk::MenuButton {
+    let actions = gio::SimpleActionGroup::new();
+    let browser = gio::SimpleAction::new("open-in-browser", None);
+    {
+        let (url, row) = (url.to_owned(), row.downgrade());
+        browser.connect_activate(move |_, _| {
+            if let Some(row) = row.upgrade() {
+                super::files::open_in_browser(&row, &url);
+            }
+        });
+    }
+    let copy = gio::SimpleAction::new("copy-link", None);
+    {
+        let (url, row) = (url.to_owned(), row.downgrade());
+        copy.connect_activate(move |_, _| {
+            if let Some(row) = row.upgrade() {
+                row.clipboard().set_text(&url);
+            }
+        });
+    }
+    actions.add_action(&browser);
+    actions.add_action(&copy);
+    row.insert_action_group("item", Some(&actions));
+    let menu = gio::Menu::new();
+    menu.append(Some("Open in Browser"), Some("item.open-in-browser"));
+    menu.append(Some("Copy Link"), Some("item.copy-link"));
+    gtk::MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .tooltip_text("More Options")
+        .valign(gtk::Align::Center)
+        .menu_model(&menu)
+        .css_classes(["flat", "circular"])
+        .build()
+}
+
+/// The Shared dialog of a channel: "In Library" with the channel's folder, and "In Messages"
+/// with `filter` over `messages`, as a chat's dialog shows them.
+pub fn show(
+    context: &Ctx,
+    parent: &impl IsA<gtk::Widget>,
+    target: &super::Target,
+    filter: &adw::ToggleGroup,
+    messages: &gtk::Stack,
+) {
+    let title = format!("Shared in {}", target.title);
+    let navigation = adw::NavigationView::new();
+    let toasts = adw::ToastOverlay::new();
+    toasts.set_child(Some(&navigation));
+    let library = Rc::new(Library {
+        context: context.clone(),
+        channel_id: target.id.clone(),
+        navigation: navigation.clone(),
+        toasts: toasts.clone(),
+        pages: RefCell::default(),
+    });
+    let root = FolderView::new(&library, None);
+
+    let scope = adw::ToggleGroup::new();
+    scope.add(
+        adw::Toggle::builder()
+            .name("library")
+            .label("In Library")
+            .build(),
+    );
+    scope.add(
+        adw::Toggle::builder()
+            .name("messages")
+            .label("In Messages")
+            .build(),
+    );
+    scope.set_active_name(Some("library"));
+    let header = adw::HeaderBar::builder().title_widget(&scope).build();
+
+    filter.set_margin_top(6);
+    messages.set_vexpand(true);
+    let in_messages = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    in_messages.append(filter);
+    in_messages.append(messages);
+    let pages = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .build();
+    pages.add_named(&root.content, Some("library"));
+    pages.add_named(&in_messages, Some("messages"));
+
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&pages));
+    toolbar.add_bottom_bar(&root.actions);
+    {
+        let toolbar = toolbar.clone();
+        scope.connect_active_name_notify(move |scope| {
+            let library = scope.active_name().as_deref() != Some("messages");
+            pages.set_visible_child_name(if library { "library" } else { "messages" });
+            toolbar.set_reveal_bottom_bars(library);
+        });
+    }
+
+    let page = adw::NavigationPage::builder()
+        .title(&title)
+        .tag("library")
+        .child(&toolbar)
+        .build();
+    library
+        .pages
+        .borrow_mut()
+        .push((page.clone(), root.clone()));
+    navigation.add(&page);
+    {
+        let library = Rc::downgrade(&library);
+        navigation.connect_popped(move |_, page| {
+            if let Some(library) = library.upgrade() {
+                library.popped(page);
+            }
+        });
+    }
+    root.load(false);
+
+    let dialog = adw::Dialog::builder()
+        .title(&title)
+        .content_width(super::files::SHARED_WIDTH)
+        .content_height(super::files::SHARED_HEIGHT)
+        .child(&toasts)
+        .build();
+    // The dialog owns the library: its folders go when it closes.
+    dialog.connect_closed(move |_| library.pages.borrow_mut().clear());
+    dialog.present(Some(parent));
+}

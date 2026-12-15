@@ -5,6 +5,7 @@ mod composer;
 mod conversation;
 mod device_row;
 pub mod files;
+mod library;
 pub mod new_chat;
 mod preferences;
 pub mod rich_text;

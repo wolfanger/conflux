@@ -1,15 +1,17 @@
 //! Files and pictures in messages, after Rusty Teams (`crates/app/src/views/attachments.rs`,
 //! `crates/app-base/src/downloads.rs`): a file card downloads into the Downloads folder, shows
 //! its progress, then "Show in folder"; its menu has "Open in Browser" and "Copy Link". Pictures
-//! show in the message and open in the image viewer.
+//! show in the message and open in the image viewer. Files of a channel's library download the
+//! same way (`library_file_row`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use teams_core::{FileCard, ImageRef};
+use teams_core::{DriveEntry, FileCard, ImageRef};
 
 use super::Ctx;
 use crate::backend::DownloadEvent;
@@ -103,7 +105,7 @@ impl Downloads {
     }
 }
 
-fn open_in_browser(widget: &impl IsA<gtk::Widget>, url: &str) {
+pub(super) fn open_in_browser(widget: &impl IsA<gtk::Widget>, url: &str) {
     let window = widget.root().and_downcast::<gtk::Window>();
     gtk::UriLauncher::new(url).launch(window.as_ref(), gio::Cancellable::NONE, |result| {
         if let Err(error) = result {
@@ -126,10 +128,9 @@ fn show_in_folder(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
     );
 }
 
-fn start_download(context: &Ctx, card: &FileCard) {
-    let url = card.open_url.clone();
+fn start_download(context: &Ctx, url: &str, events: async_channel::Receiver<DownloadEvent>) {
+    let url = url.to_owned();
     context.downloads.set(&url, State::Saving(0));
-    let events = context.backend.download(card);
     let context = context.clone();
     glib::spawn_future_local(async move {
         while let Ok(event) = events.recv().await {
@@ -154,9 +155,14 @@ fn start_download(context: &Ctx, card: &FileCard) {
     });
 }
 
-/// A click on a file: download it, or show it in its folder once it is there. Loop components
-/// open in the browser.
-fn activate(context: &Ctx, widget: &impl IsA<gtk::Widget>, card: &FileCard) {
+/// A click on a file: download it (`download` starts it), or show it in its folder once it is
+/// there. Loop components open in the browser.
+fn activate(
+    context: &Ctx,
+    widget: &impl IsA<gtk::Widget>,
+    card: &FileCard,
+    download: impl FnOnce() -> async_channel::Receiver<DownloadEvent>,
+) {
     if !files::downloadable(card) {
         open_in_browser(widget, &card.open_url);
         return;
@@ -164,12 +170,17 @@ fn activate(context: &Ctx, widget: &impl IsA<gtk::Widget>, card: &FileCard) {
     match context.downloads.state(&card.open_url) {
         Some(State::Saving(_)) => {}
         Some(State::Saved(path)) if path.exists() => show_in_folder(widget, &path),
-        _ => start_download(context, card),
+        _ => start_download(context, &card.open_url, download()),
     }
 }
 
-/// "Open in Browser" and "Copy Link" for a file or link, as actions in the "item" group.
-fn link_menu(widget: &impl IsA<gtk::Widget>, url: &str) -> gtk::MenuButton {
+/// "Open in Browser" and "Copy Link" for a file or link, as actions in the "item" group, with
+/// "Download" between them when given.
+fn link_menu(
+    widget: &impl IsA<gtk::Widget>,
+    url: &str,
+    download: Option<Box<dyn Fn()>>,
+) -> gtk::MenuButton {
     let actions = gio::SimpleActionGroup::new();
     let browser = gio::SimpleAction::new("open-in-browser", None);
     {
@@ -186,6 +197,12 @@ fn link_menu(widget: &impl IsA<gtk::Widget>, url: &str) -> gtk::MenuButton {
     widget.insert_action_group("item", Some(&actions));
     let menu = gio::Menu::new();
     menu.append(Some("Open in Browser"), Some("item.open-in-browser"));
+    if let Some(download) = download {
+        let action = gio::SimpleAction::new("download", None);
+        action.connect_activate(move |_, _| download());
+        actions.add_action(&action);
+        menu.append(Some("Download"), Some("item.download"));
+    }
     menu.append(Some("Copy Link"), Some("item.copy-link"));
     gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
@@ -237,7 +254,9 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
     }
     {
         let (context, card) = (context.clone(), card.clone());
-        main.connect_clicked(move |button| activate(&context, button, &card));
+        main.connect_clicked(move |button| {
+            activate(&context, button, &card, || context.backend.download(&card))
+        });
     }
     let card_box = gtk::Box::builder()
         .spacing(2)
@@ -245,7 +264,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
         .width_request(FILE_CARD_WIDTH)
         .css_classes(["card", "file-card"])
         .build();
-    let more = link_menu(&card_box, &card.open_url);
+    let more = link_menu(&card_box, &card.open_url, None);
     card_box.append(&main);
     card_box.append(&more);
     card_box.upcast()
@@ -370,11 +389,36 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
 /// Messages read for the Shared view, as Rusty Teams does.
 const SHARED_SCAN: usize = 5000;
 const EMPTY_SHARED: &str = "No files or links shared here yet.";
+pub(super) const SHARED_WIDTH: i32 = 520;
+pub(super) const SHARED_HEIGHT: i32 = 580;
 
 /// What a chat or channel shared, after Rusty Teams' Shared tab (`views/shared_tab.rs`): "All",
 /// "Files" and "Links", newest first under "This week" and "Earlier". A file downloads like its
 /// card in the chat; a link opens in the browser.
+///
+/// A channel's dialog also lists its library, the channel's Files tab in Teams ("In Library", the
+/// default, and "In Messages"; see `super::library`).
 pub fn show_shared(context: &Ctx, parent: &impl IsA<gtk::Widget>, target: &super::Target) {
+    let (filter, stack) = shared_in_messages(context, target);
+    if target.channel {
+        super::library::show(context, parent, target, &filter, &stack);
+        return;
+    }
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.add_top_bar(&filter);
+    toolbar.set_content(Some(&stack));
+    let dialog = adw::Dialog::builder()
+        .title(format!("Shared in {}", target.title))
+        .content_width(SHARED_WIDTH)
+        .content_height(SHARED_HEIGHT)
+        .child(&toolbar)
+        .build();
+    dialog.present(Some(parent));
+}
+
+/// The files and links of the messages, under their All, Files and Links switch.
+fn shared_in_messages(context: &Ctx, target: &super::Target) -> (adw::ToggleGroup, gtk::Stack) {
     let records = context
         .backend
         .store
@@ -448,18 +492,7 @@ pub fn show_shared(context: &Ctx, parent: &impl IsA<gtk::Widget>, target: &super
             _ => files::Filter::All,
         });
     });
-
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.add_top_bar(&filter);
-    toolbar.set_content(Some(&stack));
-    let dialog = adw::Dialog::builder()
-        .title(format!("Shared in {}", target.title))
-        .content_width(520)
-        .content_height(580)
-        .child(&toolbar)
-        .build();
-    dialog.present(Some(parent));
+    (filter, stack)
 }
 
 /// The file or link, who shared it and when; in a channel also the post: "Mei Lin in “Release
@@ -508,7 +541,9 @@ fn shared_row(
                 row.set_tooltip_text(Some("Open in Browser"));
             }
             let (context, card) = (context.clone(), card.clone());
-            row.connect_activated(move |row| activate(&context, row, &card));
+            row.connect_activated(move |row| {
+                activate(&context, row, &card, || context.backend.download(&card))
+            });
         }
         files::Content::Link(url) => {
             row.set_tooltip_text(Some("Open in Browser"));
@@ -516,6 +551,52 @@ fn shared_row(
             row.connect_activated(move |row| open_in_browser(row, &url));
         }
     }
-    row.add_suffix(&link_menu(&row, url));
+    row.add_suffix(&link_menu(&row, url, None));
     row
+}
+
+/// A file of a channel's library in its row, like its card in a message: a click downloads it
+/// with the progress beside the name, the next shows it in its folder; the menu has Open in
+/// Browser, Download and Copy Link. `listed_at` is when its folder was listed.
+pub(super) fn library_file_row(
+    context: &Ctx,
+    row: &adw::ActionRow,
+    entry: &DriveEntry,
+    listed_at: Option<Instant>,
+) {
+    let card = files::library_card(entry);
+    let downloadable = files::downloadable(&card);
+    if downloadable {
+        let state = gtk::Label::builder()
+            .css_classes(["caption", "accent"])
+            .visible(false)
+            .build();
+        row.add_suffix(&state);
+        context
+            .downloads
+            .watch(&card.open_url, &state, String::new(), row);
+    } else {
+        row.set_tooltip_text(Some("Open in Browser"));
+    }
+    {
+        let (context, card, entry) = (context.clone(), card.clone(), entry.clone());
+        row.connect_activated(move |row| {
+            activate(&context, row, &card, || {
+                context.backend.download_library(&entry, listed_at)
+            })
+        });
+    }
+    let download = downloadable.then(|| {
+        let (context, entry) = (context.clone(), entry.clone());
+        Box::new(move || {
+            if !matches!(
+                context.downloads.state(&entry.web_url),
+                Some(State::Saving(_))
+            ) {
+                let events = context.backend.download_library(&entry, listed_at);
+                start_download(&context, &entry.web_url, events);
+            }
+        }) as Box<dyn Fn()>
+    });
+    row.add_suffix(&link_menu(row, &card.open_url, download));
 }

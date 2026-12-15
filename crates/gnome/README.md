@@ -44,6 +44,11 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   Loop components open in the browser
 - Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,
   in "This week" and "Earlier", downloading like the cards
+- A channel's files, its SharePoint library (Teams' Files tab), in the same dialog: "In Library"
+  (the default) next to "In Messages". Folders first, then files, with when, by whom and the size
+  or item count; a folder opens as a page of its own with a back button. A file downloads like a
+  card; the row menu has Open in Browser, Download and Copy Link. Each folder has New Folder…,
+  Upload… (several files, with a progress bar) and Open in Browser
 - Channel posts as cards with their replies, Reply and new posts
 - Formatted messages, as Teams' composer: Format (Ctrl+Shift+X) shows bold, italic, underline,
   strikethrough, code, bulleted and numbered lists, quote and Insert link; Ctrl+B, Ctrl+I and
@@ -122,9 +127,7 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
-calendars, a channel's Files tab
-(the SharePoint library), mentioning a channel, team or tag, guest orgs, personal Teams accounts,
-Flatpak. Per
+calendars, mentioning a channel, team or tag, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
 
@@ -156,9 +159,11 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   supervisor, port the change here too. `calls/launcher.rs` is the same for
   `crates/app-state/src/call/launcher.rs`.
 - `files.rs` holds what is pure about shared files (names in Downloads, size labels, the Shared
-  list) after `crates/app-base/src/downloads.rs` and `channel_files.rs`; `ui/files.rs` draws the
-  cards, pictures and the Shared dialog after `crates/app/src/views/attachments.rs` and
-  `shared_tab.rs`.
+  list, the library's order and labels) after `crates/app-base/src/downloads.rs` and
+  `channel_files.rs`; `ui/files.rs` draws the cards, pictures and the Shared dialog after
+  `crates/app/src/views/attachments.rs` and `shared_tab.rs`, and `ui/library.rs` a channel's
+  library in it after `views/conversation/shared.rs`. `backend/library.rs` talks to the library;
+  the demo's libraries are made up in `backend/demo.rs`.
 - `calendar.rs` holds the calendar's rules without GTK (views, the grid layout, the agenda, the
   New meeting form, reminders) after `crates/app-call-model/src/{week_grid,agenda}.rs` and
   `crates/app-state/src/call/{schedule,reminder}.rs`; `backend/calendar.rs` talks to the Teams
