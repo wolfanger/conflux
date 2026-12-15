@@ -160,7 +160,12 @@ pub struct Sidebar {
 }
 
 impl Sidebar {
-    pub fn new(context: Ctx, menu: &gio::MenuModel, status: &gtk::Widget) -> Rc<Sidebar> {
+    pub fn new(
+        context: Ctx,
+        menu: &gio::MenuModel,
+        status: &gtk::Widget,
+        calendar: &gtk::Widget,
+    ) -> Rc<Sidebar> {
         let query = Rc::new(RefCell::new(String::new()));
         let chat_model = gio::ListStore::new::<glib::BoxedAnyObject>();
         let chat_filter = {
@@ -216,12 +221,18 @@ impl Sidebar {
             "Teams",
             "system-users-symbolic",
         );
+        stack.add_titled_with_icon(
+            calendar,
+            Some("calendar"),
+            "Calendar",
+            "x-office-calendar-symbolic",
+        );
 
         // Below the header bar, so both pages keep their labels at any sidebar width.
         let switcher = adw::InlineViewSwitcher::builder()
             .stack(&stack)
             .display_mode(adw::InlineViewSwitcherDisplayMode::Both)
-            .homogeneous(true)
+            .homogeneous(false)
             .margin_start(12)
             .margin_end(12)
             .margin_bottom(6)
@@ -337,6 +348,17 @@ impl Sidebar {
             }
         });
         sidebar
+    }
+
+    /// The visible tab changed: "chat", "teams" or "calendar".
+    pub fn connect_page(&self, handler: impl Fn(&str) + 'static) {
+        self.stack.connect_visible_child_name_notify(move |stack| {
+            handler(stack.visible_child_name().as_deref().unwrap_or_default());
+        });
+    }
+
+    pub fn show_page(&self, name: &str) {
+        self.stack.set_visible_child_name(name);
     }
 
     pub fn connect_open(&self, handler: impl Fn(Target, bool) + 'static) {

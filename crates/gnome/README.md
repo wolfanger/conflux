@@ -73,14 +73,23 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
   Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
   status message. They are saved to the Teams account, so every Teams client shows them
+- Calendar, a sidebar tab as in Teams: a month to pick a day and the meetings of the next seven
+  days with Join from five minutes before the start; Day, Work week, Week and Month views with
+  overlapping meetings side by side, all-day events as bars, the now line, busy, tentative, free
+  and out of office looks; a meeting's details with Join, Copy join info, Chat with
+  participants, Accept / Tentative / Decline, attendees and the description; delete or cancel
+  your own; New meeting (title, people from your chats or an email address, date, start, end,
+  repeat, show as, details; always with a Teams link), also by clicking free time in the grid;
+  Meet now. Meetings remind 5 minutes ahead and at the start with a notification that joins.
+  The calendar is cached for the next start
 - Settings laid out like Teams': General, Notifications, Devices (speaker, microphone, test
   call, audio processing, camera). Device and microphone choices are shared with the call menus and saved
   per account, in the Rusty Teams format
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: Meet now, meeting features (chat, raise hand, reactions, lobby admission), calendar,
-activity feed, adding reactions, editing and deleting, sending files, a channel's Files tab
+Not yet: meeting features (chat, raise hand, reactions, lobby admission), Google and CalDAV
+calendars, activity feed, adding reactions, editing and deleting, sending files, a channel's Files tab
 (the SharePoint library), @mention picker, message search, guest orgs, personal Teams accounts,
 Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
@@ -117,6 +126,10 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   list) after `crates/app-base/src/downloads.rs` and `channel_files.rs`; `ui/files.rs` draws the
   cards, pictures and the Shared dialog after `crates/app/src/views/attachments.rs` and
   `shared_tab.rs`.
+- `calendar.rs` holds the calendar's rules without GTK (views, the grid layout, the agenda, the
+  New meeting form, reminders) after `crates/app-call-model/src/{week_grid,agenda}.rs` and
+  `crates/app-state/src/call/{schedule,reminder}.rs`; `backend/calendar.rs` talks to the Teams
+  calendar and keeps the demo's week; `ui/calendar/` draws it.
 - `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
   tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
 - Call tones come from the Teams CDN, as in Teams, and are cached in

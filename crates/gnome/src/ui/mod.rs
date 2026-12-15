@@ -1,3 +1,4 @@
+pub mod calendar;
 pub mod call;
 mod composer;
 mod conversation;

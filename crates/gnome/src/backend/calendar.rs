@@ -1,0 +1,554 @@
+//! Calendar requests: a range of events (kept in the cache for the next start), the details of
+//! one, Accept / Tentative / Decline, delete, New meeting and Meet now. Follows Rusty Teams'
+//! `crates/app-state/src/call/{week,schedule,meeting_create,launcher,join}.rs` for the Teams
+//! (Outlook) calendar; the demo keeps a made-up week in memory.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use chatsvc::{Calendar, CalendarEvent, CreatedEvent, EventAttendee, Reply, ResponseType, ShowAs};
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
+
+use super::{Backend, Engine};
+use crate::calendar::{self, MeetingDraft};
+
+pub const LOAD_FAILED: &str = "We couldn't load your calendar.";
+pub const RESPONSE_FAILED: &str = "Could not send your response";
+pub const DELETE_FAILED: &str = "Could not delete the meeting";
+pub const MEET_NOW_FAILED: &str = "Could not start the meeting";
+const NOT_CONNECTED: &str = "Not connected to Teams yet";
+/// Upstream's subject for Meet now.
+const MEET_NOW_SUBJECT: &str = "Meet now";
+/// The cache keeps three months back and a year ahead, as Rusty Teams does.
+const CACHE_KEEP_DAYS: i64 = 90;
+const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
+
+impl Backend {
+    fn live_engine(&self) -> Result<Arc<Engine>, String> {
+        self.engine
+            .as_ref()
+            .and_then(|engine| engine.borrow().clone())
+            .ok_or_else(|| NOT_CONNECTED.to_owned())
+    }
+
+    /// What the cache has for the range, to show before the network answers.
+    pub fn cached_events(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
+        if self.demo {
+            return Vec::new();
+        }
+        let payloads = self
+            .store
+            .cached_calendar_events(from, to)
+            .unwrap_or_else(|error| {
+                log::warn!("calendar cache not read: {error}");
+                Vec::new()
+            });
+        payloads
+            .iter()
+            .filter_map(|payload| serde_json::from_str(payload).ok())
+            .collect()
+    }
+
+    /// The events of a range, from Teams; saved to the cache.
+    pub async fn load_events(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Result<Vec<CalendarEvent>, String> {
+        if self.demo {
+            return Ok(demo_events(from, to));
+        }
+        let engine = self.live_engine()?;
+        let store = self.store.clone();
+        crate::runtime::run(async move {
+            let events = Calendar::new(engine.remote().session())
+                .calendar_view(from, to)
+                .await
+                .map_err(|error| error.to_string())?;
+            save_cache(&store, from, to, &events);
+            Ok(events)
+        })
+        .await
+        .unwrap_or_else(|| Err(LOAD_FAILED.to_owned()))
+    }
+
+    /// The event with its attendees, location and description, which the list leaves out.
+    pub async fn event_details(&self, event: &CalendarEvent) -> Result<CalendarEvent, String> {
+        if self.demo {
+            return Ok(event.clone());
+        }
+        let engine = self.live_engine()?;
+        let mut event = event.clone();
+        crate::runtime::run(async move {
+            let details = Calendar::new(engine.remote().session())
+                .event_details(&event.object_id, event.ical_uid.as_deref())
+                .await
+                .map_err(|error| error.to_string())?;
+            chatsvc::apply_event_details(&mut event, &details);
+            Ok(event)
+        })
+        .await
+        .unwrap_or_else(|| Err(LOAD_FAILED.to_owned()))
+    }
+
+    /// Accept, Tentative or Decline, sent to the organizer as Teams does by default.
+    pub async fn respond(&self, event: &CalendarEvent, reply: Reply) -> Result<(), String> {
+        if self.demo {
+            demo_state()
+                .responses
+                .insert(event.object_id.clone(), response_for(reply));
+            return Ok(());
+        }
+        let engine = self.live_engine()?;
+        let (id, uid) = (event.object_id.clone(), event.ical_uid.clone());
+        crate::runtime::run(async move {
+            Calendar::new(engine.remote().session())
+                .respond(&id, uid.as_deref(), reply, true, "")
+                .await
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .unwrap_or_else(|| Err(RESPONSE_FAILED.to_owned()))
+    }
+
+    /// Deletes the event; for a meeting you organize, Teams sends the cancellation.
+    pub async fn delete_event(&self, event: &CalendarEvent) -> Result<(), String> {
+        if self.demo {
+            let mut state = demo_state();
+            state.deleted.insert(event.object_id.clone());
+            state
+                .created
+                .retain(|created| created.object_id != event.object_id);
+            return Ok(());
+        }
+        let engine = self.live_engine()?;
+        let (id, uid) = (event.object_id.clone(), event.ical_uid.clone());
+        crate::runtime::run(async move {
+            Calendar::new(engine.remote().session())
+                .delete_event(&id, uid.as_deref())
+                .await
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .unwrap_or_else(|| Err(DELETE_FAILED.to_owned()))
+    }
+
+    /// Creates a Teams meeting and invites the people. Their addresses are looked up when only
+    /// the person is known, and the times go in your mailbox's time zone, as in Rusty Teams.
+    pub async fn create_meeting(&self, draft: MeetingDraft) -> Result<CreatedEvent, String> {
+        if self.demo {
+            let mut state = demo_state();
+            state.serial += 1;
+            let event = demo_created(&draft, state.serial);
+            let created = CreatedEvent {
+                id: event.object_id.clone(),
+                join_url: event.join_url.clone(),
+            };
+            state.created.push(event);
+            return Ok(created);
+        }
+        let engine = self.live_engine()?;
+        crate::runtime::run(async move {
+            let graph = engine.remote();
+            let mut attendees = Vec::with_capacity(draft.people.len());
+            for invitee in &draft.people {
+                let looked_up = match (&invitee.mail, &invitee.user_id) {
+                    (None, Some(user_id)) => graph.user_mail(user_id).await.ok().flatten(),
+                    _ => None,
+                };
+                let address = invitee
+                    .mail
+                    .clone()
+                    .or(looked_up)
+                    .ok_or_else(|| format!("No email address found for {}.", invitee.name))?;
+                attendees.push(chatsvc::Attendee {
+                    name: invitee.name.clone(),
+                    address,
+                });
+            }
+            let time_zone_name = match graph.me().await {
+                Ok(me) => match me.mail.or(me.user_principal_name) {
+                    Some(mail) => graph.time_zone_name(&mail).await.ok().flatten(),
+                    None => None,
+                },
+                Err(_) => None,
+            };
+            let event = chatsvc::NewEvent {
+                subject: draft.subject,
+                start: draft.start,
+                end: draft.end,
+                local_start: draft.local_start,
+                local_end: draft.local_end,
+                time_zone_name,
+                attendees,
+                repeat: draft.repeat,
+                details: draft.details,
+                show_as: draft.show_as,
+            };
+            Calendar::new(graph.session())
+                .create_event(&event)
+                .await
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .unwrap_or_else(|| Err("The request was cancelled.".to_owned()))
+    }
+
+    /// Meet now: a new meeting to join at once; its link.
+    pub async fn meet_now(&self) -> Result<String, String> {
+        if self.demo {
+            return Ok(demo_join_url("meetnow"));
+        }
+        let engine = self.live_engine()?;
+        crate::runtime::run(async move {
+            Calendar::new(engine.remote().session())
+                .create_meet_now(MEET_NOW_SUBJECT)
+                .await
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .unwrap_or_else(|| Err(MEET_NOW_FAILED.to_owned()))
+    }
+}
+
+fn response_for(reply: Reply) -> ResponseType {
+    match reply {
+        Reply::Accept => ResponseType::Accepted,
+        Reply::Tentative => ResponseType::Tentative,
+        Reply::Decline => ResponseType::Declined,
+    }
+}
+
+fn cache_key(event: &CalendarEvent) -> String {
+    format!(
+        "{}:{}:{}@{}",
+        event.source.label(),
+        event.account_id.as_deref().unwrap_or_default(),
+        event.object_id,
+        event.start.timestamp()
+    )
+}
+
+fn save_cache(
+    store: &store::Store,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    events: &[CalendarEvent],
+) {
+    let rows: Vec<store::CachedCalendarEvent> = events
+        .iter()
+        .filter_map(|event| {
+            Some(store::CachedCalendarEvent {
+                key: cache_key(event),
+                start: event.start,
+                end: event.end,
+                payload: serde_json::to_string(event).ok()?,
+            })
+        })
+        .collect();
+    let now = Utc::now();
+    let keep = (
+        now - Duration::days(CACHE_KEEP_DAYS),
+        now + Duration::days(CACHE_KEEP_AHEAD_DAYS),
+    );
+    if let Err(error) = store.replace_calendar_events(from, to, &rows, keep) {
+        log::warn!("calendar cache not saved: {error}");
+    }
+}
+
+/// The demo's calendar changes: answers, deleted events and new meetings.
+#[derive(Default)]
+struct DemoState {
+    anchor: Option<DateTime<Utc>>,
+    responses: HashMap<String, ResponseType>,
+    deleted: HashSet<String>,
+    created: Vec<CalendarEvent>,
+    serial: u64,
+}
+
+fn demo_state() -> std::sync::MutexGuard<'static, DemoState> {
+    static STATE: std::sync::LazyLock<Mutex<DemoState>> = std::sync::LazyLock::new(Mutex::default);
+    STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A link the demo's meetings accept, in the format of upstream's demo.
+fn demo_join_url(id: &str) -> String {
+    format!(
+        "https://teams.microsoft.com/l/meetup-join/19%3ameeting_{id}%40thread.v2/0?context=%7b%22Tid%22%3a%22demo-tenant%22%2c%22Oid%22%3a%22demo-organizer%22%7d"
+    )
+}
+
+const MEI: &str = "Mei Lin";
+const JONAS: &str = "Jonas Weber";
+const PRIYA: &str = "Priya Natarajan";
+const TOMAS: &str = "Tomás Ortega";
+const YOU: &str = "Sam Sample";
+
+fn demo_meeting(
+    id: String,
+    subject: &str,
+    start: DateTime<Utc>,
+    minutes: i64,
+    organizer: &str,
+    response: ResponseType,
+) -> CalendarEvent {
+    let show_as = match response {
+        _ if subject.starts_with("Following: ") => ShowAs::Free,
+        ResponseType::Tentative | ResponseType::NotResponded => ShowAs::Tentative,
+        _ => ShowAs::Busy,
+    };
+    CalendarEvent {
+        join_url: Some(demo_join_url(&id)),
+        object_id: id,
+        subject: subject.to_owned(),
+        start,
+        end: start + Duration::minutes(minutes),
+        online: true,
+        organizer_name: Some(organizer.to_owned()),
+        response,
+        show_as,
+        location: Some("Microsoft Teams meeting".to_owned()),
+        ..Default::default()
+    }
+}
+
+/// The meetings close to the demo's start: one starting in three minutes, so Join and the
+/// reminder show up, and some later today and tomorrow. Upstream's `demo_events`.
+fn demo_near(anchor: DateTime<Utc>) -> Vec<CalendarEvent> {
+    let near = |id: &str, subject: &str, from_now: i64, minutes: i64, organizer: &str, response| {
+        demo_meeting(
+            format!("demo-near-{id}"),
+            subject,
+            anchor + Duration::minutes(from_now),
+            minutes,
+            organizer,
+            response,
+        )
+    };
+    let mut sync = near("sync", "Weekly sync", 3, 30, MEI, ResponseType::Accepted);
+    sync.thread_id = Some("demo-chat-sync".to_owned());
+    vec![
+        sync,
+        near(
+            "design",
+            "Design review",
+            240,
+            60,
+            JONAS,
+            ResponseType::NotResponded,
+        ),
+        near(
+            "roadmap",
+            "Roadmap sync",
+            420,
+            45,
+            YOU,
+            ResponseType::Organizer,
+        ),
+        near(
+            "planning",
+            "Planning",
+            1700,
+            45,
+            PRIYA,
+            ResponseType::Tentative,
+        ),
+    ]
+}
+
+/// A working week of meetings, with overlaps and all-day events. Upstream's `demo_week`.
+fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
+    let slots: [(&str, &str, i64, i64, i64, ResponseType); 8] = [
+        (
+            "Team standup",
+            MEI,
+            0,
+            9 * 60 + 30,
+            15,
+            ResponseType::Accepted,
+        ),
+        (
+            "Release review",
+            YOU,
+            0,
+            11 * 60,
+            60,
+            ResponseType::Organizer,
+        ),
+        (
+            "Customer sync",
+            PRIYA,
+            0,
+            11 * 60 + 30,
+            60,
+            ResponseType::NotResponded,
+        ),
+        (
+            "Team standup",
+            MEI,
+            1,
+            9 * 60 + 30,
+            15,
+            ResponseType::Accepted,
+        ),
+        (
+            "Architecture deep dive",
+            TOMAS,
+            2,
+            14 * 60,
+            90,
+            ResponseType::Tentative,
+        ),
+        ("1:1 Jonas", JONAS, 3, 10 * 60, 30, ResponseType::Accepted),
+        (
+            "Following: Design office hours",
+            TOMAS,
+            3,
+            13 * 60,
+            60,
+            ResponseType::Tentative,
+        ),
+        ("Sprint retro", MEI, 4, 15 * 60, 60, ResponseType::Accepted),
+    ];
+    let mut events: Vec<CalendarEvent> = slots
+        .iter()
+        .enumerate()
+        .map(
+            |(index, (subject, organizer, day, minute, minutes, response))| {
+                let start = calendar::midnight(monday + Duration::days(*day), &Local)
+                    + Duration::minutes(*minute);
+                let mut event = demo_meeting(
+                    format!("demo-week-{monday}-{index}"),
+                    subject,
+                    start,
+                    *minutes,
+                    organizer,
+                    *response,
+                );
+                if *subject == "1:1 Jonas" {
+                    with_demo_details(&mut event);
+                }
+                event
+            },
+        )
+        .collect();
+    let all_day = |id: &str, subject: &str, first: i64, days: i64, show_as| CalendarEvent {
+        object_id: format!("demo-week-{monday}-{id}"),
+        subject: subject.to_owned(),
+        start: calendar::midnight(monday + Duration::days(first), &Local),
+        end: calendar::midnight(monday + Duration::days(first + days), &Local),
+        all_day: true,
+        show_as,
+        // Your own entries: no Accept or Decline on them.
+        response: ResponseType::Organizer,
+        ..Default::default()
+    };
+    events.push(all_day(
+        "offsite",
+        "Team offsite",
+        3,
+        5,
+        ShowAs::WorkingElsewhere,
+    ));
+    events.push(all_day("away", "Mei Lin away", 1, 1, ShowAs::OutOfOffice));
+    events
+}
+
+/// One meeting with the roster and description a real invitation has, for the details.
+fn with_demo_details(event: &mut CalendarEvent) {
+    let attendee = |name: &str, response, required| EventAttendee {
+        name: name.to_owned(),
+        address: None,
+        response,
+        required,
+    };
+    event.attendees = vec![
+        attendee(JONAS, ResponseType::Organizer, true),
+        attendee(YOU, ResponseType::Accepted, true),
+        attendee(MEI, ResponseType::Accepted, true),
+        attendee(PRIYA, ResponseType::Tentative, true),
+        attendee(TOMAS, ResponseType::NotResponded, false),
+    ];
+    event.body_html = Some(
+        "<p>Release 42 follow-up and the hiring plan.</p>\
+         <p>________________________________________________________________________________</p>\
+         <p><b>Microsoft Teams meeting</b></p>\
+         <p>Meeting ID: 123 456 789 0<br>Passcode: demo</p>"
+            .to_owned(),
+    );
+}
+
+fn demo_created(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
+    let mut event = demo_meeting(
+        format!("demo-new-{serial}"),
+        &draft.subject,
+        draft.start,
+        (draft.end - draft.start).num_minutes(),
+        YOU,
+        ResponseType::Organizer,
+    );
+    event.show_as = draft.show_as;
+    event.attendees = draft
+        .people
+        .iter()
+        .map(|person| EventAttendee {
+            name: person.name.clone(),
+            address: person.mail.clone(),
+            response: ResponseType::NotResponded,
+            required: true,
+        })
+        .collect();
+    event.body_html = (!draft.details.is_empty()).then(|| {
+        draft
+            .details
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('\n', "<br>")
+    });
+    event
+}
+
+/// The demo's events in a range: its weeks, the meetings near the start, and your changes.
+fn demo_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
+    let mut state = demo_state();
+    let anchor = *state.anchor.get_or_insert_with(Utc::now);
+    let mut events = demo_near(anchor);
+    let mut monday = calendar::week_start(calendar::local_date(from, &Local));
+    while calendar::midnight(monday, &Local) < to {
+        events.extend(demo_week(monday));
+        monday += Duration::weeks(1);
+    }
+    events.extend(state.created.iter().cloned());
+    events.retain(|event| {
+        event.end > from && event.start < to && !state.deleted.contains(&event.object_id)
+    });
+    for event in &mut events {
+        if let Some(response) = state.responses.get(&event.object_id) {
+            event.response = *response;
+        }
+    }
+    events.sort_by_key(|event| (event.start, event.end));
+    events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_fills_every_week_of_a_range() {
+        let monday = calendar::week_start(calendar::local_date(Utc::now(), &Local));
+        let from = calendar::midnight(monday, &Local);
+        let to = calendar::midnight(monday + Duration::weeks(2), &Local);
+        let events = demo_events(from, to);
+        let standups = events
+            .iter()
+            .filter(|event| event.subject == "Team standup")
+            .count();
+        assert_eq!(standups, 4);
+        assert!(events.iter().any(|event| event.subject == "Weekly sync"));
+        assert!(events.windows(2).all(|pair| pair[0].start <= pair[1].start));
+    }
+}

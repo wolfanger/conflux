@@ -1,0 +1,1056 @@
+//! The calendar without GTK: which days a view shows, where meetings sit in the week grid, the
+//! agenda list, the New meeting form and meeting reminders.
+//!
+//! Ported from Rusty Teams: `crates/app-call-model/src/{week_grid,agenda,calendar_now}.rs` and
+//! `crates/app-state/src/call/{schedule,reminder,week}.rs`. Weeks start on Monday and the work
+//! week is Monday to Friday, upstream's defaults. Days are cut at local midnight in the zone
+//! passed in (the system's), not at a fixed offset, so a week across a clock change stays right.
+
+use std::collections::HashSet;
+
+use chatsvc::{CalendarEvent, Repeat, ResponseType, ShowAs};
+use chrono::{
+    DateTime, Datelike, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike,
+    Utc, Weekday,
+};
+
+pub const MINUTES_PER_DAY: i64 = 24 * 60;
+const MONTH_GRID_DAYS: i64 = 42;
+/// Join shows up this long before a meeting starts (Teams: 5 minutes).
+const JOIN_LEAD_MINUTES: i64 = 5;
+/// The agenda lists today and the six days after it.
+pub const AGENDA_DAYS: i64 = 7;
+/// Length of a new meeting when nothing else sets it (Teams: 30 minutes).
+pub const DEFAULT_LENGTH_MINUTES: i64 = 30;
+/// Steps of the New meeting time lists.
+pub const TIME_STEP_MINUTES: i64 = 30;
+/// Where the hour grid opens on a range without today: work start (8:00) minus half an hour.
+pub const WORK_START_MINUTE: i64 = 8 * 60;
+pub const WORK_START_LEAD_MINUTES: i64 = 30;
+/// Reminders: 5 minutes before the start, and once more when it starts (Teams' meeting toasts).
+const REMINDER_LEAD_MINUTES: i64 = 5;
+const REMINDER_GRACE_MINUTES: i64 = 5;
+pub const NO_TITLE: &str = "(No title)";
+pub const ALL_DAY: &str = "All day";
+const CANCELED_PREFIX: &str = "Canceled: ";
+const WORK_DAYS: [Weekday; 5] = [
+    Weekday::Mon,
+    Weekday::Tue,
+    Weekday::Wed,
+    Weekday::Thu,
+    Weekday::Fri,
+];
+
+/// The calendar's views, as in Teams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Span {
+    Day,
+    #[default]
+    WorkWeek,
+    Week,
+    Month,
+}
+
+impl Span {
+    pub const ALL: [Span; 4] = [Span::Day, Span::WorkWeek, Span::Week, Span::Month];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Span::Day => "Day",
+            Span::WorkWeek => "Work week",
+            Span::Week => "Week",
+            Span::Month => "Month",
+        }
+    }
+
+    /// Name for actions and toggles.
+    pub fn id(self) -> &'static str {
+        match self {
+            Span::Day => "day",
+            Span::WorkWeek => "work-week",
+            Span::Week => "week",
+            Span::Month => "month",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Span> {
+        Span::ALL.into_iter().find(|span| span.id() == id)
+    }
+
+    pub fn previous_label(self) -> &'static str {
+        match self {
+            Span::Day => "Go to previous day",
+            Span::WorkWeek | Span::Week => "Go to previous week",
+            Span::Month => "Go to previous month",
+        }
+    }
+
+    pub fn next_label(self) -> &'static str {
+        match self {
+            Span::Day => "Go to next day",
+            Span::WorkWeek | Span::Week => "Go to next week",
+            Span::Month => "Go to next month",
+        }
+    }
+
+    /// First date of the range that contains `date`.
+    pub fn start_for(self, date: NaiveDate) -> NaiveDate {
+        match self {
+            Span::Day => date,
+            Span::WorkWeek => work_week_for(date),
+            Span::Week => week_start(date),
+            Span::Month => month_grid_start(date),
+        }
+    }
+
+    pub fn shifted(self, start: NaiveDate, steps: i32) -> NaiveDate {
+        match self {
+            Span::Day => start + Duration::days(i64::from(steps)),
+            Span::WorkWeek | Span::Week => start + Duration::weeks(i64::from(steps)),
+            Span::Month => {
+                let month = month_shown(start);
+                let moved = if steps >= 0 {
+                    month.checked_add_months(Months::new(steps.unsigned_abs()))
+                } else {
+                    month.checked_sub_months(Months::new(steps.unsigned_abs()))
+                };
+                month_grid_start(moved.unwrap_or(month))
+            }
+        }
+    }
+
+    /// The dates the view draws, in column order. Work week keeps only work days.
+    pub fn dates(self, start: NaiveDate) -> Vec<NaiveDate> {
+        let run = |days: i64| (0..days).map(|day| start + Duration::days(day)).collect();
+        match self {
+            Span::Day => vec![start],
+            Span::Week => run(7),
+            Span::Month => run(MONTH_GRID_DAYS),
+            Span::WorkWeek => (0..7)
+                .map(|day| start + Duration::days(day))
+                .filter(|date| WORK_DAYS.contains(&date.weekday()))
+                .collect(),
+        }
+    }
+
+    /// The header title: "14–18 December 2026", "Monday, 14 December 2026", "December 2026".
+    pub fn title(self, start: NaiveDate) -> String {
+        match self {
+            Span::Month => month_shown(start).format("%B %Y").to_string(),
+            Span::Day => start.format("%A, %-d %B %Y").to_string(),
+            _ => {
+                let dates = self.dates(start);
+                let first = dates.first().copied().unwrap_or(start);
+                let last = dates.last().copied().unwrap_or(start);
+                range_label(first, last)
+            }
+        }
+    }
+
+    pub fn shows_hours(self) -> bool {
+        self != Span::Month
+    }
+}
+
+fn range_label(first: NaiveDate, last: NaiveDate) -> String {
+    if first.year() != last.year() {
+        format!(
+            "{} – {}",
+            first.format("%-d %B %Y"),
+            last.format("%-d %B %Y")
+        )
+    } else if first.month() != last.month() {
+        format!("{} – {}", first.format("%-d %B"), last.format("%-d %B %Y"))
+    } else {
+        format!("{}–{}", first.format("%-d"), last.format("%-d %B %Y"))
+    }
+}
+
+pub fn week_start(date: NaiveDate) -> NaiveDate {
+    date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
+}
+
+/// Start of the week Work week shows for `today`: on a weekend, the coming week, as in Teams.
+pub fn work_week_for(today: NaiveDate) -> NaiveDate {
+    let week = week_start(today);
+    let work_left = (0..7)
+        .map(|day| week + Duration::days(day))
+        .any(|date| date >= today && WORK_DAYS.contains(&date.weekday()));
+    if work_left {
+        week
+    } else {
+        week + Duration::weeks(1)
+    }
+}
+
+fn first_of_month(date: NaiveDate) -> NaiveDate {
+    date.with_day(1).unwrap_or(date)
+}
+
+pub fn month_grid_start(date: NaiveDate) -> NaiveDate {
+    week_start(first_of_month(date))
+}
+
+/// The month grid starts up to six days before the 1st, so a week in is always inside the month.
+pub fn month_shown(grid_start: NaiveDate) -> NaiveDate {
+    first_of_month(grid_start + Duration::weeks(1))
+}
+
+/// The instant `date` starts in `zone`; the earlier one when midnight happens twice.
+pub fn midnight<Tz: TimeZone>(date: NaiveDate, zone: &Tz) -> DateTime<Utc> {
+    let local = date.and_time(NaiveTime::MIN);
+    zone.from_local_datetime(&local)
+        .earliest()
+        // A clock change at midnight: the first moment that exists.
+        .or_else(|| {
+            zone.from_local_datetime(&(local + Duration::hours(1)))
+                .earliest()
+        })
+        .map_or_else(|| local.and_utc(), |time| time.with_timezone(&Utc))
+}
+
+/// UTC range from the first date's midnight to the midnight after the last date.
+pub fn dates_range<Tz: TimeZone>(dates: &[NaiveDate], zone: &Tz) -> (DateTime<Utc>, DateTime<Utc>) {
+    let first = dates.first().copied().unwrap_or_default();
+    let last = dates.last().copied().unwrap_or(first);
+    (
+        midnight(first, zone),
+        midnight(last + Duration::days(1), zone),
+    )
+}
+
+pub fn local_date<Tz: TimeZone>(at: DateTime<Utc>, zone: &Tz) -> NaiveDate {
+    at.with_timezone(zone).date_naive()
+}
+
+/// Minutes after local midnight.
+pub fn minute_of_day<Tz: TimeZone>(at: DateTime<Utc>, zone: &Tz) -> i64 {
+    let time = at.with_timezone(zone).time();
+    i64::from(time.hour()) * 60 + i64::from(time.minute())
+}
+
+/// Declined meetings leave the calendar, as in Teams.
+pub fn shown(event: &CalendarEvent) -> bool {
+    event.response != ResponseType::Declined
+}
+
+/// All-day events, plus timed ones that cover whole local days (holidays sent as 00:00 to 00:00).
+pub fn is_all_day<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> bool {
+    if event.all_day {
+        return true;
+    }
+    let start = event.start.with_timezone(zone);
+    let end = event.end.with_timezone(zone);
+    if start.time() != NaiveTime::MIN || end <= start {
+        return false;
+    }
+    end.time() == NaiveTime::MIN
+        || (end.date_naive() > start.date_naive()
+            && end.time() >= NaiveTime::from_hms_opt(23, 59, 0).unwrap_or(NaiveTime::MIN))
+}
+
+/// The dates an all-day event covers, end excluded. Teams sends the days as local midnight or
+/// as UTC midnight; whichever of the two is a midnight names the date.
+fn all_day_dates<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> (NaiveDate, NaiveDate) {
+    let date = |at: DateTime<Utc>| {
+        let local = at.with_timezone(zone);
+        if local.time() == NaiveTime::MIN || at.time() != NaiveTime::MIN {
+            local.date_naive()
+        } else {
+            at.date_naive()
+        }
+    };
+    let first = date(event.start);
+    let mut end = date(event.end);
+    if event.end.with_timezone(zone).time()
+        >= NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()
+    {
+        end += Duration::days(1);
+    }
+    (first, end.max(first + Duration::days(1)))
+}
+
+/// One timed meeting in a day column: its minutes and its lane among overlapping ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Block {
+    pub event: usize,
+    pub start_minute: i64,
+    pub end_minute: i64,
+    pub lane: usize,
+    pub lanes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Day {
+    pub date: NaiveDate,
+    /// All-day events (indexes into the events).
+    pub all_day: Vec<usize>,
+    pub blocks: Vec<Block>,
+}
+
+/// Lays `events` out over `dates`: all-day ones per day, timed ones as blocks in lanes.
+pub fn days<Tz: TimeZone>(events: &[CalendarEvent], dates: &[NaiveDate], zone: &Tz) -> Vec<Day> {
+    dates
+        .iter()
+        .map(|&date| {
+            let (day_start, day_end) = (
+                midnight(date, zone),
+                midnight(date.succ_opt().unwrap_or(date), zone),
+            );
+            let mut all_day = Vec::new();
+            let mut spans = Vec::new();
+            for (index, event) in events.iter().enumerate() {
+                if !shown(event) {
+                    continue;
+                }
+                if is_all_day(event, zone) {
+                    let (first, end) = all_day_dates(event, zone);
+                    if first <= date && date < end {
+                        all_day.push(index);
+                    }
+                    continue;
+                }
+                if event.end <= day_start || event.start >= day_end {
+                    continue;
+                }
+                let start_minute = (event.start.max(day_start) - day_start).num_minutes();
+                let end_minute = (event.end.min(day_end) - day_start).num_minutes();
+                spans.push((index, start_minute, end_minute.max(start_minute + 1)));
+            }
+            Day {
+                date,
+                all_day,
+                blocks: lay_out(spans),
+            }
+        })
+        .collect()
+}
+
+/// Overlapping meetings share the column side by side: each takes the first free lane, and a
+/// cluster of overlaps is as wide as its most crowded moment.
+fn lay_out(mut spans: Vec<(usize, i64, i64)>) -> Vec<Block> {
+    spans.sort_by_key(|&(index, start, end)| (start, std::cmp::Reverse(end), index));
+    let mut blocks: Vec<Block> = Vec::with_capacity(spans.len());
+    let mut cluster_start = 0;
+    let mut cluster_end = i64::MIN;
+    let mut lane_ends: Vec<i64> = Vec::new();
+    for (event, start, end) in spans {
+        if start >= cluster_end {
+            close_cluster(&mut blocks[cluster_start..], lane_ends.len());
+            cluster_start = blocks.len();
+            lane_ends.clear();
+        }
+        let lane = match lane_ends.iter().position(|&lane_end| lane_end <= start) {
+            Some(free) => {
+                lane_ends[free] = end;
+                free
+            }
+            None => {
+                lane_ends.push(end);
+                lane_ends.len() - 1
+            }
+        };
+        cluster_end = cluster_end.max(end);
+        blocks.push(Block {
+            event,
+            start_minute: start,
+            end_minute: end,
+            lane,
+            lanes: 1,
+        });
+    }
+    close_cluster(&mut blocks[cluster_start..], lane_ends.len());
+    blocks
+}
+
+fn close_cluster(blocks: &mut [Block], lanes: usize) {
+    for block in blocks {
+        block.lanes = lanes.max(1);
+    }
+}
+
+/// One all-day event drawn as a single bar across neighbouring days, as Outlook does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bar {
+    pub event: usize,
+    /// First and last column the bar covers.
+    pub first: usize,
+    pub last: usize,
+    /// The line the bar sits on; bars on one line never overlap.
+    pub lane: usize,
+}
+
+/// The all-day bars of one row of days. Bars that start earlier, and among those the longer
+/// ones, take the top lines.
+pub fn all_day_bars(days: &[Day]) -> Vec<Bar> {
+    let mut bars = Vec::new();
+    for (column, day) in days.iter().enumerate() {
+        for &event in &day.all_day {
+            if column > 0 && days[column - 1].all_day.contains(&event) {
+                continue;
+            }
+            let last = (column..days.len())
+                .take_while(|&next| days[next].all_day.contains(&event))
+                .last()
+                .unwrap_or(column);
+            bars.push(Bar {
+                event,
+                first: column,
+                last,
+                lane: 0,
+            });
+        }
+    }
+    bars.sort_by_key(|bar| (bar.first, std::cmp::Reverse(bar.last), bar.event));
+    let mut lanes: Vec<Vec<(usize, usize)>> = Vec::new();
+    for bar in &mut bars {
+        let free = |taken: &Vec<(usize, usize)>| {
+            taken
+                .iter()
+                .all(|&(first, last)| last < bar.first || first > bar.last)
+        };
+        let lane = match lanes.iter().position(free) {
+            Some(lane) => lane,
+            None => {
+                lanes.push(Vec::new());
+                lanes.len() - 1
+            }
+        };
+        lanes[lane].push((bar.first, bar.last));
+        bar.lane = lane;
+    }
+    bars
+}
+
+pub fn hour_label(hour: u32) -> String {
+    format!("{hour:02}:00")
+}
+
+pub fn subject(event: &CalendarEvent) -> String {
+    let subject = if event.subject.trim().is_empty() {
+        NO_TITLE
+    } else {
+        event.subject.trim()
+    };
+    if event.cancelled && !subject.starts_with(CANCELED_PREFIX) {
+        format!("{CANCELED_PREFIX}{subject}")
+    } else {
+        subject.to_owned()
+    }
+}
+
+/// "10:00 – 10:30", or "All day".
+pub fn time_label<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_all_day(event, zone) {
+        return ALL_DAY.to_owned();
+    }
+    let start = event.start.with_timezone(zone);
+    let end = event.end.with_timezone(zone);
+    if start.date_naive() == end.date_naive() || end.time() == NaiveTime::MIN {
+        format!("{} – {}", start.format("%H:%M"), end.format("%H:%M"))
+    } else {
+        format!(
+            "{} – {}",
+            start.format("%a %-d %b %H:%M"),
+            end.format("%a %-d %b %H:%M")
+        )
+    }
+}
+
+/// The When line of the details: "Tuesday, 15 December 2026 · 10:00 – 10:30".
+pub fn when_label<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if is_all_day(event, zone) {
+        let (first, end) = all_day_dates(event, zone);
+        let last = end - Duration::days(1);
+        return if first == last {
+            format!("{} · {ALL_DAY}", first.format("%A, %-d %B %Y"))
+        } else {
+            format!("{} · {ALL_DAY}", range_label(first, last))
+        };
+    }
+    let start = event.start.with_timezone(zone);
+    format!(
+        "{} · {}",
+        start.date_naive().format("%A, %-d %B %Y"),
+        time_label(event, zone)
+    )
+}
+
+/// Under the subject in the agenda: who organizes it, or that you do.
+pub fn detail(event: &CalendarEvent) -> String {
+    if event.response == ResponseType::Organizer {
+        return response_label(event.response).to_owned();
+    }
+    event.organizer_name.clone().unwrap_or_default()
+}
+
+pub fn response_label(response: ResponseType) -> &'static str {
+    match response {
+        ResponseType::Organizer => "Organizer",
+        ResponseType::Accepted => "Accepted",
+        ResponseType::Tentative => "Tentative",
+        ResponseType::Declined => "Declined",
+        ResponseType::NotResponded => "Didn't respond",
+    }
+}
+
+pub fn show_as_label(show_as: ShowAs) -> &'static str {
+    match show_as {
+        ShowAs::Free => "Free",
+        ShowAs::WorkingElsewhere => "Working elsewhere",
+        ShowAs::Tentative => "Tentative",
+        ShowAs::Busy => "Busy",
+        ShowAs::OutOfOffice => "Out of office",
+    }
+}
+
+/// Accept, Tentative and Decline are offered on invitations from someone else.
+pub fn can_respond(event: &CalendarEvent) -> bool {
+    event.response != ResponseType::Organizer && event.organizer_name.is_some() && !event.cancelled
+}
+
+/// The Teams link of an online meeting.
+pub fn join_url(event: &CalendarEvent) -> Option<&str> {
+    event
+        .join_url
+        .as_deref()
+        .filter(|_| event.online && !event.cancelled)
+}
+
+/// Join is offered from five minutes before the start until the end.
+pub fn join_available(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
+    join_url(event).is_some()
+        && now >= event.start - Duration::minutes(JOIN_LEAD_MINUTES)
+        && now < event.end
+}
+
+/// "Today", "Tomorrow", else "Thursday, 17 December".
+pub fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
+    if day == today {
+        "Today".to_owned()
+    } else if today.succ_opt() == Some(day) {
+        "Tomorrow".to_owned()
+    } else {
+        day.format("%A, %-d %B").to_string()
+    }
+}
+
+/// The agenda: what is left of today and the next six days, by day. Events are indexes.
+pub fn agenda<Tz: TimeZone>(
+    events: &[CalendarEvent],
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> Vec<(NaiveDate, Vec<usize>)> {
+    let today = local_date(now, zone);
+    let last_day = today + Duration::days(AGENDA_DAYS - 1);
+    let mut placed: Vec<(NaiveDate, usize)> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| !event.cancelled && shown(event) && event.end > now)
+        .map(|(index, event)| {
+            let start = if is_all_day(event, zone) {
+                all_day_dates(event, zone).0
+            } else {
+                local_date(event.start, zone)
+            };
+            (start.max(today), index)
+        })
+        .filter(|(day, _)| *day <= last_day)
+        .collect();
+    placed.sort_by_key(|&(day, index)| {
+        let event = &events[index];
+        (day, !is_all_day(event, zone), event.start, event.end)
+    });
+    let mut days: Vec<(NaiveDate, Vec<usize>)> = Vec::new();
+    for (date, index) in placed {
+        match days.last_mut() {
+            Some((last, indexes)) if *last == date => indexes.push(index),
+            _ => days.push((date, vec![index])),
+        }
+    }
+    days
+}
+
+/// Someone to invite: a person from your chats (their email looked up when sending), or an
+/// address typed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitee {
+    pub user_id: Option<String>,
+    pub name: String,
+    pub mail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeetingDraft {
+    pub subject: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub local_start: NaiveDateTime,
+    pub local_end: NaiveDateTime,
+    pub repeat: Repeat,
+    pub details: String,
+    pub show_as: ShowAs,
+    pub people: Vec<Invitee>,
+}
+
+/// A new meeting starts at the next half hour and lasts 30 minutes, as in Teams.
+pub fn default_window<Tz: TimeZone>(
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> (NaiveDateTime, NaiveDateTime) {
+    let local = now.with_timezone(zone).naive_local();
+    let past = i64::from(local.minute()) % TIME_STEP_MINUTES;
+    let start = local
+        .with_second(0)
+        .and_then(|time| time.with_nanosecond(0))
+        .unwrap_or(local)
+        - Duration::minutes(past)
+        + Duration::minutes(TIME_STEP_MINUTES);
+    (start, start + Duration::minutes(DEFAULT_LENGTH_MINUTES))
+}
+
+fn utc_of<Tz: TimeZone>(zone: &Tz, local: NaiveDateTime) -> Option<DateTime<Utc>> {
+    zone.from_local_datetime(&local)
+        .earliest()
+        .map(|moment| moment.with_timezone(&Utc))
+}
+
+/// What the New meeting form holds.
+#[derive(Debug, Clone)]
+pub struct FormValues {
+    pub subject: String,
+    pub date: NaiveDate,
+    pub start: NaiveTime,
+    pub end: NaiveTime,
+    pub repeat: Repeat,
+    pub details: String,
+    pub show_as: ShowAs,
+    pub people: Vec<Invitee>,
+}
+
+/// Checks the form as Rusty Teams does. An end at or before the start runs to the next day only
+/// when it is midnight ("23:30 – 00:00").
+pub fn draft_from_form<Tz: TimeZone>(
+    values: FormValues,
+    zone: &Tz,
+) -> Result<MeetingDraft, String> {
+    let subject = values.subject.trim();
+    if subject.is_empty() {
+        return Err("Add a title.".to_owned());
+    }
+    let local_start = values.date.and_time(values.start);
+    let end_date = if values.end == NaiveTime::MIN && values.start != NaiveTime::MIN {
+        values.date + Duration::days(1)
+    } else {
+        values.date
+    };
+    let local_end = end_date.and_time(values.end);
+    let start =
+        utc_of(zone, local_start).ok_or_else(|| "That start time does not exist.".to_owned())?;
+    let end = utc_of(zone, local_end).ok_or_else(|| "That end time does not exist.".to_owned())?;
+    if end <= start {
+        return Err("The end must be after the start.".to_owned());
+    }
+    Ok(MeetingDraft {
+        subject: subject.to_owned(),
+        start,
+        end,
+        local_start,
+        local_end,
+        repeat: values.repeat,
+        details: values.details.trim().to_owned(),
+        show_as: values.show_as,
+        people: values.people,
+    })
+}
+
+/// The times of the New meeting lists: every half hour of the day.
+pub fn time_choices() -> Vec<NaiveTime> {
+    (0..MINUTES_PER_DAY / TIME_STEP_MINUTES)
+        .filter_map(|step| {
+            let minutes = step * TIME_STEP_MINUTES;
+            NaiveTime::from_hms_opt((minutes / 60) as u32, (minutes % 60) as u32, 0)
+        })
+        .collect()
+}
+
+/// "10:30 (30 min)", "11:00 (1 h)", "11:30 (1.5 h)": the End list says how long it gets.
+pub fn end_choice_label(start: NaiveTime, end: NaiveTime) -> String {
+    let mut minutes = (end - start).num_minutes();
+    if minutes <= 0 {
+        minutes += MINUTES_PER_DAY;
+    }
+    let length = if minutes < 60 {
+        format!("{minutes} min")
+    } else if minutes % 60 == 0 {
+        format!("{} h", minutes / 60)
+    } else {
+        format!("{} h", minutes as f64 / 60.0)
+    };
+    format!("{} ({length})", end.format("%H:%M"))
+}
+
+/// Which reminder a meeting is due for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Phase {
+    Soon,
+    Started,
+}
+
+/// Online meetings you have not declined remind 5 minutes ahead and again at the start (for
+/// up to 5 minutes, never past the end), as Rusty Teams' meeting toasts do.
+pub fn phase_at(event: &CalendarEvent, now: DateTime<Utc>) -> Option<Phase> {
+    if event.all_day || join_url(event).is_none() || !shown(event) {
+        return None;
+    }
+    let opens = event.start - Duration::minutes(REMINDER_LEAD_MINUTES);
+    let started_until = event
+        .end
+        .min(event.start + Duration::minutes(REMINDER_GRACE_MINUTES));
+    if now >= opens && now < event.start {
+        Some(Phase::Soon)
+    } else {
+        (now >= event.start && now < started_until).then_some(Phase::Started)
+    }
+}
+
+/// "10:00 - starts in 4 min", "10:00 - started".
+pub fn reminder_text<Tz: TimeZone>(
+    event: &CalendarEvent,
+    phase: Phase,
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let clock = event.start.with_timezone(zone).format("%H:%M");
+    match phase {
+        Phase::Started => format!("{clock} - started"),
+        Phase::Soon => match ((event.start - now).num_seconds().max(0) + 59) / 60 {
+            0 => format!("{clock} - starting now"),
+            1 => format!("{clock} - starts in 1 min"),
+            minutes => format!("{clock} - starts in {minutes} min"),
+        },
+    }
+}
+
+/// Which reminders were shown, so each phase of a meeting shows once.
+#[derive(Debug, Default)]
+pub struct Reminders {
+    shown: HashSet<(String, Phase)>,
+}
+
+pub fn reminder_key(event: &CalendarEvent) -> String {
+    format!("{}@{}", event.object_id, event.start.timestamp())
+}
+
+impl Reminders {
+    /// The meetings (indexes) whose reminder is due now. Meetings that left the calendar are
+    /// forgotten.
+    pub fn due(&mut self, events: &[CalendarEvent], now: DateTime<Utc>) -> Vec<(usize, Phase)> {
+        let keys: HashSet<String> = events.iter().map(reminder_key).collect();
+        self.shown.retain(|(key, _)| keys.contains(key));
+        let mut due = Vec::new();
+        for (index, event) in events.iter().enumerate() {
+            let Some(phase) = phase_at(event, now) else {
+                continue;
+            };
+            if self.shown.insert((reminder_key(event), phase)) {
+                due.push((index, phase));
+            }
+        }
+        due
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::FixedOffset;
+
+    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Utc> {
+        date(y, m, d).and_hms_opt(h, min, 0).unwrap().and_utc()
+    }
+
+    fn event(id: &str, start: DateTime<Utc>, minutes: i64) -> CalendarEvent {
+        CalendarEvent {
+            object_id: id.to_owned(),
+            subject: format!("Meeting {id}"),
+            start,
+            end: start + Duration::minutes(minutes),
+            online: true,
+            join_url: Some(format!("https://teams.microsoft.com/l/meetup-join/{id}")),
+            organizer_name: Some("Mei Lin".to_owned()),
+            response: ResponseType::Accepted,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn views_start_on_monday_and_work_week_skips_to_the_next_one_on_weekends() {
+        let wednesday = date(2026, 12, 16);
+        assert_eq!(Span::Week.start_for(wednesday), date(2026, 12, 14));
+        assert_eq!(Span::WorkWeek.start_for(wednesday), date(2026, 12, 14));
+        assert_eq!(
+            Span::WorkWeek.start_for(date(2026, 12, 19)),
+            date(2026, 12, 21)
+        );
+        assert_eq!(Span::WorkWeek.dates(date(2026, 12, 14)).len(), 5);
+        assert_eq!(Span::Day.start_for(wednesday), wednesday);
+        // December 2026 starts on a Tuesday: the grid starts the Monday before.
+        assert_eq!(Span::Month.start_for(wednesday), date(2026, 11, 30));
+        assert_eq!(Span::Month.dates(date(2026, 11, 30)).len(), 42);
+    }
+
+    #[test]
+    fn moving_goes_by_day_week_or_month() {
+        assert_eq!(Span::Day.shifted(date(2026, 12, 31), 1), date(2027, 1, 1));
+        assert_eq!(
+            Span::Week.shifted(date(2026, 12, 14), -1),
+            date(2026, 12, 7)
+        );
+        let december = Span::Month.start_for(date(2026, 12, 1));
+        let january = Span::Month.shifted(december, 1);
+        assert_eq!(month_shown(january), date(2027, 1, 1));
+        assert_eq!(Span::Month.shifted(january, -1), december);
+    }
+
+    #[test]
+    fn titles_name_the_range() {
+        assert_eq!(
+            Span::WorkWeek.title(date(2026, 12, 14)),
+            "14–18 December 2026"
+        );
+        assert_eq!(
+            Span::Week.title(date(2026, 11, 30)),
+            "30 November – 6 December 2026"
+        );
+        assert_eq!(
+            Span::Week.title(date(2026, 12, 28)),
+            "28 December 2026 – 3 January 2027"
+        );
+        assert_eq!(
+            Span::Day.title(date(2026, 12, 15)),
+            "Tuesday, 15 December 2026"
+        );
+        assert_eq!(Span::Month.title(date(2026, 11, 30)), "December 2026");
+    }
+
+    #[test]
+    fn overlapping_meetings_share_the_column() {
+        let day = date(2026, 12, 15);
+        let events = vec![
+            event("a", at(2026, 12, 15, 9, 0), 60),
+            event("b", at(2026, 12, 15, 9, 30), 60),
+            event("c", at(2026, 12, 15, 11, 0), 30),
+        ];
+        let laid = days(&events, &[day], &Utc);
+        let blocks = &laid[0].blocks;
+        assert_eq!(blocks.len(), 3);
+        assert_eq!((blocks[0].lane, blocks[0].lanes), (0, 2));
+        assert_eq!((blocks[1].lane, blocks[1].lanes), (1, 2));
+        assert_eq!((blocks[2].lane, blocks[2].lanes), (0, 1));
+        assert_eq!((blocks[2].start_minute, blocks[2].end_minute), (660, 690));
+    }
+
+    #[test]
+    fn a_meeting_past_midnight_is_cut_per_day_and_declined_ones_leave() {
+        let late = event("late", at(2026, 12, 15, 23, 0), 120);
+        let mut declined = event("no", at(2026, 12, 15, 10, 0), 30);
+        declined.response = ResponseType::Declined;
+        let laid = days(
+            &[late, declined],
+            &[date(2026, 12, 15), date(2026, 12, 16)],
+            &Utc,
+        );
+        assert_eq!(laid[0].blocks.len(), 1);
+        assert_eq!(laid[0].blocks[0].end_minute, MINUTES_PER_DAY);
+        assert_eq!(laid[1].blocks[0].start_minute, 0);
+        assert_eq!(laid[1].blocks[0].end_minute, 60);
+    }
+
+    #[test]
+    fn all_day_events_land_on_their_days_whatever_zone_they_come_in() {
+        let rome = FixedOffset::east_opt(3600).unwrap();
+        let dates = [date(2026, 12, 15), date(2026, 12, 16), date(2026, 12, 17)];
+        // Sent as UTC midnight (one day).
+        let utc = CalendarEvent {
+            all_day: true,
+            start: at(2026, 12, 16, 0, 0),
+            end: at(2026, 12, 17, 0, 0),
+            ..Default::default()
+        };
+        // Sent as Rome midnight (two days).
+        let local = CalendarEvent {
+            all_day: true,
+            start: midnight(date(2026, 12, 15), &rome),
+            end: midnight(date(2026, 12, 17), &rome),
+            ..Default::default()
+        };
+        let laid = days(&[utc, local], &dates, &rome);
+        assert_eq!(laid[0].all_day, vec![1]);
+        assert_eq!(laid[1].all_day, vec![0, 1]);
+        assert!(laid[2].all_day.is_empty());
+        assert!(laid.iter().all(|day| day.blocks.is_empty()));
+        let bars = all_day_bars(&laid);
+        assert_eq!(bars.len(), 2);
+        assert_eq!(
+            (bars[0].event, bars[0].first, bars[0].last, bars[0].lane),
+            (1, 0, 1, 0)
+        );
+        assert_eq!(
+            (bars[1].event, bars[1].first, bars[1].last, bars[1].lane),
+            (0, 1, 1, 1)
+        );
+    }
+
+    #[test]
+    fn labels_say_when() {
+        let meeting = event("a", at(2026, 12, 15, 9, 0), 30);
+        assert_eq!(time_label(&meeting, &Utc), "09:00 – 09:30");
+        assert_eq!(
+            when_label(&meeting, &Utc),
+            "Tuesday, 15 December 2026 · 09:00 – 09:30"
+        );
+        let mut cancelled = meeting.clone();
+        cancelled.cancelled = true;
+        assert_eq!(subject(&cancelled), "Canceled: Meeting a");
+        assert!(join_url(&cancelled).is_none());
+        assert!(!can_respond(&cancelled));
+        let mut untitled = meeting;
+        untitled.subject = " ".to_owned();
+        assert_eq!(subject(&untitled), NO_TITLE);
+    }
+
+    #[test]
+    fn join_opens_five_minutes_before_the_start() {
+        let meeting = event("a", at(2026, 12, 15, 9, 0), 30);
+        assert!(!join_available(&meeting, at(2026, 12, 15, 8, 54)));
+        assert!(join_available(&meeting, at(2026, 12, 15, 8, 55)));
+        assert!(join_available(&meeting, at(2026, 12, 15, 9, 29)));
+        assert!(!join_available(&meeting, at(2026, 12, 15, 9, 30)));
+    }
+
+    #[test]
+    fn the_agenda_lists_the_coming_week_by_day() {
+        let now = at(2026, 12, 15, 10, 0);
+        let events = vec![
+            event("past", at(2026, 12, 15, 8, 0), 30),
+            event("today", at(2026, 12, 15, 14, 0), 30),
+            event("tomorrow", at(2026, 12, 16, 9, 0), 30),
+            event("far", at(2026, 12, 25, 9, 0), 30),
+            CalendarEvent {
+                object_id: "holiday".to_owned(),
+                all_day: true,
+                start: at(2026, 12, 16, 0, 0),
+                end: at(2026, 12, 17, 0, 0),
+                ..Default::default()
+            },
+        ];
+        let days = agenda(&events, now, &Utc);
+        assert_eq!(
+            days,
+            vec![
+                (date(2026, 12, 15), vec![1]),
+                (date(2026, 12, 16), vec![4, 2])
+            ]
+        );
+        assert_eq!(
+            day_heading(date(2026, 12, 16), date(2026, 12, 15)),
+            "Tomorrow"
+        );
+        assert_eq!(
+            day_heading(date(2026, 12, 17), date(2026, 12, 15)),
+            "Thursday, 17 December"
+        );
+    }
+
+    #[test]
+    fn a_new_meeting_starts_at_the_next_half_hour() {
+        let (start, end) = default_window(at(2026, 12, 15, 9, 10), &Utc);
+        assert_eq!(start, date(2026, 12, 15).and_hms_opt(9, 30, 0).unwrap());
+        assert_eq!(end, date(2026, 12, 15).and_hms_opt(10, 0, 0).unwrap());
+        let (start, _) = default_window(at(2026, 12, 15, 9, 30), &Utc);
+        assert_eq!(start, date(2026, 12, 15).and_hms_opt(10, 0, 0).unwrap());
+    }
+
+    #[test]
+    fn the_form_needs_a_title_and_an_end_after_the_start() {
+        let values = |subject: &str, start: (u32, u32), end: (u32, u32)| FormValues {
+            subject: subject.to_owned(),
+            date: date(2026, 12, 15),
+            start: NaiveTime::from_hms_opt(start.0, start.1, 0).unwrap(),
+            end: NaiveTime::from_hms_opt(end.0, end.1, 0).unwrap(),
+            repeat: Repeat::Never,
+            details: " Agenda ".to_owned(),
+            show_as: ShowAs::Busy,
+            people: Vec::new(),
+        };
+        assert_eq!(
+            draft_from_form(values(" ", (9, 0), (9, 30)), &Utc).unwrap_err(),
+            "Add a title."
+        );
+        assert_eq!(
+            draft_from_form(values("Sync", (9, 0), (8, 30)), &Utc).unwrap_err(),
+            "The end must be after the start."
+        );
+        let draft = draft_from_form(values(" Sync ", (9, 0), (9, 30)), &Utc).unwrap();
+        assert_eq!(draft.subject, "Sync");
+        assert_eq!(draft.details, "Agenda");
+        assert_eq!(draft.end - draft.start, Duration::minutes(30));
+        let late = draft_from_form(values("Late", (23, 30), (0, 0)), &Utc).unwrap();
+        assert_eq!(late.end, at(2026, 12, 16, 0, 0));
+    }
+
+    #[test]
+    fn end_choices_say_how_long() {
+        let time = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        assert_eq!(end_choice_label(time(9, 0), time(9, 30)), "09:30 (30 min)");
+        assert_eq!(end_choice_label(time(9, 0), time(10, 0)), "10:00 (1 h)");
+        assert_eq!(end_choice_label(time(9, 0), time(10, 30)), "10:30 (1.5 h)");
+        assert_eq!(time_choices().len(), 48);
+    }
+
+    #[test]
+    fn each_reminder_phase_shows_once() {
+        let meeting = event("a", at(2026, 12, 15, 9, 0), 30);
+        let events = vec![meeting.clone()];
+        let mut reminders = Reminders::default();
+        assert!(reminders.due(&events, at(2026, 12, 15, 8, 54)).is_empty());
+        assert_eq!(
+            reminders.due(&events, at(2026, 12, 15, 8, 56)),
+            vec![(0, Phase::Soon)]
+        );
+        assert!(reminders.due(&events, at(2026, 12, 15, 8, 58)).is_empty());
+        assert_eq!(
+            reminders.due(&events, at(2026, 12, 15, 9, 1)),
+            vec![(0, Phase::Started)]
+        );
+        assert!(reminders.due(&events, at(2026, 12, 15, 9, 6)).is_empty());
+        assert_eq!(
+            reminder_text(&meeting, Phase::Soon, at(2026, 12, 15, 8, 56), &Utc),
+            "09:00 - starts in 4 min"
+        );
+    }
+
+    #[test]
+    fn all_day_and_offline_events_do_not_remind() {
+        let mut offline = event("a", at(2026, 12, 15, 9, 0), 30);
+        offline.online = false;
+        assert_eq!(phase_at(&offline, at(2026, 12, 15, 8, 58)), None);
+        let mut declined = event("b", at(2026, 12, 15, 9, 0), 30);
+        declined.response = ResponseType::Declined;
+        assert_eq!(phase_at(&declined, at(2026, 12, 15, 8, 58)), None);
+    }
+}

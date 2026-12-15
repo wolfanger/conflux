@@ -3,6 +3,10 @@
 //! network as a [`Command`]. Changes come back as [`Event`]s on the GLib main loop.
 
 mod browser_host;
+mod calendar;
+pub use calendar::{
+    DELETE_FAILED, LOAD_FAILED as CALENDAR_LOAD_FAILED, MEET_NOW_FAILED, RESPONSE_FAILED,
+};
 pub mod demo;
 pub mod live;
 
@@ -26,7 +30,8 @@ const IMAGE_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
 const IMAGE_RETRIES: usize = 20;
 
 /// The sync engine once signed in; the UI reads through it what is not in the cache.
-pub(crate) type EngineWatch = watch::Receiver<Option<Arc<teams_core::SyncEngine<graph::Graph>>>>;
+pub(crate) type Engine = teams_core::SyncEngine<graph::Graph>;
+pub(crate) type EngineWatch = watch::Receiver<Option<Arc<Engine>>>;
 
 pub const META_USER_ID: &str = "me_user_id";
 pub const META_DISPLAY_NAME: &str = "me_display_name";

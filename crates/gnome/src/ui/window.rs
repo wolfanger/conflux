@@ -7,6 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use super::calendar::CalendarUi;
 use super::call::CallUi;
 use super::conversation::Conversation;
 use super::sidebar::Sidebar;
@@ -38,6 +39,8 @@ pub struct Window {
     /// Bumped on every conversation change, so a late running-meeting answer is dropped.
     join_check: Rc<Cell<u64>>,
     status: Rc<StatusMenu>,
+    calendar: Rc<CalendarUi>,
+    content_root: gtk::Stack,
 }
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -67,7 +70,14 @@ impl Window {
         }
 
         let status = StatusMenu::new(context.clone());
-        let sidebar = Sidebar::new(context.clone(), menu, status.button.upcast_ref());
+        let calls = CallUi::new(app, context.clone());
+        let calendar = CalendarUi::new(context.clone(), calls.clone(), settings.clone());
+        let sidebar = Sidebar::new(
+            context.clone(),
+            menu,
+            status.button.upcast_ref(),
+            &calendar.sidebar,
+        );
         let sidebar_page = adw::NavigationPage::builder()
             .title(crate::APP_NAME)
             .tag("sidebar")
@@ -122,7 +132,6 @@ impl Window {
         let video_action = gio::SimpleAction::new("video-call", None);
         video_action.set_enabled(false);
         window.add_action(&video_action);
-        let calls = CallUi::new(app, context.clone());
         let banner = adw::Banner::new("");
         let empty = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
@@ -138,10 +147,16 @@ impl Window {
         content_view.add_top_bar(&content_header);
         content_view.add_top_bar(&banner);
         content_view.set_content(Some(&content_stack));
+        // The chat or the calendar, after the sidebar's tab.
+        let content_root = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        content_root.add_named(&content_view, Some("chat"));
+        content_root.add_named(&calendar.content, Some("calendar"));
         let content_page = adw::NavigationPage::builder()
             .title("Chat")
             .tag("content")
-            .child(&content_view)
+            .child(&content_root)
             .build();
 
         let split = adw::NavigationSplitView::builder()
@@ -215,6 +230,8 @@ impl Window {
             join_button,
             join_check: Rc::default(),
             status,
+            calendar,
+            content_root,
         });
         {
             let weak = Rc::downgrade(&this);
@@ -243,6 +260,33 @@ impl Window {
                 action
                     .connect_enabled_notify(move |action| button.set_visible(action.is_enabled()));
             }
+        }
+        {
+            let weak = Rc::downgrade(&this);
+            this.calendar.set_toast(move |text| {
+                if let Some(window) = weak.upgrade() {
+                    window.toasts.add_toast(adw::Toast::new(text));
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            this.calendar.set_open_chat(move |id| {
+                if let Some(window) = weak.upgrade() {
+                    window.sidebar.show_page("chat");
+                    window.open_id(id);
+                }
+            });
+            let weak = Rc::downgrade(&this);
+            this.sidebar.connect_page(move |page| {
+                if let Some(window) = weak.upgrade() {
+                    let calendar = page == "calendar";
+                    window.content_root.set_visible_child_name(if calendar {
+                        "calendar"
+                    } else {
+                        "chat"
+                    });
+                    window.calendar.set_shown(calendar);
+                }
+            });
         }
         this.add_meeting_actions();
         this.connect_signals();
@@ -314,7 +358,12 @@ impl Window {
     fn handle(&self, event: Event) {
         match event {
             Event::Connection(connection) => {
+                let came_online = connection == Connection::Online
+                    && *self.connection.borrow() != Connection::Online;
                 *self.connection.borrow_mut() = connection;
+                if came_online {
+                    self.calendar.refresh();
+                }
                 self.update_root();
                 self.update_banner();
             }
@@ -504,6 +553,12 @@ impl Window {
             self.sidebar.mark_open(&target);
             self.open(target, true);
         }
+    }
+
+    /// The Calendar tab, e.g. from a meeting reminder.
+    pub fn show_calendar(&self) {
+        self.sidebar.show_page("calendar");
+        self.split.set_show_content(true);
     }
 
     pub fn calls(&self) -> Rc<CallUi> {

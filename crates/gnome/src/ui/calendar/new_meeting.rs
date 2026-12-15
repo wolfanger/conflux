@@ -1,0 +1,432 @@
+//! New meeting, with the fields of Rusty Teams' `new_meeting_dialog.rs` (texts from its
+//! `meeting.*` locale keys): title, people, date, start and end, repeat, show as and details.
+//! Every meeting gets a Teams link. People come from your 1:1 chats, or type an email address.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use chatsvc::{Repeat, ShowAs};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use gtk::glib;
+
+use super::CalendarUi;
+use crate::calendar::{self, FormValues, Invitee};
+
+const SHOW_AS: [ShowAs; 5] = ShowAs::ALL;
+
+type Redraw = Rc<dyn Fn()>;
+
+pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
+    let (start, end) = match at {
+        Some(start) => (
+            start,
+            start + Duration::minutes(calendar::DEFAULT_LENGTH_MINUTES),
+        ),
+        None => calendar::default_window(Utc::now(), &Local),
+    };
+    let times = calendar::time_choices();
+    let position =
+        |time: NaiveTime| times.iter().position(|choice| *choice == time).unwrap_or(0) as u32;
+
+    let dialog = adw::Dialog::builder()
+        .title("New meeting")
+        .content_width(480)
+        .content_height(640)
+        .build();
+    let cancel = gtk::Button::builder().label("Cancel").build();
+    let send = gtk::Button::builder()
+        .label("Save")
+        .css_classes(["suggested-action"])
+        .sensitive(false)
+        .build();
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    header.pack_start(&cancel);
+    header.pack_end(&send);
+    let page = adw::PreferencesPage::new();
+    let error = adw::Banner::new("");
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.add_top_bar(&error);
+    view.set_content(Some(&page));
+    dialog.set_child(Some(&view));
+
+    let main = adw::PreferencesGroup::builder()
+        .description("Teams meeting link is added")
+        .build();
+    let title = adw::EntryRow::builder().title("Add a title").build();
+    main.add(&title);
+    page.add(&main);
+
+    // People: suggestions from your chats as you type; an address is taken as it is.
+    let people_group = adw::PreferencesGroup::builder().title("People").build();
+    let people_entry = adw::EntryRow::builder()
+        .title("Invite people")
+        .show_apply_button(true)
+        .build();
+    people_group.add(&people_entry);
+    let invited: Rc<RefCell<Vec<Invitee>>> = Rc::default();
+    let invited_list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .margin_top(6)
+        .visible(false)
+        .build();
+    people_group.add(&invited_list);
+    let suggestions = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .margin_top(6)
+        .visible(false)
+        .build();
+    people_group.add(&suggestions);
+    page.add(&people_group);
+    let backend = &ui.context.backend;
+    let chats = backend.store.recent_chats(500).unwrap_or_default();
+    let candidates: Vec<Invitee> =
+        crate::calls::transfer_candidates(&chats, backend.me().as_deref(), None)
+            .into_iter()
+            .map(|candidate| Invitee {
+                user_id: candidate.person.user_id().map(str::to_owned),
+                name: candidate.person.name,
+                mail: None,
+            })
+            .collect();
+
+    let when = adw::PreferencesGroup::new();
+    let date = Rc::new(RefCell::new(start.date()));
+    let date_label = gtk::Label::new(Some(&date_text(start.date())));
+    let picker = gtk::Calendar::new();
+    select(&picker, start.date());
+    let date_button = gtk::MenuButton::builder()
+        .child(&date_label)
+        .valign(gtk::Align::Center)
+        .popover(&gtk::Popover::builder().child(&picker).build())
+        .build();
+    let date_row = adw::ActionRow::builder().title("Date").build();
+    date_row.add_suffix(&date_button);
+    when.add(&date_row);
+    let labels: Vec<String> = times
+        .iter()
+        .map(|time| time.format("%H:%M").to_string())
+        .collect();
+    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let start_row = adw::ComboRow::builder()
+        .title("Start")
+        .model(&gtk::StringList::new(&label_refs))
+        .selected(position(start.time()))
+        .build();
+    let end_model = gtk::StringList::new(&[]);
+    let end_row = adw::ComboRow::builder()
+        .title("End")
+        .model(&end_model)
+        .build();
+    when.add(&start_row);
+    when.add(&end_row);
+    let repeat_labels: Vec<&str> = Repeat::ALL.iter().map(|repeat| repeat.label()).collect();
+    let repeat_row = adw::ComboRow::builder()
+        .title("Repeat")
+        .model(&gtk::StringList::new(&repeat_labels))
+        .build();
+    when.add(&repeat_row);
+    let show_as_labels: Vec<&str> = SHOW_AS
+        .iter()
+        .map(|show_as| calendar::show_as_label(*show_as))
+        .collect();
+    let show_as_row = adw::ComboRow::builder()
+        .title("Show as")
+        .model(&gtk::StringList::new(&show_as_labels))
+        .selected(
+            SHOW_AS
+                .iter()
+                .position(|show_as| *show_as == ShowAs::Busy)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    when.add(&show_as_row);
+    page.add(&when);
+
+    let details_group = adw::PreferencesGroup::builder().title("Details").build();
+    let details = gtk::TextView::builder()
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .top_margin(8)
+        .bottom_margin(8)
+        .left_margin(8)
+        .right_margin(8)
+        .height_request(100)
+        .css_classes(["card"])
+        .build();
+    details_group.add(&details);
+    page.add(&details_group);
+
+    // The End list counts from the start: "10:30 (30 min)"; a new start keeps the length.
+    let end_times: Rc<RefCell<Vec<NaiveTime>>> = Rc::default();
+    let fill_end = {
+        let (times, end_times, end_model, end_row) = (
+            times.clone(),
+            end_times.clone(),
+            end_model.clone(),
+            end_row.clone(),
+        );
+        move |start: NaiveTime, end: NaiveTime| {
+            let after: Vec<NaiveTime> = (1..=times.len())
+                .map(|step| start + Duration::minutes(step as i64 * calendar::TIME_STEP_MINUTES))
+                .collect();
+            let labels: Vec<String> = after
+                .iter()
+                .map(|time| calendar::end_choice_label(start, *time))
+                .collect();
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            end_model.splice(0, end_model.n_items(), &refs);
+            end_row.set_selected(after.iter().position(|time| *time == end).unwrap_or(0) as u32);
+            *end_times.borrow_mut() = after;
+        }
+    };
+    fill_end(start.time(), end.time());
+    {
+        let (times, end_times, fill_end, end_row) = (
+            times.clone(),
+            end_times.clone(),
+            fill_end.clone(),
+            end_row.clone(),
+        );
+        let last_start = Rc::new(RefCell::new(start.time()));
+        start_row.connect_selected_notify(move |row| {
+            let Some(new_start) = times.get(row.selected() as usize).copied() else {
+                return;
+            };
+            let old_start = last_start.replace(new_start);
+            let old_end = end_times.borrow().get(end_row.selected() as usize).copied();
+            let length =
+                old_end.map_or(Duration::minutes(calendar::DEFAULT_LENGTH_MINUTES), |end| {
+                    let length = end - old_start;
+                    if length <= Duration::zero() {
+                        length + Duration::days(1)
+                    } else {
+                        length
+                    }
+                });
+            fill_end(new_start, new_start + length);
+        });
+    }
+    {
+        let (date, date_label, date_button) =
+            (date.clone(), date_label.clone(), date_button.clone());
+        picker.connect_day_selected(move |picker| {
+            let picked = picker.date();
+            if let Some(day) = NaiveDate::from_ymd_opt(
+                picked.year(),
+                picked.month() as u32,
+                picked.day_of_month() as u32,
+            ) {
+                *date.borrow_mut() = day;
+                date_label.set_label(&date_text(day));
+                date_button.popdown();
+            }
+        });
+    }
+
+    // People.
+    let redraw_people: Rc<dyn Fn()> = {
+        let (invited, invited_list, send, title) = (
+            invited.clone(),
+            invited_list.clone(),
+            send.clone(),
+            title.clone(),
+        );
+        let redraw: Rc<RefCell<Option<Redraw>>> = Rc::default();
+        let redraw_for_rows = redraw.clone();
+        let draw: Rc<dyn Fn()> = Rc::new(move || {
+            while let Some(child) = invited_list.first_child() {
+                invited_list.remove(&child);
+            }
+            for (index, person) in invited.borrow().iter().enumerate() {
+                let row = adw::ActionRow::builder()
+                    .title(&person.name)
+                    .subtitle(person.mail.clone().unwrap_or_default())
+                    .use_markup(false)
+                    .build();
+                row.add_prefix(&adw::Avatar::new(28, Some(&person.name), true));
+                let remove = gtk::Button::builder()
+                    .icon_name("list-remove-symbolic")
+                    .tooltip_text("Remove")
+                    .valign(gtk::Align::Center)
+                    .css_classes(["flat"])
+                    .build();
+                let (invited, redraw) = (invited.clone(), redraw_for_rows.clone());
+                remove.connect_clicked(move |_| {
+                    invited.borrow_mut().remove(index);
+                    if let Some(redraw) = redraw.borrow().as_ref() {
+                        redraw();
+                    }
+                });
+                row.add_suffix(&remove);
+                invited_list.append(&row);
+            }
+            invited_list.set_visible(!invited.borrow().is_empty());
+            // Teams sends an invitation when there are people, else it saves the event.
+            send.set_label(if invited.borrow().is_empty() {
+                "Save"
+            } else {
+                "Send"
+            });
+            send.set_sensitive(!title.text().trim().is_empty());
+        });
+        *redraw.borrow_mut() = Some(draw.clone());
+        draw
+    };
+    let add_person = {
+        let (invited, redraw_people, people_entry, suggestions) = (
+            invited.clone(),
+            redraw_people.clone(),
+            people_entry.clone(),
+            suggestions.clone(),
+        );
+        Rc::new(move |person: Invitee| {
+            let known = invited.borrow().iter().any(|other| {
+                (other.user_id.is_some() && other.user_id == person.user_id)
+                    || (other.mail.is_some() && other.mail == person.mail)
+            });
+            if !known {
+                invited.borrow_mut().push(person);
+            }
+            people_entry.set_text("");
+            suggestions.set_visible(false);
+            redraw_people();
+        })
+    };
+    {
+        let (suggestions, add_person) = (suggestions.clone(), add_person.clone());
+        people_entry.connect_changed(move |entry| {
+            while let Some(child) = suggestions.first_child() {
+                suggestions.remove(&child);
+            }
+            let query = entry.text().trim().to_lowercase();
+            if query.is_empty() {
+                suggestions.set_visible(false);
+                return;
+            }
+            let matches: Vec<&Invitee> = candidates
+                .iter()
+                .filter(|person| person.name.to_lowercase().contains(&query))
+                .take(5)
+                .collect();
+            for person in &matches {
+                let row = adw::ActionRow::builder()
+                    .title(&person.name)
+                    .use_markup(false)
+                    .activatable(true)
+                    .build();
+                row.add_prefix(&adw::Avatar::new(28, Some(&person.name), true));
+                let (person, add_person) = ((*person).clone(), add_person.clone());
+                row.connect_activated(move |_| add_person(person.clone()));
+                suggestions.append(&row);
+            }
+            suggestions.set_visible(!matches.is_empty());
+        });
+    }
+    {
+        let add_person = add_person.clone();
+        people_entry.connect_apply(move |entry| {
+            let text = entry.text().trim().to_owned();
+            if is_address(&text) {
+                add_person(Invitee {
+                    user_id: None,
+                    name: text.clone(),
+                    mail: Some(text),
+                });
+            }
+        });
+    }
+    {
+        let redraw_people = redraw_people.clone();
+        title.connect_changed(move |_| redraw_people());
+    }
+
+    cancel.connect_clicked({
+        let dialog = dialog.clone();
+        move |_| {
+            dialog.close();
+        }
+    });
+    let ui_weak = Rc::downgrade(ui);
+    let (shown_dialog, focus_title) = (dialog.clone(), title.clone());
+    send.connect_clicked(move |send| {
+        let Some(ui) = ui_weak.upgrade() else {
+            return;
+        };
+        let (Some(start), Some(end)) = (
+            times.get(start_row.selected() as usize).copied(),
+            end_times.borrow().get(end_row.selected() as usize).copied(),
+        ) else {
+            return;
+        };
+        let buffer = details.buffer();
+        let values = FormValues {
+            subject: title.text().to_string(),
+            date: *date.borrow(),
+            start,
+            end,
+            repeat: Repeat::ALL[repeat_row.selected() as usize % Repeat::ALL.len()],
+            details: buffer
+                .text(&buffer.start_iter(), &buffer.end_iter(), false)
+                .to_string(),
+            show_as: SHOW_AS[show_as_row.selected() as usize % SHOW_AS.len()],
+            people: invited.borrow().clone(),
+        };
+        let draft = match calendar::draft_from_form(values, &Local) {
+            Ok(draft) => draft,
+            Err(problem) => {
+                error.set_title(&problem);
+                error.set_revealed(true);
+                return;
+            }
+        };
+        error.set_revealed(false);
+        send.set_sensitive(false);
+        let (dialog, error, send) = (dialog.clone(), error.clone(), send.clone());
+        glib::spawn_future_local(async move {
+            match ui.context.backend.create_meeting(draft).await {
+                Ok(_) => {
+                    dialog.close();
+                    ui.changed();
+                }
+                Err(problem) => {
+                    log::warn!("meeting not created: {problem}");
+                    error.set_title(&problem);
+                    error.set_revealed(true);
+                    send.set_sensitive(true);
+                }
+            }
+        });
+    });
+    shown_dialog.present(Some(&ui.content));
+    focus_title.grab_focus();
+}
+
+fn date_text(date: NaiveDate) -> String {
+    date.format("%a %-d %B %Y").to_string()
+}
+
+fn select(picker: &gtk::Calendar, date: NaiveDate) {
+    if let Ok(day) = glib::DateTime::from_local(
+        date.year(),
+        date.month() as i32,
+        date.day() as i32,
+        0,
+        0,
+        0.0,
+    ) {
+        picker.select_day(&day);
+    }
+}
+
+fn is_address(text: &str) -> bool {
+    let Some((name, domain)) = text.split_once('@') else {
+        return false;
+    };
+    !name.is_empty() && domain.contains('.') && !text.contains(char::is_whitespace)
+}

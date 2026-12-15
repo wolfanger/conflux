@@ -232,6 +232,32 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build()
     };
+    // Meeting reminders: Join, and a click on the notification shows the calendar.
+    let join_meeting = {
+        let state = state.clone();
+        gio::ActionEntry::builder("join-meeting-link")
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .activate(move |_: &adw::Application, _, parameter| {
+                let Some(link) = parameter.and_then(|value| value.get::<String>()) else {
+                    return;
+                };
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.calls().join_link(&link);
+                }
+            })
+            .build()
+    };
+    let show_calendar = {
+        let state = state.clone();
+        gio::ActionEntry::builder("show-calendar")
+            .activate(move |_: &adw::Application, _, _| {
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.window.present();
+                    window.show_calendar();
+                }
+            })
+            .build()
+    };
     let accept = ring_action("accept-call", state, |calls, ring_id| {
         calls.accept(ring_id, AcceptMode::Audio)
     });
@@ -249,6 +275,8 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
         about,
         preferences,
         open,
+        join_meeting,
+        show_calendar,
         accept,
         accept_video,
         decline,
