@@ -389,19 +389,26 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
         add("Delete", "msg.delete");
     }
     // Any emoji as a reaction, as Teams' "More reactions": Teams' own key for it.
-    let chooser = gtk::EmojiChooser::new();
-    let message_id = item.id.clone();
-    chooser.connect_emoji_picked(move |chooser, glyph| {
-        let key = chatsvc::reaction_key(glyph);
-        let parameter = (message_id.as_str(), key.as_deref().unwrap_or_default()).to_variant();
-        let _ = chooser.activate_action("msg.react", Some(&parameter));
-    });
+    // Made when first opened: a chooser holds every emoji, too much for each row.
     let emoji = gtk::MenuButton::builder()
         .icon_name("face-smile-symbolic")
         .tooltip_text("More reactions")
-        .popover(&chooser)
         .css_classes(["flat", "circular"])
         .build();
+    let message_id = item.id.clone();
+    emoji.set_create_popup_func(move |button| {
+        if button.popover().is_some() {
+            return;
+        }
+        let chooser = gtk::EmojiChooser::new();
+        let message_id = message_id.clone();
+        chooser.connect_emoji_picked(move |chooser, glyph| {
+            let key = chatsvc::reaction_key(glyph);
+            let parameter = (message_id.as_str(), key.as_deref().unwrap_or_default()).to_variant();
+            let _ = chooser.activate_action("msg.react", Some(&parameter));
+        });
+        button.set_popover(Some(&chooser));
+    });
     bar.append(&emoji);
     let more = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
@@ -920,6 +927,22 @@ mod tests {
         let mut colored = plain.clone();
         colored.body_html = "<p>See <span style=\"color:#ff0000\">red</span></p>".to_owned();
         assert!(!editable(&colored));
+        // Saving would drop the quote of the message replied to.
+        let mut reply = plain.clone();
+        reply.body_html = format!(
+            "{}<p>Yes</p>",
+            teams_core::quote_html(&teams_core::QuoteInfo {
+                message_id: "0".to_owned(),
+                preview: "Lunch?".to_owned(),
+                sender_name: Some("Mei Lin".to_owned()),
+            })
+        );
+        assert!(!editable(&reply));
+        // The box can name people, not everyone.
+        let mut everyone = plain.clone();
+        everyone.body_html = "<p><at id=\"0\">Everyone</at> lunch</p>".to_owned();
+        everyone.mentions_json = r#"[{"name":"Everyone","id":0,"group":true}]"#.to_owned();
+        assert!(!editable(&everyone));
     }
 
     #[test]

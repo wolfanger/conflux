@@ -11,13 +11,13 @@ use std::ops::Range;
 
 use gtk::prelude::*;
 use gtk::{gdk, pango};
-use teams_core::{Draft, DraftLine, LineKind, Mark, MarkKind, MentionInput};
+use teams_core::{Draft, DraftLine, LineKind, Mark, MarkKind, MentionInput, Span};
 
 use crate::backend::Body;
 
 pub const BULLET: &str = "• ";
 pub const QUOTE: &str = "quote";
-pub const MENTION: &str = "mention";
+pub const MENTION_PREFIX: &str = "mention-";
 const LINK_PREFIX: &str = "link-";
 
 /// The inline formats the box offers.
@@ -187,6 +187,11 @@ fn runs(styles: &[Style], has: impl Fn(&Style) -> bool) -> Vec<Range<usize>> {
 
 /// Teams HTML for the box's lines; empty when there is no text.
 pub fn html_of(mut lines: Vec<DraftLine>) -> String {
+    // An empty list item is a marker left behind, not something to send.
+    lines.retain(|line| {
+        !(matches!(line.kind, LineKind::Bullet(_) | LineKind::Numbered(_))
+            && line.content.trim().is_empty())
+    });
     let blank = |line: &DraftLine| line.kind == LineKind::Text && line.content.trim().is_empty();
     while lines.last().is_some_and(blank) {
         lines.pop();
@@ -199,14 +204,12 @@ pub fn html_of(mut lines: Vec<DraftLine>) -> String {
     Draft::from_lines(&lines).to_html()
 }
 
-/// The people the "@Name" runs name, in their order: Teams matches them in order. A run that
-/// no longer spells someone (edited inside) is plain text.
-pub fn mentions_of(runs: &[String], known: &[MentionInput]) -> Vec<MentionInput> {
+/// The people the mention runs name, in their order: Teams matches them in order. A run that
+/// no longer spells its person's "@Name" (edited inside) is plain text.
+pub fn mentions_of(runs: &[(String, MentionInput)]) -> Vec<MentionInput> {
     runs.iter()
-        .filter_map(|run| {
-            let name = run.strip_prefix('@')?;
-            known.iter().find(|input| input.text == name).cloned()
-        })
+        .filter(|(text, input)| text.strip_prefix('@') == Some(input.text.as_str()))
+        .map(|(_, input)| input.clone())
         .collect()
 }
 
@@ -242,30 +245,59 @@ pub fn supported(draft: &Draft) -> bool {
 /// One of your messages as the box edits it: its formatting, and its mentions as "@Name" with
 /// the people they name. `None` when the box could not keep all of it.
 pub fn body_of(record: &store::MessageRecord) -> Option<Body> {
-    if record.deleted || !teams_core::quotes(record).is_empty() {
+    if record.deleted
+        || !teams_core::quotes(record).is_empty()
+        || teams_core::message_quote(record).is_some()
+    {
         return None;
     }
-    let draft = Draft::from_spans(&teams_core::message_spans(record));
+    let spans = teams_core::message_spans(record);
+    // A reply's quote and an org's own emoji have no place in the box: saving would drop them.
+    if spans.iter().any(lost_in_the_box) {
+        return None;
+    }
+    // Everyone, a channel, a team or a tag: the box can only name people.
+    if teams_core::mentions(record)
+        .iter()
+        .any(|info| info.user_id.is_none())
+    {
+        return None;
+    }
+    let draft = Draft::from_spans(&spans);
     if !supported(&draft) {
         return None;
     }
-    let mentions = teams_core::mentions(record)
-        .into_iter()
-        .filter_map(|info| {
-            let name = info.name.trim_start_matches('@');
-            Some(MentionInput::user(info.user_id.as_deref()?, name))
-        })
-        .collect();
+    let mentions = teams_core::user_mention_inputs(record);
     Some(Body {
         html: draft.to_html(),
         mentions,
     })
 }
 
-/// The box's tags. Links get one tag each, made by [`link_tag`].
+fn lost_in_the_box(span: &Span) -> bool {
+    match span {
+        Span::Quote { .. } | Span::CustomEmoji { .. } => true,
+        Span::Bold(children)
+        | Span::Italic(children)
+        | Span::Strike(children)
+        | Span::Superscript(children)
+        | Span::Subscript(children)
+        | Span::Sized(_, children)
+        | Span::Underline(children)
+        | Span::Colored { children, .. }
+        | Span::Indent { children, .. }
+        | Span::Heading { children, .. }
+        | Span::BlockQuote(children)
+        | Span::Link { children, .. } => children.iter().any(lost_in_the_box),
+        Span::List { items, .. } => items.iter().flatten().any(lost_in_the_box),
+        _ => false,
+    }
+}
+
+/// The box's tags. Links and mentions get one tag each, made by [`link_tag`] and
+/// [`mention_tag`].
 pub fn install_tags(buffer: &gtk::TextBuffer) {
     let table = buffer.tag_table();
-    let accent = gdk::RGBA::new(0.21, 0.52, 0.89, 1.0);
     let bold = gtk::TextTag::new(Some(Format::Bold.tag()));
     bold.set_weight(700);
     let italic = gtk::TextTag::new(Some(Format::Italic.tag()));
@@ -277,13 +309,10 @@ pub fn install_tags(buffer: &gtk::TextBuffer) {
     let code = gtk::TextTag::new(Some(Format::Code.tag()));
     code.set_family(Some("monospace"));
     code.set_background_rgba(Some(&gdk::RGBA::new(0.5, 0.5, 0.5, 0.18)));
-    let mention = gtk::TextTag::new(Some(MENTION));
-    mention.set_foreground_rgba(Some(&accent));
-    mention.set_weight(600);
     let quote = gtk::TextTag::new(Some(QUOTE));
     quote.set_left_margin(28);
     quote.set_foreground_rgba(Some(&gdk::RGBA::new(0.5, 0.5, 0.5, 1.0)));
-    for tag in [bold, italic, underline, strike, code, mention, quote] {
+    for tag in [bold, italic, underline, strike, code, quote] {
         table.add(&tag);
     }
 }
@@ -301,6 +330,87 @@ pub fn link_tag(
     buffer.tag_table().add(&tag);
     links.borrow_mut().insert(name, url.to_owned());
     tag
+}
+
+/// A tag for one mention, the person kept in `mentions` by the tag's name.
+pub fn mention_tag(
+    buffer: &gtk::TextBuffer,
+    mentions: &RefCell<HashMap<String, MentionInput>>,
+    input: &MentionInput,
+) -> gtk::TextTag {
+    let table = buffer.tag_table();
+    let mut number = mentions.borrow().len();
+    while table.lookup(&format!("{MENTION_PREFIX}{number}")).is_some() {
+        number += 1;
+    }
+    let name = format!("{MENTION_PREFIX}{number}");
+    let tag = gtk::TextTag::new(Some(&name));
+    tag.set_foreground_rgba(Some(&gdk::RGBA::new(0.21, 0.52, 0.89, 1.0)));
+    tag.set_weight(600);
+    table.add(&tag);
+    mentions.borrow_mut().insert(name, input.clone());
+    tag
+}
+
+/// Drops the link and mention tags: for a new text in the box.
+pub fn forget(
+    buffer: &gtk::TextBuffer,
+    links: &RefCell<HashMap<String, String>>,
+    mentions: &RefCell<HashMap<String, MentionInput>>,
+) {
+    let table = buffer.tag_table();
+    let names: Vec<String> = links
+        .borrow_mut()
+        .drain()
+        .map(|(name, _)| name)
+        .chain(mentions.borrow_mut().drain().map(|(name, _)| name))
+        .collect();
+    for name in names {
+        if let Some(tag) = table.lookup(&name) {
+            table.remove(&tag);
+        }
+    }
+}
+
+/// The name of the mention tag on the character at `iter`.
+pub fn mention_at(iter: &gtk::TextIter) -> Option<String> {
+    iter.tags().iter().find_map(|tag| {
+        tag.name()
+            .filter(|name| name.starts_with(MENTION_PREFIX))
+            .map(|name| name.to_string())
+    })
+}
+
+/// A mention edited so it no longer spells its person's "@Name" stops looking like one, since
+/// it is sent as plain text.
+pub fn prune_mentions(buffer: &gtk::TextBuffer, mentions: &RefCell<HashMap<String, MentionInput>>) {
+    let table = buffer.tag_table();
+    for (name, input) in mentions.borrow().iter() {
+        let Some(tag) = table.lookup(name) else {
+            continue;
+        };
+        let spelled = format!("@{}", input.text);
+        // Collected first: changing tags invalidates the iterators.
+        let mut wrong = Vec::new();
+        let mut at = buffer.start_iter();
+        while at.starts_tag(Some(&tag))
+            || (at.forward_to_tag_toggle(Some(&tag)) && at.starts_tag(Some(&tag)))
+        {
+            let mut end = at;
+            end.forward_to_tag_toggle(Some(&tag));
+            if buffer.text(&at, &end, false) != spelled {
+                wrong.push((at.offset(), end.offset()));
+            }
+            at = end;
+        }
+        for (start, end) in wrong {
+            buffer.remove_tag(
+                &tag,
+                &buffer.iter_at_offset(start),
+                &buffer.iter_at_offset(end),
+            );
+        }
+    }
 }
 
 fn has(iter: &gtk::TextIter, name: &str) -> bool {
@@ -322,18 +432,26 @@ pub fn is_quoted(iter: &gtk::TextIter) -> bool {
 }
 
 pub fn is_mention(iter: &gtk::TextIter) -> bool {
-    has(iter, MENTION)
+    mention_at(iter).is_some()
 }
 
 /// What the box holds, as Teams HTML with its mentions.
 pub fn read(
     buffer: &gtk::TextBuffer,
     links: &HashMap<String, String>,
-    known: &[MentionInput],
+    mentions: &HashMap<String, MentionInput>,
 ) -> Body {
     let mut lines = Vec::new();
-    let mut mention_runs = Vec::new();
-    let mut run = String::new();
+    let mut mention_runs: Vec<(String, MentionInput)> = Vec::new();
+    // The mention being read: its tag, its text, and the formats of its first character.
+    let mut run: Option<(String, String, Vec<Format>)> = None;
+    let mut flush = |run: &mut Option<(String, String, Vec<Format>)>| {
+        if let Some((tag, text, _)) = run.take()
+            && let Some(input) = mentions.get(&tag)
+        {
+            mention_runs.push((text, input.clone()));
+        }
+    };
     for index in 0..buffer.line_count() {
         let Some(mut iter) = buffer.iter_at_line(index) else {
             continue;
@@ -348,33 +466,48 @@ pub fn read(
                 tag.name()
                     .and_then(|name| links.get(name.as_str()).cloned())
             });
-            if is_mention(&iter) {
-                run.push(character);
-            } else if !run.is_empty() {
-                mention_runs.push(std::mem::take(&mut run));
+            let mention = mention_at(&iter);
+            if run.as_ref().map(|(tag, _, _)| tag) != mention.as_ref() {
+                flush(&mut run);
+                run = mention.map(|tag| (tag, String::new(), formats_at(&iter)));
             }
+            // A mention is sent as plain "@Name" in one format (Teams matches the text), so it
+            // takes the formats of its first character and no link.
+            let style = match run.as_mut() {
+                Some((_, text, formats)) => {
+                    text.push(character);
+                    Style {
+                        formats: formats.clone(),
+                        link: None,
+                    }
+                }
+                None => Style {
+                    formats: formats_at(&iter),
+                    link,
+                },
+            };
             text.push(character);
-            styles.push(Style {
-                formats: formats_at(&iter),
-                link,
-            });
+            styles.push(style);
             if !iter.forward_char() {
                 break;
             }
         }
-        if !run.is_empty() {
-            mention_runs.push(std::mem::take(&mut run));
-        }
+        flush(&mut run);
         lines.push(draft_line(&text, &styles, quote));
     }
     Body {
         html: html_of(lines),
-        mentions: mentions_of(&mention_runs, known),
+        mentions: mentions_of(&mention_runs),
     }
 }
 
 /// Puts a body in the box, with its formatting and mentions.
-pub fn write(buffer: &gtk::TextBuffer, body: &Body, links: &RefCell<HashMap<String, String>>) {
+pub fn write(
+    buffer: &gtk::TextBuffer,
+    body: &Body,
+    links: &RefCell<HashMap<String, String>>,
+    mentions: &RefCell<HashMap<String, MentionInput>>,
+) {
     buffer.set_text("");
     let lines = lines_of_html(&body.html);
     let mut quoted = Vec::new();
@@ -419,8 +552,14 @@ pub fn write(buffer: &gtk::TextBuffer, body: &Body, links: &RefCell<HashMap<Stri
         else {
             continue;
         };
-        buffer.apply_tag_by_name(MENTION, &start, &end);
-        from = end;
+        let (start, end) = (start.offset(), end.offset());
+        let tag = mention_tag(buffer, mentions, input);
+        buffer.apply_tag(
+            &tag,
+            &buffer.iter_at_offset(start),
+            &buffer.iter_at_offset(end),
+        );
+        from = buffer.iter_at_offset(end);
     }
 }
 
@@ -508,8 +647,20 @@ mod tests {
     #[test]
     fn mentions_follow_the_runs_that_still_spell_a_name() {
         let ana = MentionInput::user("demo-ana", "Ana Costa");
-        let runs = vec!["@Ana Costa".to_owned(), "@Ana Cos".to_owned()];
-        assert_eq!(mentions_of(&runs, std::slice::from_ref(&ana)), vec![ana]);
+        let runs = vec![
+            ("@Ana Costa".to_owned(), ana.clone()),
+            ("@Ana Cos".to_owned(), ana.clone()),
+        ];
+        assert_eq!(mentions_of(&runs), vec![ana]);
+    }
+
+    #[test]
+    fn an_empty_list_item_is_not_sent() {
+        let empty = |text: &str| draft_line(text, &[], false);
+        assert_eq!(html_of(vec![empty("\u{2022} ")]), "");
+        assert_eq!(html_of(vec![empty("1. ")]), "");
+        let html = html_of(vec![empty("\u{2022} milk"), empty("\u{2022} ")]);
+        assert_eq!(html.matches("<li>").count(), 1, "{html}");
     }
 
     #[test]

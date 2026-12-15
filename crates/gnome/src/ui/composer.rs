@@ -78,8 +78,11 @@ pub struct Composer {
     inserted: Cell<Option<(i32, i32)>>,
     /// Link addresses by their tag's name.
     links: RefCell<HashMap<String, String>>,
-    /// The people mentions in the box may name.
-    people: RefCell<Vec<MentionInput>>,
+    /// The person each mention tag names, by the tag's name.
+    mentions: RefCell<HashMap<String, MentionInput>>,
+    /// An empty last line that is quoted: it has no text to hold the tag, so the text typed
+    /// there is quoted when it comes.
+    pending_quote: Cell<Option<i32>>,
     mention_popover: gtk::Popover,
     mention_list: gtk::ListBox,
     mention_source: RefCell<Option<MentionSource>>,
@@ -317,7 +320,8 @@ impl Composer {
             pending: RefCell::default(),
             inserted: Cell::new(None),
             links: RefCell::default(),
-            people: RefCell::default(),
+            mentions: RefCell::default(),
+            pending_quote: Cell::new(None),
             mention_popover,
             mention_list,
             mention_source: RefCell::default(),
@@ -392,6 +396,7 @@ impl Composer {
             let moved = matches!(mark.name().as_deref(), Some("insert" | "selection_bound"));
             if moved && let Some(composer) = weak.upgrade() {
                 composer.sync_format_buttons();
+                composer.leave_mention();
             }
         });
 
@@ -400,6 +405,7 @@ impl Composer {
             if let Some(composer) = weak.upgrade() {
                 composer.format_inserted();
                 if !composer.quiet.get() {
+                    rich_text::prune_mentions(buffer, &composer.mentions);
                     composer.find_mention();
                 }
                 composer.placeholder.set_visible(buffer.char_count() == 0);
@@ -489,7 +495,12 @@ impl Composer {
                 composer.format_toggle.set_active(!shown);
                 return glib::Propagation::Stop;
             }
-            if key == gdk::Key::BackSpace && state.is_empty() && composer.remove_marker() {
+            let plain = !state.intersects(
+                gdk::ModifierType::SHIFT_MASK
+                    | gdk::ModifierType::CONTROL_MASK
+                    | gdk::ModifierType::ALT_MASK,
+            );
+            if key == gdk::Key::BackSpace && plain && composer.remove_marker() {
                 return glib::Propagation::Stop;
             }
             let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
@@ -527,7 +538,16 @@ impl Composer {
     }
 
     fn update_send(&self) {
-        let has_text = !self.text().trim().is_empty();
+        // A list marker alone is not a message.
+        let has_text = self.text().lines().any(|line| {
+            let marker = rich_text::marker_len(line);
+            !line
+                .chars()
+                .skip(marker)
+                .collect::<String>()
+                .trim()
+                .is_empty()
+        });
         let ready = match *self.mode.borrow() {
             // An edit may not empty the message: Delete is for that.
             Mode::Edit { .. } => has_text,
@@ -610,24 +630,21 @@ impl Composer {
         rich_text::read(
             &self.view.buffer(),
             &self.links.borrow(),
-            &self.people.borrow(),
+            &self.mentions.borrow(),
         )
     }
 
     /// Puts a message in the box, formatting and mentions included.
     pub fn set_body(&self, body: &Body) {
-        {
-            let mut people = self.people.borrow_mut();
-            for input in &body.mentions {
-                if !people.contains(input) {
-                    people.push(input.clone());
-                }
-            }
-        }
+        self.hide_mentions();
+        let buffer = self.view.buffer();
         self.quiet.set(true);
-        rich_text::write(&self.view.buffer(), body, &self.links);
+        buffer.set_text("");
+        rich_text::forget(&buffer, &self.links, &self.mentions);
+        rich_text::write(&buffer, body, &self.links, &self.mentions);
         self.quiet.set(false);
         self.pending.replace(None);
+        self.pending_quote.set(None);
     }
 
     /// What to keep as the conversation's draft: while editing, what was in the box before.
@@ -660,6 +677,7 @@ impl Composer {
 
     /// Back to a new message: no reply, no edit, no files. For another conversation.
     pub fn reset(&self) {
+        self.hide_mentions();
         if let Mode::Edit { before, .. } = self.mode.replace(Mode::New) {
             self.set_body(&before);
         }
@@ -726,23 +744,33 @@ impl Composer {
                 buffer.remove_tag_by_name(format.tag(), &from, &to);
             }
         }
-        buffer.remove_tag_by_name(rich_text::MENTION, &from, &to);
-        for name in self.links.borrow().keys() {
+        for name in self
+            .mentions
+            .borrow()
+            .keys()
+            .chain(self.links.borrow().keys())
+        {
             buffer.remove_tag_by_name(name, &from, &to);
         }
-        let text = buffer.text(&from, &to, false);
-        if !text.contains('\n') {
-            return;
-        }
+        // Quote belongs to the line: text typed in a quoted line is quoted, wherever in it, and
+        // a new line in a quote stays in it.
         let line = from.line();
-        if buffer
-            .iter_at_line(line)
-            .is_some_and(|start| rich_text::is_quoted(&start))
-        {
+        let mut before = from;
+        let line_start = buffer.iter_at_line(line);
+        let quoted = self.pending_quote.take() == Some(line)
+            || (!from.starts_line() && before.backward_char() && rich_text::is_quoted(&before))
+            || (!to.is_end() && rich_text::is_quoted(&to))
+            || line_start.is_some_and(|start| start != from && rich_text::is_quoted(&start));
+        if quoted {
             for index in line..=to.line() {
                 rich_text::tag_line(&buffer, rich_text::QUOTE, index);
             }
+            let last = buffer.line_count() - 1;
+            if to.line() == last && self.line_text(last).is_empty() {
+                self.pending_quote.set(Some(last));
+            }
         }
+        let text = buffer.text(&from, &to, false);
         if text == "\n" {
             // After this change has finished: the buffer must not change inside its signal.
             let weak = Rc::downgrade(self);
@@ -919,10 +947,13 @@ impl Composer {
     fn toggle_quote(&self) {
         let lines = self.selected_lines();
         let buffer = self.view.buffer();
+        let last = buffer.line_count() - 1;
+        let pending = self.pending_quote.get();
         let quoted = |line: i32| {
-            buffer
-                .iter_at_line(line)
-                .is_some_and(|start| rich_text::is_quoted(&start))
+            pending == Some(line)
+                || buffer
+                    .iter_at_line(line)
+                    .is_some_and(|start| !start.is_end() && rich_text::is_quoted(&start))
         };
         if lines.clone().all(quoted) {
             if let Some(start) = buffer.iter_at_line(*lines.start()) {
@@ -931,9 +962,14 @@ impl Composer {
                     .unwrap_or_else(|| buffer.end_iter());
                 buffer.remove_tag_by_name(rich_text::QUOTE, &start, &end);
             }
+            self.pending_quote.set(None);
         } else {
-            for line in lines {
+            for line in lines.clone() {
                 rich_text::tag_line(&buffer, rich_text::QUOTE, line);
+            }
+            // An empty last line has nothing to hold the tag yet.
+            if lines.contains(&last) && self.line_text(last).is_empty() {
+                self.pending_quote.set(Some(last));
             }
         }
         self.view.grab_focus();
@@ -990,7 +1026,16 @@ impl Composer {
         let buffer = self.view.buffer();
         let tag = rich_text::link_tag(&buffer, &self.links, &url);
         let (start, end) = match selected {
-            Some(range) => range,
+            Some((start, end)) => {
+                // A new address replaces the old one on that text.
+                let (from, to) = (buffer.iter_at_offset(start), buffer.iter_at_offset(end));
+                for name in self.links.borrow().keys() {
+                    if *name != tag.name().unwrap_or_default() {
+                        buffer.remove_tag_by_name(name, &from, &to);
+                    }
+                }
+                (start, end)
+            }
             None => {
                 let text = if shown.trim().is_empty() {
                     url.as_str()
@@ -1107,7 +1152,25 @@ impl Composer {
         self.mention_popover.popup();
     }
 
+    /// The cursor went somewhere else than the "@query" being typed: the list closes.
+    fn leave_mention(&self) {
+        let Some((offset, query)) = self.mention_query.borrow().clone() else {
+            return;
+        };
+        let buffer = self.view.buffer();
+        let cursor = buffer.iter_at_mark(&buffer.get_insert()).offset();
+        // One past the end too: the character just typed is in the buffer before the list
+        // hears of it.
+        let end = offset + 1 + query.chars().count() as i32 + 1;
+        if buffer.has_selection() || cursor <= offset || cursor > end {
+            self.hide_mentions();
+        }
+    }
+
     fn hide_mentions(&self) {
+        // A search still running for the old "@" must not open the list again.
+        self.mention_serial
+            .set(self.mention_serial.get().wrapping_add(1));
         self.mention_query.replace(None);
         self.mention_results.borrow_mut().clear();
         if self.mention_popover.is_visible() {
@@ -1132,12 +1195,22 @@ impl Composer {
         buffer.insert(&mut start, &format!("{spelled} "));
         let from = buffer.iter_at_offset(offset);
         let to = buffer.iter_at_offset(offset + spelled.chars().count() as i32);
-        buffer.apply_tag_by_name(rich_text::MENTION, &from, &to);
-        self.quiet.set(false);
-        let mut people = self.people.borrow_mut();
-        if !people.contains(&input) {
-            people.push(input);
+        let (from, to) = (from.offset(), to.offset());
+        let tag = rich_text::mention_tag(&buffer, &self.mentions, &input);
+        buffer.apply_tag(
+            &tag,
+            &buffer.iter_at_offset(from),
+            &buffer.iter_at_offset(to),
+        );
+        // In a quoted line the mention is quoted too.
+        let line = buffer.iter_at_offset(from).line();
+        if buffer
+            .iter_at_line(line)
+            .is_some_and(|start| rich_text::is_quoted(&start))
+        {
+            rich_text::tag_line(&buffer, rich_text::QUOTE, line);
         }
+        self.quiet.set(false);
     }
 
     /// The files attached and not sent yet.
