@@ -49,6 +49,8 @@ struct State {
     /// Today and the next six days: the agenda and the reminders.
     agenda: Vec<CalendarEvent>,
     request: u64,
+    /// Like `request`, for the agenda: a late answer must not bring back what changed since.
+    agenda_request: u64,
     reminders: calendar::Reminders,
     /// The grid scrolls to the morning (or now) once per shown range.
     scrolled_for: Option<(Span, NaiveDate)>,
@@ -265,6 +267,7 @@ impl CalendarUi {
                 events: Vec::new(),
                 agenda: Vec::new(),
                 request: 0,
+                agenda_request: 0,
                 reminders: calendar::Reminders::default(),
                 scrolled_for: None,
             }),
@@ -342,6 +345,10 @@ impl CalendarUi {
         self.spans.connect_active_name_notify(move |spans| {
             let span = spans.active_name().as_deref().and_then(Span::from_id);
             if let (Some(this), Some(span)) = (weak.upgrade(), span) {
+                // Set from code with the range already chosen (a month day opens its Day).
+                if this.state.borrow().span == span {
+                    return;
+                }
                 let anchor = this.anchor_date();
                 {
                     let mut state = this.state.borrow_mut();
@@ -414,8 +421,14 @@ impl CalendarUi {
     }
 
     fn show_day(self: &Rc<Self>, date: NaiveDate) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.span = Span::Day;
+            state.start = date;
+            state.scrolled_for = None;
+        }
         self.spans.set_active_name(Some(Span::Day.id()));
-        self.show_date(date);
+        self.show_range(true);
     }
 
     fn shift(self: &Rc<Self>, steps: i32) {
@@ -478,17 +491,23 @@ impl CalendarUi {
             .map(|day| today + Duration::days(day))
             .collect();
         let (from, to) = calendar::dates_range(&dates, &Local);
-        {
+        let request = {
             let cached = self.context.backend.cached_events(from, to);
             let mut state = self.state.borrow_mut();
             if state.agenda.is_empty() {
                 state.agenda = cached;
             }
-        }
+            state.agenda_request += 1;
+            state.agenda_request
+        };
         self.draw_agenda();
         let this = self.clone();
         glib::spawn_future_local(async move {
-            match this.context.backend.load_events(from, to).await {
+            let loaded = this.context.backend.load_events(from, to).await;
+            if this.state.borrow().agenda_request != request {
+                return;
+            }
+            match loaded {
                 Ok(events) => {
                     this.state.borrow_mut().agenda = events;
                     this.draw_agenda();

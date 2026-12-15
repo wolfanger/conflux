@@ -313,8 +313,19 @@ pub fn days<Tz: TimeZone>(events: &[CalendarEvent], dates: &[NaiveDate], zone: &
                 if event.end <= day_start || event.start >= day_end {
                     continue;
                 }
-                let start_minute = (event.start.max(day_start) - day_start).num_minutes();
-                let end_minute = (event.end.min(day_end) - day_start).num_minutes();
+                // Clock minutes, as the hour labels: on a clock-change day the real minutes
+                // since midnight would put a 10:00 meeting in the 11:00 row.
+                let start_minute = if event.start > day_start {
+                    minute_of_day(event.start, zone)
+                } else {
+                    0
+                };
+                let end_minute = if event.end < day_end {
+                    minute_of_day(event.end, zone)
+                } else {
+                    MINUTES_PER_DAY
+                };
+                let end_minute = end_minute.min(MINUTES_PER_DAY);
                 spans.push((index, start_minute, end_minute.max(start_minute + 1)));
             }
             Day {
@@ -449,7 +460,9 @@ where
     }
     let start = event.start.with_timezone(zone);
     let end = event.end.with_timezone(zone);
-    if start.date_naive() == end.date_naive() || end.time() == NaiveTime::MIN {
+    let ends_at_next_midnight =
+        end.time() == NaiveTime::MIN && end.date_naive() == start.date_naive() + Duration::days(1);
+    if start.date_naive() == end.date_naive() || ends_at_next_midnight {
         format!("{} – {}", start.format("%H:%M"), end.format("%H:%M"))
     } else {
         format!(
@@ -552,7 +565,14 @@ pub fn agenda<Tz: TimeZone>(
     let mut placed: Vec<(NaiveDate, usize)> = events
         .iter()
         .enumerate()
-        .filter(|(_, event)| !event.cancelled && shown(event) && event.end > now)
+        .filter(|(_, event)| {
+            let ahead = if is_all_day(event, zone) {
+                all_day_dates(event, zone).1 > today
+            } else {
+                event.end > now
+            };
+            !event.cancelled && shown(event) && ahead
+        })
         .map(|(index, event)| {
             let start = if is_all_day(event, zone) {
                 all_day_dates(event, zone).0
@@ -634,8 +654,8 @@ pub struct FormValues {
     pub people: Vec<Invitee>,
 }
 
-/// Checks the form as Rusty Teams does. An end at or before the start runs to the next day only
-/// when it is midnight ("23:30 – 00:00").
+/// Checks the form as Rusty Teams does. The End list counts from the start, so an end at or
+/// before the start is on the next day ("23:00 – 01:00 (2 h)").
 pub fn draft_from_form<Tz: TimeZone>(
     values: FormValues,
     zone: &Tz,
@@ -645,7 +665,7 @@ pub fn draft_from_form<Tz: TimeZone>(
         return Err("Add a title.".to_owned());
     }
     let local_start = values.date.and_time(values.start);
-    let end_date = if values.end == NaiveTime::MIN && values.start != NaiveTime::MIN {
+    let end_date = if values.end <= values.start {
         values.date + Duration::days(1)
     } else {
         values.date
@@ -986,7 +1006,7 @@ mod tests {
     }
 
     #[test]
-    fn the_form_needs_a_title_and_an_end_after_the_start() {
+    fn the_form_needs_a_title_and_an_earlier_end_is_the_next_day() {
         let values = |subject: &str, start: (u32, u32), end: (u32, u32)| FormValues {
             subject: subject.to_owned(),
             date: date(2026, 12, 15),
@@ -1001,10 +1021,8 @@ mod tests {
             draft_from_form(values(" ", (9, 0), (9, 30)), &Utc).unwrap_err(),
             "Add a title."
         );
-        assert_eq!(
-            draft_from_form(values("Sync", (9, 0), (8, 30)), &Utc).unwrap_err(),
-            "The end must be after the start."
-        );
+        let night = draft_from_form(values("Night", (23, 0), (1, 0)), &Utc).unwrap();
+        assert_eq!(night.end - night.start, Duration::hours(2));
         let draft = draft_from_form(values(" Sync ", (9, 0), (9, 30)), &Utc).unwrap();
         assert_eq!(draft.subject, "Sync");
         assert_eq!(draft.details, "Agenda");
@@ -1052,5 +1070,35 @@ mod tests {
         let mut declined = event("b", at(2026, 12, 15, 9, 0), 30);
         declined.response = ResponseType::Declined;
         assert_eq!(phase_at(&declined, at(2026, 12, 15, 8, 58)), None);
+    }
+
+    #[test]
+    fn a_clock_change_day_keeps_meetings_in_their_hour_rows() {
+        // Central Europe falls back on 25 October 2026: that day has 25 hours.
+        let berlin = chatsvc::ical::resolve_tzid("W. Europe Standard Time").unwrap();
+        let day = date(2026, 10, 25);
+        let start = berlin
+            .from_local_datetime(&day.and_hms_opt(10, 0, 0).unwrap())
+            .single()
+            .unwrap()
+            .with_timezone(&Utc);
+        let late = berlin
+            .from_local_datetime(&day.and_hms_opt(23, 0, 0).unwrap())
+            .single()
+            .unwrap()
+            .with_timezone(&Utc);
+        let events = [event("a", start, 30), event("b", late, 30)];
+        let days = days(&events, &[day], &berlin);
+        let minutes: Vec<_> = days[0]
+            .blocks
+            .iter()
+            .map(|block| (block.start_minute, block.end_minute))
+            .collect();
+        assert_eq!(minutes, [(600, 630), (1380, 1410)]);
+        let long = event("c", at(2026, 12, 15, 10, 0), 38 * 60);
+        assert_eq!(
+            time_label(&long, &Utc),
+            "Tue 15 Dec 10:00 – Thu 17 Dec 00:00"
+        );
     }
 }

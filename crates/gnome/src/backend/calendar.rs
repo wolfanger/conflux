@@ -173,6 +173,10 @@ impl Backend {
                 },
                 Err(_) => None,
             };
+            // The clock times are this computer's: the mailbox zone may label them only when
+            // it is the same zone, else Teams would invite everyone for the wrong hour.
+            let time_zone_name = time_zone_name
+                .filter(|name| same_zone(name, draft.start) && same_zone(name, draft.end));
             let event = chatsvc::NewEvent {
                 subject: draft.subject,
                 start: draft.start,
@@ -551,4 +555,14 @@ mod tests {
         assert!(events.iter().any(|event| event.subject == "Weekly sync"));
         assert!(events.windows(2).all(|pair| pair[0].start <= pair[1].start));
     }
+}
+
+/// Whether a Windows or IANA zone name has this computer's offset at that moment.
+fn same_zone(name: &str, moment: DateTime<Utc>) -> bool {
+    use chrono::{Offset, TimeZone};
+    let Some(zone) = chatsvc::ical::resolve_tzid(name) else {
+        return false;
+    };
+    let utc = moment.naive_utc();
+    zone.offset_from_utc_datetime(&utc).fix() == chrono::Local.offset_from_utc_datetime(&utc).fix()
 }

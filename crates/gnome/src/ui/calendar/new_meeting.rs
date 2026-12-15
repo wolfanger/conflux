@@ -3,7 +3,7 @@
 //! Every meeting gets a Teams link. People come from your 1:1 chats, or type an email address.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use chatsvc::{Repeat, ShowAs};
@@ -14,8 +14,6 @@ use super::CalendarUi;
 use crate::calendar::{self, FormValues, Invitee};
 
 const SHOW_AS: [ShowAs; 5] = ShowAs::ALL;
-
-type Redraw = Rc<dyn Fn()>;
 
 pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     let (start, end) = match at {
@@ -214,7 +212,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     }
     {
         let (date, date_label, date_button) =
-            (date.clone(), date_label.clone(), date_button.clone());
+            (date.clone(), date_label.clone(), date_button.downgrade());
         picker.connect_day_selected(move |picker| {
             let picked = picker.date();
             if let Some(day) = NaiveDate::from_ymd_opt(
@@ -224,7 +222,9 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             ) {
                 *date.borrow_mut() = day;
                 date_label.set_label(&date_text(day));
-                date_button.popdown();
+                if let Some(date_button) = date_button.upgrade() {
+                    date_button.popdown();
+                }
             }
         });
     }
@@ -237,7 +237,8 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             send.clone(),
             title.clone(),
         );
-        let redraw: Rc<RefCell<Option<Redraw>>> = Rc::default();
+        // Weak: the rows' remove buttons must not keep the dialog alive.
+        let redraw: Rc<RefCell<Option<Weak<dyn Fn()>>>> = Rc::default();
         let redraw_for_rows = redraw.clone();
         let draw: Rc<dyn Fn()> = Rc::new(move || {
             while let Some(child) = invited_list.first_child() {
@@ -259,7 +260,8 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
                 let (invited, redraw) = (invited.clone(), redraw_for_rows.clone());
                 remove.connect_clicked(move |_| {
                     invited.borrow_mut().remove(index);
-                    if let Some(redraw) = redraw.borrow().as_ref() {
+                    let redraw = redraw.borrow().as_ref().and_then(Weak::upgrade);
+                    if let Some(redraw) = redraw {
                         redraw();
                     }
                 });
@@ -275,7 +277,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             });
             send.set_sensitive(!title.text().trim().is_empty());
         });
-        *redraw.borrow_mut() = Some(draw.clone());
+        *redraw.borrow_mut() = Some(Rc::downgrade(&draw));
         draw
     };
     let add_person = {
@@ -347,13 +349,16 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     }
 
     cancel.connect_clicked({
-        let dialog = dialog.clone();
+        let dialog = dialog.downgrade();
         move |_| {
-            dialog.close();
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
         }
     });
     let ui_weak = Rc::downgrade(ui);
     let (shown_dialog, focus_title) = (dialog.clone(), title.clone());
+    let dialog = dialog.downgrade();
     send.connect_clicked(move |send| {
         let Some(ui) = ui_weak.upgrade() else {
             return;
@@ -391,7 +396,9 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         glib::spawn_future_local(async move {
             match ui.context.backend.create_meeting(draft).await {
                 Ok(_) => {
-                    dialog.close();
+                    if let Some(dialog) = dialog.upgrade() {
+                        dialog.close();
+                    }
                     ui.changed();
                 }
                 Err(problem) => {

@@ -3,6 +3,7 @@
 //! organizer, the attendees with their answers and the description. Teams' list leaves the
 //! roster and the description out, so they are fetched when the dialog opens.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -24,25 +25,34 @@ pub fn show(ui: &Rc<CalendarUi>, event: &CalendarEvent) {
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&page));
     dialog.set_child(Some(&view));
-    fill(ui, &dialog, &page, event);
+    // The answer sent from this dialog, kept when it is rebuilt with the details.
+    let sent: Answered = Rc::default();
+    let demo = ui.context.backend.demo;
+    fill(ui, &dialog, &page, event, demo, &sent);
     dialog.present(Some(&ui.content));
-    if ui.context.backend.demo {
+    if demo {
         return;
     }
     let (ui, event) = (ui.clone(), event.clone());
     glib::spawn_future_local(async move {
         match ui.context.backend.event_details(&event).await {
-            Ok(detailed) => fill(&ui, &dialog, &page, &detailed),
+            Ok(detailed) => fill(&ui, &dialog, &page, &detailed, true, &sent),
             Err(error) => log::debug!("meeting details not loaded: {error}"),
         }
     });
 }
 
+type Answered = Rc<Cell<Option<ResponseType>>>;
+
+/// `loaded`: the attendees are known (the list leaves them out), so Delete can say whether
+/// Teams sends a cancellation.
 fn fill(
     ui: &Rc<CalendarUi>,
     dialog: &adw::Dialog,
     page: &adw::PreferencesPage,
     event: &CalendarEvent,
+    loaded: bool,
+    sent: &Answered,
 ) {
     while let Some(group) = first_group(page) {
         page.remove(&group);
@@ -88,9 +98,12 @@ fn fill(
             .label("Join")
             .css_classes(["suggested-action", "pill"])
             .build();
-        let (ui_weak, event_copy, dialog_copy) = (Rc::downgrade(ui), event.clone(), dialog.clone());
+        let (ui_weak, event_copy, dialog_copy) =
+            (Rc::downgrade(ui), event.clone(), dialog.downgrade());
         join.connect_clicked(move |_| {
-            dialog_copy.close();
+            if let Some(dialog) = dialog_copy.upgrade() {
+                dialog.close();
+            }
             if let Some(ui) = ui_weak.upgrade() {
                 ui.join(&event_copy);
             }
@@ -122,9 +135,11 @@ fn fill(
             .css_classes(["pill"])
             .build();
         let (ui_weak, thread_id, dialog_copy) =
-            (Rc::downgrade(ui), thread_id.to_owned(), dialog.clone());
+            (Rc::downgrade(ui), thread_id.to_owned(), dialog.downgrade());
         open.connect_clicked(move |_| {
-            dialog_copy.close();
+            if let Some(dialog) = dialog_copy.upgrade() {
+                dialog.close();
+            }
             if let Some(ui) = ui_weak.upgrade() {
                 ui.open_chat(&thread_id);
             }
@@ -149,7 +164,7 @@ fn fill(
         ] {
             answers.add(adw::Toggle::builder().name(name).label(label).build());
         }
-        let current = match event.response {
+        let current = match sent.get().unwrap_or(event.response) {
             ResponseType::Accepted => Some("accept"),
             ResponseType::Tentative => Some("tentative"),
             ResponseType::Declined => Some("decline"),
@@ -160,19 +175,27 @@ fn fill(
             // No answer yet: nothing pressed until you pick one.
             answers.set_active(gtk::INVALID_LIST_POSITION);
         }
-        let (ui_weak, event_copy, dialog_copy) = (Rc::downgrade(ui), event.clone(), dialog.clone());
+        let (ui_weak, event_copy, dialog_copy, sent) = (
+            Rc::downgrade(ui),
+            event.clone(),
+            dialog.downgrade(),
+            sent.clone(),
+        );
         answers.connect_active_name_notify(move |answers| {
-            let reply = match answers.active_name().as_deref() {
-                Some("accept") => Reply::Accept,
-                Some("tentative") => Reply::Tentative,
-                Some("decline") => Reply::Decline,
+            let (reply, response) = match answers.active_name().as_deref() {
+                Some("accept") => (Reply::Accept, ResponseType::Accepted),
+                Some("tentative") => (Reply::Tentative, ResponseType::Tentative),
+                Some("decline") => (Reply::Decline, ResponseType::Declined),
                 _ => return,
             };
+            sent.set(Some(response));
             let Some(ui) = ui_weak.upgrade() else {
                 return;
             };
-            if reply == Reply::Decline {
-                dialog_copy.close();
+            if reply == Reply::Decline
+                && let Some(dialog) = dialog_copy.upgrade()
+            {
+                dialog.close();
             }
             let event = event_copy.clone();
             glib::spawn_future_local(async move {
@@ -258,20 +281,23 @@ fn fill(
     // cancellation. Invitations from others are declined instead.
     if event.response == ResponseType::Organizer {
         let group = adw::PreferencesGroup::new();
-        let label = if event.attendees.len() > 1 {
-            "Cancel meeting"
-        } else {
-            "Delete"
-        };
+        // Graph's attendee list may leave out the organizer: anyone else gets a cancellation.
+        let invited = event
+            .attendees
+            .iter()
+            .any(|attendee| attendee.response != ResponseType::Organizer);
+        let label = if invited { "Cancel meeting" } else { "Delete" };
         let delete = gtk::Button::builder()
             .label(label)
             .halign(gtk::Align::Start)
+            .sensitive(loaded)
             .css_classes(["destructive-action", "pill"])
             .build();
-        let (ui_weak, event_copy, dialog_copy) = (Rc::downgrade(ui), event.clone(), dialog.clone());
+        let (ui_weak, event_copy, dialog_copy) =
+            (Rc::downgrade(ui), event.clone(), dialog.downgrade());
         delete.connect_clicked(move |_| {
-            if let Some(ui) = ui_weak.upgrade() {
-                confirm_delete(&ui, &dialog_copy, &event_copy, label);
+            if let (Some(ui), Some(dialog)) = (ui_weak.upgrade(), dialog_copy.upgrade()) {
+                confirm_delete(&ui, &dialog, &event_copy, label);
             }
         });
         group.add(&delete);
@@ -310,9 +336,11 @@ fn confirm_delete(ui: &Rc<CalendarUi>, details: &adw::Dialog, event: &CalendarEv
     alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     alert.set_default_response(Some("keep"));
     alert.set_close_response("keep");
-    let (ui_weak, event, details) = (Rc::downgrade(ui), event.clone(), details.clone());
+    let (ui_weak, event, details) = (Rc::downgrade(ui), event.clone(), details.downgrade());
     alert.connect_response(Some("delete"), move |_, _| {
-        details.close();
+        if let Some(details) = details.upgrade() {
+            details.close();
+        }
         let Some(ui) = ui_weak.upgrade() else {
             return;
         };
