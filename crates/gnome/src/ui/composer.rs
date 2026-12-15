@@ -408,6 +408,11 @@ impl Composer {
         buffer.place_cursor(&buffer.end_iter());
     }
 
+    /// The files attached and not sent yet.
+    pub fn attached(&self) -> Vec<PathBuf> {
+        self.files.borrow().clone()
+    }
+
     pub fn add_files(&self, paths: impl IntoIterator<Item = PathBuf>) {
         if matches!(*self.mode.borrow(), Mode::Edit { .. }) {
             return;

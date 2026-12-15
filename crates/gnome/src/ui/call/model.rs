@@ -201,6 +201,11 @@ impl CallModel {
                 Changed::People
             }
             CallUpdate::Roster(roster) => {
+                // Someone else may lower your hand: the roster says so, not only your own click.
+                let own = self.own_mri.as_deref();
+                if let Some(entry) = roster.iter().find(|entry| Some(entry.mri.as_str()) == own) {
+                    self.own_hand = entry.hand.is_some();
+                }
                 self.roster = roster;
                 Changed::People
             }
@@ -267,7 +272,8 @@ impl CallModel {
                     },
                 }
             }
-            CallUpdate::MeetingChat(thread) => {
+            // Only a meeting has a chat of its own (as Rusty Teams).
+            CallUpdate::MeetingChat(thread) if self.info.kind == CallKind::Meeting => {
                 self.meeting_chat = Some(thread);
                 Changed::Chat
             }
@@ -324,8 +330,6 @@ impl CallModel {
         }
     }
 
-    /// The people in the call without me: the roster once there is one, the people called
-    /// until then.
     /// The chat the call's Chat panel shows: the meeting's, or the chat the call started from.
     pub fn chat_id(&self) -> Option<String> {
         self.meeting_chat
@@ -364,6 +368,8 @@ impl CallModel {
             .unwrap_or_else(|| "Someone".to_owned())
     }
 
+    /// The people in the call without me: the roster once there is one, the people called
+    /// until then.
     pub fn tiles(&self) -> Vec<Tile> {
         let own = self.own_mri.as_deref();
         let roster_hands = &raised_hands(&self.roster);
@@ -472,10 +478,12 @@ impl CallModel {
                     Some(calling::MeetingRole::Organizer | calling::MeetingRole::Presenter)
                 )
         });
-        allowed
-            && self.info.kind == CallKind::Meeting
-            && matches!(self.state, CallState::Connected { .. })
-            && !self.lobby
+        allowed && self.info.kind == CallKind::Meeting && self.can_react()
+    }
+
+    /// Hands and reactions need you in the call: connected (or reconnecting), not in the lobby.
+    pub fn can_react(&self) -> bool {
+        self.connected_since().is_some() && !self.lobby
     }
 
     /// Who waits in the lobby, as (mri, name), for those who may admit them.
@@ -590,8 +598,6 @@ pub fn segments(level: f32) -> u8 {
     (share * f32::from(SEGMENTS)).floor() as u8
 }
 
-/// The heading and text shown when a call ended by itself and can be tried again, as Teams
-/// does. `None` for endings that just close the window.
 /// Teams echoes your own reaction back within this time (Rusty Teams' window).
 const OWN_ECHO_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -630,6 +636,8 @@ fn hand_place(hands: &[(String, u64)], mri: &str) -> Option<usize> {
         .map(|index| index + 1)
 }
 
+/// The heading and text shown when a call ended by itself and can be tried again, as Teams
+/// does. `None` for endings that just close the window.
 pub fn end_screen(reason: &EndReason, kind: CallKind) -> Option<(&'static str, &'static str)> {
     match reason {
         EndReason::Dropped if matches!(kind, CallKind::Direct | CallKind::Test) => Some((
@@ -970,12 +978,37 @@ mod tests {
 
     #[test]
     fn the_chat_panel_shows_the_meetings_chat_once_known() {
+        let thread = || CallUpdate::MeetingChat("19:meeting_x@thread.v2".to_owned());
         let mut model = direct();
+        assert_eq!(model.apply(thread()), Changed::Nothing);
         assert_eq!(model.chat_id().as_deref(), Some("chat"));
-        assert_eq!(
-            model.apply(CallUpdate::MeetingChat("19:meeting_x@thread.v2".to_owned())),
-            Changed::Chat
-        );
+        model.info.kind = CallKind::Meeting;
+        assert_eq!(model.apply(thread()), Changed::Chat);
         assert_eq!(model.chat_id().as_deref(), Some("19:meeting_x@thread.v2"));
+    }
+
+    #[test]
+    fn your_hand_follows_the_roster_and_waits_for_the_call() {
+        let mut model = direct();
+        model.info.kind = CallKind::Meeting;
+        model.apply(CallUpdate::OwnIdentity {
+            mri: "8:orgid:me".to_owned(),
+        });
+        assert!(!model.can_react());
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        model.apply(CallUpdate::Lobby(true));
+        assert!(!model.can_react());
+        model.apply(CallUpdate::Lobby(false));
+        assert!(model.can_react());
+        model.apply(CallUpdate::OwnHand(Some(1)));
+        assert!(model.own_hand);
+        // The organizer lowers it: only the roster says so.
+        model.apply(CallUpdate::Roster(vec![RosterEntry {
+            mri: "8:orgid:me".to_owned(),
+            ..RosterEntry::default()
+        }]));
+        assert!(!model.own_hand);
     }
 }

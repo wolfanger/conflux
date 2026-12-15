@@ -45,6 +45,8 @@ struct Ring {
     window: Option<RingWindow>,
 }
 
+type Leftover = Box<dyn Fn(&str, &str, Vec<std::path::PathBuf>)>;
+
 pub struct CallUi {
     context: Ctx,
     app: adw::Application,
@@ -57,6 +59,8 @@ pub struct CallUi {
     tone: RefCell<Option<Player>>,
     ring_ticker: RefCell<Option<glib::SourceId>>,
     toast: RefCell<Option<Toast>>,
+    /// Gives text left in a call's chat panel to the main window's chat when the call ends.
+    leftover: RefCell<Option<Leftover>>,
 }
 
 impl CallUi {
@@ -71,6 +75,7 @@ impl CallUi {
             tone: RefCell::default(),
             ring_ticker: RefCell::default(),
             toast: RefCell::default(),
+            leftover: RefCell::default(),
         })
     }
 
@@ -146,6 +151,48 @@ impl CallUi {
         if let Some(call) = self.current.borrow().as_ref() {
             call.toggle_camera();
         }
+    }
+
+    pub fn set_leftover(&self, keep: impl Fn(&str, &str, Vec<std::path::PathBuf>) + 'static) {
+        *self.leftover.borrow_mut() = Some(Box::new(keep));
+    }
+
+    /// Text and files left in an ended call's chat panel, for the main window's chat.
+    pub fn keep_unsent(&self, conversation_id: &str, text: &str, files: Vec<std::path::PathBuf>) {
+        if let Some(keep) = self.leftover.borrow().as_ref() {
+            keep(conversation_id, text, files);
+        }
+    }
+
+    /// The chat the current call's panel holds.
+    pub fn panel_chat(&self) -> Option<String> {
+        self.current.borrow().as_ref()?.panel_chat()
+    }
+
+    /// That chat is open in the panel of the active call window.
+    pub fn showing_chat(&self, conversation_id: &str) -> bool {
+        self.current
+            .borrow()
+            .as_ref()
+            .is_some_and(|call| call.showing_chat(conversation_id))
+    }
+
+    pub fn set_chat_typing(&self, label: Option<&str>) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.set_chat_typing(label);
+        }
+    }
+
+    /// A failed message from the call's chat panel goes back there; false otherwise.
+    pub fn restore_unsent(
+        &self,
+        conversation_id: &str,
+        markdown: &str,
+        files: Vec<std::path::PathBuf>,
+        error: &str,
+    ) -> bool {
+        let current = self.current.borrow().clone();
+        current.is_some_and(|call| call.restore_unsent(conversation_id, markdown, files, error))
     }
 
     /// Messages changed: the call's Chat panel shows them when they are its chat's.

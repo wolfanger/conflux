@@ -298,6 +298,12 @@ impl Window {
         }
         this.add_meeting_actions();
         this.add_chat_actions();
+        let weak = Rc::downgrade(&this);
+        this.calls.set_leftover(move |id, text, files| {
+            if let Some(window) = weak.upgrade() {
+                window.conversation.restore_unsent(id, text, files);
+            }
+        });
         this.connect_signals();
         this.apply_settings();
         this.sidebar.refresh();
@@ -476,6 +482,13 @@ impl Window {
                 files,
                 error,
             } => {
+                // Sent from the chat beside a call: it goes back there.
+                if self
+                    .calls
+                    .restore_unsent(&conversation_id, &markdown, files.clone(), &error)
+                {
+                    return;
+                }
                 let toast = adw::Toast::new(&format!("Message not sent: {error}"));
                 toast.set_timeout(6);
                 self.toasts.add_toast(toast);
@@ -668,6 +681,11 @@ impl Window {
     }
 
     fn show_typing(&self) {
+        if let Some(id) = self.calls.panel_chat() {
+            let names = self.typing.borrow().names(&id);
+            self.calls
+                .set_chat_typing(crate::typing::label(&names).as_deref());
+        }
         let Some(target) = self.conversation.target() else {
             return;
         };
@@ -867,7 +885,9 @@ impl Window {
     }
 
     fn notify(&self, incoming: Incoming) {
-        if !self.settings.borrow().notifications || self.seeing(&incoming.conversation_id) {
+        let seen = self.seeing(&incoming.conversation_id)
+            || self.calls.showing_chat(&incoming.conversation_id);
+        if !self.settings.borrow().notifications || seen {
             return;
         }
         let Some(app) = self.window.application() else {

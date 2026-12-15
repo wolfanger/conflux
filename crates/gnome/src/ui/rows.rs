@@ -341,11 +341,11 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
     Some(row)
 }
 
-/// Teams' bar on a hovered message: the quick reactions and More options. Right-click opens
-/// the same menu.
 /// Between a message and its floating bar.
 const BAR_GAP: i32 = 6;
 
+/// Teams' bar on a hovered message: the quick reactions and More options. Right-click opens
+/// the same menu.
 fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
     let bar = gtk::Box::builder()
         .spacing(2)
@@ -580,10 +580,13 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
         let row = placed_row.upgrade()?;
         let (_, natural) = bar.preferred_size();
         let (width, room) = (natural.width(), line.width());
-        let x = if own {
-            room - row.width() - width - BAR_GAP
-        } else {
+        // After the message on its reading side: right of others' messages left to right, and
+        // mirrored right to left (where the rows' alignment mirrors too).
+        let after = own == (line.direction() == gtk::TextDirection::Rtl);
+        let x = if after {
             (row.width() + BAR_GAP).min(room - width)
+        } else {
+            room - row.width() - width - BAR_GAP
         };
         Some(gtk::gdk::Rectangle::new(
             x.max(0),

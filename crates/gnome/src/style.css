@@ -246,12 +246,13 @@ popover .presence-dot.offline {
   background: none;
 }
 
-/* The consult call's bar: the first call waits on hold. */
+/* Who waits in a meeting's lobby, for those who may admit them. */
 .lobby-bar {
   padding: 8px 12px 12px;
   background-color: color-mix(in srgb, var(--accent-bg-color) 12%, transparent);
 }
 
+/* The consult call's bar: the first call waits on hold. */
 .consult-bar {
   padding: 6px 12px;
   background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);

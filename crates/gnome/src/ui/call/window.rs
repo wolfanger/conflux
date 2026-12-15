@@ -20,6 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::CallUi;
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
+use crate::backend::Command;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
 use crate::ui::conversation::Conversation;
@@ -205,6 +206,8 @@ pub struct CallWindow {
     /// Who was waiting at the last look, with their toast: a newcomer gets one, and it goes
     /// when they are let in or turned away.
     lobby_seen: RefCell<Vec<(String, adw::Toast)>>,
+    /// The guests the lobby list shows: rebuilt only when they change, not on every speaker.
+    lobby_rows: RefCell<Vec<(String, String)>>,
     consult_label: gtk::Label,
     consult_resume: gtk::Button,
     consult_transfer: gtk::Button,
@@ -218,6 +221,7 @@ pub struct CallWindow {
     /// Reactions float up here for a moment.
     floating: gtk::Box,
     /// The chat beside the call, as Teams' Chat panel; made when first shown.
+    chat_split: adw::OverlaySplitView,
     chat_view: adw::ToolbarView,
     chat_button: gtk::ToggleButton,
     chat: RefCell<Option<Rc<Conversation>>>,
@@ -569,10 +573,18 @@ impl CallWindow {
             .sync_create()
             .build();
         stack.add_named(&chat_split, Some("call"));
+        // In a narrow window the chat covers the call instead of squeezing it.
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            720.0,
+            adw::LengthUnit::Sp,
+        ));
+        narrow.add_setter(&chat_split, "collapsed", Some(&true.to_value()));
         stack.add_named(&end_view, Some("ended"));
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&stack));
         window.set_content(Some(&toasts));
+        window.add_breakpoint(narrow);
 
         let CallHandle {
             commands,
@@ -616,6 +628,7 @@ impl CallWindow {
             lobby_admit_all,
             lobby_list,
             lobby_seen: RefCell::default(),
+            lobby_rows: RefCell::default(),
             consult_label,
             consult_resume,
             consult_transfer,
@@ -627,6 +640,7 @@ impl CallWindow {
             toasts,
             hand_button,
             floating,
+            chat_split,
             chat_view,
             chat_button,
             chat: RefCell::default(),
@@ -641,6 +655,7 @@ impl CallWindow {
                 && let Some(this) = weak.upgrade()
             {
                 this.show_chat();
+                this.mark_chat_read();
             }
         });
         this.refresh_chat();
@@ -711,7 +726,8 @@ impl CallWindow {
     pub fn toggle_hand(&self) {
         let (meeting, up) = {
             let model = self.model.borrow();
-            let meeting = matches!(model.info.kind, CallKind::Meeting | CallKind::Group);
+            let meeting =
+                matches!(model.info.kind, CallKind::Meeting | CallKind::Group) && model.can_react();
             (meeting, !model.own_hand)
         };
         if meeting {
@@ -848,6 +864,9 @@ impl CallWindow {
                 .and_then(|value| value.get::<String>())
                 .and_then(|name| calling::Reaction::from_name(&name));
             if let (Some(this), Some(reaction)) = (weak.upgrade(), reaction) {
+                if !this.model.borrow().can_react() {
+                    return;
+                }
                 let shown = this.model.borrow_mut().sent_reaction(reaction.clone());
                 if let model::Changed::Reaction { name, emoji } = shown {
                     this.float(&name, &emoji);
@@ -1087,6 +1106,7 @@ impl CallWindow {
             Changed::People => {
                 self.refresh_people();
                 self.refresh_lobby();
+                self.refresh_hand();
             }
             Changed::Muted => self.refresh_mute(),
             Changed::Devices => self.refresh_devices(),
@@ -1130,12 +1150,83 @@ impl CallWindow {
         let id = self.model.borrow().chat_id();
         let channel = id.as_deref().is_some_and(|id| self.is_channel(id));
         self.chat_button.set_visible(id.is_some() && !channel);
+        if channel {
+            self.chat_split.set_show_sidebar(false);
+            return;
+        }
         let open = self.chat.borrow().as_ref().and_then(|chat| chat.target());
         if let (Some(open), Some(id)) = (open, id)
             && open.id != id
             && let Some(chat) = self.chat.borrow().as_ref()
         {
             chat.open(self.chat_target(id));
+        }
+    }
+
+    /// The panel is open on that chat in the active call window: it counts as seen.
+    pub fn showing_chat(&self, conversation_id: &str) -> bool {
+        self.window.is_visible()
+            && self.window.is_active()
+            && self.chat_split.shows_sidebar()
+            && self.panel_chat().as_deref() == Some(conversation_id)
+    }
+
+    /// The chat the panel holds, while the call lasts.
+    pub fn panel_chat(&self) -> Option<String> {
+        if self.ended() {
+            return None;
+        }
+        let chat = self.chat.borrow();
+        chat.as_ref()?.target().map(|target| target.id)
+    }
+
+    pub fn set_chat_typing(&self, label: Option<&str>) {
+        if let Some(chat) = self.chat.borrow().as_ref() {
+            chat.set_typing(label);
+        }
+    }
+
+    /// A message from the panel failed: it comes back there, with its files, and the call
+    /// window says so. False when the panel does not hold that chat.
+    pub fn restore_unsent(
+        &self,
+        conversation_id: &str,
+        markdown: &str,
+        files: Vec<std::path::PathBuf>,
+        error: &str,
+    ) -> bool {
+        if self.panel_chat().as_deref() != Some(conversation_id) {
+            return false;
+        }
+        if let Some(chat) = self.chat.borrow().as_ref() {
+            chat.restore_unsent(conversation_id, markdown, files);
+        }
+        self.chat_split.set_show_sidebar(true);
+        let toast = adw::Toast::new(&format!("Message not sent: {error}"));
+        toast.set_timeout(6);
+        self.toasts.add_toast(toast);
+        true
+    }
+
+    /// Marks the panel's chat read when it is in view at its newest message, as the main
+    /// window does for its own.
+    fn mark_chat_read(&self) {
+        let Some(id) = self.panel_chat() else {
+            return;
+        };
+        let at_bottom = self
+            .chat
+            .borrow()
+            .as_ref()
+            .is_some_and(|chat| chat.at_bottom());
+        let store = &self.context.backend.store;
+        let unread = store
+            .chat(&id)
+            .ok()
+            .flatten()
+            .is_some_and(|chat| chat.unread);
+        if self.showing_chat(&id) && at_bottom && unread {
+            self.context.backend.send(Command::MarkRead(id));
         }
     }
 
@@ -1178,6 +1269,7 @@ impl CallWindow {
         {
             chat.reload();
         }
+        self.mark_chat_read();
     }
 
     pub fn redraw_chat(&self) {
@@ -1205,6 +1297,10 @@ impl CallWindow {
             }
         }
         *self.lobby_seen.borrow_mut() = seen;
+        if *self.lobby_rows.borrow() == guests {
+            return;
+        }
+        self.lobby_rows.replace(guests.clone());
         self.lobby_list.remove_all();
         for (mri, name) in &guests {
             let row = adw::ActionRow::builder().title(name).build();
@@ -1247,8 +1343,18 @@ impl CallWindow {
 
     /// "👏 Mei Lin" over the stage for a few seconds.
     fn float(&self, name: &str, emoji: &str) {
+        // One at a time per person, as Rusty Teams: a new one replaces theirs.
+        let key = format!("reaction-{name}");
+        let mut child = self.floating.first_child();
+        while let Some(shown) = child {
+            child = shown.next_sibling();
+            if shown.widget_name() == key {
+                self.floating.remove(&shown);
+            }
+        }
         let label = gtk::Label::builder()
             .label(format!("{emoji} {name}"))
+            .name(key.as_str())
             .css_classes(["call-floating-reaction"])
             .build();
         self.floating.append(&label);
@@ -1278,6 +1384,12 @@ impl CallWindow {
                 glib::ControlFlow::Continue
             });
             *self.ticker.borrow_mut() = Some(source);
+        }
+        let live = self.model.borrow().can_react();
+        for name in ["raise-hand", "react"] {
+            if let Some(action) = self.action(name) {
+                action.set_enabled(live);
+            }
         }
         let playing = self.ringback.borrow().is_some();
         if ringing && !playing {
@@ -1764,6 +1876,18 @@ impl CallWindow {
             source.remove();
         }
         self.ringback.borrow_mut().take();
+        // What was typed in the chat beside the call goes to the main window's chat, not away.
+        self.chat_split.set_show_sidebar(false);
+        let chat = self.chat.borrow_mut().take();
+        if let (Some(chat), Some(calls)) = (chat, self.calls.upgrade())
+            && let Some(target) = chat.target()
+        {
+            let text = chat.composer.draft_text();
+            let files = chat.composer.attached();
+            if !text.trim().is_empty() || !files.is_empty() {
+                calls.keep_unsent(&target.id, &text, files);
+            }
+        }
         self.self_view.set_visible(false);
         self.share_banner.set_revealed(false);
         let kind = self.model.borrow().info.kind;
