@@ -46,6 +46,11 @@ enum Mode {
 /// Returns whether it took the message: only then is the box cleared.
 type SendHandler = Box<dyn Fn(Outgoing) -> bool>;
 type TypingHandler = Box<dyn Fn()>;
+/// Finds people for "@query" and hands them to the callback (at once, or after a search).
+type MentionSource = Box<dyn Fn(String, Box<dyn Fn(Vec<MentionInput>)>)>;
+
+/// Suggestions shown for an "@" at most.
+const MENTION_LIMIT: usize = 8;
 
 pub struct Composer {
     pub widget: gtk::Box,
@@ -75,6 +80,14 @@ pub struct Composer {
     links: RefCell<HashMap<String, String>>,
     /// The people mentions in the box may name.
     people: RefCell<Vec<MentionInput>>,
+    mention_popover: gtk::Popover,
+    mention_list: gtk::ListBox,
+    mention_source: RefCell<Option<MentionSource>>,
+    /// The "@" being typed: its offset and the text after it.
+    mention_query: RefCell<Option<(i32, String)>>,
+    mention_results: RefCell<Vec<MentionInput>>,
+    /// Counts queries, so a late answer to an older one is dropped.
+    mention_serial: Cell<u32>,
 }
 
 impl Composer {
@@ -269,6 +282,19 @@ impl Composer {
             .build();
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         outer.append(&clamp);
+        // The people an "@" may name; the box keeps the keyboard (arrows, Enter, Escape).
+        let mention_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Single)
+            .can_focus(false)
+            .build();
+        let mention_popover = gtk::Popover::builder()
+            .child(&mention_list)
+            .autohide(false)
+            .has_arrow(false)
+            .can_focus(false)
+            .position(gtk::PositionType::Top)
+            .build();
+        mention_popover.set_parent(&outer);
 
         let composer = Rc::new(Composer {
             widget: outer,
@@ -292,6 +318,18 @@ impl Composer {
             inserted: Cell::new(None),
             links: RefCell::default(),
             people: RefCell::default(),
+            mention_popover,
+            mention_list,
+            mention_source: RefCell::default(),
+            mention_query: RefCell::default(),
+            mention_results: RefCell::default(),
+            mention_serial: Cell::new(0),
+        });
+        let weak = Rc::downgrade(&composer);
+        composer.mention_list.connect_row_activated(move |_, row| {
+            if let Some(composer) = weak.upgrade() {
+                composer.pick_mention(row.index());
+            }
         });
 
         for (format, button) in &composer.format_buttons {
@@ -309,6 +347,9 @@ impl Composer {
         composer.format_toggle.connect_toggled(move |_| {
             if let Some(composer) = weak.upgrade() {
                 composer.view.grab_focus();
+                if matches!(*composer.mode.borrow(), Mode::Edit { .. }) {
+                    composer.context_detail.set_label(composer.edit_hint());
+                }
             }
         });
         let weak = Rc::downgrade(&composer);
@@ -358,6 +399,9 @@ impl Composer {
         composer.view.buffer().connect_changed(move |buffer| {
             if let Some(composer) = weak.upgrade() {
                 composer.format_inserted();
+                if !composer.quiet.get() {
+                    composer.find_mention();
+                }
                 composer.placeholder.set_visible(buffer.char_count() == 0);
                 composer.update_send();
                 let editing = matches!(*composer.mode.borrow(), Mode::Edit { .. });
@@ -402,6 +446,32 @@ impl Composer {
             let Some(composer) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
+            if composer.mention_popover.is_visible() {
+                let rows = composer.mention_results.borrow().len() as i32;
+                let selected = composer
+                    .mention_list
+                    .selected_row()
+                    .map_or(0, |row| row.index());
+                let step = match key {
+                    gdk::Key::Down => Some(1),
+                    gdk::Key::Up => Some(-1),
+                    _ => None,
+                };
+                if let Some(step) = step {
+                    let index = (selected + step).rem_euclid(rows.max(1));
+                    let row = composer.mention_list.row_at_index(index);
+                    composer.mention_list.select_row(row.as_ref());
+                    return glib::Propagation::Stop;
+                }
+                if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::Tab) {
+                    composer.pick_mention(selected);
+                    return glib::Propagation::Stop;
+                }
+                if key == gdk::Key::Escape {
+                    composer.hide_mentions();
+                    return glib::Propagation::Stop;
+                }
+            }
             let control = state.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
             let format = match key.to_lower() {
@@ -619,7 +689,7 @@ impl Composer {
             _ => self.body(),
         };
         self.context_title.set_label("Editing message");
-        self.context_detail.set_label("Enter saves, Escape cancels");
+        self.context_detail.set_label(self.edit_hint());
         self.context_detail.set_visible(true);
         self.set_mode(Mode::Edit { id, before });
         self.set_body(body);
@@ -943,6 +1013,133 @@ impl Composer {
         self.view.grab_focus();
     }
 
+    fn edit_hint(&self) -> &'static str {
+        if self.format_toggle.is_active() {
+            "Ctrl+Enter saves, Escape cancels"
+        } else {
+            "Enter saves, Escape cancels"
+        }
+    }
+
+    /// Where people for "@" come from; without one, "@" is just text (New chat).
+    pub fn set_mention_source(
+        &self,
+        source: impl Fn(String, Box<dyn Fn(Vec<MentionInput>)>) + 'static,
+    ) {
+        *self.mention_source.borrow_mut() = Some(Box::new(source));
+    }
+
+    /// An "@" before the cursor, at the start or after a space, with no line break after it:
+    /// asks for the people it may name.
+    fn find_mention(self: &Rc<Self>) {
+        let buffer = self.view.buffer();
+        let cursor = buffer.iter_at_mark(&buffer.get_insert());
+        let Some(line_start) = buffer.iter_at_line(cursor.line()) else {
+            return;
+        };
+        let before: Vec<char> = buffer.text(&line_start, &cursor, false).chars().collect();
+        let at = before.iter().rposition(|character| *character == '@');
+        let query = at.and_then(|at| {
+            let starts_word = at == 0 || before[at - 1].is_whitespace();
+            let query: String = before[at + 1..].iter().collect();
+            let offset = line_start.offset() + at as i32;
+            let mentioned = rich_text::is_mention(&buffer.iter_at_offset(offset));
+            (starts_word && !mentioned && query.chars().count() <= 40 && !query.starts_with(' '))
+                .then_some((offset, query))
+        });
+        let Some((offset, query)) = query else {
+            self.hide_mentions();
+            return;
+        };
+        if self.mention_source.borrow().is_none() {
+            return;
+        }
+        self.mention_query.replace(Some((offset, query.clone())));
+        let serial = self.mention_serial.get().wrapping_add(1);
+        self.mention_serial.set(serial);
+        let weak = Rc::downgrade(self);
+        let reply = Box::new(move |found: Vec<MentionInput>| {
+            if let Some(composer) = weak.upgrade()
+                && composer.mention_serial.get() == serial
+            {
+                composer.show_mentions(found);
+            }
+        });
+        if let Some(source) = self.mention_source.borrow().as_ref() {
+            source(query, reply);
+        }
+    }
+
+    fn show_mentions(&self, mut found: Vec<MentionInput>) {
+        found.truncate(MENTION_LIMIT);
+        if found.is_empty() || self.mention_query.borrow().is_none() {
+            self.hide_mentions();
+            return;
+        }
+        self.mention_list.remove_all();
+        for input in &found {
+            let label = gtk::Label::builder()
+                .label(&input.text)
+                .xalign(0.0)
+                .margin_top(6)
+                .margin_bottom(6)
+                .margin_start(10)
+                .margin_end(10)
+                .build();
+            self.mention_list.append(&label);
+        }
+        self.mention_list
+            .select_row(self.mention_list.row_at_index(0).as_ref());
+        self.mention_results.replace(found);
+        let buffer = self.view.buffer();
+        let cursor = buffer.iter_at_mark(&buffer.get_insert());
+        let place = self.view.iter_location(&cursor);
+        let (x, y) =
+            self.view
+                .buffer_to_window_coords(gtk::TextWindowType::Widget, place.x(), place.y());
+        let point = self
+            .view
+            .compute_point(&self.widget, &gtk::graphene::Point::new(x as f32, y as f32));
+        if let Some(point) = point {
+            let rect = gdk::Rectangle::new(point.x() as i32, point.y() as i32, 1, place.height());
+            self.mention_popover.set_pointing_to(Some(&rect));
+        }
+        self.mention_popover.popup();
+    }
+
+    fn hide_mentions(&self) {
+        self.mention_query.replace(None);
+        self.mention_results.borrow_mut().clear();
+        if self.mention_popover.is_visible() {
+            self.mention_popover.popdown();
+        }
+    }
+
+    /// Puts "@Name" in place of what was typed after the "@", as a mention.
+    fn pick_mention(&self, index: i32) {
+        let input = self.mention_results.borrow().get(index as usize).cloned();
+        let query = self.mention_query.borrow().clone();
+        let (Some(input), Some((offset, typed))) = (input, query) else {
+            return;
+        };
+        self.hide_mentions();
+        let buffer = self.view.buffer();
+        let mut start = buffer.iter_at_offset(offset);
+        let mut end = buffer.iter_at_offset(offset + 1 + typed.chars().count() as i32);
+        let spelled = format!("@{}", input.text);
+        self.quiet.set(true);
+        buffer.delete(&mut start, &mut end);
+        buffer.insert(&mut start, &format!("{spelled} "));
+        let from = buffer.iter_at_offset(offset);
+        let to = buffer.iter_at_offset(offset + spelled.chars().count() as i32);
+        buffer.apply_tag_by_name(rich_text::MENTION, &from, &to);
+        self.quiet.set(false);
+        let mut people = self.people.borrow_mut();
+        if !people.contains(&input) {
+            people.push(input);
+        }
+    }
+
     /// The files attached and not sent yet.
     pub fn attached(&self) -> Vec<PathBuf> {
         self.files.borrow().clone()
@@ -1078,4 +1275,11 @@ impl Composer {
 fn file_icon(path: &std::path::Path) -> gio::Icon {
     let (content_type, _) = gio::content_type_guess(Some(path), None);
     gio::content_type_get_symbolic_icon(&content_type)
+}
+
+impl Drop for Composer {
+    /// The "@" list hangs off the box: GTK wants it detached before the box goes.
+    fn drop(&mut self) {
+        self.mention_popover.unparent();
+    }
 }

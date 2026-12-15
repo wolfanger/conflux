@@ -13,6 +13,8 @@ use gtk::{gdk, gio, glib};
 use super::composer::{Composer, Outgoing};
 use super::rows::{self, Row};
 use super::{Ctx, Target, splice_diff};
+use teams_core::MentionInput;
+
 use crate::backend::{Body, Command};
 use crate::typing;
 
@@ -128,6 +130,14 @@ impl Conversation {
         });
 
         let weak = Rc::downgrade(&conversation);
+        let mentions = Rc::downgrade(&conversation);
+        conversation
+            .composer
+            .set_mention_source(move |query, reply| {
+                if let Some(conversation) = mentions.upgrade() {
+                    conversation.mention_people(query, reply);
+                }
+            });
         conversation.composer.connect_send(move |outgoing| {
             let Some(conversation) = weak.upgrade() else {
                 return false;
@@ -458,6 +468,61 @@ impl Conversation {
     }
 
     /// A click on a reaction adds yours, or takes yours back when you already gave that emoji.
+    /// The people an "@" may name: the chat's members (and Everyone in a group chat, as Teams
+    /// offers), or in a channel the people a search finds.
+    fn mention_people(&self, query: String, reply: Box<dyn Fn(Vec<MentionInput>)>) {
+        let Some(target) = self.target.borrow().clone() else {
+            return;
+        };
+        let needle = query.to_lowercase();
+        let matches = |name: &str| {
+            let name = name.to_lowercase();
+            name.starts_with(&needle)
+                || name
+                    .split_whitespace()
+                    .any(|word| word.starts_with(&needle))
+        };
+        if target.channel {
+            if needle.trim().is_empty() {
+                reply(Vec::new());
+                return;
+            }
+            let context = self.context.clone();
+            glib::spawn_future_local(async move {
+                let found = context.backend.search_people(&query).await;
+                reply(
+                    found
+                        .into_iter()
+                        .map(|person| MentionInput::user(&person.user_id, &person.name))
+                        .collect(),
+                );
+            });
+            return;
+        }
+        let me = self.context.me();
+        let chat = self.context.backend.store.chat(&target.id).ok().flatten();
+        let Some(chat) = chat else {
+            reply(Vec::new());
+            return;
+        };
+        let mut people: Vec<MentionInput> = chat
+            .members
+            .iter()
+            .filter(|member| !member.is_bot() && member.user_id != me)
+            .filter(|member| matches(&member.display_name))
+            .filter_map(|member| {
+                Some(MentionInput::user(
+                    member.user_id.as_deref()?,
+                    &member.display_name,
+                ))
+            })
+            .collect();
+        if !chat.kind.eq_ignore_ascii_case("oneOnOne") && matches("Everyone") {
+            people.push(MentionInput::everyone(&target.id, "Everyone"));
+        }
+        reply(people);
+    }
+
     /// A short note in the window that shows this view (the main one or a call's).
     fn toast(&self, text: &str) {
         let overlay = self
