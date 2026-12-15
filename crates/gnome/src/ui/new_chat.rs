@@ -71,9 +71,13 @@ pub fn results(
                     pick.person.mail = person.mail;
                 }
             }
+            // Found by address: still your chat with them when you have one.
             None if free(&person.user_id) => list.push(Pick {
+                chat_id: known
+                    .iter()
+                    .find(|pick| pick.person.user_id == person.user_id)
+                    .and_then(|pick| pick.chat_id.clone()),
                 person,
-                chat_id: None,
             }),
             None => {}
         }
@@ -262,9 +266,10 @@ impl NewChat {
         });
         let weak = Rc::downgrade(self);
         self.composer.connect_send(move |outgoing| {
-            if let Some(this) = weak.upgrade() {
-                this.send(outgoing);
-            }
+            let Some(this) = weak.upgrade() else {
+                return false;
+            };
+            this.send(outgoing)
         });
     }
 
@@ -481,13 +486,12 @@ impl NewChat {
             .set_placeholder(&placeholder(&self.picked.borrow(), &self.topic.text()));
     }
 
-    fn send(&self, outgoing: Outgoing) {
+    /// False keeps the text in the box: nobody to send it to yet.
+    fn send(&self, outgoing: Outgoing) -> bool {
         let picked = self.picked.borrow().clone();
         if picked.is_empty() || outgoing.markdown.trim().is_empty() {
-            // Nobody to send to yet: the text stays, and "To:" asks for someone.
-            self.composer.set_text(&outgoing.markdown);
             self.entry.grab_focus();
-            return;
+            return false;
         }
         if let [one] = picked.as_slice()
             && let Some(chat_id) = &one.chat_id
@@ -502,7 +506,7 @@ impl NewChat {
             if let Some(open) = self.open_chat.borrow().as_ref() {
                 open(chat_id);
             }
-            return;
+            return true;
         }
         let topic = self.topic.text().trim().to_owned();
         self.context.backend.send(Command::NewChat {
@@ -513,6 +517,7 @@ impl NewChat {
             topic: (picked.len() > 1 && !topic.is_empty()).then_some(topic),
             markdown: outgoing.markdown,
         });
+        true
     }
 
     /// The chat could not be made: the message goes back.

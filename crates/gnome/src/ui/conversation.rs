@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use gtk::{gdk, gio, glib};
@@ -38,6 +39,8 @@ pub struct Conversation {
     typing_label: gtk::Label,
     /// When your typing signal last went out, for the 20-second interval.
     typing_sent: Cell<Option<Instant>>,
+    /// Files of a message that failed in a conversation not open then.
+    unsent_files: RefCell<HashMap<String, Vec<PathBuf>>>,
 }
 
 impl Conversation {
@@ -86,6 +89,7 @@ impl Conversation {
             drafts: RefCell::default(),
             typing_label,
             typing_sent: Cell::new(None),
+            unsent_files: RefCell::default(),
         });
         conversation.install_actions();
         conversation.accept_dropped_files();
@@ -125,9 +129,10 @@ impl Conversation {
 
         let weak = Rc::downgrade(&conversation);
         conversation.composer.connect_send(move |outgoing| {
-            if let Some(conversation) = weak.upgrade() {
-                conversation.send(outgoing);
-            }
+            let Some(conversation) = weak.upgrade() else {
+                return false;
+            };
+            conversation.send(outgoing)
         });
         let weak = Rc::downgrade(&conversation);
         conversation.composer.connect_typing(move || {
@@ -189,7 +194,8 @@ impl Conversation {
 
     pub fn open(&self, target: Target) {
         if let Some(previous) = self.target.borrow().as_ref() {
-            let text = self.composer.text();
+            // While editing, the draft is what was in the box before, not the edited message.
+            let text = self.composer.draft_text();
             let mut drafts = self.drafts.borrow_mut();
             if text.trim().is_empty() {
                 drafts.remove(&previous.id);
@@ -206,6 +212,10 @@ impl Conversation {
                 .get(&target.id)
                 .map_or("", String::as_str),
         );
+        let unsent = self.unsent_files.borrow_mut().remove(&target.id);
+        if let Some(files) = unsent {
+            self.composer.add_files(files);
+        }
         self.composer.set_placeholder(if target.channel {
             "Start a post"
         } else {
@@ -277,19 +287,30 @@ impl Conversation {
 
     /// A message that could not be sent goes back into the composer, unless the user is already
     /// writing something else there.
-    pub fn restore_unsent(&self, conversation_id: &str, markdown: &str) {
+    /// Its files are attached again, at once or when the conversation opens.
+    pub fn restore_unsent(&self, conversation_id: &str, markdown: &str, files: Vec<PathBuf>) {
         let open = self
             .target
             .borrow()
             .as_ref()
             .is_some_and(|target| target.id == conversation_id);
-        if open && self.composer.text().trim().is_empty() {
-            self.composer.set_text(markdown);
-        } else if !open {
+        if open {
+            if self.composer.text().trim().is_empty() {
+                self.composer.set_text(markdown);
+            }
+            self.composer.add_files(files);
+        } else {
             self.drafts
                 .borrow_mut()
                 .entry(conversation_id.to_owned())
                 .or_insert_with(|| markdown.to_owned());
+            if !files.is_empty() {
+                self.unsent_files
+                    .borrow_mut()
+                    .entry(conversation_id.to_owned())
+                    .or_default()
+                    .extend(files);
+            }
         }
     }
 
@@ -309,9 +330,9 @@ impl Conversation {
         self.context.backend.send(Command::LoadOlder(target.id));
     }
 
-    fn send(&self, outgoing: Outgoing) {
+    fn send(&self, outgoing: Outgoing) -> bool {
         let Some(target) = self.target.borrow().clone() else {
-            return;
+            return false;
         };
         self.drafts.borrow_mut().remove(&target.id);
         self.typing_sent.set(None);
@@ -322,13 +343,14 @@ impl Conversation {
                 message_id,
                 markdown: outgoing.markdown,
             });
-            return;
+            return true;
         }
         self.stick.set(true);
         let command = match (target.channel, outgoing.reply_to) {
-            (true, None) if outgoing.files.is_empty() => Command::Post {
+            (true, None) => Command::Post {
                 channel_id: target.id,
                 markdown: outgoing.markdown,
+                files: outgoing.files,
             },
             // A channel reply goes into the post's thread.
             (true, thread_root_id) => Command::Send {
@@ -348,6 +370,7 @@ impl Conversation {
             },
         };
         backend.send(command);
+        true
     }
 
     /// You type: Teams hears it at most every 20 seconds.
@@ -360,9 +383,15 @@ impl Conversation {
             return;
         }
         self.typing_sent.set(Some(now));
+        // In a channel thread the signal goes to that thread.
+        let thread_root_id = if target.channel {
+            self.composer.reply_to()
+        } else {
+            None
+        };
         self.context.backend.send(Command::Typing {
             conversation_id: target.id,
-            thread_root_id: None,
+            thread_root_id,
         });
     }
 

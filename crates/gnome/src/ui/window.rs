@@ -429,12 +429,24 @@ impl Window {
                 {
                     let mut typing = self.typing.borrow_mut();
                     if active {
+                        // Their newest message so far: a newer one ends the typing.
+                        let newest = self
+                            .context
+                            .backend
+                            .store
+                            .messages(&conversation_id, None, 20)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|record| record.sender_id.as_deref() == Some(user_id.as_str()))
+                            .map(|record| record.created_at)
+                            .max()
+                            .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
                         typing.start(
                             &conversation_id,
                             &user_id,
                             &name,
                             std::time::Instant::now(),
-                            chrono::Utc::now(),
+                            newest,
                         );
                     } else {
                         typing.stop(&conversation_id, &user_id);
@@ -459,13 +471,14 @@ impl Window {
             Event::SendFailed {
                 conversation_id,
                 markdown,
+                files,
                 error,
             } => {
                 let toast = adw::Toast::new(&format!("Message not sent: {error}"));
                 toast.set_timeout(6);
                 self.toasts.add_toast(toast);
                 self.conversation
-                    .restore_unsent(&conversation_id, &markdown);
+                    .restore_unsent(&conversation_id, &markdown, files);
             }
         }
     }

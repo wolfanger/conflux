@@ -418,7 +418,7 @@ async fn handle_message_event(
 /// UI commands. `ShowSignIn` works at once; the others wait until the session is up.
 async fn handle_commands(
     mut commands: mpsc::UnboundedReceiver<Command>,
-    mut engine_rx: watch::Receiver<Option<Arc<Engine>>>,
+    engine_rx: watch::Receiver<Option<Arc<Engine>>>,
     host: BrowserHost,
     events: EventSender,
 ) {
@@ -427,48 +427,61 @@ async fn handle_commands(
             host.show_sign_in();
             continue;
         }
-        // Without a session a message would wait unseen: give it back instead.
-        if engine_rx.borrow().is_none()
-            && let Command::NewChat { markdown, .. } = &command
-        {
-            emit(
-                &events,
-                Event::NewChatFailed {
-                    markdown: markdown.clone(),
-                    error: "not connected to Teams yet".to_owned(),
-                },
-            );
+        let engine = engine_rx.borrow().clone();
+        if let Some(engine) = engine {
+            let events = events.clone();
+            tokio::spawn(async move { run_command(&engine, &events, command).await });
             continue;
         }
-        if engine_rx.borrow().is_none()
-            && let Command::Send {
+        // Without a session nothing that reaches other people waits unseen: a message comes
+        // back, a reaction, edit or delete says it failed, typing is dropped. The rest (opening,
+        // reading, status) waits for the session, each on its own so nothing queues behind it.
+        match command {
+            Command::Send {
                 conversation_id,
                 markdown,
+                files,
                 ..
             }
             | Command::Post {
                 channel_id: conversation_id,
                 markdown,
-            } = &command
-        {
-            emit(
+                files,
+            } => emit(
                 &events,
                 Event::SendFailed {
-                    conversation_id: conversation_id.clone(),
-                    markdown: markdown.clone(),
-                    error: "not connected to Teams yet".to_owned(),
+                    conversation_id,
+                    markdown,
+                    files,
+                    error: NOT_CONNECTED.to_owned(),
                 },
-            );
-            continue;
+            ),
+            Command::NewChat { markdown, .. } => emit(
+                &events,
+                Event::NewChatFailed {
+                    markdown,
+                    error: NOT_CONNECTED.to_owned(),
+                },
+            ),
+            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => {
+                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")))
+            }
+            Command::Typing { .. } => {}
+            command => {
+                let (mut engine_rx, events) = (engine_rx.clone(), events.clone());
+                tokio::spawn(async move {
+                    let engine = match engine_rx.wait_for(Option::is_some).await {
+                        Ok(engine) => engine.clone().expect("engine is set"),
+                        Err(_) => return,
+                    };
+                    run_command(&engine, &events, command).await;
+                });
+            }
         }
-        let engine = match engine_rx.wait_for(Option::is_some).await {
-            Ok(engine) => engine.clone().expect("engine is set"),
-            Err(_) => return,
-        };
-        let events = events.clone();
-        tokio::spawn(async move { run_command(&engine, &events, command).await });
     }
 }
+
+const NOT_CONNECTED: &str = "not connected to Teams yet";
 
 async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
     match command {
@@ -493,8 +506,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 engine,
                 &conversation_id,
                 &markdown,
-                thread_root_id.as_deref(),
-                quote_id.as_deref(),
+                Placement::from(thread_root_id.as_deref(), quote_id.as_deref()),
                 &files,
             )
             .await;
@@ -505,6 +517,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                     Event::SendFailed {
                         conversation_id,
                         markdown,
+                        files,
                         error: shorten(&error.to_string()),
                     },
                 );
@@ -513,15 +526,18 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::Post {
             channel_id,
             markdown,
+            files,
         } => {
-            if let Err(error) = engine.post_to_channel(&channel_id, &markdown, None).await {
+            let posted = send(engine, &channel_id, &markdown, Placement::Post, &files).await;
+            if let Err(error) = posted {
                 log::warn!("post not sent: {error}");
                 emit(
                     events,
                     Event::SendFailed {
                         conversation_id: channel_id,
                         markdown,
-                        error: shorten(&error.to_string()),
+                        files,
+                        error: shorten(&error),
                     },
                 );
             }
@@ -648,6 +664,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                     Event::SendFailed {
                         conversation_id: chat_id,
                         markdown,
+                        files: Vec::new(),
                         error: shorten(&error.to_string()),
                     },
                 );
@@ -661,14 +678,61 @@ const EDIT_FAILED: &str = "Could not edit the message";
 const DELETE_FAILED: &str = "Could not delete the message";
 const RESTORE_FAILED: &str = "Could not restore the message";
 
-/// A message, a chat reply quoting another, or a channel reply, with its files uploaded first.
+/// Where a message goes.
+enum Placement<'a> {
+    /// A chat message, or a channel reply in that post's thread.
+    Message { thread_root_id: Option<&'a str> },
+    /// A chat reply quoting that message.
+    Quote(&'a str),
+    /// A new channel post.
+    Post,
+}
+
+impl<'a> Placement<'a> {
+    fn from(thread_root_id: Option<&'a str>, quote_id: Option<&'a str>) -> Self {
+        match quote_id {
+            Some(quote_id) => Placement::Quote(quote_id),
+            None => Placement::Message { thread_root_id },
+        }
+    }
+}
+
+/// Sends a message with its files uploaded first. When it fails after an upload, the uploads
+/// are removed again, so nothing stays shared with the chat or the channel that was not sent.
 async fn send(
     engine: &Engine,
     conversation_id: &str,
     markdown: &str,
-    thread_root_id: Option<&str>,
-    quote_id: Option<&str>,
+    placement: Placement<'_>,
     files: &[std::path::PathBuf],
+) -> Result<(), String> {
+    let mut uploads = Vec::new();
+    let sent = send_uploading(
+        engine,
+        conversation_id,
+        markdown,
+        placement,
+        files,
+        &mut uploads,
+    )
+    .await;
+    if sent.is_err() {
+        for uploaded in &uploads {
+            if let Err(error) = engine.discard_attachment(uploaded).await {
+                log::warn!("upload not removed after a failed send: {error}");
+            }
+        }
+    }
+    sent
+}
+
+async fn send_uploading(
+    engine: &Engine,
+    conversation_id: &str,
+    markdown: &str,
+    placement: Placement<'_>,
+    files: &[std::path::PathBuf],
+    uploads: &mut Vec<teams_core::UploadedFile>,
 ) -> Result<(), String> {
     let mut extras = teams_core::MessageExtras::default();
     for path in files {
@@ -676,13 +740,26 @@ async fn send(
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "file".to_owned());
+        let failed = |error: &dyn std::fmt::Display| format!("{name}: {error}");
         let bytes = tokio::fs::read(path)
             .await
-            .map_err(|error| format!("{name}: {error}"))?;
-        let reference = engine
-            .upload_attachment(conversation_id, &name, &bytes, |_| {})
+            .map_err(|error| failed(&error))?;
+        let uploaded = engine
+            .upload_attachment_file(conversation_id, &name, &bytes, |_| {})
             .await
-            .map_err(|error| format!("{name}: {error}"))?;
+            .map_err(|error| failed(&error))?;
+        uploads.push(uploaded.clone());
+        // As teams-core's upload_attachment: shared read-only with the chat, by its link.
+        let link = engine
+            .share_attachment(conversation_id, &uploaded)
+            .await
+            .map_err(|error| failed(&error))?;
+        let mut reference = uploaded
+            .reference()
+            .ok_or_else(|| failed(&"the upload has no id"))?;
+        if let Some(link) = link.filter(|link| !link.is_empty()) {
+            reference.content_url = link;
+        }
         extras.files.push(reference);
     }
     let html = if markdown.trim().is_empty() {
@@ -690,15 +767,20 @@ async fn send(
     } else {
         teams_core::markdown_to_html(markdown)
     };
-    let sent = match quote_id {
-        Some(quote_id) => {
+    let sent = match placement {
+        Placement::Quote(quote_id) => {
             engine
                 .reply_to_with_extras(conversation_id, quote_id, &html, &[], &extras)
                 .await
         }
-        None => {
+        Placement::Message { thread_root_id } => {
             engine
                 .send_message_with_extras(conversation_id, &html, thread_root_id, &[], &extras)
+                .await
+        }
+        Placement::Post => {
+            engine
+                .post_to_channel_with_extras(conversation_id, &html, None, &[], &extras)
                 .await
         }
     };

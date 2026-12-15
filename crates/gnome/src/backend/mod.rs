@@ -82,10 +82,11 @@ pub enum Command {
         topic: Option<String>,
         markdown: String,
     },
-    /// New channel post.
+    /// New channel post, with files for the channel's folder.
     Post {
         channel_id: String,
         markdown: String,
+        files: Vec<std::path::PathBuf>,
     },
     MarkRead(String),
     FetchAvatars(Vec<String>),
@@ -122,6 +123,8 @@ pub enum Event {
     SendFailed {
         conversation_id: String,
         markdown: String,
+        /// The files it carried, to attach again.
+        files: Vec<std::path::PathBuf>,
         error: String,
     },
     /// Your Teams status, as Teams reports it.

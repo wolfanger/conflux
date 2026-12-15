@@ -141,25 +141,7 @@ async fn run(
                 }
                 let mut record = message(&conversation_id, (ME, MY_NAME), Utc::now(), &html);
                 record.reply_to_id = thread_root_id;
-                // The demo uploads nothing: the message carries the names and sizes.
-                let shared: Vec<(String, u64)> = files
-                    .iter()
-                    .map(|path| {
-                        let name = path
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-                        (name, size)
-                    })
-                    .collect();
-                if !shared.is_empty() {
-                    let named: Vec<(&str, u64)> = shared
-                        .iter()
-                        .map(|(name, size)| (name.as_str(), *size))
-                        .collect();
-                    record = with_files(record, &named);
-                }
+                record = attach(record, &files);
                 store_own(&store, &events, record);
                 if conversation_id == ECHO_CHAT {
                     let (store, events) = (store.clone(), events.clone());
@@ -187,6 +169,7 @@ async fn run(
             Command::Post {
                 channel_id,
                 markdown,
+                files,
             } => {
                 let record = message(
                     &channel_id,
@@ -194,7 +177,7 @@ async fn run(
                     Utc::now(),
                     &teams_core::markdown_to_html(&markdown),
                 );
-                store_own(&store, &events, record);
+                store_own(&store, &events, attach(record, &files));
             }
             Command::MarkRead(id) => {
                 let result = if store.channel(&id).ok().flatten().is_some() {
@@ -288,6 +271,31 @@ pub const DIRECTORY: [(&str, &str, &str); 6] = [
     ("demo-ana", "Ana Costa", "ana@demo.example"),
     ("demo-lukas", "Lukas Brandt", "lukas@demo.example"),
 ];
+
+/// The demo uploads nothing: the message carries the files' names and sizes.
+fn attach(record: MessageRecord, files: &[std::path::PathBuf]) -> MessageRecord {
+    if files.is_empty() {
+        return record;
+    }
+    let shared: Vec<(String, u64)> = files
+        .iter()
+        .map(|path| {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (
+                name,
+                std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0),
+            )
+        })
+        .collect();
+    let named: Vec<(&str, u64)> = shared
+        .iter()
+        .map(|(name, size)| (name.as_str(), *size))
+        .collect();
+    with_files(record, &named)
+}
 
 fn find(store: &Store, conversation_id: &str, message_id: &str) -> Option<MessageRecord> {
     store

@@ -26,6 +26,8 @@ pub struct Typing {
 }
 
 impl Typing {
+    /// `at`: the time of their newest message in that conversation when the signal came (Teams'
+    /// clock), or the earliest time when they have none.
     pub fn start(
         &mut self,
         conversation_id: &str,
@@ -59,7 +61,8 @@ impl Typing {
         self.remove_where(conversation_id, |typer| typer.user_id == user_id)
     }
 
-    /// A message from them sent after they last typed ends their typing.
+    /// A message from them newer than their newest when they typed ends their typing. Both
+    /// times are Teams' own, so a wrong clock here does not matter.
     pub fn message_from(
         &mut self,
         conversation_id: &str,
@@ -67,7 +70,7 @@ impl Typing {
         sent_at: DateTime<Utc>,
     ) -> bool {
         self.remove_where(conversation_id, |typer| {
-            typer.user_id == user_id && sent_at >= typer.last_seen_at
+            typer.user_id == user_id && sent_at > typer.last_seen_at
         })
     }
 
@@ -159,6 +162,7 @@ mod tests {
         typing.start("chat", "mei", "", start, at(10));
         assert_eq!(typing.names("chat"), ["Someone"]);
         assert!(!typing.message_from("chat", "mei", at(5)));
+        assert!(!typing.message_from("chat", "mei", at(10)));
         assert!(!typing.message_from("chat", "jonas", at(20)));
         assert!(typing.message_from("chat", "mei", at(12)));
         assert!(typing.is_empty());

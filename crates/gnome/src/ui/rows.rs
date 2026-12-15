@@ -95,8 +95,13 @@ fn reaction_list(record: &MessageRecord, me: Option<&str>) -> Vec<Reaction> {
                     reaction.key = info.reaction_type.clone();
                 }
             }
+            // Someone else's: a click sends Teams' name, or the emoji without their skin tone.
             None => list.push(Reaction {
-                key: info.reaction_type.clone(),
+                key: if info.reaction_type.is_ascii() {
+                    info.reaction_type.clone()
+                } else {
+                    emoji.clone()
+                },
                 emoji,
                 count: 1,
                 mine,
@@ -170,10 +175,21 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
         first,
         importance: record.importance,
         reactions: reaction_list(record, my_id),
-        editable: teams_core::quotes(record).is_empty(),
+        editable: editable(record),
         files,
         images,
     }
+}
+
+/// Edit starts from the plain text and saves Markdown: offered only when that gives the same
+/// message back (no quote, mention, link target, formatting or Markdown signs that would change).
+fn editable(record: &MessageRecord) -> bool {
+    if record.deleted || !teams_core::quotes(record).is_empty() {
+        return false;
+    }
+    let mut saved = record.clone();
+    saved.body_html = teams_core::markdown_to_html(&teams_core::readable_text(record));
+    teams_core::message_spans(&saved) == teams_core::message_spans(record)
 }
 
 fn continues(previous: Option<&(Option<String>, DateTime<Utc>)>, record: &MessageRecord) -> bool {
@@ -333,6 +349,7 @@ fn hover_bar(item: &MessageItem, row: &gtk::Box) -> gtk::Box {
         .valign(gtk::Align::Start)
         .opacity(0.0)
         .can_target(false)
+        .can_focus(false)
         .css_classes(["message-actions"])
         .build();
     if item.deleted {
@@ -376,6 +393,8 @@ fn hover_bar(item: &MessageItem, row: &gtk::Box) -> gtk::Box {
     let shown = |bar: &gtk::Box, on: bool| {
         bar.set_opacity(if on { 1.0 } else { 0.0 });
         bar.set_can_target(on);
+        // Hidden buttons must not take the keyboard focus and react unseen.
+        bar.set_can_focus(on);
     };
     motion.connect_enter(glib::clone!(
         #[weak]
@@ -831,5 +850,18 @@ mod tests {
             quick_reactions().map(|(key, _)| key).collect::<Vec<_>>(),
             ["like", "heart", "laugh", "surprised"]
         );
+    }
+
+    #[test]
+    fn edit_is_offered_only_when_the_text_comes_back_the_same() {
+        let mut plain = record("1", "me", noon(), None);
+        plain.body_html = "<p>See you at ten</p>".to_owned();
+        assert!(editable(&plain));
+        let mut bold = plain.clone();
+        bold.body_html = "<p>See you at <b>ten</b></p>".to_owned();
+        assert!(!editable(&bold));
+        let mut link = plain.clone();
+        link.body_html = "<p>See <a href=\"https://example.com\">the plan</a></p>".to_owned();
+        assert!(!editable(&link));
     }
 }

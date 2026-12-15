@@ -37,7 +37,8 @@ enum Mode {
     },
 }
 
-type SendHandler = Box<dyn Fn(Outgoing)>;
+/// Returns whether it took the message: only then is the box cleared.
+type SendHandler = Box<dyn Fn(Outgoing) -> bool>;
 type TypingHandler = Box<dyn Fn()>;
 
 pub struct Composer {
@@ -251,7 +252,7 @@ impl Composer {
         composer
     }
 
-    pub fn connect_send(&self, handler: impl Fn(Outgoing) + 'static) {
+    pub fn connect_send(&self, handler: impl Fn(Outgoing) -> bool + 'static) {
         *self.on_send.borrow_mut() = Some(Box::new(handler));
     }
 
@@ -275,6 +276,7 @@ impl Composer {
             return;
         }
         let mode = self.mode.borrow().clone();
+        let editing = matches!(mode, Mode::Edit { .. });
         let outgoing = Outgoing {
             markdown: self.text().trim_end().to_owned(),
             reply_to: match &mode {
@@ -285,10 +287,23 @@ impl Composer {
                 Mode::Edit { id, .. } => Some(id.clone()),
                 _ => None,
             },
-            files: self.files.take(),
+            // Files attached before an edit wait for the next message.
+            files: if editing {
+                Vec::new()
+            } else {
+                self.files.borrow().clone()
+            },
         };
-        if let Some(handler) = self.on_send.borrow().as_ref() {
-            handler(outgoing);
+        let taken = self
+            .on_send
+            .borrow()
+            .as_ref()
+            .is_some_and(|handler| handler(outgoing));
+        if !taken {
+            return;
+        }
+        if !editing {
+            self.files.borrow_mut().clear();
         }
         let after = match mode {
             Mode::Edit { before, .. } => before,
@@ -323,6 +338,22 @@ impl Composer {
         buffer
             .text(&buffer.start_iter(), &buffer.end_iter(), false)
             .to_string()
+    }
+
+    /// What to keep as the conversation's draft: while editing, what was in the box before.
+    pub fn draft_text(&self) -> String {
+        match &*self.mode.borrow() {
+            Mode::Edit { before, .. } => before.clone(),
+            _ => self.text(),
+        }
+    }
+
+    /// The message a reply answers (a channel post's thread root), if replying.
+    pub fn reply_to(&self) -> Option<String> {
+        match &*self.mode.borrow() {
+            Mode::Reply { id } => Some(id.clone()),
+            _ => None,
+        }
     }
 
     pub fn set_text(&self, text: &str) {
