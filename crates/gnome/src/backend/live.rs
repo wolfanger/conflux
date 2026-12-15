@@ -43,6 +43,9 @@ pub(crate) struct Shared {
     transport: Arc<dyn Transport>,
     launcher: Arc<crate::calls::launcher::Launcher>,
     live_retry: Arc<Notify>,
+    /// The browser's and the call engine's events, passed on to the open org's channel.
+    process: EventSender,
+    route: Arc<std::sync::Mutex<EventSender>>,
 }
 
 impl Shared {
@@ -58,8 +61,21 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
     let account = store::account::process().clone();
     let store = open_store(orgs)?;
     let (events, event_receiver) = async_channel::unbounded();
+    let (process, process_receiver) = async_channel::unbounded();
+    let route = Arc::new(std::sync::Mutex::new(events.clone()));
+    {
+        let route = route.clone();
+        crate::runtime::spawn(async move {
+            while let Ok(event) = process_receiver.recv().await {
+                let open = route.lock().ok().map(|sender| sender.clone());
+                if let Some(open) = open {
+                    let _ = open.send(event).await;
+                }
+            }
+        });
+    }
     let live_retry = Arc::new(Notify::new());
-    let host = BrowserHost::new(account, events.clone(), live_retry.clone());
+    let host = BrowserHost::new(account, process.clone(), live_retry.clone());
     let transport = {
         let _runtime = crate::runtime::runtime().enter();
         host.start(store.clone())
@@ -74,21 +90,27 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
         transport,
         launcher,
         live_retry,
+        process,
+        route,
     };
     Ok((start_org(shared, store, orgs, events), event_receiver))
 }
 
 /// The same account in another organization, as Rusty Teams' restart on it: that tenant's own
 /// cache, then a new session, sync engine and live updates for it.
-pub(super) fn switch(backend: &Backend, shared: &Shared, orgs: &Orgs) -> std::io::Result<Backend> {
+pub(super) fn switch(
+    backend: &Backend,
+    shared: &Shared,
+    orgs: &Orgs,
+) -> std::io::Result<(Backend, Events)> {
     let store = open_store(orgs)?;
     backend.tasks.abort_all();
-    Ok(start_org(
-        shared.clone(),
-        store,
-        orgs,
-        backend.events.clone(),
-    ))
+    backend.events.close();
+    let (events, receiver) = async_channel::unbounded();
+    if let Ok(mut route) = shared.route.lock() {
+        *route = events.clone();
+    }
+    Ok((start_org(shared.clone(), store, orgs, events), receiver))
 }
 
 fn open_store(orgs: &Orgs) -> std::io::Result<Arc<Store>> {
@@ -101,13 +123,12 @@ fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender
     let tasks = Tasks::default();
     let (commands, receiver) = mpsc::unbounded_channel();
     let (engine_tx, engine_rx) = watch::channel(None);
-    // A guest org's sign-in page left open (e.g. after leaving that org) goes, as in Rusty Teams.
-    shared.host.close_tenant_login_tabs(orgs.other_guests());
     let guest = orgs.active_guest().map(|org| org.id.clone());
     tasks.spawn(supervise(
         store.clone(),
         shared.clone(),
         guest,
+        orgs.other_guests(),
         events.clone(),
         engine_tx,
         tasks.clone(),
@@ -166,6 +187,7 @@ async fn supervise(
     store: Arc<Store>,
     shared: Shared,
     guest: Option<String>,
+    stale_guest_logins: Vec<String>,
     events: EventSender,
     engine_tx: watch::Sender<Option<Arc<Engine>>>,
     tasks: Tasks,
@@ -183,6 +205,9 @@ async fn supervise(
             }
         }
     };
+    // The browser runs now: a guest org's sign-in page left open (e.g. after leaving that org)
+    // goes, as in Rusty Teams.
+    shared.host.close_tenant_login_tabs(stale_guest_logins);
     tasks.spawn(org_list(
         home.clone(),
         guest.clone(),
@@ -193,7 +218,7 @@ async fn supervise(
     // Signed in: register for calls, so this device rings too (once, on the home tenant).
     shared
         .launcher
-        .begin(shared.transport.clone(), events.clone());
+        .begin(shared.transport.clone(), shared.process.clone());
     // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
     let (session, home_drive) = match &guest {
         Some(tenant) => (home.in_tenant(tenant), Some(home.clone())),
@@ -245,6 +270,11 @@ async fn org_list(home: Session, open_guest: Option<String>, events: EventSender
     for _ in 0..ORG_LIST_ATTEMPTS {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
+                // The home tenant is listed first (chatsvc sorts guests last).
+                let home_id = tenants
+                    .iter()
+                    .find(|tenant| !tenant.guest)
+                    .map(|tenant| tenant.id.clone());
                 let mut orgs = Vec::with_capacity(tenants.len());
                 for tenant in tenants {
                     let org = Org {
@@ -254,7 +284,7 @@ async fn org_list(home: Session, open_guest: Option<String>, events: EventSender
                     };
                     let open = match &open_guest {
                         Some(open) => open.eq_ignore_ascii_case(&org.id),
-                        None => !org.guest,
+                        None => home_id.as_deref() == Some(org.id.as_str()),
                     };
                     if !open {
                         let session = if org.guest {

@@ -1,6 +1,7 @@
 //! `AdwApplication` setup: single instance, actions and shortcuts, preferences, about.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -20,6 +21,14 @@ struct State {
     backend: RefCell<Option<Backend>>,
     settings: Rc<RefCell<Settings>>,
     first_activation: Cell<bool>,
+    /// A switch of organization runs; another waits until it is done.
+    switching: Cell<bool>,
+    /// Counts switches: events of an earlier organization's backend are dropped.
+    generation: Cell<u64>,
+    /// The guest org the backend runs (`None`: home), which `orgs.json` may no longer name.
+    open_guest: RefCell<Option<String>>,
+    /// Unsent drafts per organization (`None`: home), kept across switches.
+    drafts: RefCell<HashMap<Option<String>, HashMap<String, backend::Body>>>,
 }
 
 pub fn run(arguments: Arguments) -> glib::ExitCode {
@@ -39,6 +48,10 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         backend: RefCell::default(),
         settings: Rc::new(RefCell::new(Settings::load())),
         first_activation: Cell::new(true),
+        switching: Cell::new(false),
+        generation: Cell::new(0),
+        open_guest: RefCell::default(),
+        drafts: RefCell::default(),
     });
 
     {
@@ -118,6 +131,7 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         }
     };
     *state.backend.borrow_mut() = Some(backend.clone());
+    *state.open_guest.borrow_mut() = orgs.active_guest().map(|org| org.id.clone());
     let window = Window::new(
         app,
         backend,
@@ -129,14 +143,21 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         window.window.present();
     }
     *state.window.borrow_mut() = Some(window);
-    listen(state, events);
+    listen(state, events, 0);
 }
 
-/// Backend events go to the window of the open organization; the channel outlives a switch.
-fn listen(state: &Rc<State>, events: backend::Events) {
+/// Backend events go to the window of the open organization; those of an earlier one are
+/// dropped, as is a list of orgs while a switch runs (it would write the old open org back).
+fn listen(state: &Rc<State>, events: backend::Events, generation: u64) {
     let state = state.clone();
     glib::spawn_future_local(async move {
         while let Ok(event) = events.recv().await {
+            if state.generation.get() != generation {
+                return;
+            }
+            if state.switching.get() && matches!(event, backend::Event::Orgs(_)) {
+                continue;
+            }
             let window = state.window.borrow().clone();
             if let Some(window) = window {
                 window.handle(event);
@@ -149,27 +170,28 @@ fn listen(state: &Rc<State>, events: backend::Events) {
 /// (`crates/app-state/src/org_actions.rs`): its own cache and a new session for its tenant, in a
 /// new window that replaces this one, so every view loads for that organization.
 fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
-    let window = state.window.borrow().clone();
-    let backend = state.backend.borrow().clone();
-    let (Some(window), Some(backend)) = (window, backend) else {
+    if state.switching.get() {
+        return;
+    }
+    let Some(window) = state.window.borrow().clone() else {
         return;
     };
     let current = window.orgs();
     let Some(org) = current.list.iter().find(|org| org.id == org_id).cloned() else {
         return;
     };
-    if current.is_active(&org) {
+    let target = org.guest.then(|| org.id.clone());
+    if *state.open_guest.borrow() == target {
         return;
     }
-    // Rusty Teams restarts for a switch, which would end the call.
-    if window.calls().in_call() {
-        window.toast("Leave the call to switch organizations");
+    if let Some(refusal) = busy_with_call(&window) {
+        window.toast(refusal);
         return;
     }
     let mut next = current.clone();
     next.activate(&org);
     // The next start opens the same org; Rusty Teams does not switch when that is not saved.
-    if !backend.demo
+    if !state.arguments.demo
         && let Err(error) = next.save(&orgs::path())
     {
         log::warn!("{} not saved: {error}", orgs::ORGS_FILE);
@@ -179,23 +201,36 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         ));
         return;
     }
+    state.switching.set(true);
     window.show_switching(&orgs::label(&org));
     let (app, state) = (app.clone(), state.clone());
     glib::spawn_future_local(async move {
         // Lets the progress show before the old session stops.
         glib::timeout_future(std::time::Duration::from_millis(150)).await;
-        let switched = match backend.switch(&next) {
+        let backend = state.backend.borrow().clone();
+        let refusal = busy_with_call(&window);
+        let switched = match (backend, refusal) {
+            (Some(backend), None) => backend.switch(&next).map_err(|error| error.to_string()),
+            (None, _) => Err("no backend".to_owned()),
+            (_, Some(refusal)) => Err(refusal.to_owned()),
+        };
+        let (switched, events) = match switched {
             Ok(switched) => switched,
             Err(error) => {
                 log::warn!("organization not opened: {error}");
-                if !backend.demo {
+                if !state.arguments.demo {
                     let _ = current.save(&orgs::path());
                 }
+                state.switching.set(false);
                 window.hide_switching();
-                window.toast(&format!("Something went wrong: {error}"));
+                window.toast(&format!("Could not switch: {error}"));
                 return;
             }
         };
+        let generation = state.generation.get() + 1;
+        state.generation.set(generation);
+        let previous = state.open_guest.replace(target.clone());
+        state.drafts.borrow_mut().insert(previous, window.drafts());
         *state.backend.borrow_mut() = Some(switched.clone());
         let replacement = Window::new(
             &app,
@@ -204,6 +239,9 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
             state.settings.clone(),
             &menu(state.arguments.demo).upcast(),
         );
+        if let Some(drafts) = state.drafts.borrow_mut().remove(&target) {
+            replacement.set_drafts(drafts);
+        }
         let (width, height) = window.window.default_size();
         replacement.window.set_default_size(width, height);
         if window.window.is_maximized() {
@@ -213,7 +251,22 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         *state.window.borrow_mut() = Some(replacement);
         window.window.set_hide_on_close(false);
         window.window.destroy();
+        state.switching.set(false);
+        listen(&state, events, generation);
     });
+}
+
+/// Rusty Teams restarts for a switch, which would end a call; a ringing call would lose its
+/// window here.
+fn busy_with_call(window: &Window) -> Option<&'static str> {
+    let calls = window.calls();
+    if calls.in_call() {
+        Some("Leave the call to switch organizations")
+    } else if calls.latest_ring().is_some() {
+        Some("Answer or decline the call to switch organizations")
+    } else {
+        None
+    }
 }
 
 /// Without a cache there is nothing to show: explain and let the user quit.

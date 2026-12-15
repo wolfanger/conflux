@@ -278,7 +278,9 @@ impl Backend {
     /// and sync for its tenant (Rusty Teams restarts the app for this). This backend's loops stop;
     /// the sign-in browser, the call engine and the event channel stay. Nothing stops when the
     /// new cache cannot be opened.
-    pub fn switch(&self, orgs: &crate::orgs::Orgs) -> std::io::Result<Backend> {
+    /// The new backend's events come on their own channel; this one's closes, so nothing it
+    /// still sends reaches the new window.
+    pub fn switch(&self, orgs: &crate::orgs::Orgs) -> std::io::Result<(Backend, Events)> {
         match &self.live {
             Some(live) => live::switch(self, live, orgs),
             None => demo::switch(self, orgs),
@@ -496,23 +498,36 @@ impl Backend {
 
 /// The loops of one organization's session, so a switch can stop them.
 #[derive(Clone, Default)]
-pub(crate) struct Tasks(Arc<std::sync::Mutex<Vec<tokio::task::AbortHandle>>>);
+pub(crate) struct Tasks(Arc<std::sync::Mutex<TaskList>>);
+
+#[derive(Default)]
+pub(crate) struct TaskList {
+    handles: Vec<tokio::task::AbortHandle>,
+    /// Stopped: a task spawned now (by a loop that was still starting) stops at once.
+    closed: bool,
+}
 
 impl Tasks {
     pub(crate) fn spawn<F>(&self, future: F)
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
+        let Ok(mut list) = self.0.lock() else {
+            return;
+        };
         let handle = crate::runtime::spawn(future).abort_handle();
-        if let Ok(mut handles) = self.0.lock() {
-            handles.retain(|handle| !handle.is_finished());
-            handles.push(handle);
+        if list.closed {
+            handle.abort();
+            return;
         }
+        list.handles.retain(|handle| !handle.is_finished());
+        list.handles.push(handle);
     }
 
     pub(crate) fn abort_all(&self) {
-        if let Ok(mut handles) = self.0.lock() {
-            for handle in handles.drain(..) {
+        if let Ok(mut list) = self.0.lock() {
+            list.closed = true;
+            for handle in list.handles.drain(..) {
                 handle.abort();
             }
         }

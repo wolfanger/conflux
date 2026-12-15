@@ -16,6 +16,11 @@ const RETRY: Duration = Duration::from_secs(30);
 /// When the org refuses to renew the session (multi-factor sign-in, revoked consent), the wait
 /// doubles up to this.
 const REFUSED_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
+/// Other failures back off too, less far: every retry asks the browser for a token, and for a
+/// guest tenant that may reload the shared Teams tab (a refused one does not, `session.rs`).
+const OTHER_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// Other failures are logged the first time and then every 20th, as Rusty Teams does.
+const LOG_EVERY: u32 = 20;
 /// Chats only, like the default Teams settings for other orgs; channel posts and system threads
 /// stay quiet.
 const CHANNEL_SUFFIX: &str = "@thread.tacv2";
@@ -35,11 +40,16 @@ pub(super) async fn watch(
     let listing = ChatListing::new(&session);
     let conversations = Conversations::new(&session);
     let mut muted: HashMap<String, bool> = HashMap::new();
-    let mut refused_in_a_row = 0u32;
+    let mut failures = Failures::default();
+    // Whether the window was told this org needs a sign-in.
+    let mut told_sign_in = false;
     loop {
         match Realtime::start_with(&session, RealtimeConfig::default()).await {
             Ok(mut realtime) => {
-                if std::mem::take(&mut refused_in_a_row) > 0
+                if let Some(tries) = failures.recovered() {
+                    log::info!("live updates for another org work again after {tries} tries");
+                }
+                if std::mem::take(&mut told_sign_in)
                     && events
                         .send(Event::OrgSignIn {
                             org_id: org_id.clone(),
@@ -89,34 +99,70 @@ pub(super) async fn watch(
             Err(error) => {
                 let refused =
                     matches!(&error, chatsvc::Error::Session(inner) if inner.refresh_refused());
-                if refused {
-                    refused_in_a_row += 1;
-                    if refused_in_a_row == 1
-                        && events
-                            .send(Event::OrgSignIn {
-                                org_id: org_id.clone(),
-                                needed: true,
-                            })
-                            .await
-                            .is_err()
-                    {
-                        return;
-                    }
+                if refused
+                    && !std::mem::replace(&mut told_sign_in, true)
+                    && events
+                        .send(Event::OrgSignIn {
+                            org_id: org_id.clone(),
+                            needed: true,
+                        })
+                        .await
+                        .is_err()
+                {
+                    return;
                 }
-                log::info!("live updates for another org failed: {error}");
+                if let Some(tries) = failures.failed(refused) {
+                    log::info!(
+                        "live updates for another org failed (try {tries}, next in {} s): {error}",
+                        failures.wait().as_secs()
+                    );
+                }
             }
         }
-        tokio::time::sleep(retry_wait(refused_in_a_row)).await;
+        tokio::time::sleep(failures.wait()).await;
     }
 }
 
-/// 30 s; after refused sessions in a row the wait doubles, up to half an hour.
-fn retry_wait(refused_in_a_row: u32) -> Duration {
-    if refused_in_a_row == 0 {
-        return RETRY;
+/// Failed starts in a row, by kind (after Rusty Teams' `Failures`).
+#[derive(Debug, Default)]
+struct Failures {
+    refused: u32,
+    other: u32,
+}
+
+impl Failures {
+    /// Counts a failure; the number of tries in a row when it should be logged. A refused
+    /// session is logged every time: its wait grows, so that stays rare.
+    fn failed(&mut self, refused: bool) -> Option<u32> {
+        if refused {
+            self.other = 0;
+            self.refused += 1;
+            Some(self.refused)
+        } else {
+            self.refused = 0;
+            self.other += 1;
+            (self.other == 1 || self.other.is_multiple_of(LOG_EVERY)).then_some(self.other)
+        }
     }
-    let doublings = (refused_in_a_row - 1).min(8);
-    (RETRY * 2u32.pow(doublings)).min(REFUSED_RETRY_MAX)
+
+    /// The failed tries before a start that works, if there were any.
+    fn recovered(&mut self) -> Option<u32> {
+        let tries = self.refused + self.other;
+        *self = Failures::default();
+        (tries > 0).then_some(tries)
+    }
+
+    /// 30 s, doubling with each failure in a row: up to half an hour for a refused session,
+    /// five minutes for anything else.
+    fn wait(&self) -> Duration {
+        let (count, max) = if self.refused > 0 {
+            (self.refused, REFUSED_RETRY_MAX)
+        } else {
+            (self.other, OTHER_RETRY_MAX)
+        };
+        let doublings = count.saturating_sub(1).min(8);
+        (RETRY * 2u32.pow(doublings)).min(max)
+    }
 }
 
 async fn own_object_id(session: &Session) -> Option<String> {
@@ -152,11 +198,22 @@ mod tests {
 
     #[test]
     fn a_refused_session_is_asked_less_and_less_often() {
-        assert_eq!(retry_wait(0), RETRY);
-        assert_eq!(retry_wait(1), RETRY);
-        assert_eq!(retry_wait(2), RETRY * 2);
-        assert_eq!(retry_wait(4), RETRY * 8);
-        assert_eq!(retry_wait(30), REFUSED_RETRY_MAX);
+        let mut failures = Failures::default();
+        assert_eq!(failures.wait(), RETRY);
+        assert_eq!(failures.failed(true), Some(1));
+        assert_eq!(failures.wait(), RETRY);
+        assert_eq!(failures.failed(true), Some(2));
+        assert_eq!(failures.wait(), RETRY * 2);
+        for _ in 0..30 {
+            failures.failed(true);
+        }
+        assert_eq!(failures.wait(), REFUSED_RETRY_MAX);
+        assert_eq!(failures.recovered(), Some(32));
+        assert_eq!(failures.recovered(), None);
+        // Other failures back off less far and are logged first and every 20th.
+        let logged: Vec<_> = (0..40).filter_map(|_| failures.failed(false)).collect();
+        assert_eq!(logged, [1, 20, 40]);
+        assert_eq!(failures.wait(), OTHER_RETRY_MAX);
     }
 
     #[test]

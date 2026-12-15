@@ -384,7 +384,16 @@ impl Window {
         });
         let weak = Rc::downgrade(self);
         self.banner.connect_button_clicked(move |_| {
-            if let Some(window) = weak.upgrade() {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            let connection = window.connection.borrow().clone();
+            if matches!(
+                connection,
+                Connection::SignIn | Connection::UnsupportedAccount
+            ) {
+                window.context.backend.send(Command::ShowSignIn);
+            } else {
                 window.sign_in_or_go_home();
             }
         });
@@ -415,7 +424,26 @@ impl Window {
     pub fn handle(&self, event: Event) {
         match event {
             Event::Orgs(list) => {
+                let open_guest = self.orgs.borrow().active_guest().is_some();
                 let changed = self.orgs.borrow_mut().replace_list(list);
+                // The open guest org is gone from the account: home, as the next start would.
+                let home = self
+                    .orgs
+                    .borrow()
+                    .list
+                    .iter()
+                    .find(|org| !org.guest)
+                    .cloned();
+                if open_guest
+                    && self.orgs.borrow().active_guest().is_none()
+                    && let Some(home) = home
+                {
+                    let _ = WidgetExt::activate_action(
+                        &self.window,
+                        "app.switch-org",
+                        Some(&home.id.to_variant()),
+                    );
+                }
                 // Saved for the next start, as Rusty Teams' `take_org_list`; never in the demo.
                 if changed
                     && !self.context.backend.demo
@@ -672,6 +700,14 @@ impl Window {
         self.update_banner();
     }
 
+    pub fn drafts(&self) -> std::collections::HashMap<String, crate::backend::Body> {
+        self.conversation.drafts()
+    }
+
+    pub fn set_drafts(&self, drafts: std::collections::HashMap<String, crate::backend::Body>) {
+        self.conversation.set_drafts(drafts);
+    }
+
     pub fn orgs(&self) -> Orgs {
         self.orgs.borrow().clone()
     }
@@ -710,9 +746,11 @@ impl Window {
             Connection::Offline(_) => ("Offline. Showing saved messages", None),
             Connection::NoBrowser(_) => ("No browser for the Teams sign-in was found", None),
         };
+        // As Rusty Teams' banner: sign-in stays reachable; a guest org that cannot connect
+        // also offers the way home, here where the banner has no other button.
         let home = orgs::back_to_home(&self.orgs.borrow()).map(|(_, label)| label);
         self.banner.set_title(title);
-        self.banner.set_button_label(home.as_deref().or(button));
+        self.banner.set_button_label(button.or(home.as_deref()));
         self.banner.set_revealed(true);
     }
 

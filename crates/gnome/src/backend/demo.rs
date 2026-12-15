@@ -92,10 +92,12 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
 }
 
 /// Another organization's cache, seeded on its first visit; switching back finds it as it was.
-pub(super) fn switch(backend: &Backend, orgs: &Orgs) -> std::io::Result<Backend> {
+pub(super) fn switch(backend: &Backend, orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
     let store = open_store(orgs)?;
     backend.tasks.abort_all();
-    Ok(run_org(store, orgs, backend.events.clone()))
+    backend.events.close();
+    let (events, receiver) = async_channel::unbounded();
+    Ok((run_org(store, orgs, events), receiver))
 }
 
 fn start_org(orgs: &Orgs, events: EventSender) -> std::io::Result<Backend> {

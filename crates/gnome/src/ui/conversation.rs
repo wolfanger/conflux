@@ -252,6 +252,23 @@ impl Conversation {
         self.target.borrow().clone()
     }
 
+    /// The unsent drafts, the open conversation's box included, kept across a switch of
+    /// organization.
+    pub fn drafts(&self) -> HashMap<String, Body> {
+        let mut drafts = self.drafts.borrow().clone();
+        if let Some(target) = self.target.borrow().as_ref() {
+            let draft = self.composer.draft_body();
+            if !draft.is_empty() {
+                drafts.insert(target.id.clone(), draft);
+            }
+        }
+        drafts
+    }
+
+    pub fn set_drafts(&self, drafts: HashMap<String, Body>) {
+        *self.drafts.borrow_mut() = drafts;
+    }
+
     pub fn open(&self, target: Target) {
         if let Some(previous) = self.target.borrow().as_ref() {
             // While editing, the draft is what was in the box before, not the edited message.

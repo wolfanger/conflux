@@ -60,7 +60,13 @@ impl Orgs {
     pub fn is_active(&self, org: &Org) -> bool {
         match self.active_guest() {
             Some(active) => active.id == org.id,
-            None => !org.guest,
+            // The home tenant only, listed first: another tenant where the account is a
+            // member is not the open one.
+            None => self
+                .list
+                .iter()
+                .find(|org| !org.guest)
+                .is_some_and(|home| home.id == org.id),
         }
     }
 
@@ -262,6 +268,18 @@ mod tests {
         assert_eq!(Orgs::load(&file), orgs);
         std::fs::write(&file, b"not json").unwrap();
         assert_eq!(Orgs::load(&file), Orgs::default());
+    }
+
+    #[test]
+    fn only_the_home_tenant_is_open_among_member_tenants() {
+        let mut orgs = two();
+        orgs.list.push(org("cccc-03", "Partner", false));
+        let open: Vec<_> = rows(&orgs, &Marks::default())
+            .into_iter()
+            .filter(|row| row.active)
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(open, ["aaaa-01"]);
     }
 
     #[test]
