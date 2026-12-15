@@ -50,9 +50,7 @@ impl Body {
         if self.html.trim().is_empty() {
             return String::new();
         }
-        teams_core::Draft::from_pasted_html(&self.html)
-            .map(|pasted| pasted.draft().plain_text())
-            .unwrap_or_default()
+        teams_core::Draft::from_spans(&teams_core::html_to_spans(&self.html)).plain_text()
     }
 
     pub fn is_empty(&self) -> bool {

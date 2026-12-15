@@ -215,9 +215,8 @@ pub fn lines_of_html(html: &str) -> Vec<DraftLine> {
     if html.trim().is_empty() {
         return Vec::new();
     }
-    Draft::from_pasted_html(html)
-        .map(|pasted| pasted.draft().to_lines())
-        .unwrap_or_default()
+    // Not `from_pasted_html`: that gives nothing for text without formatting.
+    Draft::from_spans(&teams_core::html_to_spans(html)).to_lines()
 }
 
 /// The box can show it all: no colors, sizes, headings, tables or nested lists, which an edit
@@ -511,5 +510,31 @@ mod tests {
         let ana = MentionInput::user("demo-ana", "Ana Costa");
         let runs = vec!["@Ana Costa".to_owned(), "@Ana Cos".to_owned()];
         assert_eq!(mentions_of(&runs, std::slice::from_ref(&ana)), vec![ana]);
+    }
+
+    #[test]
+    fn plain_text_is_a_message_and_comes_back_into_the_box() {
+        let body = crate::backend::Body {
+            html: html_of(vec![draft_line("plain hello", &[], false)]),
+            mentions: Vec::new(),
+        };
+        assert!(!body.is_empty());
+        assert_eq!(body.plain_text().trim(), "plain hello");
+        let lines = lines_of_html(&body.html);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].content, "plain hello");
+    }
+
+    #[test]
+    fn a_mention_reaches_the_sent_html_with_the_text_after_it() {
+        let mei = MentionInput::user("demo-mei", "Mei Lin");
+        let line = draft_line("@Mei Lin ramen at noon", &[], false);
+        let body = crate::backend::Body {
+            html: html_of(vec![line]),
+            mentions: vec![mei],
+        };
+        let shown = body.shown_html();
+        assert!(shown.contains("<at id=\"0\">Mei Lin</at>"), "{shown}");
+        assert!(shown.contains("ramen at noon"), "{shown}");
     }
 }
