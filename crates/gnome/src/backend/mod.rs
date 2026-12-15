@@ -46,6 +46,41 @@ pub enum Command {
         markdown: String,
         /// Channel reply: the post it answers.
         thread_root_id: Option<String>,
+        /// Chat reply: the message it quotes, as Teams' Reply does in chats.
+        quote_id: Option<String>,
+        /// Files to upload and attach (chat files go to your OneDrive, channel files to the
+        /// channel's folder, as Teams does).
+        files: Vec<std::path::PathBuf>,
+    },
+    /// Adds (`on`) or removes your reaction: a Teams reaction id such as `like`.
+    React {
+        conversation_id: String,
+        message_id: String,
+        reaction: String,
+        on: bool,
+    },
+    Edit {
+        conversation_id: String,
+        message_id: String,
+        markdown: String,
+    },
+    /// Deletes your message; Teams keeps it restorable (`undo`).
+    Delete {
+        conversation_id: String,
+        message_id: String,
+        undo: bool,
+    },
+    /// You are typing (sent at most every 20 seconds, as Rusty Teams does).
+    Typing {
+        conversation_id: String,
+        thread_root_id: Option<String>,
+    },
+    /// New chat: a 1:1 or a group chat with these people (user ids), created with its first
+    /// message, as Teams creates it.
+    NewChat {
+        people: Vec<String>,
+        topic: Option<String>,
+        markdown: String,
     },
     /// New channel post.
     Post {
@@ -95,6 +130,22 @@ pub enum Event {
     StatusFailed(&'static str),
     /// Someone's presence changed.
     PresenceChanged,
+    /// Someone types in a conversation (`active`), or stopped.
+    Typing {
+        conversation_id: String,
+        user_id: String,
+        name: String,
+        active: bool,
+    },
+    /// A request failed; the text says what, for a toast.
+    Failed(String),
+    /// A new chat exists: open it.
+    ChatCreated(String),
+    /// A new chat could not be made: its first message goes back.
+    NewChatFailed {
+        markdown: String,
+        error: String,
+    },
     /// Someone calls.
     Ring(calling::IncomingRing),
     /// A ring stopped: answered here or elsewhere, declined, or the caller gave up.
@@ -102,6 +153,14 @@ pub enum Event {
         ring_id: u64,
         kind: calling::EndKind,
     },
+}
+
+/// A person found for New chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub user_id: String,
+    pub name: String,
+    pub mail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +305,56 @@ impl Backend {
         })
         .await
         .flatten()
+    }
+
+    /// People in your organization's directory whose name or address matches, for New chat.
+    pub async fn search_people(&self, query: &str) -> Vec<Found> {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        if self.demo {
+            let needle = query.to_lowercase();
+            return demo::DIRECTORY
+                .iter()
+                .filter(|(_, name, mail)| {
+                    name.to_lowercase().contains(&needle) || mail.contains(&needle)
+                })
+                .map(|(id, name, mail)| Found {
+                    user_id: (*id).to_owned(),
+                    name: (*name).to_owned(),
+                    mail: Some((*mail).to_owned()),
+                })
+                .collect();
+        }
+        let Some(engine) = self
+            .engine
+            .as_ref()
+            .and_then(|engine| engine.borrow().clone())
+        else {
+            return Vec::new();
+        };
+        let users = crate::runtime::run(async move { engine.search_people(&query).await })
+            .await
+            .and_then(|found| {
+                found
+                    .inspect_err(|error| log::warn!("people search failed: {error}"))
+                    .ok()
+            })
+            .unwrap_or_default();
+        users
+            .into_iter()
+            .map(|user| Found {
+                name: user
+                    .display_name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .or_else(|| user.mail.clone())
+                    .unwrap_or_else(|| user.id.clone()),
+                mail: user.mail.or(user.user_principal_name),
+                user_id: user.id,
+            })
+            .collect()
     }
 
     /// The join link of a meeting chat's meeting, for joining when no meeting is running.

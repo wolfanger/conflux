@@ -333,7 +333,24 @@ async fn realtime_loop(
                                 async move { receipts.handle_receipt_status(&status).await },
                             );
                         }
-                        RealtimeEvent::Typing(_) => {}
+                        RealtimeEvent::Typing(typing) => {
+                            // `8:orgid:<id>`: the id, as the store keeps people.
+                            let user_id = typing
+                                .user_id
+                                .rsplit(':')
+                                .next()
+                                .unwrap_or_default()
+                                .to_owned();
+                            emit(
+                                &events,
+                                Event::Typing {
+                                    conversation_id: typing.conversation_id,
+                                    user_id,
+                                    name: typing.display_name,
+                                    active: typing.active,
+                                },
+                            );
+                        }
                     }
                 }
                 log::info!("live updates disconnected, reconnecting");
@@ -412,6 +429,18 @@ async fn handle_commands(
         }
         // Without a session a message would wait unseen: give it back instead.
         if engine_rx.borrow().is_none()
+            && let Command::NewChat { markdown, .. } = &command
+        {
+            emit(
+                &events,
+                Event::NewChatFailed {
+                    markdown: markdown.clone(),
+                    error: "not connected to Teams yet".to_owned(),
+                },
+            );
+            continue;
+        }
+        if engine_rx.borrow().is_none()
             && let Command::Send {
                 conversation_id,
                 markdown,
@@ -457,10 +486,18 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             conversation_id,
             markdown,
             thread_root_id,
+            quote_id,
+            files,
         } => {
-            let sent = engine
-                .send_message(&conversation_id, &markdown, thread_root_id.as_deref())
-                .await;
+            let sent = send(
+                engine,
+                &conversation_id,
+                &markdown,
+                thread_root_id.as_deref(),
+                quote_id.as_deref(),
+                &files,
+            )
+            .await;
             if let Err(error) = sent {
                 log::warn!("message not sent: {error}");
                 emit(
@@ -515,5 +552,155 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             }
         }
         Command::WatchPresence(user_ids) => watch_presence(engine, user_ids).await,
+        Command::React {
+            conversation_id,
+            message_id,
+            reaction,
+            on,
+        } => {
+            let done = if on {
+                engine
+                    .set_reaction(&conversation_id, &message_id, &reaction)
+                    .await
+            } else {
+                engine
+                    .unset_reaction(&conversation_id, &message_id, &reaction)
+                    .await
+            };
+            if let Err(error) = done {
+                log::warn!("reaction not sent: {error}");
+                emit(events, Event::Failed(REACTION_FAILED.to_owned()));
+            }
+        }
+        Command::Edit {
+            conversation_id,
+            message_id,
+            markdown,
+        } => {
+            if let Err(error) = engine
+                .edit_message(&conversation_id, &message_id, &markdown)
+                .await
+            {
+                log::warn!("message not edited: {error}");
+                emit(events, Event::Failed(EDIT_FAILED.to_owned()));
+            }
+        }
+        Command::Delete {
+            conversation_id,
+            message_id,
+            undo,
+        } => {
+            let done = if undo {
+                engine
+                    .undo_soft_delete_message(&conversation_id, &message_id)
+                    .await
+            } else {
+                engine
+                    .soft_delete_message(&conversation_id, &message_id)
+                    .await
+            };
+            if let Err(error) = done {
+                log::warn!("delete not done: {error}");
+                let text = if undo { RESTORE_FAILED } else { DELETE_FAILED };
+                emit(events, Event::Failed(text.to_owned()));
+            }
+        }
+        Command::Typing {
+            conversation_id,
+            thread_root_id,
+        } => {
+            if let Err(error) = engine
+                .send_typing(&conversation_id, thread_root_id.as_deref(), true)
+                .await
+            {
+                log::debug!("typing not sent: {error}");
+            }
+        }
+        Command::NewChat {
+            people,
+            topic,
+            markdown,
+        } => {
+            let created = match people.as_slice() {
+                [one] => engine.create_one_on_one(one).await,
+                _ => engine.create_group(&people, topic.as_deref()).await,
+            };
+            let chat_id = match created {
+                Ok(chat_id) => chat_id,
+                Err(error) => {
+                    log::warn!("chat not created: {error}");
+                    emit(
+                        events,
+                        Event::NewChatFailed {
+                            markdown,
+                            error: shorten(&error.to_string()),
+                        },
+                    );
+                    return;
+                }
+            };
+            emit(events, Event::SidebarChanged);
+            emit(events, Event::ChatCreated(chat_id.clone()));
+            if let Err(error) = engine.send_message(&chat_id, &markdown, None).await {
+                log::warn!("first message not sent: {error}");
+                emit(
+                    events,
+                    Event::SendFailed {
+                        conversation_id: chat_id,
+                        markdown,
+                        error: shorten(&error.to_string()),
+                    },
+                );
+            }
+        }
     }
+}
+
+const REACTION_FAILED: &str = "Could not send the reaction";
+const EDIT_FAILED: &str = "Could not edit the message";
+const DELETE_FAILED: &str = "Could not delete the message";
+const RESTORE_FAILED: &str = "Could not restore the message";
+
+/// A message, a chat reply quoting another, or a channel reply, with its files uploaded first.
+async fn send(
+    engine: &Engine,
+    conversation_id: &str,
+    markdown: &str,
+    thread_root_id: Option<&str>,
+    quote_id: Option<&str>,
+    files: &[std::path::PathBuf],
+) -> Result<(), String> {
+    let mut extras = teams_core::MessageExtras::default();
+    for path in files {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_owned());
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+        let reference = engine
+            .upload_attachment(conversation_id, &name, &bytes, |_| {})
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+        extras.files.push(reference);
+    }
+    let html = if markdown.trim().is_empty() {
+        String::new()
+    } else {
+        teams_core::markdown_to_html(markdown)
+    };
+    let sent = match quote_id {
+        Some(quote_id) => {
+            engine
+                .reply_to_with_extras(conversation_id, quote_id, &html, &[], &extras)
+                .await
+        }
+        None => {
+            engine
+                .send_message_with_extras(conversation_id, &html, thread_root_id, &[], &extras)
+                .await
+        }
+    };
+    sent.map(|_| ()).map_err(|error| error.to_string())
 }

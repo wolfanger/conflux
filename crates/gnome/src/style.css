@@ -318,3 +318,40 @@ popover .presence-dot.offline {
 .calendar-month-day.other-month { background-color: color-mix(in srgb, currentColor 4%, transparent); }
 .calendar-month-number { min-height: 0; padding: 0 6px; font-weight: bold; }
 .calendar-mini { padding: 6px; }
+
+/* Message actions: the hover bar, clickable reactions, Undo, typing, files, New chat. */
+.message-actions {
+  padding: 2px;
+  border-radius: 999px;
+  background-color: var(--popover-bg-color);
+  box-shadow: 0 1px 3px color-mix(in srgb, black 20%, transparent);
+}
+.message-actions button { min-width: 28px; min-height: 28px; padding: 0; }
+.quick-reaction { font-size: 1.1em; }
+button.reaction {
+  min-height: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.9em;
+}
+button.reaction.mine {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent-bg-color);
+}
+.undo-delete { padding: 0 4px; min-height: 0; }
+.typing { min-height: 18px; }
+.composer-context {
+  padding: 4px 4px 4px 10px;
+  border-left: 3px solid var(--accent-bg-color);
+  border-radius: 6px;
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+}
+.attachment-chip { padding: 6px 4px 6px 10px; }
+.new-chat-to { padding: 4px 6px 4px 12px; }
+.new-chat-to entry { min-height: 34px; }
+.person-chip {
+  padding: 2px 2px 2px 4px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent);
+}
+.person-chip button { min-width: 22px; min-height: 22px; padding: 0; }

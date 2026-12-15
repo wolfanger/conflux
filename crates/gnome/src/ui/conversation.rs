@@ -5,12 +5,15 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use std::time::Instant;
 
-use super::composer::Composer;
+use gtk::{gdk, gio, glib};
+
+use super::composer::{Composer, Outgoing};
 use super::rows::{self, Row};
 use super::{Ctx, Target, splice_diff};
 use crate::backend::Command;
+use crate::typing;
 
 const PAGE: usize = 60;
 const STICK_SLACK: f64 = 48.0;
@@ -31,6 +34,10 @@ pub struct Conversation {
     limit: Cell<usize>,
     pub composer: Rc<Composer>,
     drafts: RefCell<HashMap<String, String>>,
+    /// "Mei Lin is typing..." above the composer.
+    typing_label: gtk::Label,
+    /// When your typing signal last went out, for the 20-second interval.
+    typing_sent: Cell<Option<Instant>>,
 }
 
 impl Conversation {
@@ -51,8 +58,18 @@ impl Conversation {
             .child(&clamp)
             .build();
         let composer = Composer::new();
+        composer.install_actions();
+        let typing_label = gtk::Label::builder()
+            .xalign(0.0)
+            .margin_start(24)
+            .margin_top(2)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["caption", "dim-label", "typing"])
+            .label(" ")
+            .build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.append(&scroller);
+        widget.append(&typing_label);
         widget.append(&composer.widget);
 
         let conversation = Rc::new(Conversation {
@@ -67,7 +84,11 @@ impl Conversation {
             limit: Cell::new(PAGE),
             composer,
             drafts: RefCell::default(),
+            typing_label,
+            typing_sent: Cell::new(None),
         });
+        conversation.install_actions();
+        conversation.accept_dropped_files();
 
         let weak = Rc::downgrade(&conversation);
         list.bind_model(Some(&conversation.model), move |object| {
@@ -103,30 +124,17 @@ impl Conversation {
         });
 
         let weak = Rc::downgrade(&conversation);
-        conversation
-            .composer
-            .connect_send(move |markdown, reply_to| {
-                let Some(conversation) = weak.upgrade() else {
-                    return;
-                };
-                let Some(target) = conversation.target.borrow().clone() else {
-                    return;
-                };
-                conversation.drafts.borrow_mut().remove(&target.id);
-                conversation.stick.set(true);
-                let command = match (target.channel, reply_to) {
-                    (true, None) => Command::Post {
-                        channel_id: target.id,
-                        markdown,
-                    },
-                    (_, thread_root_id) => Command::Send {
-                        conversation_id: target.id,
-                        markdown,
-                        thread_root_id,
-                    },
-                };
-                conversation.context.backend.send(command);
-            });
+        conversation.composer.connect_send(move |outgoing| {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.send(outgoing);
+            }
+        });
+        let weak = Rc::downgrade(&conversation);
+        conversation.composer.connect_typing(move || {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.typed();
+            }
+        });
         conversation
     }
 
@@ -143,7 +151,7 @@ impl Conversation {
                 let weak = Rc::downgrade(self);
                 rows::post_widget(&self.context, root, replies, move |id, author| {
                     if let Some(conversation) = weak.upgrade() {
-                        conversation.composer.set_reply(Some((id, author)));
+                        conversation.composer.set_reply(id, &author, "");
                     }
                 })
             }
@@ -189,7 +197,9 @@ impl Conversation {
                 drafts.insert(previous.id.clone(), text);
             }
         }
-        self.composer.set_reply(None);
+        self.composer.reset();
+        self.typing_sent.set(None);
+        self.set_typing(None);
         self.composer.set_text(
             self.drafts
                 .borrow()
@@ -297,6 +307,204 @@ impl Conversation {
         self.limit.set(self.limit.get() + PAGE);
         self.reload();
         self.context.backend.send(Command::LoadOlder(target.id));
+    }
+
+    fn send(&self, outgoing: Outgoing) {
+        let Some(target) = self.target.borrow().clone() else {
+            return;
+        };
+        self.drafts.borrow_mut().remove(&target.id);
+        self.typing_sent.set(None);
+        let backend = &self.context.backend;
+        if let Some(message_id) = outgoing.edit {
+            backend.send(Command::Edit {
+                conversation_id: target.id,
+                message_id,
+                markdown: outgoing.markdown,
+            });
+            return;
+        }
+        self.stick.set(true);
+        let command = match (target.channel, outgoing.reply_to) {
+            (true, None) if outgoing.files.is_empty() => Command::Post {
+                channel_id: target.id,
+                markdown: outgoing.markdown,
+            },
+            // A channel reply goes into the post's thread.
+            (true, thread_root_id) => Command::Send {
+                conversation_id: target.id,
+                markdown: outgoing.markdown,
+                thread_root_id,
+                quote_id: None,
+                files: outgoing.files,
+            },
+            // A chat reply quotes the message, as Teams' Reply does.
+            (false, quote_id) => Command::Send {
+                conversation_id: target.id,
+                markdown: outgoing.markdown,
+                thread_root_id: None,
+                quote_id,
+                files: outgoing.files,
+            },
+        };
+        backend.send(command);
+    }
+
+    /// You type: Teams hears it at most every 20 seconds.
+    fn typed(&self) {
+        let Some(target) = self.target.borrow().clone() else {
+            return;
+        };
+        let now = Instant::now();
+        if !typing::send_due(self.typing_sent.get(), now) {
+            return;
+        }
+        self.typing_sent.set(Some(now));
+        self.context.backend.send(Command::Typing {
+            conversation_id: target.id,
+            thread_root_id: None,
+        });
+    }
+
+    /// The typing line under the messages; empty keeps its height so nothing jumps.
+    pub fn set_typing(&self, text: Option<&str>) {
+        self.typing_label.set_label(text.unwrap_or(" "));
+    }
+
+    fn record(&self, message_id: &str) -> Option<(Target, store::MessageRecord)> {
+        let target = self.target.borrow().clone()?;
+        let record = self
+            .context
+            .backend
+            .store
+            .messages_by_id(&target.id, &[message_id.to_owned()])
+            .ok()?
+            .remove(message_id)?;
+        Some((target, record))
+    }
+
+    /// The message actions of the rows: `msg.react((id, reaction))`, `msg.reply(id)`,
+    /// `msg.copy(id)`, `msg.edit(id)`, `msg.delete(id)`, `msg.undo-delete(id)`.
+    fn install_actions(self: &Rc<Self>) {
+        let group = gio::SimpleActionGroup::new();
+        let add = |name: &str, kind: &glib::VariantTy, run: fn(&Conversation, &glib::Variant)| {
+            let action = gio::SimpleAction::new(name, Some(kind));
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, parameter| {
+                if let (Some(conversation), Some(parameter)) = (weak.upgrade(), parameter) {
+                    run(&conversation, parameter);
+                }
+            });
+            group.add_action(&action);
+        };
+        let pair = glib::VariantTy::new("(ss)").expect("valid variant type");
+        add("react", pair, |this, parameter| {
+            if let Some((id, key)) = parameter.get::<(String, String)>() {
+                this.react(&id, &key);
+            }
+        });
+        let id = glib::VariantTy::STRING;
+        add("reply", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.reply(&id);
+            }
+        });
+        add("copy", id, |this, parameter| {
+            if let Some((_, record)) = parameter.get::<String>().and_then(|id| this.record(&id)) {
+                this.widget
+                    .clipboard()
+                    .set_text(&teams_core::readable_text(&record));
+            }
+        });
+        add("edit", id, |this, parameter| {
+            if let Some((_, record)) = parameter.get::<String>().and_then(|id| this.record(&id)) {
+                this.composer.edit(
+                    record.message_id.clone(),
+                    &teams_core::readable_text(&record),
+                );
+            }
+        });
+        add("delete", id, |this, parameter| {
+            this.delete(parameter.get::<String>(), false);
+        });
+        add("undo-delete", id, |this, parameter| {
+            this.delete(parameter.get::<String>(), true);
+        });
+        self.widget.insert_action_group("msg", Some(&group));
+    }
+
+    /// A click on a reaction adds yours, or takes yours back when you already gave that emoji.
+    fn react(&self, message_id: &str, key: &str) {
+        let Some((target, record)) = self.record(message_id) else {
+            return;
+        };
+        let me = self.context.me();
+        let emoji = rows::reaction_emoji(key);
+        let yours = teams_core::reactions(&record).into_iter().find(|info| {
+            me.is_some() && info.user_id == me && rows::reaction_emoji(&info.reaction_type) == emoji
+        });
+        let (reaction, on) = match yours {
+            Some(info) => (info.reaction_type, false),
+            None => (key.to_owned(), true),
+        };
+        self.context.backend.send(Command::React {
+            conversation_id: target.id,
+            message_id: message_id.to_owned(),
+            reaction,
+            on,
+        });
+    }
+
+    /// Reply: in a chat the next message quotes this one; in a channel it goes into the thread.
+    fn reply(&self, message_id: &str) {
+        let Some((target, record)) = self.record(message_id) else {
+            return;
+        };
+        let author = record
+            .sender_name
+            .clone()
+            .unwrap_or_else(|| "Unknown".to_owned());
+        if target.channel {
+            let root = record.reply_to_id.clone().unwrap_or(record.message_id);
+            self.composer.set_reply(root, &author, "");
+        } else {
+            self.composer.set_reply(
+                record.message_id.clone(),
+                &author,
+                &teams_core::readable_text(&record),
+            );
+        }
+    }
+
+    fn delete(&self, message_id: Option<String>, undo: bool) {
+        let Some((target, record)) = message_id.and_then(|id| self.record(&id)) else {
+            return;
+        };
+        self.context.backend.send(Command::Delete {
+            conversation_id: target.id,
+            message_id: record.message_id,
+            undo,
+        });
+    }
+
+    /// Files dropped on the conversation are attached to the next message.
+    fn accept_dropped_files(self: &Rc<Self>) {
+        let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        let weak = Rc::downgrade(self);
+        drop.connect_drop(move |_, value, _, _| {
+            let (Some(conversation), Ok(list)) = (weak.upgrade(), value.get::<gdk::FileList>())
+            else {
+                return false;
+            };
+            if conversation.target.borrow().is_none() {
+                return false;
+            }
+            conversation
+                .composer
+                .add_files(list.files().iter().filter_map(|file| file.path()));
+            true
+        });
+        self.widget.add_controller(drop);
     }
 
     /// Whether the newest message is in view (to decide about marking read).

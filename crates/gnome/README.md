@@ -42,6 +42,16 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   in "This week" and "Earlier", downloading like the cards
 - Channel posts as cards with their replies, Reply and new posts
 - Sending (Markdown, like the GPUI composer), drafts per conversation, failed sends come back
+- On a hovered message: Teams' default reactions (👍 ❤ 😆 😮) and More options (also right-click):
+  Reply, Copy text, and on your own messages Edit and Delete. Reply quotes the message in a chat
+  and answers in the thread in a channel. Delete leaves "This message has been deleted." with
+  Undo. A click on a reaction under a message adds yours or takes it back
+- "Name is typing..." under the messages, and Teams hears when you type (every 20 seconds at most)
+- Attach (or drop files on the conversation): files go up with the message, into your OneDrive
+  for chats and the channel's folder for channels, as Teams does
+- New chat (pencil button, Ctrl+N): pick people from your chats or the directory in "To:", name a
+  group if you like; the first message makes the chat. One person you already chat with gets
+  the message in that chat
 - Live updates over the Teams realtime socket, read state synced to Teams
 - Desktop notifications for chats and channel @mentions; clicking one opens the conversation
 - Audio calls, on the Teams call engine from `crates/calling`:
@@ -89,7 +99,8 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: meeting features (chat, raise hand, reactions, lobby admission), Google and CalDAV
-calendars, activity feed, adding reactions, editing and deleting, sending files, a channel's Files tab
+calendars, activity feed, more reactions than the four defaults, rich-text editing (Edit keeps
+plain text, so messages that quote another cannot be edited), upload progress, a channel's Files tab
 (the SharePoint library), @mention picker, message search, guest orgs, personal Teams accounts,
 Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in

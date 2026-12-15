@@ -4,6 +4,7 @@ mod composer;
 mod conversation;
 mod device_row;
 pub mod files;
+pub mod new_chat;
 mod preferences;
 mod rows;
 mod sidebar;

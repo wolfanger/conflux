@@ -15,6 +15,8 @@ use crate::calendar::{self, FormValues, Invitee};
 
 const SHOW_AS: [ShowAs; 5] = ShowAs::ALL;
 
+type WeakRedraw = Weak<dyn Fn()>;
+
 pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     let (start, end) = match at {
         Some(start) => (
@@ -238,7 +240,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             title.clone(),
         );
         // Weak: the rows' remove buttons must not keep the dialog alive.
-        let redraw: Rc<RefCell<Option<Weak<dyn Fn()>>>> = Rc::default();
+        let redraw: Rc<RefCell<Option<WeakRedraw>>> = Rc::default();
         let redraw_for_rows = redraw.clone();
         let draw: Rc<dyn Fn()> = Rc::new(move || {
             while let Some(child) = invited_list.first_child() {

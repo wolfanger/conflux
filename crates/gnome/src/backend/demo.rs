@@ -22,7 +22,8 @@ const ECHO_CHAT: &str = "demo-chat-echo";
 const ECHO_BOT: &str = crate::calls::ECHO_MRI;
 const SURPRISE_CHAT: &str = "demo-chat-release";
 const SURPRISE_DELAY: Duration = Duration::from_secs(20);
-const ECHO_DELAY: Duration = Duration::from_millis(1200);
+/// Echo Bot "types" this long before it answers, so the typing line shows in the demo.
+const ECHO_DELAY: Duration = Duration::from_millis(2500);
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -127,18 +128,52 @@ async fn run(
                 conversation_id,
                 markdown,
                 thread_root_id,
+                quote_id,
+                files,
             } => {
-                let mut record = message(
-                    &conversation_id,
-                    (ME, MY_NAME),
-                    Utc::now(),
-                    &teams_core::markdown_to_html(&markdown),
-                );
+                let mut html = if markdown.trim().is_empty() {
+                    String::new()
+                } else {
+                    teams_core::markdown_to_html(&markdown)
+                };
+                if let Some(quoted) = quote_id.and_then(|id| find(&store, &conversation_id, &id)) {
+                    html = format!("{}{html}", teams_core::quote_html(&quote_of(&quoted)));
+                }
+                let mut record = message(&conversation_id, (ME, MY_NAME), Utc::now(), &html);
                 record.reply_to_id = thread_root_id;
+                // The demo uploads nothing: the message carries the names and sizes.
+                let shared: Vec<(String, u64)> = files
+                    .iter()
+                    .map(|path| {
+                        let name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+                        (name, size)
+                    })
+                    .collect();
+                if !shared.is_empty() {
+                    let named: Vec<(&str, u64)> = shared
+                        .iter()
+                        .map(|(name, size)| (name.as_str(), *size))
+                        .collect();
+                    record = with_files(record, &named);
+                }
                 store_own(&store, &events, record);
                 if conversation_id == ECHO_CHAT {
                     let (store, events) = (store.clone(), events.clone());
                     tokio::spawn(async move {
+                        // Echo Bot "types" first, so the indicator can be seen.
+                        emit(
+                            &events,
+                            Event::Typing {
+                                conversation_id: ECHO_CHAT.to_owned(),
+                                user_id: ECHO_BOT.to_owned(),
+                                name: "Echo Bot".to_owned(),
+                                active: true,
+                            },
+                        );
                         tokio::time::sleep(ECHO_DELAY).await;
                         let reply = format!(
                             "<p>You said: {}</p>",
@@ -171,12 +206,119 @@ async fn run(
                     emit(&events, Event::SidebarChanged);
                 }
             }
+            Command::React {
+                conversation_id,
+                message_id,
+                reaction,
+                on,
+            } => change(&store, &events, &conversation_id, &message_id, |record| {
+                let mut list = teams_core::reactions(record);
+                list.retain(|info| {
+                    !(info.reaction_type == reaction && info.user_id.as_deref() == Some(ME))
+                });
+                if on {
+                    list.push(teams_core::ReactionInfo {
+                        reaction_type: reaction.clone(),
+                        user_id: Some(ME.to_owned()),
+                        user_name: Some(MY_NAME.to_owned()),
+                        created_at: Some(Utc::now()),
+                    });
+                }
+                record.reactions_json = serde_json::to_string(&list).unwrap_or_default();
+            }),
+            Command::Edit {
+                conversation_id,
+                message_id,
+                markdown,
+            } => change(&store, &events, &conversation_id, &message_id, |record| {
+                record.body_html = teams_core::markdown_to_html(&markdown);
+                record.edited_at = Some(Utc::now());
+            }),
+            Command::Delete {
+                conversation_id,
+                message_id,
+                undo,
+            } => change(&store, &events, &conversation_id, &message_id, |record| {
+                record.deleted = !undo;
+            }),
+            Command::NewChat {
+                people,
+                topic,
+                markdown,
+            } => {
+                let others: Vec<(&str, &str)> = people
+                    .iter()
+                    .filter_map(|id| DIRECTORY.iter().find(|(known, _, _)| known == id))
+                    .map(|(id, name, _)| (*id, *name))
+                    .collect();
+                let number = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+                let id = format!("demo-chat-new-{number}");
+                let (kind, title) = match others.as_slice() {
+                    [(_, name)] => ("oneOnOne", (*name).to_owned()),
+                    _ => ("group", topic.unwrap_or_default()),
+                };
+                let mut record = chat(&id, kind, &title, &others, false, false);
+                record.last_message_at = Some(Utc::now());
+                let _ = store.upsert_chats(&[record]);
+                emit(&events, Event::SidebarChanged);
+                emit(&events, Event::ChatCreated(id.clone()));
+                let first = message(
+                    &id,
+                    (ME, MY_NAME),
+                    Utc::now(),
+                    &teams_core::markdown_to_html(&markdown),
+                );
+                store_own(&store, &events, first);
+            }
             Command::Open(_)
             | Command::LoadOlder(_)
             | Command::FetchAvatars(_)
+            | Command::Typing { .. }
             | Command::ShowSignIn => {}
         }
     }
+}
+
+/// The demo's people directory for New chat: (user id, name, email).
+pub const DIRECTORY: [(&str, &str, &str); 6] = [
+    ("demo-priya", "Priya Natarajan", "priya@demo.example"),
+    ("demo-jonas", "Jonas Weber", "jonas@demo.example"),
+    ("demo-mei", "Mei Lin", "mei@demo.example"),
+    ("demo-tomas", "Tomás Ortega", "tomas@demo.example"),
+    ("demo-ana", "Ana Costa", "ana@demo.example"),
+    ("demo-lukas", "Lukas Brandt", "lukas@demo.example"),
+];
+
+fn find(store: &Store, conversation_id: &str, message_id: &str) -> Option<MessageRecord> {
+    store
+        .messages_by_id(conversation_id, &[message_id.to_owned()])
+        .ok()?
+        .remove(message_id)
+}
+
+fn quote_of(record: &MessageRecord) -> teams_core::QuoteInfo {
+    teams_core::QuoteInfo {
+        message_id: record.message_id.clone(),
+        preview: teams_core::readable_text(record),
+        sender_name: record.sender_name.clone(),
+    }
+}
+
+/// Changes a stored message (reaction, edit, delete) and redraws it.
+fn change(
+    store: &Store,
+    events: &EventSender,
+    conversation_id: &str,
+    message_id: &str,
+    update: impl FnOnce(&mut MessageRecord),
+) {
+    let Some(mut record) = find(store, conversation_id, message_id) else {
+        return;
+    };
+    update(&mut record);
+    let _ = store.upsert_messages(std::slice::from_ref(&record));
+    emit(events, Event::MessagesChanged(conversation_id.to_owned()));
+    emit(events, Event::SidebarChanged);
 }
 
 fn store_own(store: &Store, events: &EventSender, record: MessageRecord) {

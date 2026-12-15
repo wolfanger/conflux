@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use adw::prelude::*;
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use gtk::{glib, pango};
+use gtk::{gio, glib, pango};
 use store::{MessageImportance, MessageRecord};
 
 use super::Ctx;
@@ -30,9 +30,80 @@ pub struct MessageItem {
     /// First of a run from the same sender: shows avatar, name and time.
     pub first: bool,
     pub importance: MessageImportance,
-    pub reactions: Vec<(String, usize, bool)>,
+    pub reactions: Vec<Reaction>,
+    /// Edit keeps only the text: a message quoting another would lose its quote.
+    pub editable: bool,
     pub files: Vec<teams_core::FileCard>,
     pub images: Vec<teams_core::ImageRef>,
+}
+
+/// The reactions with one emoji, and the Teams reaction id a click sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reaction {
+    pub key: String,
+    pub emoji: String,
+    pub count: usize,
+    pub mine: bool,
+}
+
+/// Teams' quick reactions on the hover bar (`TEAMS_DEFAULT_REACTIONS`).
+pub fn quick_reactions() -> impl Iterator<Item = (&'static str, String)> {
+    teams_core::TEAMS_DEFAULT_REACTIONS
+        .iter()
+        .map(|key| (*key, reaction_emoji(key)))
+}
+
+/// "Like", "Heart", "Laugh", "Surprised": the names Teams shows on its quick reactions.
+fn reaction_name(key: &str) -> String {
+    let mut chars = key.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// The emoji of a Teams reaction id: the old names, else the id is the emoji. Skin tones and
+/// the emoji variation sign are left out, so they count together as in Teams.
+pub fn reaction_emoji(key: &str) -> String {
+    let emoji = match key {
+        "like" => "\u{1F44D}",
+        "heart" => "\u{2764}",
+        "laugh" => "\u{1F606}",
+        "surprised" => "\u{1F62E}",
+        "sad" => "\u{1F641}",
+        "angry" => "\u{1F620}",
+        other => other,
+    };
+    emoji
+        .chars()
+        .filter(|c| *c != '\u{FE0F}' && !('\u{1F3FB}'..='\u{1F3FF}').contains(c))
+        .collect()
+}
+
+/// Reactions grouped by emoji in the order they came; the id is yours when you reacted, so a
+/// click removes exactly yours.
+fn reaction_list(record: &MessageRecord, me: Option<&str>) -> Vec<Reaction> {
+    let mut list: Vec<Reaction> = Vec::new();
+    for info in teams_core::reactions(record) {
+        let emoji = reaction_emoji(&info.reaction_type);
+        let mine = me.is_some() && info.user_id.as_deref() == me;
+        match list.iter_mut().find(|reaction| reaction.emoji == emoji) {
+            Some(reaction) => {
+                reaction.count += 1;
+                if mine {
+                    reaction.mine = true;
+                    reaction.key = info.reaction_type.clone();
+                }
+            }
+            None => list.push(Reaction {
+                key: info.reaction_type.clone(),
+                emoji,
+                count: 1,
+                mine,
+            }),
+        }
+    }
+    list
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,10 +169,8 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
         own: me.is_some() && record.sender_id.as_deref() == me,
         first,
         importance: record.importance,
-        reactions: teams_core::reaction_summaries(record, my_id)
-            .into_iter()
-            .map(|summary| (summary.emoji, summary.count, summary.mine))
-            .collect(),
+        reactions: reaction_list(record, my_id),
+        editable: teams_core::quotes(record).is_empty(),
         files,
         images,
     }
@@ -232,19 +301,140 @@ fn body_label(item: &MessageItem) -> gtk::Label {
 }
 
 fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
-    if item.reactions.is_empty() {
+    if item.reactions.is_empty() || item.deleted {
         return None;
     }
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    for (emoji, count, mine) in &item.reactions {
-        let pill = gtk::Label::new(Some(&format!("{emoji} {count}")));
-        pill.add_css_class("reaction");
-        if *mine {
+    for reaction in &item.reactions {
+        let pill = gtk::Button::builder()
+            .label(format!("{} {}", reaction.emoji, reaction.count))
+            .tooltip_text(if reaction.mine {
+                "Remove your reaction"
+            } else {
+                "React"
+            })
+            .action_name("msg.react")
+            .action_target(&(item.id.as_str(), reaction.key.as_str()).to_variant())
+            .css_classes(["reaction"])
+            .build();
+        if reaction.mine {
             pill.add_css_class("mine");
         }
         row.append(&pill);
     }
     Some(row)
+}
+
+/// Teams' bar on a hovered message: the quick reactions and More options. Right-click opens
+/// the same menu.
+fn hover_bar(item: &MessageItem, row: &gtk::Box) -> gtk::Box {
+    let bar = gtk::Box::builder()
+        .spacing(2)
+        .valign(gtk::Align::Start)
+        .opacity(0.0)
+        .can_target(false)
+        .css_classes(["message-actions"])
+        .build();
+    if item.deleted {
+        return bar;
+    }
+    let target = item.id.to_variant();
+    for (key, emoji) in quick_reactions() {
+        bar.append(
+            &gtk::Button::builder()
+                .label(emoji)
+                .tooltip_text(reaction_name(key))
+                .action_name("msg.react")
+                .action_target(&(item.id.as_str(), key).to_variant())
+                .css_classes(["flat", "circular", "quick-reaction"])
+                .build(),
+        );
+    }
+    let menu = gio::Menu::new();
+    let add = |label: &str, action: &str| {
+        let entry = gio::MenuItem::new(Some(label), None);
+        entry.set_action_and_target_value(Some(action), Some(&target));
+        menu.append_item(&entry);
+    };
+    add("Reply", "msg.reply");
+    add("Copy text", "msg.copy");
+    if item.own {
+        if item.editable {
+            add("Edit", "msg.edit");
+        }
+        add("Delete", "msg.delete");
+    }
+    let more = gtk::MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .tooltip_text("More options")
+        .menu_model(&menu)
+        .css_classes(["flat", "circular"])
+        .build();
+    bar.append(&more);
+
+    let motion = gtk::EventControllerMotion::new();
+    let shown = |bar: &gtk::Box, on: bool| {
+        bar.set_opacity(if on { 1.0 } else { 0.0 });
+        bar.set_can_target(on);
+    };
+    motion.connect_enter(glib::clone!(
+        #[weak]
+        bar,
+        move |_, _, _| shown(&bar, true)
+    ));
+    motion.connect_leave(glib::clone!(
+        #[weak]
+        bar,
+        #[weak]
+        more,
+        move |_| {
+            if !more.is_active() {
+                shown(&bar, false);
+            }
+        }
+    ));
+    row.add_controller(motion);
+    more.connect_active_notify(glib::clone!(
+        #[weak]
+        bar,
+        move |more| {
+            if !more.is_active() {
+                shown(&bar, false);
+            }
+        }
+    ));
+    let click = gtk::GestureClick::builder().button(3).build();
+    click.connect_pressed(glib::clone!(
+        #[weak]
+        bar,
+        #[weak]
+        more,
+        move |gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            shown(&bar, true);
+            more.popup();
+        }
+    ));
+    row.add_controller(click);
+    bar
+}
+
+/// Your deleted message: "This message has been deleted." and Undo, as in Teams.
+fn deleted_line(item: &MessageItem) -> gtk::Box {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    line.append(&body_label(item));
+    if item.own {
+        line.append(
+            &gtk::Button::builder()
+                .label("Undo")
+                .valign(gtk::Align::Center)
+                .action_name("msg.undo-delete")
+                .action_target(&item.id.to_variant())
+                .css_classes(["link-button", "undo-delete"])
+                .build(),
+        );
+    }
+    line
 }
 
 fn header(item: &MessageItem, show_name: bool) -> gtk::Box {
@@ -332,7 +522,9 @@ fn bubble(context: &Ctx, item: &MessageItem) -> gtk::Box {
                 .build(),
         );
     }
-    if has_text(item) {
+    if item.deleted {
+        bubble.append(&deleted_line(item));
+    } else if has_text(item) {
         bubble.append(&body_label(item));
     }
     if let Some(attachments) = attachments(context, item) {
@@ -356,9 +548,11 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
         .orientation(gtk::Orientation::Vertical)
         .spacing(3)
         .build();
+    let bar = hover_bar(item, &row);
     if item.own {
         row.set_halign(gtk::Align::End);
         content.set_halign(gtk::Align::End);
+        row.append(&bar);
         if item.first {
             let header = header(item, false);
             header.set_halign(gtk::Align::End);
@@ -391,6 +585,9 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
         content.append(&reactions);
     }
     row.append(&content);
+    if !item.own {
+        row.append(&bar);
+    }
     row.upcast()
 }
 
@@ -425,7 +622,9 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Box
                 .build(),
         );
     }
-    if has_text(item) {
+    if item.deleted {
+        content.append(&deleted_line(item));
+    } else if has_text(item) {
         content.append(&body_label(item));
     }
     if let Some(attachments) = attachments(context, item) {
@@ -435,6 +634,7 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Box
         content.append(&reactions);
     }
     row.append(&content);
+    row.append(&hover_bar(item, &row));
     row
 }
 
@@ -607,6 +807,29 @@ mod tests {
                 ("p2".into(), vec![]),
                 ("r2".into(), vec![]),
             ]
+        );
+    }
+
+    #[test]
+    fn reactions_group_by_emoji_and_a_click_removes_yours() {
+        let mut message = record("1", "ann", noon(), None);
+        message.reactions_json = serde_json::json!([
+            {"reaction_type": "like", "user_id": "ann", "user_name": null},
+            {"reaction_type": "\u{1F44D}\u{1F3FD}", "user_id": "me", "user_name": null},
+            {"reaction_type": "heart", "user_id": "bob", "user_name": null},
+        ])
+        .to_string();
+        let list = reaction_list(&message, Some("me"));
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            (list[0].emoji.as_str(), list[0].count, list[0].mine),
+            ("\u{1F44D}", 2, true)
+        );
+        assert_eq!(list[0].key, "\u{1F44D}\u{1F3FD}");
+        assert_eq!((list[1].key.as_str(), list[1].mine), ("heart", false));
+        assert_eq!(
+            quick_reactions().map(|(key, _)| key).collect::<Vec<_>>(),
+            ["like", "heart", "laugh", "surprised"]
         );
     }
 }

@@ -10,6 +10,7 @@ use gtk::{gio, glib};
 use super::calendar::CalendarUi;
 use super::call::CallUi;
 use super::conversation::Conversation;
+use super::new_chat::NewChat;
 use super::sidebar::Sidebar;
 use super::status::StatusMenu;
 use super::{Context, Ctx, Target};
@@ -41,6 +42,9 @@ pub struct Window {
     status: Rc<StatusMenu>,
     calendar: Rc<CalendarUi>,
     content_root: gtk::Stack,
+    new_chat: Rc<NewChat>,
+    /// Who types where (from Teams' typing signals).
+    typing: RefCell<crate::typing::Typing>,
 }
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -143,6 +147,8 @@ impl Window {
             .build();
         content_stack.add_named(&empty, Some("empty"));
         content_stack.add_named(&conversation.widget, Some("conversation"));
+        let new_chat = NewChat::new(context.clone());
+        content_stack.add_named(&new_chat.widget, Some("new-chat"));
         let content_view = adw::ToolbarView::new();
         content_view.add_top_bar(&content_header);
         content_view.add_top_bar(&banner);
@@ -232,6 +238,8 @@ impl Window {
             status,
             calendar,
             content_root,
+            new_chat,
+            typing: RefCell::default(),
         });
         {
             let weak = Rc::downgrade(&this);
@@ -289,6 +297,7 @@ impl Window {
             });
         }
         this.add_meeting_actions();
+        this.add_chat_actions();
         this.connect_signals();
         this.apply_settings();
         this.sidebar.refresh();
@@ -372,6 +381,9 @@ impl Window {
                 self.update_root();
             }
             Event::MessagesChanged(id) => {
+                if !self.typing.borrow().is_empty() {
+                    self.typing_answered(&id);
+                }
                 if self
                     .conversation
                     .target()
@@ -405,6 +417,45 @@ impl Window {
             }
             Event::Ring(ring) => self.calls.on_ring(ring),
             Event::RingEnded { ring_id, kind } => self.calls.on_ring_ended(ring_id, kind),
+            Event::Typing {
+                conversation_id,
+                user_id,
+                name,
+                active,
+            } => {
+                if self.context.me().as_deref() == Some(user_id.as_str()) {
+                    return;
+                }
+                {
+                    let mut typing = self.typing.borrow_mut();
+                    if active {
+                        typing.start(
+                            &conversation_id,
+                            &user_id,
+                            &name,
+                            std::time::Instant::now(),
+                            chrono::Utc::now(),
+                        );
+                    } else {
+                        typing.stop(&conversation_id, &user_id);
+                    }
+                }
+                self.show_typing();
+            }
+            Event::Failed(text) => {
+                self.toasts.add_toast(adw::Toast::new(&text));
+            }
+            Event::ChatCreated(id) => {
+                if self.content_stack.visible_child_name().as_deref() == Some("new-chat") {
+                    self.open_id(&id);
+                }
+            }
+            Event::NewChatFailed { markdown, error } => {
+                let toast = adw::Toast::new(&format!("Chat not created: {error}"));
+                toast.set_timeout(6);
+                self.toasts.add_toast(toast);
+                self.new_chat.restore(&markdown);
+            }
             Event::SendFailed {
                 conversation_id,
                 markdown,
@@ -491,7 +542,8 @@ impl Window {
         if activated {
             self.split.set_show_content(true);
         }
-        if self.conversation.target().as_ref() == Some(&target) {
+        let from_new_chat = self.content_stack.visible_child_name().as_deref() == Some("new-chat");
+        if self.conversation.target().as_ref() == Some(&target) && !from_new_chat {
             return;
         }
         self.title.set_title(&target.title);
@@ -552,6 +604,82 @@ impl Window {
         if let Some(target) = self.sidebar.select(id) {
             self.sidebar.mark_open(&target);
             self.open(target, true);
+        }
+    }
+
+    fn add_chat_actions(self: &Rc<Self>) {
+        let new_chat = gio::SimpleAction::new("new-chat", None);
+        let weak = Rc::downgrade(self);
+        new_chat.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade() {
+                window.show_new_chat();
+            }
+        });
+        self.window.add_action(&new_chat);
+        let weak = Rc::downgrade(self);
+        self.new_chat.set_open_chat(move |id| {
+            if let Some(window) = weak.upgrade() {
+                window.open_id(id);
+            }
+        });
+        // Typing signals stop coming when someone stops: forget them after a while.
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(2, move || {
+            let Some(window) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let changed = {
+                let mut typing = window.typing.borrow_mut();
+                !typing.is_empty() && typing.expire(std::time::Instant::now())
+            };
+            if changed {
+                window.show_typing();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    fn show_new_chat(&self) {
+        self.sidebar.show_page("chat");
+        self.content_root.set_visible_child_name("chat");
+        self.title.set_title("New chat");
+        self.title.set_subtitle("");
+        self.call_action.set_enabled(false);
+        self.video_action.set_enabled(false);
+        self.join_button.set_visible(false);
+        self.content_stack.set_visible_child_name("new-chat");
+        self.split.set_show_content(true);
+        self.new_chat.reset();
+    }
+
+    fn show_typing(&self) {
+        let Some(target) = self.conversation.target() else {
+            return;
+        };
+        let names = self.typing.borrow().names(&target.id);
+        self.conversation
+            .set_typing(crate::typing::label(&names).as_deref());
+    }
+
+    /// A message from someone who was typing ends their typing.
+    fn typing_answered(&self, conversation_id: &str) {
+        let newest = self
+            .context
+            .backend
+            .store
+            .messages(conversation_id, None, 5)
+            .unwrap_or_default();
+        let mut changed = false;
+        {
+            let mut typing = self.typing.borrow_mut();
+            for record in &newest {
+                if let Some(sender) = record.sender_id.as_deref() {
+                    changed |= typing.message_from(conversation_id, sender, record.created_at);
+                }
+            }
+        }
+        if changed {
+            self.show_typing();
         }
     }
 

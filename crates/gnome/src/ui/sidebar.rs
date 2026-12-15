@@ -252,6 +252,13 @@ impl Sidebar {
                 .primary(true)
                 .build(),
         );
+        header.pack_end(
+            &gtk::Button::builder()
+                .icon_name("document-edit-symbolic")
+                .tooltip_text("New chat (Ctrl+N)")
+                .action_name("win.new-chat")
+                .build(),
+        );
         let entry = gtk::SearchEntry::builder()
             .placeholder_text("Search chats and channels")
             .hexpand(true)
