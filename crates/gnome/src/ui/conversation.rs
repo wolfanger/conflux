@@ -109,6 +109,14 @@ impl Conversation {
         });
 
         let adjustment = conversation.scroller.vadjustment();
+        // The view does not follow the keyboard focus: GTK moves the focus on its own (a menu
+        // closing, a row rebuilt) and the view jumped through the history with it. The list
+        // keeps the row chosen with the arrow keys in sight with the adjustment instead; it
+        // cannot find it itself inside the clamp.
+        if let Some(viewport) = conversation.scroller.child().and_downcast::<gtk::Viewport>() {
+            viewport.set_scroll_to_focus(false);
+        }
+        list.set_adjustment(Some(&adjustment));
         let weak = Rc::downgrade(&conversation);
         adjustment.connect_value_changed(move |adjustment| {
             if let Some(conversation) = weak.upgrade() {

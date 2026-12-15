@@ -419,9 +419,24 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
     bar.append(&more);
 
     let motion = gtk::EventControllerMotion::new();
+    // A click on the bar leaves the focus where it was (the message box): when the bar hides,
+    // a focused button in it would make GTK pass the focus to another message, and the view
+    // would scroll there. A menu button's click lands on the toggle inside it.
+    for button in [&emoji, &more] {
+        button.set_focus_on_click(false);
+        if let Some(toggle) = button.first_child() {
+            toggle.set_focus_on_click(false);
+        }
+    }
     let shown = |bar: &gtk::Box, on: bool| {
         bar.set_opacity(if on { 1.0 } else { 0.0 });
         bar.set_can_target(on);
+        if !on
+            && let Some(root) = bar.root()
+            && root.focus().is_some_and(|focus| focus.is_ancestor(bar))
+        {
+            root.set_focus(None::<&gtk::Widget>);
+        }
         // Hidden buttons must not take the keyboard focus and react unseen.
         bar.set_can_focus(on);
     };
