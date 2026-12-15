@@ -36,8 +36,9 @@ refresh() {
 }
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-  for file in "${files[@]}"; do rm -f "$PREFIX/$file"; done
-  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop"
+  for file in "${files[@]}" "${old_files[@]}"; do rm -f "$PREFIX/$file"; done
+  rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$APP_ID.desktop" \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$OLD_ID.desktop"
   refresh
   echo "Removed. The cache stays in ~/.local/share/conflux*, the sign-in browser profile next to the browser's other profiles."
   exit 0
@@ -68,5 +69,14 @@ install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg" 
 install -Dm644 "$DATA/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg" \
   "$PREFIX/share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
 for file in "${old_files[@]}"; do rm -f "$PREFIX/$file"; done
+# A login entry of Teams RS starts the old program: it now starts Conflux.
+AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+if [[ -f "$AUTOSTART/$OLD_ID.desktop" && ! -e "$AUTOSTART/$APP_ID.desktop" ]]; then
+  flag=""
+  if grep -q -- "--background" "$AUTOSTART/$OLD_ID.desktop"; then flag=" --background"; fi
+  printf '[Desktop Entry]\nType=Application\nName=Conflux\nExec="%s"%s\nIcon=%s\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n' \
+    "$PREFIX/bin/conflux" "$flag" "$APP_ID" > "$AUTOSTART/$APP_ID.desktop"
+fi
+rm -f "$AUTOSTART/$OLD_ID.desktop"
 refresh
 echo "Installed. Start \"Conflux\" from the app grid, or run $PREFIX/bin/conflux."

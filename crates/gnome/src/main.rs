@@ -49,8 +49,10 @@ fn main() -> gtk::glib::ExitCode {
     )
     .init();
     let arguments = Arguments::parse();
-    // The demo reads none of the app's folders.
-    if !arguments.demo {
+    // The demo reads and writes none of the app's folders.
+    if arguments.demo {
+        settings::keep_in_memory();
+    } else {
         migrate::run();
     }
     if !arguments.demo

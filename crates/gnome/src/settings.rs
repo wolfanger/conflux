@@ -2,6 +2,8 @@
 //! compiled schema installed before `cargo run` works, so a file keeps development simple.
 
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +30,19 @@ impl Default for Settings {
     }
 }
 
+/// The demo keeps its preferences here, in memory: it changes nothing of a real install, neither
+/// the settings file nor the login entry.
+static DEMO: AtomicBool = AtomicBool::new(false);
+static IN_MEMORY: Mutex<Option<Settings>> = Mutex::new(None);
+
+pub fn keep_in_memory() {
+    DEMO.store(true, Ordering::Relaxed);
+}
+
+fn demo() -> bool {
+    DEMO.load(Ordering::Relaxed)
+}
+
 fn folder() -> PathBuf {
     crate::paths::config_dir()
 }
@@ -38,6 +53,13 @@ fn path() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Settings {
+        if demo() {
+            return IN_MEMORY
+                .lock()
+                .ok()
+                .and_then(|settings| settings.clone())
+                .unwrap_or_default();
+        }
         std::fs::read_to_string(path())
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -45,6 +67,12 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        if demo() {
+            if let Ok(mut settings) = IN_MEMORY.lock() {
+                *settings = Some(self.clone());
+            }
+            return;
+        }
         let result = std::fs::create_dir_all(folder()).and_then(|()| {
             let text = serde_json::to_string_pretty(self).unwrap_or_default();
             std::fs::write(path(), text)
@@ -55,18 +83,18 @@ impl Settings {
     }
 }
 
-/// Writes or removes `~/.config/autostart/<app id>.desktop`. Inside Flatpak this needs the
-/// Background portal instead; the file approach covers installs on the host.
-pub fn apply_autostart(enabled: bool, background: bool) {
+/// Writes or removes `~/.config/autostart/<app id>.desktop`, and says whether it did. Inside
+/// Flatpak this needs the Background portal instead; the file approach covers installs on the host.
+pub fn apply_autostart(enabled: bool, background: bool) -> bool {
+    if demo() {
+        return true;
+    }
     let directory = gtk::glib::user_config_dir().join("autostart");
     let file = directory.join(format!("{}.desktop", crate::APP_ID));
     if !enabled {
-        let _ = std::fs::remove_file(&file);
-        return;
+        return std::fs::remove_file(&file).is_ok() || !file.exists();
     }
-    let executable = std::env::current_exe()
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|_| crate::PROJECT.to_owned());
+    let executable = executable();
     let flag = if background { " --background" } else { "" };
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec=\"{executable}\"{flag}\nIcon={}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
@@ -74,7 +102,32 @@ pub fn apply_autostart(enabled: bool, background: bool) {
         crate::APP_ID
     );
     let result = std::fs::create_dir_all(&directory).and_then(|()| std::fs::write(&file, entry));
-    if let Err(error) = result {
+    if let Err(error) = &result {
         log::warn!("autostart entry not written: {error}");
     }
+    result.is_ok()
+}
+
+/// The program the login entry starts: this one, but an installed `conflux` rather than a
+/// development build (`cargo run`), which `cargo clean` removes.
+fn executable() -> String {
+    let current = std::env::current_exe().ok();
+    let development = current
+        .as_ref()
+        .is_some_and(|path| path.components().any(|part| part.as_os_str() == "target"));
+    let installed = || {
+        let paths = std::env::var_os("PATH")?;
+        std::env::split_paths(&paths)
+            .map(|folder| folder.join(crate::PROJECT))
+            .find(|path| path.is_file())
+    };
+    let chosen = if development {
+        installed().or(current)
+    } else {
+        current
+    };
+    chosen.map_or_else(
+        || crate::PROJECT.to_owned(),
+        |path| path.display().to_string(),
+    )
 }
