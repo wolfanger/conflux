@@ -65,6 +65,13 @@ fn reaction_name(key: &str) -> String {
 /// The emoji of a Teams reaction id: the old names, else the id is the emoji. Skin tones and
 /// the emoji variation sign are left out, so they count together as in Teams.
 pub fn reaction_emoji(key: &str) -> String {
+    // Teams' keys for any emoji ("smile", "like-tone3"); the old names and raw emoji otherwise.
+    if let Some(glyph) = chatsvc::reaction_glyph_for_key(key) {
+        return glyph
+            .chars()
+            .filter(|c| *c != '\u{FE0F}' && !('\u{1F3FB}'..='\u{1F3FF}').contains(c))
+            .collect();
+    }
     let emoji = match key {
         "like" => "\u{1F44D}",
         "heart" => "\u{2764}",
@@ -384,6 +391,21 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
         }
         add("Delete", "msg.delete");
     }
+    // Any emoji as a reaction, as Teams' "More reactions": Teams' own key for it.
+    let chooser = gtk::EmojiChooser::new();
+    let message_id = item.id.clone();
+    chooser.connect_emoji_picked(move |chooser, glyph| {
+        let key = chatsvc::reaction_key(glyph);
+        let parameter = (message_id.as_str(), key.as_deref().unwrap_or_default()).to_variant();
+        let _ = chooser.activate_action("msg.react", Some(&parameter));
+    });
+    let emoji = gtk::MenuButton::builder()
+        .icon_name("face-smile-symbolic")
+        .tooltip_text("More reactions")
+        .popover(&chooser)
+        .css_classes(["flat", "circular"])
+        .build();
+    bar.append(&emoji);
     let more = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
         .tooltip_text("More options")
@@ -409,8 +431,19 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
         bar,
         #[weak]
         more,
+        #[weak]
+        emoji,
         move |_| {
-            if !more.is_active() {
+            if !more.is_active() && !emoji.is_active() {
+                shown(&bar, false);
+            }
+        }
+    ));
+    emoji.connect_active_notify(glib::clone!(
+        #[weak]
+        bar,
+        move |emoji| {
+            if !emoji.is_active() {
                 shown(&bar, false);
             }
         }
@@ -886,5 +919,14 @@ mod tests {
         let mut link = plain.clone();
         link.body_html = "<p>See <a href=\"https://example.com\">the plan</a></p>".to_owned();
         assert!(!editable(&link));
+    }
+
+    #[test]
+    fn any_teams_reaction_key_shows_its_emoji_without_skin_tone() {
+        let key = chatsvc::reaction_key("\u{1F923}").expect("Teams has a key for it");
+        assert_eq!(reaction_emoji(&key), "\u{1F923}");
+        let toned = chatsvc::reaction_key("\u{1F44D}\u{1F3FD}").expect("a toned like");
+        assert_eq!(reaction_emoji(&toned), "\u{1F44D}");
+        assert_eq!(reaction_emoji("like"), "\u{1F44D}");
     }
 }

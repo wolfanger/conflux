@@ -42,7 +42,8 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
   in "This week" and "Earlier", downloading like the cards
 - Channel posts as cards with their replies, Reply and new posts
 - Sending (Markdown, like the GPUI composer), drafts per conversation, failed sends come back
-- On a hovered message: Teams' default reactions (👍 ❤ 😆 😮) and More options (also right-click):
+- On a hovered message: Teams' default reactions (👍 ❤ 😆 😮), More reactions (any emoji, with
+  skin tones, from GTK's emoji picker) and More options (also right-click):
   Reply, Copy text, and on your own messages Edit and Delete. Reply quotes the message in a chat
   and answers in the thread in a channel. Delete leaves "This message has been deleted." with
   Undo. A click on a reaction under a message adds yours or takes it back
@@ -109,7 +110,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
-calendars, activity feed, more reactions than the four defaults, rich-text editing (Edit keeps
+calendars, activity feed, rich-text editing (Edit keeps
 plain text, so messages that quote another cannot be edited), upload progress, a channel's Files tab
 (the SharePoint library), @mention picker, message search, guest orgs, personal Teams accounts,
 Flatpak. Per

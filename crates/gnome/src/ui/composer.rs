@@ -108,8 +108,18 @@ impl Composer {
             .sensitive(false)
             .css_classes(["circular", "suggested-action"])
             .build();
+        let emoji_chooser = gtk::EmojiChooser::new();
+        let emoji_button = gtk::MenuButton::builder()
+            .icon_name("face-smile-symbolic")
+            .tooltip_text("Emoji")
+            .valign(gtk::Align::End)
+            .direction(gtk::ArrowType::Up)
+            .popover(&emoji_chooser)
+            .css_classes(["circular", "flat"])
+            .build();
         let input = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         input.append(&attach_button);
+        input.append(&emoji_button);
         input.append(&field);
         input.append(&send_button);
 
@@ -209,6 +219,13 @@ impl Composer {
         composer.send_button.connect_clicked(move |_| {
             if let Some(composer) = weak.upgrade() {
                 composer.submit();
+            }
+        });
+        let weak = Rc::downgrade(&composer);
+        emoji_chooser.connect_emoji_picked(move |_, emoji| {
+            if let Some(composer) = weak.upgrade() {
+                composer.view.buffer().insert_at_cursor(emoji);
+                composer.view.grab_focus();
             }
         });
         let weak = Rc::downgrade(&composer);

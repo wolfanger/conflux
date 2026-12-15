@@ -463,10 +463,26 @@ impl Conversation {
     }
 
     /// A click on a reaction adds yours, or takes yours back when you already gave that emoji.
+    /// A short note in the window that shows this view (the main one or a call's).
+    fn toast(&self, text: &str) {
+        let overlay = self
+            .widget
+            .ancestor(adw::ToastOverlay::static_type())
+            .and_downcast::<adw::ToastOverlay>();
+        if let Some(overlay) = overlay {
+            overlay.add_toast(adw::Toast::new(text));
+        }
+    }
+
     fn react(&self, message_id: &str, key: &str) {
         let Some((target, record)) = self.record(message_id) else {
             return;
         };
+        if key.is_empty() {
+            // An emoji Teams has no reaction for (a flag, a new emoji).
+            self.toast("Teams has no reaction for that emoji");
+            return;
+        }
         let me = self.context.me();
         let emoji = rows::reaction_emoji(key);
         let yours = teams_core::reactions(&record).into_iter().find(|info| {
