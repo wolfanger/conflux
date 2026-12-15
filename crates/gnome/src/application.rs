@@ -8,6 +8,7 @@ use calling::AcceptMode;
 use gtk::{gio, glib};
 
 use crate::backend::{self, Backend};
+use crate::orgs::{self, Orgs};
 use crate::settings::Settings;
 use crate::ui::call::CallUi;
 use crate::ui::window::Window;
@@ -97,10 +98,16 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         window.window.present();
         return;
     }
-    let started = if state.arguments.demo {
-        backend::demo::start()
+    // The demo reads and writes none of the app's folders; its orgs come as an event.
+    let orgs = if state.arguments.demo {
+        Orgs::default()
     } else {
-        backend::live::start()
+        Orgs::load(&orgs::path())
+    };
+    let started = if state.arguments.demo {
+        backend::demo::start(&orgs)
+    } else {
+        backend::live::start(&orgs)
     };
     let (backend, events) = match started {
         Ok(started) => started,
@@ -114,7 +121,7 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
     let window = Window::new(
         app,
         backend,
-        events,
+        orgs,
         state.settings.clone(),
         &menu(state.arguments.demo).upcast(),
     );
@@ -122,6 +129,91 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         window.window.present();
     }
     *state.window.borrow_mut() = Some(window);
+    listen(state, events);
+}
+
+/// Backend events go to the window of the open organization; the channel outlives a switch.
+fn listen(state: &Rc<State>, events: backend::Events) {
+    let state = state.clone();
+    glib::spawn_future_local(async move {
+        while let Ok(event) = events.recv().await {
+            let window = state.window.borrow().clone();
+            if let Some(window) = window {
+                window.handle(event);
+            }
+        }
+    });
+}
+
+/// Opens another organization of the account, as Rusty Teams' `switch_org`
+/// (`crates/app-state/src/org_actions.rs`): its own cache and a new session for its tenant, in a
+/// new window that replaces this one, so every view loads for that organization.
+fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
+    let window = state.window.borrow().clone();
+    let backend = state.backend.borrow().clone();
+    let (Some(window), Some(backend)) = (window, backend) else {
+        return;
+    };
+    let current = window.orgs();
+    let Some(org) = current.list.iter().find(|org| org.id == org_id).cloned() else {
+        return;
+    };
+    if current.is_active(&org) {
+        return;
+    }
+    // Rusty Teams restarts for a switch, which would end the call.
+    if window.calls().in_call() {
+        window.toast("Leave the call to switch organizations");
+        return;
+    }
+    let mut next = current.clone();
+    next.activate(&org);
+    // The next start opens the same org; Rusty Teams does not switch when that is not saved.
+    if !backend.demo
+        && let Err(error) = next.save(&orgs::path())
+    {
+        log::warn!("{} not saved: {error}", orgs::ORGS_FILE);
+        window.toast(&format!(
+            "Something went wrong: {} not saved",
+            orgs::ORGS_FILE
+        ));
+        return;
+    }
+    window.show_switching(&orgs::label(&org));
+    let (app, state) = (app.clone(), state.clone());
+    glib::spawn_future_local(async move {
+        // Lets the progress show before the old session stops.
+        glib::timeout_future(std::time::Duration::from_millis(150)).await;
+        let switched = match backend.switch(&next) {
+            Ok(switched) => switched,
+            Err(error) => {
+                log::warn!("organization not opened: {error}");
+                if !backend.demo {
+                    let _ = current.save(&orgs::path());
+                }
+                window.hide_switching();
+                window.toast(&format!("Something went wrong: {error}"));
+                return;
+            }
+        };
+        *state.backend.borrow_mut() = Some(switched.clone());
+        let replacement = Window::new(
+            &app,
+            switched,
+            next,
+            state.settings.clone(),
+            &menu(state.arguments.demo).upcast(),
+        );
+        let (width, height) = window.window.default_size();
+        replacement.window.set_default_size(width, height);
+        if window.window.is_maximized() {
+            replacement.window.maximize();
+        }
+        replacement.window.present();
+        *state.window.borrow_mut() = Some(replacement);
+        window.window.set_hide_on_close(false);
+        window.window.destroy();
+    });
 }
 
 /// Without a cache there is nothing to show: explain and let the user quit.
@@ -259,6 +351,17 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build()
     };
+    let switch = {
+        let state = state.clone();
+        gio::ActionEntry::builder("switch-org")
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .activate(move |app: &adw::Application, _, parameter| {
+                if let Some(id) = parameter.and_then(|value| value.get::<String>()) {
+                    switch_org(app, &state, &id);
+                }
+            })
+            .build()
+    };
     let accept = ring_action("accept-call", state, |calls, ring_id| {
         calls.accept(ring_id, AcceptMode::Audio)
     });
@@ -278,6 +381,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
         open,
         join_meeting,
         show_calendar,
+        switch,
         accept,
         accept_video,
         decline,

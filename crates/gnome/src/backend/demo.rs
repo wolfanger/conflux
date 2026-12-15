@@ -1,9 +1,11 @@
 //! `--demo`: a throwaway cache filled with made-up chats and channels. Nothing goes to the
 //! network. Messages sent in the Echo bot chat get an answer, and one colleague writes a little
-//! after start, so notifications can be tried.
+//! after start, so notifications can be tried. The account is also a guest in two more
+//! organizations: Northwind Traders, with chats of its own and two unread in the switcher, and
+//! Fabrikam, which asks for a new sign-in.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Duration as Span, Local, TimeZone, Utc};
@@ -13,7 +15,8 @@ use store::{
 };
 use tokio::sync::mpsc;
 
-use super::{Backend, Command, Connection, Event, EventSender, Events, emit, incoming_for};
+use super::{Backend, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for};
+use crate::orgs::{Org, Orgs};
 
 pub const ME: &str = "demo-me";
 const MY_NAME: &str = "Sam Sample";
@@ -51,38 +54,127 @@ pub fn presence(user_id: &str) -> Option<crate::status::Seen> {
     }))
 }
 
-pub fn start() -> std::io::Result<(Backend, Events)> {
+/// Tenant ids look like GUIDs, as `orgs::Orgs` asks of a guest org.
+pub const HOME_ORG: &str = "0c0de000-0000-4000-8000-000000000001";
+pub const NORTHWIND_ORG: &str = "0c0de000-0000-4000-8000-000000000002";
+pub const FABRIKAM_ORG: &str = "0c0de000-0000-4000-8000-000000000003";
+const NORTHWIND_CHATS: [&str; 2] = ["demo-nw-chat-olivia", "demo-nw-chat-suppliers"];
+
+/// Contoso is home; the account is a guest in the other two.
+pub fn org_list() -> Vec<Org> {
+    let org = |id: &str, name: &str, guest| Org {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        guest,
+    };
+    vec![
+        org(HOME_ORG, "Contoso", false),
+        org(NORTHWIND_ORG, "Northwind Traders", true),
+        org(FABRIKAM_ORG, "Fabrikam", true),
+    ]
+}
+
+/// The demo's folder: one cache per organization, kept until the demo ends.
+fn folder() -> std::io::Result<Arc<tempfile::TempDir>> {
+    static FOLDER: OnceLock<Arc<tempfile::TempDir>> = OnceLock::new();
+    if let Some(folder) = FOLDER.get() {
+        return Ok(folder.clone());
+    }
     let folder = tempfile::Builder::new()
         .prefix(&format!("{}-demo-", crate::PROJECT))
         .tempdir()?;
-    let store = Store::open(&folder.path().join("demo.db"))
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    let store = Arc::new(store);
-    seed(&store);
-    let (commands, receiver) = mpsc::unbounded_channel();
-    let (events, event_receiver) = async_channel::unbounded();
-    emit(&events, Event::Connection(Connection::Online));
-    crate::runtime::spawn(run(store.clone(), receiver, events));
-    Ok((
-        Backend {
-            store,
-            commands,
-            demo: true,
-            calls: crate::calls::Calls::Demo,
-            host: None,
-            engine: None,
-            demo_folder: Some(Arc::new(folder)),
-        },
-        event_receiver,
-    ))
+    Ok(FOLDER.get_or_init(|| Arc::new(folder)).clone())
 }
 
+pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
+    let (events, event_receiver) = async_channel::unbounded();
+    Ok((start_org(orgs, events)?, event_receiver))
+}
+
+/// Another organization's cache, seeded on its first visit; switching back finds it as it was.
+pub(super) fn switch(backend: &Backend, orgs: &Orgs) -> std::io::Result<Backend> {
+    let store = open_store(orgs)?;
+    backend.tasks.abort_all();
+    Ok(run_org(store, orgs, backend.events.clone()))
+}
+
+fn start_org(orgs: &Orgs, events: EventSender) -> std::io::Result<Backend> {
+    Ok(run_org(open_store(orgs)?, orgs, events))
+}
+
+fn open_store(orgs: &Orgs) -> std::io::Result<Arc<Store>> {
+    let path = folder()?.path().join(orgs.database_file());
+    let new = !path.exists();
+    let store = Store::open(&path).map_err(|error| std::io::Error::other(error.to_string()))?;
+    if new {
+        match orgs.active_guest().map(|org| org.id.as_str()) {
+            None => seed(&store),
+            Some(NORTHWIND_ORG) => seed_northwind(&store),
+            Some(_) => {}
+        }
+    }
+    Ok(Arc::new(store))
+}
+
+fn run_org(store: Arc<Store>, orgs: &Orgs, events: EventSender) -> Backend {
+    let active = orgs.active_guest().map(|org| org.id.clone());
+    // Fabrikam asks for a sign-in the demo never finishes.
+    let connection = if active.as_deref() == Some(FABRIKAM_ORG) {
+        Connection::SignIn
+    } else {
+        Connection::Online
+    };
+    emit(&events, Event::Connection(connection));
+    emit(&events, Event::Orgs(org_list()));
+    if active.as_deref() != Some(NORTHWIND_ORG) {
+        for conversation_id in NORTHWIND_CHATS {
+            emit(
+                &events,
+                Event::OrgMessage {
+                    org_id: NORTHWIND_ORG.to_owned(),
+                    conversation_id: conversation_id.to_owned(),
+                },
+            );
+        }
+    }
+    if active.as_deref() != Some(FABRIKAM_ORG) {
+        emit(
+            &events,
+            Event::OrgSignIn {
+                org_id: FABRIKAM_ORG.to_owned(),
+                needed: true,
+            },
+        );
+    }
+    let tasks = Tasks::default();
+    let (commands, receiver) = mpsc::unbounded_channel();
+    tasks.spawn(run(
+        store.clone(),
+        receiver,
+        events.clone(),
+        active.is_none(),
+    ));
+    Backend {
+        store,
+        commands,
+        demo: true,
+        calls: crate::calls::Calls::Demo,
+        live: None,
+        engine: None,
+        demo_folder: folder().ok(),
+        events,
+        tasks,
+    }
+}
+
+/// `home`: the home org, where a colleague writes a little after start.
 async fn run(
     store: Arc<Store>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     events: EventSender,
+    home: bool,
 ) {
-    {
+    if home {
         let (store, events) = (store.clone(), events.clone());
         tokio::spawn(async move {
             tokio::time::sleep(SURPRISE_DELAY).await;
@@ -973,6 +1065,70 @@ pub fn seed(store: &Store) {
     seed_activity(store);
 }
 
+const OLIVIA: (&str, &str) = ("demo-nw-olivia", "Olivia Brandt");
+const RAFAEL: (&str, &str) = ("demo-nw-rafael", "Rafael Costa");
+
+/// Northwind Traders, where the account is a guest: two chats with news and one team.
+fn seed_northwind(store: &Store) {
+    let _ = store.set_meta(super::META_USER_ID, ME);
+    let _ = store.set_meta(super::META_DISPLAY_NAME, MY_NAME);
+    let [olivia_chat, suppliers] = NORTHWIND_CHATS;
+    let _ = store.upsert_chats(&[
+        chat(olivia_chat, "oneOnOne", "", &[OLIVIA], true, false),
+        chat(
+            suppliers,
+            "group",
+            "Supplier review",
+            &[OLIVIA, RAFAEL],
+            true,
+            false,
+        ),
+    ]);
+    let general = "19:demo-nw-general@thread.tacv2";
+    let _ = store.upsert_teams(&[TeamRecord {
+        id: "demo-nw-team".into(),
+        name: "Northwind Partners".into(),
+    }]);
+    let _ = store.upsert_channels(&[ChannelRecord {
+        id: general.into(),
+        team_id: "demo-nw-team".into(),
+        name: "General".into(),
+        membership_type: Some("standard".into()),
+        last_message_at: Some(at(1, 15, 0)),
+        unread: false,
+    }]);
+    let messages = vec![
+        message(
+            olivia_chat,
+            ME_PAIR,
+            at(1, 16, 40),
+            "<p>Thanks for adding me to the tenant!</p>",
+        ),
+        message(
+            olivia_chat,
+            OLIVIA,
+            at(0, 8, 55),
+            "<p>Welcome aboard. Could you check the delivery dates before Friday?</p>",
+        ),
+        message(
+            suppliers,
+            RAFAEL,
+            at(0, 10, 5),
+            "<p>The new price list is in. Two suppliers raised their rates.</p>",
+        ),
+        message(
+            general,
+            OLIVIA,
+            at(1, 15, 0),
+            "<p>Hello partners 👋 This channel is for questions about orders and deliveries.</p>",
+        ),
+    ];
+    let _ = store.upsert_messages(&messages);
+    for record in &messages {
+        touch(store, record);
+    }
+}
+
 /// The demo channels' files (their SharePoint libraries), made up and kept in memory: New Folder
 /// and Upload change them until the demo ends.
 pub mod library {
@@ -1221,6 +1377,35 @@ mod mention_tests {
         let store = Store::open(&folder.path().join("demo.db")).unwrap();
         seed(&store);
         (folder, store)
+    }
+
+    #[test]
+    fn the_guest_org_has_its_own_small_cache() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("guest.db")).unwrap();
+        seed_northwind(&store);
+        for id in NORTHWIND_CHATS {
+            assert!(store.chat(id).unwrap().is_some_and(|chat| chat.unread));
+        }
+        assert!(store.chat("demo-chat-priya").unwrap().is_none());
+        assert!(
+            store
+                .channel("19:demo-nw-general@thread.tacv2")
+                .unwrap()
+                .is_some()
+        );
+        // Northwind is a guest org with its own cache file; Contoso keeps the home one.
+        let mut orgs = Orgs {
+            active: None,
+            list: org_list(),
+        };
+        assert_eq!(orgs.database_file(), "cache.sqlite3");
+        orgs.activate(&orgs.list[1].clone());
+        assert_eq!(
+            orgs.database_file(),
+            format!("cache-{NORTHWIND_ORG}.sqlite3")
+        );
+        assert_eq!(crate::orgs::rows(&orgs, &Default::default()).len(), 3);
     }
 
     fn names(found: &[MentionCandidate]) -> Vec<&str> {

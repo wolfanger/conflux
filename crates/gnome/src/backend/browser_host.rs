@@ -171,6 +171,23 @@ impl BrowserHost {
         });
     }
 
+    /// Closes the sign-in pages of these guest orgs left in the browser, as Rusty Teams'
+    /// `close_stale_guest_logins` (Chromium only).
+    pub fn close_tenant_login_tabs(&self, tenants: Vec<String>) {
+        let Some(browser) = self.0.browser.get().cloned() else {
+            return;
+        };
+        if tenants.is_empty() {
+            return;
+        }
+        crate::runtime::spawn(async move {
+            let closed = browser.close_tenant_login_tabs(&tenants).await;
+            if closed > 0 {
+                log::info!("closed {closed} stale guest org sign-in page(s)");
+            }
+        });
+    }
+
     /// Closes the browser on quit, so its profile is released for the next start.
     pub async fn stop(&self) {
         if let Some(browser) = self.0.browser.get().cloned() {

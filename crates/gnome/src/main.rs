@@ -10,6 +10,7 @@ mod files;
 mod format;
 mod markup;
 mod migrate;
+mod orgs;
 mod paths;
 mod runtime;
 mod settings;

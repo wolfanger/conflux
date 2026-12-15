@@ -1,7 +1,10 @@
 //! Your status, as in Teams' account menu: your picture with the presence dot in the sidebar
 //! header, and a menu to set a status, how long it lasts, reset it, and a status message.
 //! Changes go to the Teams account (`Command::SetAvailability`, `Command::SetStatusNote`), so
-//! every Teams client shows them.
+//! every Teams client shows them. With more than one organization the menu lists them under your
+//! name, as Rusty Teams' account menu (`crates/app/src/views/status_menu.rs`): the open one
+//! checked, the others with their count of chats with new messages and a warning sign when they
+//! need a new sign-in; picking one switches to it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -31,6 +34,11 @@ pub struct StatusMenu {
     duration: gio::SimpleAction,
     reset: gio::SimpleAction,
     toast: RefCell<Option<super::call::Toast>>,
+    orgs: gtk::Box,
+    org_list: gtk::ListBox,
+    /// The org of each row, and whether it is the open one.
+    org_rows: Rc<RefCell<Vec<(String, bool)>>>,
+    sign_in_badge: gtk::Image,
 }
 
 /// A presence dot in Teams' colours.
@@ -69,8 +77,20 @@ impl StatusMenu {
         let me = context.me();
         let button_avatar = context.avatar(me.as_deref(), &name, 24);
         let button_dot = dot(10);
+        let button_picture = with_dot(&button_avatar, &button_dot);
+        // Rusty Teams puts the sign of an org that needs a sign-in on the picture's corner.
+        let sign_in_badge = gtk::Image::builder()
+            .icon_name("dialog-warning-symbolic")
+            .pixel_size(10)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .css_classes(["org-sign-in-badge"])
+            .tooltip_text(crate::orgs::SIGN_IN_PROBLEM)
+            .visible(false)
+            .build();
+        button_picture.add_overlay(&sign_in_badge);
         let button = gtk::MenuButton::builder()
-            .child(&with_dot(&button_avatar, &button_dot))
+            .child(&button_picture)
             .tooltip_text("Set Status")
             .css_classes(["flat", "status-button"])
             .build();
@@ -113,6 +133,24 @@ impl StatusMenu {
             .build();
         header.append(&with_dot(&header_avatar, &header_dot));
         header.append(&text);
+        let org_list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["org-list"])
+            .build();
+        org_list.update_property(&[gtk::accessible::Property::Label("Organizations")]);
+        let orgs = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .visible(false)
+            .build();
+        orgs.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        orgs.append(&org_list);
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .build();
+        card.append(&header);
+        card.append(&orgs);
 
         let menu = gio::Menu::new();
         let top = gio::Menu::new();
@@ -145,7 +183,7 @@ impl StatusMenu {
         message.append(Some("Set Status Message"), Some("status.message"));
         menu.append_section(None, &message);
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
-        popover.add_child(&header, "header");
+        popover.add_child(&card, "header");
         button.set_popover(Some(&popover));
 
         let set =
@@ -174,7 +212,24 @@ impl StatusMenu {
             duration,
             reset,
             toast: RefCell::default(),
+            orgs,
+            org_list,
+            org_rows: Rc::default(),
+            sign_in_badge,
         });
+        {
+            let (rows, popover, button) =
+                (this.org_rows.clone(), popover.clone(), this.button.clone());
+            this.org_list.connect_row_activated(move |_, row| {
+                let picked = usize::try_from(row.index())
+                    .ok()
+                    .and_then(|index| rows.borrow().get(index).cloned());
+                popover.popdown();
+                if let Some((id, false)) = picked {
+                    let _ = button.activate_action("app.switch-org", Some(&id.to_variant()));
+                }
+            });
+        }
         let weak = Rc::downgrade(&this);
         this.set.connect_activate(move |_, target| {
             let (Some(this), Some(code)) = (weak.upgrade(), target.and_then(|t| t.str())) else {
@@ -214,6 +269,20 @@ impl StatusMenu {
 
     pub fn set_toast(&self, toast: impl Fn(&str) + 'static) {
         *self.toast.borrow_mut() = Some(Box::new(toast));
+    }
+
+    /// The organizations to switch between; nothing shows for a single one.
+    pub fn set_orgs(&self, rows: &[crate::orgs::Row], any_sign_in: bool) {
+        self.orgs.set_visible(!rows.is_empty());
+        self.sign_in_badge.set_visible(any_sign_in);
+        self.org_list.remove_all();
+        for row in rows {
+            self.org_list.append(&org_row(row));
+        }
+        *self.org_rows.borrow_mut() = rows
+            .iter()
+            .map(|row| (row.id.clone(), row.active))
+            .collect();
     }
 
     /// Teams reported the status (at start, after a change, or set in another client).
@@ -407,4 +476,58 @@ impl StatusMenu {
         dialog.present(Some(&self.button));
         text.grab_focus();
     }
+}
+
+/// A check on the open org, the name, the warning sign right after it and the unread count.
+fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
+    let line = gtk::Box::builder()
+        .spacing(8)
+        .margin_start(6)
+        .margin_end(6)
+        .margin_top(6)
+        .margin_bottom(6)
+        .build();
+    let check = gtk::Image::from_icon_name("object-select-symbolic");
+    check.set_opacity(if row.active { 1.0 } else { 0.0 });
+    check.set_accessible_role(gtk::AccessibleRole::Presentation);
+    line.append(&check);
+    line.append(
+        &gtk::Label::builder()
+            .label(&row.label)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build(),
+    );
+    let mut description = Vec::new();
+    if row.active {
+        description.push("Current organization".to_owned());
+    }
+    if row.sign_in {
+        let sign = gtk::Image::builder()
+            .icon_name("dialog-warning-symbolic")
+            .css_classes(["warning"])
+            .tooltip_text(crate::orgs::SIGN_IN_PROBLEM)
+            .build();
+        line.append(&sign);
+        description.push(crate::orgs::SIGN_IN_PROBLEM.to_owned());
+    }
+    line.append(&gtk::Box::builder().hexpand(true).build());
+    if row.unread > 0 {
+        line.append(
+            &gtk::Label::builder()
+                .label(row.unread.to_string())
+                .valign(gtk::Align::Center)
+                .css_classes(["org-unread"])
+                .build(),
+        );
+        description.push(format!("{} unread", row.unread));
+    }
+    let item = gtk::ListBoxRow::builder().child(&line).build();
+    item.update_property(&[gtk::accessible::Property::Label(&row.label)]);
+    if !description.is_empty() {
+        item.update_property(&[gtk::accessible::Property::Description(
+            &description.join(", "),
+        )]);
+    }
+    item
 }

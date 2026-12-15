@@ -13,7 +13,10 @@ use teams_core::{CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::browser_host::BrowserHost;
-use super::{Backend, Body, Command, Connection, Event, EventSender, Events, emit, incoming_for};
+use super::{
+    Backend, Body, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for,
+};
+use crate::orgs::{Org, Orgs};
 
 type Engine = SyncEngine<Graph>;
 
@@ -30,14 +33,30 @@ const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(8),
 ];
 const MAX_ERROR_CHARS: usize = 120;
+const ORG_LIST_ATTEMPTS: usize = 5;
 
-pub fn start() -> std::io::Result<(Backend, Events)> {
+/// What outlives a switch of organization: the sign-in browser and the call engine. Calls stay
+/// on the home tenant's registration, as in Rusty Teams (`crates/app-state/src/backend.rs`).
+#[derive(Clone)]
+pub(crate) struct Shared {
+    host: BrowserHost,
+    transport: Arc<dyn Transport>,
+    launcher: Arc<crate::calls::launcher::Launcher>,
+    live_retry: Arc<Notify>,
+}
+
+impl Shared {
+    /// Closes the browser on quit, so its profile is released for the next start.
+    pub(super) async fn stop(&self) {
+        self.host.stop().await;
+    }
+}
+
+/// Opens the cache of `orgs`' active organization and signs in to its tenant.
+pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
     // The account selected in `paths::set_account`: its name gives the sign-in browser's ports.
     let account = store::account::process().clone();
-    let store = Store::open(&crate::paths::data_dir().join("cache.sqlite3"))
-        .map_err(|error| std::io::Error::other(error.to_string()))?;
-    let store = Arc::new(store);
-    let (commands, receiver) = mpsc::unbounded_channel();
+    let store = open_store(orgs)?;
     let (events, event_receiver) = async_channel::unbounded();
     let live_retry = Arc::new(Notify::new());
     let host = BrowserHost::new(account, events.clone(), live_retry.clone());
@@ -45,34 +64,71 @@ pub fn start() -> std::io::Result<(Backend, Events)> {
         let _runtime = crate::runtime::runtime().enter();
         host.start(store.clone())
     };
-    let (engine_tx, engine_rx) = watch::channel(None);
     let launcher = crate::calls::launcher::Launcher::new(
         crate::calls::load_mic(&store),
         crate::calls::load_device(&store, crate::calls::CAMERA_KEY),
     );
-    crate::runtime::spawn(supervise(
-        store.clone(),
-        transport,
-        events.clone(),
-        live_retry,
-        engine_tx,
-        launcher.clone(),
-    ));
     crate::calls::sounds::prefetch();
-    let engine_watch = engine_rx.clone();
-    crate::runtime::spawn(handle_commands(receiver, engine_rx, host.clone(), events));
-    Ok((
-        Backend {
-            store,
-            commands,
-            demo: false,
-            calls: crate::calls::Calls::Live(launcher),
-            host: Some(host),
-            engine: Some(engine_watch),
-            demo_folder: None,
-        },
-        event_receiver,
+    let shared = Shared {
+        host,
+        transport,
+        launcher,
+        live_retry,
+    };
+    Ok((start_org(shared, store, orgs, events), event_receiver))
+}
+
+/// The same account in another organization, as Rusty Teams' restart on it: that tenant's own
+/// cache, then a new session, sync engine and live updates for it.
+pub(super) fn switch(backend: &Backend, shared: &Shared, orgs: &Orgs) -> std::io::Result<Backend> {
+    let store = open_store(orgs)?;
+    backend.tasks.abort_all();
+    Ok(start_org(
+        shared.clone(),
+        store,
+        orgs,
+        backend.events.clone(),
     ))
+}
+
+fn open_store(orgs: &Orgs) -> std::io::Result<Arc<Store>> {
+    Store::open(&crate::paths::data_dir().join(orgs.database_file()))
+        .map(Arc::new)
+        .map_err(|error| std::io::Error::other(error.to_string()))
+}
+
+fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender) -> Backend {
+    let tasks = Tasks::default();
+    let (commands, receiver) = mpsc::unbounded_channel();
+    let (engine_tx, engine_rx) = watch::channel(None);
+    // A guest org's sign-in page left open (e.g. after leaving that org) goes, as in Rusty Teams.
+    shared.host.close_tenant_login_tabs(orgs.other_guests());
+    let guest = orgs.active_guest().map(|org| org.id.clone());
+    tasks.spawn(supervise(
+        store.clone(),
+        shared.clone(),
+        guest,
+        events.clone(),
+        engine_tx,
+        tasks.clone(),
+    ));
+    tasks.spawn(handle_commands(
+        receiver,
+        engine_rx.clone(),
+        shared.host.clone(),
+        events.clone(),
+    ));
+    Backend {
+        store,
+        commands,
+        demo: false,
+        calls: crate::calls::Calls::Live(shared.launcher.clone()),
+        live: Some(shared),
+        engine: Some(engine_rx),
+        demo_folder: None,
+        events,
+        tasks,
+    }
 }
 
 pub(super) fn shorten(text: &str) -> String {
@@ -105,17 +161,18 @@ fn retry_after(connection: &Connection) -> Duration {
     }
 }
 
+/// `guest`: the open guest org's tenant id; `None` is the home tenant.
 async fn supervise(
     store: Arc<Store>,
-    transport: Arc<dyn Transport>,
+    shared: Shared,
+    guest: Option<String>,
     events: EventSender,
-    live_retry: Arc<Notify>,
     engine_tx: watch::Sender<Option<Arc<Engine>>>,
-    calls: Arc<crate::calls::launcher::Launcher>,
+    tasks: Tasks,
 ) {
     emit(&events, Event::Connection(Connection::Connecting));
-    let session = loop {
-        match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
+    let home = loop {
+        match Session::with_transport(shared.transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
                 log::info!("Teams session not ready: {error}");
@@ -126,11 +183,31 @@ async fn supervise(
             }
         }
     };
-    tokio::spawn(msal_key_loop(session.clone()));
-    // Signed in: register for calls, so this device rings too.
-    calls.begin(transport, events.clone());
+    tasks.spawn(org_list(
+        home.clone(),
+        guest.clone(),
+        events.clone(),
+        tasks.clone(),
+    ));
+    tasks.spawn(msal_key_loop(home.clone()));
+    // Signed in: register for calls, so this device rings too (once, on the home tenant).
+    shared
+        .launcher
+        .begin(shared.transport.clone(), events.clone());
+    // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
+    let (session, home_drive) = match &guest {
+        Some(tenant) => (home.in_tenant(tenant), Some(home.clone())),
+        None => (home.clone(), None),
+    };
+    let build = || {
+        let graph = Graph::new(session.clone());
+        let graph = match &home_drive {
+            Some(home) => graph.with_home_drive(home.clone()),
+            None => graph,
+        };
+        SyncEngine::new(graph, store.clone())
+    };
     // Pictures in messages are kept as files, as Rusty Teams does, so the views can load them.
-    let build = || SyncEngine::new(Graph::new(session.clone()), store.clone());
     let engine = build()
         .with_image_dir(
             &crate::paths::data_dir().join("images"),
@@ -142,23 +219,67 @@ async fn supervise(
         });
     let engine = Arc::new(engine);
     let _ = engine_tx.send(Some(engine.clone()));
-    tokio::spawn(forward_core_events(engine.clone(), events.clone()));
+    tasks.spawn(forward_core_events(engine.clone(), events.clone()));
     let own_status = engine.clone();
     tokio::spawn(async move {
         if let Err(error) = own_status.refresh_own_status().await {
             log::debug!("own status not loaded: {error}");
         }
     });
-    tokio::spawn(presence_resubscribe_loop(engine.clone()));
+    tasks.spawn(presence_resubscribe_loop(engine.clone()));
     let (nudge, nudges) = mpsc::unbounded_channel();
-    tokio::spawn(realtime_loop(
+    tasks.spawn(realtime_loop(
         session,
         engine.clone(),
         events.clone(),
         nudge,
-        live_retry,
+        shared.live_retry.clone(),
     ));
     refresh_loop(engine, events, nudges).await;
+}
+
+/// Reads the account's organizations once per start, retried a few times while sign-in settles,
+/// and keeps every org that is not open live for its unread count and sign-in sign
+/// (Rusty Teams' `org_list`).
+async fn org_list(home: Session, open_guest: Option<String>, events: EventSender, tasks: Tasks) {
+    for _ in 0..ORG_LIST_ATTEMPTS {
+        match chatsvc::list_tenants(&home).await {
+            Ok(tenants) => {
+                let mut orgs = Vec::with_capacity(tenants.len());
+                for tenant in tenants {
+                    let org = Org {
+                        id: tenant.id,
+                        name: tenant.name,
+                        guest: tenant.guest,
+                    };
+                    let open = match &open_guest {
+                        Some(open) => open.eq_ignore_ascii_case(&org.id),
+                        None => !org.guest,
+                    };
+                    if !open {
+                        let session = if org.guest {
+                            home.in_tenant(&org.id)
+                        } else {
+                            home.clone()
+                        };
+                        tasks.spawn(super::org_watch::watch(
+                            session,
+                            org.id.clone(),
+                            tenant.user_id,
+                            events.clone(),
+                        ));
+                    }
+                    orgs.push(org);
+                }
+                emit(&events, Event::Orgs(orgs));
+                return;
+            }
+            Err(error) => {
+                log::info!("organizations not loaded: {error}");
+                tokio::time::sleep(CONNECT_RETRY).await;
+            }
+        }
+    }
 }
 
 /// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the

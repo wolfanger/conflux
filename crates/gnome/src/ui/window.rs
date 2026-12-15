@@ -14,7 +14,8 @@ use super::new_chat::NewChat;
 use super::sidebar::Sidebar;
 use super::status::StatusMenu;
 use super::{Context, Ctx, Target};
-use crate::backend::{Backend, Command, Connection, Event, Events, Incoming};
+use crate::backend::{Backend, Command, Connection, Event, Incoming};
+use crate::orgs::{self, Marks, Orgs};
 use crate::settings::Settings;
 
 pub struct Window {
@@ -46,6 +47,11 @@ pub struct Window {
     new_chat: Rc<NewChat>,
     /// Who types where (from Teams' typing signals).
     typing: RefCell<crate::typing::Typing>,
+    /// The account's organizations, the open one first among equals.
+    orgs: RefCell<Orgs>,
+    /// Unread chats and sign-in signs of the other organizations.
+    marks: RefCell<Marks>,
+    switching: adw::StatusPage,
 }
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -56,7 +62,7 @@ impl Window {
     pub fn new(
         app: &adw::Application,
         backend: Backend,
-        events: Events,
+        orgs: Orgs,
         settings: Rc<RefCell<Settings>>,
         menu: &gio::MenuModel,
     ) -> Rc<Window> {
@@ -210,6 +216,16 @@ impl Window {
             .build();
         root_stack.add_named(&welcome_view, Some("welcome"));
         root_stack.add_named(&split, Some("main"));
+        // While the window switches to another organization.
+        let switching = adw::StatusPage::builder()
+            .child(
+                &adw::Spinner::builder()
+                    .width_request(32)
+                    .height_request(32)
+                    .build(),
+            )
+            .build();
+        root_stack.add_named(&switching, Some("switching"));
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&root_stack));
         window.set_content(Some(&toasts));
@@ -247,7 +263,16 @@ impl Window {
             content_root,
             new_chat,
             typing: RefCell::default(),
+            orgs: RefCell::new(orgs),
+            marks: RefCell::default(),
+            switching,
         });
+        // A guest org has no calendar for the account, like in Teams (Rusty Teams'
+        // `calendar_available`).
+        let guest = this.orgs.borrow().active_guest().is_some();
+        this.sidebar.set_calendar_available(!guest);
+        this.calendar.set_available(!guest);
+        this.refresh_orgs();
         {
             let weak = Rc::downgrade(&this);
             this.calls.set_toast(move |text| {
@@ -315,7 +340,6 @@ impl Window {
         this.apply_settings();
         this.sidebar.refresh();
         this.update_root();
-        this.listen(events);
         this
     }
 
@@ -353,16 +377,15 @@ impl Window {
             }
         });
         let weak = Rc::downgrade(self);
-        let sign_in = move |_: &gtk::Button| {
+        self.welcome_button.connect_clicked(move |_| {
             if let Some(window) = weak.upgrade() {
-                window.context.backend.send(Command::ShowSignIn);
+                window.sign_in_or_go_home();
             }
-        };
-        self.welcome_button.connect_clicked(sign_in);
+        });
         let weak = Rc::downgrade(self);
         self.banner.connect_button_clicked(move |_| {
             if let Some(window) = weak.upgrade() {
-                window.context.backend.send(Command::ShowSignIn);
+                window.sign_in_or_go_home();
             }
         });
         let weak = Rc::downgrade(self);
@@ -389,20 +412,34 @@ impl Window {
         self.window.set_hide_on_close(settings.run_in_background);
     }
 
-    fn listen(self: &Rc<Self>, events: Events) {
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Ok(event) = events.recv().await {
-                let Some(window) = weak.upgrade() else {
-                    return;
-                };
-                window.handle(event);
-            }
-        });
-    }
-
-    fn handle(&self, event: Event) {
+    pub fn handle(&self, event: Event) {
         match event {
+            Event::Orgs(list) => {
+                let changed = self.orgs.borrow_mut().replace_list(list);
+                // Saved for the next start, as Rusty Teams' `take_org_list`; never in the demo.
+                if changed
+                    && !self.context.backend.demo
+                    && let Err(error) = self.orgs.borrow().save(&orgs::path())
+                {
+                    log::warn!("{} not saved: {error}", orgs::ORGS_FILE);
+                }
+                if changed {
+                    self.refresh_orgs();
+                }
+            }
+            Event::OrgMessage {
+                org_id,
+                conversation_id,
+            } => {
+                if self.marks.borrow_mut().message(&org_id, &conversation_id) {
+                    self.refresh_orgs();
+                }
+            }
+            Event::OrgSignIn { org_id, needed } => {
+                if self.marks.borrow_mut().sign_in(&org_id, needed) {
+                    self.refresh_orgs();
+                }
+            }
             Event::Connection(connection) => {
                 let came_online = connection == Connection::Online
                     && *self.connection.borrow() != Connection::Online;
@@ -553,6 +590,9 @@ impl Window {
 
     /// First run without any cached chats shows the welcome page until the first sync.
     fn update_root(&self) {
+        if self.root_stack.visible_child_name().as_deref() == Some("switching") {
+            return;
+        }
         let has_data = !self.sidebar.is_empty();
         self.root_stack
             .set_visible_child_name(if has_data { "main" } else { "welcome" });
@@ -591,7 +631,65 @@ impl Window {
         };
         self.welcome.set_description(Some(&description));
         self.welcome_spinner.set_visible(spinner);
-        self.welcome_button.set_visible(button);
+        // A guest org that has not loaded offers the way home, as Rusty Teams' splash does.
+        match orgs::back_to_home(&self.orgs.borrow()) {
+            Some((_, label)) => {
+                self.welcome_button.set_label(&label);
+                self.welcome_button.set_visible(true);
+            }
+            None => {
+                self.welcome_button.set_label("Show Sign-In Window");
+                self.welcome_button.set_visible(button);
+            }
+        }
+    }
+
+    /// The banner's and the welcome page's button: in a guest org that cannot connect the way
+    /// back to the home org (the plain sign-in window shows the home org's Teams), else the
+    /// sign-in window.
+    fn sign_in_or_go_home(&self) {
+        match orgs::back_to_home(&self.orgs.borrow()) {
+            Some((home, _)) => {
+                let _ = WidgetExt::activate_action(
+                    &self.window,
+                    "app.switch-org",
+                    Some(&home.to_variant()),
+                );
+            }
+            None => self.context.backend.send(Command::ShowSignIn),
+        }
+    }
+
+    /// The organizations in the account menu.
+    fn refresh_orgs(&self) {
+        let (rows, sign_in) = {
+            let orgs = self.orgs.borrow();
+            let marks = self.marks.borrow();
+            (orgs::rows(&orgs, &marks), marks.any_needs_sign_in(&orgs))
+        };
+        self.status.set_orgs(&rows, sign_in);
+        self.update_root();
+        self.update_banner();
+    }
+
+    pub fn orgs(&self) -> Orgs {
+        self.orgs.borrow().clone()
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.toasts.add_toast(adw::Toast::new(text));
+    }
+
+    /// Progress while the window switches to `name`.
+    pub fn show_switching(&self, name: &str) {
+        self.switching.set_title(&format!("Switching to {name}…"));
+        self.root_stack.set_visible_child_name("switching");
+    }
+
+    /// The switch failed: back to what was shown.
+    pub fn hide_switching(&self) {
+        self.root_stack.set_visible_child_name("main");
+        self.update_root();
     }
 
     fn update_banner(&self) {
@@ -612,8 +710,9 @@ impl Window {
             Connection::Offline(_) => ("Offline. Showing saved messages", None),
             Connection::NoBrowser(_) => ("No browser for the Teams sign-in was found", None),
         };
+        let home = orgs::back_to_home(&self.orgs.borrow()).map(|(_, label)| label);
         self.banner.set_title(title);
-        self.banner.set_button_label(button);
+        self.banner.set_button_label(home.as_deref().or(button));
         self.banner.set_revealed(true);
     }
 

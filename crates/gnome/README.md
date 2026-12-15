@@ -119,6 +119,14 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
   Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
   status message. They are saved to the Teams account, so every Teams client shows them
+- Organizations, as in Rusty Teams' account menu: with more than one (your home organization
+  and those where you are a guest) the status menu lists them, the open one checked, guest ones
+  as "Name (Guest)", the others with their count of chats with new messages and a warning sign
+  when they need a new sign-in (also on your picture). Picking one switches to it: its own cache
+  (`cache-<tenant id>.sqlite3` beside `cache.sqlite3`), a new Teams session and sync for its
+  tenant, and every view reloads. A guest organization has no Calendar tab, chat files go to your
+  home OneDrive and calls keep ringing on the home organization. One that cannot connect offers
+  "Back to <home organization>". The open one is kept in `orgs.json` for the next start
 - Calendar, a sidebar tab as in Teams: a month to pick a day and the meetings of the next seven
   days with Join from five minutes before the start; Day, Work week, Week and Month views with
   overlapping meetings side by side, all-day events as bars, the now line, busy, tentative, free
@@ -134,7 +142,7 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: Google and CalDAV calendars, guest orgs, personal Teams accounts, Flatpak. Per
+Not yet: Google and CalDAV calendars, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.
 
@@ -142,7 +150,9 @@ In `--demo`, calls are scripted (nothing is sent and no audio device, camera or 
 opened) and the main menu has "Simulate Incoming Call". The "Weekly sync" chat has a running
 meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
 for a few seconds. In Platform Team › General the "Sprint review" post is a running channel
-meeting, joined from its link or the channel's Join.
+meeting, joined from its link or the channel's Join. The account is also a guest in Northwind
+Traders (its own chats and a team, two unread in the status menu) and in Fabrikam, which asks for
+a sign-in and offers the way back.
 
 ## How it is built
 
@@ -176,6 +186,12 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   New meeting form, reminders) after `crates/app-call-model/src/{week_grid,agenda}.rs` and
   `crates/app-state/src/call/{schedule,reminder}.rs`; `backend/calendar.rs` talks to the Teams
   calendar and keeps the demo's week; `ui/calendar/` draws it.
+- `orgs.rs` holds the organizations' rules without GTK (the `orgs.json` format, which cache
+  file, the switcher's rows, unread counts and sign-in signs) after `crates/app-base/src/orgs.rs`
+  and `crates/app-state/src/org_actions.rs`; `backend/org_watch.rs` keeps the other orgs live
+  after `crates/app-state/src/org_watch.rs`. Rusty Teams restarts the app for a switch; here
+  `Backend::switch` stops the open org's loops, keeps the sign-in browser and the call engine,
+  and a new window replaces the old one.
 - `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
   tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
 - Call tones come from the Teams CDN, as in Teams, and are cached in

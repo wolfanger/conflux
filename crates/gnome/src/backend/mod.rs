@@ -11,6 +11,7 @@ pub mod demo;
 mod library;
 pub use library::UploadEvent;
 pub mod live;
+mod org_watch;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -190,6 +191,18 @@ pub enum Event {
         body: Body,
         error: String,
     },
+    /// The account's organizations, read once per start of a session.
+    Orgs(Vec<crate::orgs::Org>),
+    /// A new chat message from someone else in an org that is not open.
+    OrgMessage {
+        org_id: String,
+        conversation_id: String,
+    },
+    /// An org that is not open refuses to renew its session (`needed`), or works again.
+    OrgSignIn {
+        org_id: String,
+        needed: bool,
+    },
     /// Someone calls.
     Ring(calling::IncomingRing),
     /// A ring stopped: answered here or elsewhere, declined, or the caller gave up.
@@ -221,8 +234,13 @@ pub struct Backend {
     commands: mpsc::UnboundedSender<Command>,
     pub demo: bool,
     pub calls: crate::calls::Calls,
-    host: Option<browser_host::BrowserHost>,
+    /// What outlives a switch of organization in the live backend.
+    live: Option<live::Shared>,
     engine: Option<EngineWatch>,
+    /// The event channel, kept across switches of organization.
+    events: EventSender,
+    /// This organization's loops, stopped when the window switches to another.
+    tasks: Tasks,
     /// Keeps the demo database folder alive for the process lifetime.
     /// The demo's cache, removed at shutdown: the backend lives until the process ends, so its
     /// drop would not run.
@@ -251,8 +269,19 @@ impl Backend {
         if let crate::calls::Calls::Live(launcher) = &self.calls {
             crate::runtime::runtime().block_on(launcher.stop());
         }
-        if let Some(host) = &self.host {
-            crate::runtime::runtime().block_on(host.stop());
+        if let Some(live) = &self.live {
+            crate::runtime::runtime().block_on(live.stop());
+        }
+    }
+
+    /// Opens `orgs`' active organization in place of this one: its own cache, and a new session
+    /// and sync for its tenant (Rusty Teams restarts the app for this). This backend's loops stop;
+    /// the sign-in browser, the call engine and the event channel stay. Nothing stops when the
+    /// new cache cannot be opened.
+    pub fn switch(&self, orgs: &crate::orgs::Orgs) -> std::io::Result<Backend> {
+        match &self.live {
+            Some(live) => live::switch(self, live, orgs),
+            None => demo::switch(self, orgs),
         }
     }
 
@@ -462,6 +491,31 @@ impl Backend {
             .ok()
             .flatten()
             .filter(|name| !name.is_empty())
+    }
+}
+
+/// The loops of one organization's session, so a switch can stop them.
+#[derive(Clone, Default)]
+pub(crate) struct Tasks(Arc<std::sync::Mutex<Vec<tokio::task::AbortHandle>>>);
+
+impl Tasks {
+    pub(crate) fn spawn<F>(&self, future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let handle = crate::runtime::spawn(future).abort_handle();
+        if let Ok(mut handles) = self.0.lock() {
+            handles.retain(|handle| !handle.is_finished());
+            handles.push(handle);
+        }
+    }
+
+    pub(crate) fn abort_all(&self) {
+        if let Ok(mut handles) = self.0.lock() {
+            for handle in handles.drain(..) {
+                handle.abort();
+            }
+        }
     }
 }
 

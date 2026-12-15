@@ -80,6 +80,8 @@ pub struct CalendarUi {
     loading: adw::Spinner,
     state: RefCell<State>,
     shown: Cell<bool>,
+    /// A guest org has no calendar for the account: nothing loads.
+    available: Cell<bool>,
     /// The now line of today's column, to move it with the clock.
     now_line: RefCell<Option<(glib::WeakRef<gtk::Widget>, ColumnChildren)>>,
     toast: RefCell<Option<Toast>>,
@@ -274,6 +276,7 @@ impl CalendarUi {
                 scrolled_for: None,
             }),
             shown: Cell::new(false),
+            available: Cell::new(true),
             now_line: RefCell::default(),
             toast: RefCell::default(),
             open_chat: RefCell::default(),
@@ -313,6 +316,10 @@ impl CalendarUi {
         if shown && !was {
             self.show_range(true);
         }
+    }
+
+    pub fn set_available(&self, available: bool) {
+        self.available.set(available);
     }
 
     /// Reload everything, e.g. once Teams is connected.
@@ -443,6 +450,9 @@ impl CalendarUi {
 
     /// Draws the range from the cache, then asks Teams for it when `load`.
     fn show_range(self: &Rc<Self>, load: bool) {
+        if !self.available.get() {
+            return;
+        }
         let (span, start) = {
             let state = self.state.borrow();
             (state.span, state.start)
@@ -488,6 +498,9 @@ impl CalendarUi {
     }
 
     fn refresh_agenda(self: &Rc<Self>) {
+        if !self.available.get() {
+            return;
+        }
         let today = Local::now().date_naive();
         let dates: Vec<NaiveDate> = (0..calendar::AGENDA_DAYS)
             .map(|day| today + Duration::days(day))

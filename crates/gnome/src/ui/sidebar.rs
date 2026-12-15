@@ -159,6 +159,7 @@ pub struct Sidebar {
     suppress: Cell<bool>,
     on_open: RefCell<Option<OpenHandler>>,
     activity_page: adw::ViewStackPage,
+    calendar_page: adw::ViewStackPage,
     /// Messages found by the search, under the chats it finds.
     found_section: gtk::Box,
     found_list: gtk::ListBox,
@@ -263,7 +264,7 @@ impl Sidebar {
             "Teams",
             "system-users-symbolic",
         );
-        stack.add_titled_with_icon(
+        let calendar_page = stack.add_titled_with_icon(
             calendar,
             Some("calendar"),
             "Calendar",
@@ -347,6 +348,7 @@ impl Sidebar {
             suppress: Cell::new(false),
             on_open: RefCell::default(),
             activity_page,
+            calendar_page,
             found_section,
             found_list,
             found: RefCell::default(),
@@ -429,6 +431,11 @@ impl Sidebar {
     }
 
     /// New activity on the Activity tab's badge, as Teams' bell count.
+    /// Hides the Calendar tab, for a guest org.
+    pub fn set_calendar_available(&self, available: bool) {
+        self.calendar_page.set_visible(available);
+    }
+
     pub fn set_activity_count(&self, count: u32) {
         self.activity_page.set_badge_number(count);
         self.activity_page.set_needs_attention(count > 0);
