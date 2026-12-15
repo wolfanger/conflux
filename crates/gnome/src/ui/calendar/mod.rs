@@ -136,10 +136,12 @@ impl CalendarUi {
             .build();
         let previous = gtk::Button::builder()
             .icon_name("go-previous-symbolic")
+            .tooltip_text("Previous")
             .action_name("calendar.previous")
             .build();
         let next = gtk::Button::builder()
             .icon_name("go-next-symbolic")
+            .tooltip_text("Next")
             .action_name("calendar.next")
             .build();
         let arrows = gtk::Box::builder().css_classes(["linked"]).build();
@@ -150,7 +152,7 @@ impl CalendarUi {
         let loading = adw::Spinner::builder().visible(false).build();
         header.pack_end(
             &gtk::Button::builder()
-                .label("New meeting")
+                .label("New Meeting")
                 .action_name("calendar.new-meeting")
                 .css_classes(["suggested-action"])
                 .build(),
@@ -158,7 +160,7 @@ impl CalendarUi {
         header.pack_end(
             &gtk::Button::builder()
                 .icon_name("camera-web-symbolic")
-                .tooltip_text("Meet now")
+                .tooltip_text("Meet Now")
                 .action_name("calendar.meet-now")
                 .build(),
         );

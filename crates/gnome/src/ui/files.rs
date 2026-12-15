@@ -1,6 +1,6 @@
 //! Files and pictures in messages, after Rusty Teams (`crates/app/src/views/attachments.rs`,
 //! `crates/app-base/src/downloads.rs`): a file card downloads into the Downloads folder, shows
-//! its progress, then "Show in folder"; its menu has "Open in browser" and "Copy link". Pictures
+//! its progress, then "Show in folder"; its menu has "Open in Browser" and "Copy Link". Pictures
 //! show in the message and open in the image viewer.
 
 use std::cell::RefCell;
@@ -168,7 +168,7 @@ fn activate(context: &Ctx, widget: &impl IsA<gtk::Widget>, card: &FileCard) {
     }
 }
 
-/// "Open in browser" and "Copy link" for a file or link, as actions in the "item" group.
+/// "Open in Browser" and "Copy Link" for a file or link, as actions in the "item" group.
 fn link_menu(widget: &impl IsA<gtk::Widget>, url: &str) -> gtk::MenuButton {
     let actions = gio::SimpleActionGroup::new();
     let browser = gio::SimpleAction::new("open-in-browser", None);
@@ -185,11 +185,11 @@ fn link_menu(widget: &impl IsA<gtk::Widget>, url: &str) -> gtk::MenuButton {
     actions.add_action(&copy);
     widget.insert_action_group("item", Some(&actions));
     let menu = gio::Menu::new();
-    menu.append(Some("Open in browser"), Some("item.open-in-browser"));
-    menu.append(Some("Copy link"), Some("item.copy-link"));
+    menu.append(Some("Open in Browser"), Some("item.open-in-browser"));
+    menu.append(Some("Copy Link"), Some("item.copy-link"));
     gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
-        .tooltip_text("More options")
+        .tooltip_text("More Options")
         .valign(gtk::Align::Center)
         .menu_model(&menu)
         .css_classes(["flat", "circular"])
@@ -233,7 +233,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
             .downloads
             .watch(&card.open_url, &detail, description, &main);
     } else {
-        main.set_tooltip_text(Some("Open in browser"));
+        main.set_tooltip_text(Some("Open in Browser"));
     }
     {
         let (context, card) = (context.clone(), card.clone());
@@ -505,13 +505,13 @@ fn shared_row(
                     .downloads
                     .watch(&card.open_url, &state, String::new(), &row);
             } else {
-                row.set_tooltip_text(Some("Open in browser"));
+                row.set_tooltip_text(Some("Open in Browser"));
             }
             let (context, card) = (context.clone(), card.clone());
             row.connect_activated(move |row| activate(&context, row, &card));
         }
         files::Content::Link(url) => {
-            row.set_tooltip_text(Some("Open in browser"));
+            row.set_tooltip_text(Some("Open in Browser"));
             let url = url.clone();
             row.connect_activated(move |row| open_in_browser(row, &url));
         }

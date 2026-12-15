@@ -71,7 +71,7 @@ impl StatusMenu {
         let button_dot = dot(10);
         let button = gtk::MenuButton::builder()
             .child(&with_dot(&button_avatar, &button_dot))
-            .tooltip_text("Set status")
+            .tooltip_text("Set Status")
             .css_classes(["flat", "status-button"])
             .build();
 
@@ -139,10 +139,10 @@ impl StatusMenu {
             durations.append_item(&item);
         }
         more.append_submenu(Some("Duration"), &durations);
-        more.append(Some("Reset status"), Some("status.reset"));
+        more.append(Some("Reset Status"), Some("status.reset"));
         menu.append_section(None, &more);
         let message = gio::Menu::new();
-        message.append(Some("Set status message"), Some("status.message"));
+        message.append(Some("Set Status Message"), Some("status.message"));
         menu.append_section(None, &message);
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.add_child(&header, "header");
@@ -290,7 +290,7 @@ impl StatusMenu {
         self.reset.set_enabled(status.forced.is_some());
     }
 
-    /// Teams' "Set status message" dialog.
+    /// Teams' "Set Status Message" dialog.
     fn message_dialog(self: &Rc<Self>) {
         let current = self.status.borrow().note.clone();
         let buffer = gtk::TextBuffer::new(None);
@@ -347,7 +347,7 @@ impl StatusMenu {
         let clear_row = gtk::Box::builder().spacing(12).build();
         clear_row.append(
             &gtk::Label::builder()
-                .label("Clear status message after")
+                .label("Clear Status Message After")
                 .xalign(0.0)
                 .hexpand(true)
                 .build(),
@@ -363,12 +363,12 @@ impl StatusMenu {
         body.append(&clear_row);
 
         let dialog = adw::AlertDialog::builder()
-            .heading("Set status message")
+            .heading("Set Status Message")
             .extra_child(&body)
             .build();
         dialog.add_response("cancel", "Cancel");
         if current.is_some() {
-            dialog.add_response("clear", "Clear message");
+            dialog.add_response("clear", "Clear Message");
             dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
         }
         dialog.add_response("done", "Done");

@@ -78,10 +78,10 @@ fn menu(demo: bool) -> gio::Menu {
         menu.append_section(Some("Demo"), &scenes);
     }
     let meetings = gio::Menu::new();
-    meetings.append(Some("_Join with a meeting ID"), Some("win.join-by-id"));
+    meetings.append(Some("_Join With a Meeting ID…"), Some("win.join-by-id"));
     menu.append_section(None, &meetings);
     let main = gio::Menu::new();
-    main.append(Some("_Settings"), Some("app.preferences"));
+    main.append(Some("_Preferences"), Some("app.preferences"));
     main.append(Some("_Keyboard Shortcuts"), Some("win.show-help-overlay"));
     main.append(Some(&format!("_About {APP_NAME}")), Some("app.about"));
     menu.append_section(None, &main);
@@ -164,7 +164,7 @@ fn quit(app: &adw::Application, state: &State) {
         Some(&format!("Quit {APP_NAME}?")),
         Some("You are still in a call. Quitting hangs up."),
     );
-    dialog.add_responses(&[("cancel", "Cancel"), ("quit", "Hang up and quit")]);
+    dialog.add_responses(&[("cancel", "Cancel"), ("quit", "Hang Up and Quit")]);
     dialog.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
     dialog.set_close_response("cancel");
     let parent = app.active_window();

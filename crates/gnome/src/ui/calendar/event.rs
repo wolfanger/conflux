@@ -16,7 +16,7 @@ use crate::calendar;
 
 pub fn show(ui: &Rc<CalendarUi>, event: &CalendarEvent) {
     let dialog = adw::Dialog::builder()
-        .title("Meeting details")
+        .title("Meeting Details")
         .content_width(460)
         .content_height(560)
         .build();
@@ -110,7 +110,7 @@ fn fill(
         });
         actions.append(&join);
         let copy = gtk::Button::builder()
-            .label("Copy join info")
+            .label("Copy Join Info")
             .css_classes(["pill"])
             .build();
         let (text, ui_weak) = (
@@ -131,7 +131,7 @@ fn fill(
         .filter(|id| ui.context.backend.store.chat(id).ok().flatten().is_some());
     if let Some(thread_id) = chat {
         let open = gtk::Button::builder()
-            .label("Chat with participants")
+            .label("Chat With Participants")
             .css_classes(["pill"])
             .build();
         let (ui_weak, thread_id, dialog_copy) =
@@ -286,7 +286,7 @@ fn fill(
             .attendees
             .iter()
             .any(|attendee| attendee.response != ResponseType::Organizer);
-        let label = if invited { "Cancel meeting" } else { "Delete" };
+        let label = if invited { "Cancel Meeting" } else { "Delete" };
         let delete = gtk::Button::builder()
             .label(label)
             .halign(gtk::Align::Start)
@@ -325,7 +325,7 @@ fn first_group(page: &adw::PreferencesPage) -> Option<adw::PreferencesGroup> {
 }
 
 fn confirm_delete(ui: &Rc<CalendarUi>, details: &adw::Dialog, event: &CalendarEvent, label: &str) {
-    let body = if label == "Cancel meeting" {
+    let body = if label == "Cancel Meeting" {
         "Everyone invited gets a cancellation."
     } else {
         "It is removed from your calendar."

@@ -330,7 +330,7 @@ impl CallWindow {
             .can_target(false)
             .build();
         stage_overlay.add_overlay(&floating);
-        let share_banner = adw::Banner::builder().button_label("Stop sharing").build();
+        let share_banner = adw::Banner::builder().button_label("Stop Sharing").build();
         // On hold the stage says so, with Resume when you held the call.
         let resume = gtk::Button::builder()
             .label("Resume")
@@ -381,7 +381,7 @@ impl CallWindow {
             .css_classes(["heading"])
             .build();
         let lobby_admit_all = gtk::Button::builder()
-            .label("Admit all")
+            .label("Admit All")
             .action_name("call.admit-all")
             .css_classes(["pill", "suggested-action"])
             .build();
@@ -420,7 +420,7 @@ impl CallWindow {
             .build();
         let stop_share = gtk::Button::builder()
             .icon_name("screen-shared-symbolic")
-            .tooltip_text("Stop sharing (Ctrl+Shift+E)")
+            .tooltip_text("Stop Sharing (Ctrl+Shift+E)")
             .action_name("call.stop-share")
             .visible(false)
             .css_classes(["sharing"])
@@ -481,7 +481,7 @@ impl CallWindow {
         let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
         let hand_button = gtk::Button::builder()
             .label("\u{270B}")
-            .tooltip_text("Raise your hand (Ctrl+Shift+K)")
+            .tooltip_text("Raise Your Hand (Ctrl+Shift+K)")
             .action_name("call.raise-hand")
             .visible(meeting)
             .css_classes(["circular", "call-hand"])
@@ -1339,10 +1339,16 @@ impl CallWindow {
         } else {
             self.hand_button.remove_css_class("raised");
         }
+        self.hand_button
+            .update_state(&[gtk::accessible::State::Pressed(if up {
+                gtk::AccessibleTristate::True
+            } else {
+                gtk::AccessibleTristate::False
+            })]);
         self.hand_button.set_tooltip_text(Some(if up {
-            "Lower your hand (Ctrl+Shift+K)"
+            "Lower Your Hand (Ctrl+Shift+K)"
         } else {
-            "Raise your hand (Ctrl+Shift+K)"
+            "Raise Your Hand (Ctrl+Shift+K)"
         }));
     }
 
@@ -1628,9 +1634,9 @@ impl CallWindow {
         let model = self.model.borrow();
         let on = model.camera_on;
         let (icon, tooltip) = if on {
-            ("camera-web-symbolic", "Turn camera off (Ctrl+Shift+O)")
+            ("camera-web-symbolic", "Turn Camera Off (Ctrl+Shift+O)")
         } else {
-            ("camera-disabled-symbolic", "Turn camera on (Ctrl+Shift+O)")
+            ("camera-disabled-symbolic", "Turn Camera On (Ctrl+Shift+O)")
         };
         self.camera.set_icon_name(icon);
         self.camera.set_tooltip_text(Some(tooltip));
@@ -1662,7 +1668,7 @@ impl CallWindow {
             Some(if local { "Resume" } else { "Hold" }),
             Some("call.hold"),
         );
-        section.append(Some("Transfer..."), Some("call.transfer"));
+        section.append(Some("Transfer…"), Some("call.transfer"));
         menu.append_section(None, &section);
         self.more_popover.set_menu_model(Some(&menu));
         let consulting = self.consult.borrow().is_some();
@@ -1799,12 +1805,12 @@ impl CallWindow {
         item.set_attribute_value("custom", Some(&LEVEL_CHILD.to_variant()));
         level.append_item(&item);
         let processing = gio::Menu::new();
-        processing.append(Some("Noise suppression"), Some("call.noise-suppression"));
+        processing.append(Some("Noise Suppression"), Some("call.noise-suppression"));
         processing.append(
-            Some("Automatically adjust mic sensitivity"),
+            Some("Automatically Adjust Mic Sensitivity"),
             Some("call.auto-gain"),
         );
-        processing.append(Some("Music mode"), Some("call.music-mode"));
+        processing.append(Some("Music Mode"), Some("call.music-mode"));
         let mic_menu = gio::Menu::new();
         mic_menu.append_section(Some("Microphone"), &devices);
         mic_menu.append_section(None, &level);
@@ -1843,10 +1849,10 @@ impl CallWindow {
         match model.share_picker {
             SharePicker::Portal => {
                 sources.append(
-                    Some("Share entire screen"),
+                    Some("Share Entire Screen"),
                     Some("call.share-portal::screen"),
                 );
-                sources.append(Some("Share a window..."), Some("call.share-portal::window"));
+                sources.append(Some("Share a Window…"), Some("call.share-portal::window"));
             }
             SharePicker::List if model.share_sources.is_empty() => {
                 sources.append(Some("No windows found"), Some("call.none"));

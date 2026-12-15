@@ -96,13 +96,13 @@ impl Window {
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
         let call_button = gtk::Button::builder()
             .icon_name("call-start-symbolic")
-            .tooltip_text("Audio call (Alt+Shift+A)")
+            .tooltip_text("Audio Call (Alt+Shift+A)")
             .action_name("win.audio-call")
             .visible(false)
             .build();
         let video_button = gtk::Button::builder()
             .icon_name("camera-web-symbolic")
-            .tooltip_text("Video call (Alt+Shift+V)")
+            .tooltip_text("Video Call (Alt+Shift+V)")
             .action_name("win.video-call")
             .visible(false)
             .build();
@@ -117,7 +117,7 @@ impl Window {
         // Teams' "Shared" tab of a chat: its files and links.
         let shared_button = gtk::Button::builder()
             .icon_name("folder-documents-symbolic")
-            .tooltip_text("Shared files and links (Alt+Shift+S)")
+            .tooltip_text("Shared Files and Links (Alt+Shift+S)")
             .action_name("win.shared")
             .build();
         content_header.pack_end(&call_button);
@@ -697,7 +697,7 @@ impl Window {
     fn show_new_chat(&self) {
         self.sidebar.show_page("chat");
         self.content_root.set_visible_child_name("chat");
-        self.title.set_title("New chat");
+        self.title.set_title("New Chat");
         self.title.set_subtitle("");
         self.call_action.set_enabled(false);
         self.video_action.set_enabled(false);

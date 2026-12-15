@@ -206,10 +206,10 @@ impl Composer {
             format_row.append(&button);
             button
         };
-        let bullets = line_button(Some("view-list-bullet-symbolic"), "", "Bulleted list");
-        let numbers = line_button(Some("view-list-ordered-symbolic"), "", "Numbered list");
+        let bullets = line_button(Some("view-list-bullet-symbolic"), "", "Bulleted List");
+        let numbers = line_button(Some("view-list-ordered-symbolic"), "", "Numbered List");
         let quote = line_button(None, "\u{275D}", "Quote");
-        let link = line_button(Some("insert-link-symbolic"), "", "Insert link");
+        let link = line_button(Some("insert-link-symbolic"), "", "Insert Link");
         let format_bar = gtk::Revealer::builder()
             .child(&format_row)
             .transition_type(gtk::RevealerTransitionType::SlideUp)
@@ -996,7 +996,7 @@ impl Composer {
             fields.append(&shown);
         }
         fields.append(&address);
-        let dialog = adw::AlertDialog::new(Some("Insert link"), None);
+        let dialog = adw::AlertDialog::new(Some("Insert Link"), None);
         dialog.set_extra_child(Some(&fields));
         dialog.add_responses(&[("cancel", "Cancel"), ("insert", "Insert")]);
         dialog.set_response_appearance("insert", adw::ResponseAppearance::Suggested);

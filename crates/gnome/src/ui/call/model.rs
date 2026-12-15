@@ -12,13 +12,13 @@ use calling::{
 
 use crate::calls::{CallInfo, CallKind};
 
-pub const CALLING: &str = "Calling...";
+pub const CALLING: &str = "Calling…";
 pub const RINGING: &str = "Ringing";
-pub const CONNECTING: &str = "Connecting...";
-pub const RECONNECTING: &str = "Reconnecting...";
+pub const CONNECTING: &str = "Connecting…";
+pub const RECONNECTING: &str = "Reconnecting…";
 pub const ON_HOLD: &str = "On hold";
 pub const YOU_ON_HOLD: &str = "You're on hold";
-pub const LOBBY: &str = "Waiting in the lobby...";
+pub const LOBBY: &str = "Waiting in the lobby…";
 pub const NO_MICROPHONE: &str = "No microphone found";
 pub const NO_CAMERA: &str = "No camera found";
 /// Up to this many people get the large video, as in Rusty Teams' gallery.
@@ -570,7 +570,7 @@ impl Consult {
         match self.transfer {
             ConsultTransfer::Idle => format!("{} is on hold", self.held_name),
             ConsultTransfer::Pending | ConsultTransfer::Done => {
-                format!("Transferring {} to {}...", self.held_name, self.target.name)
+                format!("Transferring {} to {}…", self.held_name, self.target.name)
             }
         }
     }
@@ -658,7 +658,7 @@ pub fn end_screen(reason: &EndReason, kind: CallKind) -> Option<(&'static str, &
 
 pub fn retry_label(kind: CallKind) -> &'static str {
     match kind {
-        CallKind::Direct | CallKind::Test => "Call back",
+        CallKind::Direct | CallKind::Test => "Call Back",
         CallKind::Group | CallKind::Meeting => "Rejoin",
     }
 }
@@ -772,7 +772,7 @@ mod tests {
         consult.replacement = Some(link);
         assert!(consult.ready_to_transfer(&model));
         consult.transfer = ConsultTransfer::Pending;
-        assert_eq!(consult.banner_text(), "Transferring Ana to Ben...");
+        assert_eq!(consult.banner_text(), "Transferring Ana to Ben…");
         assert!(!consult.ready_to_transfer(&model));
     }
 
@@ -887,7 +887,7 @@ mod tests {
         assert!(end_screen(&EndReason::Remote(EndKind::Normal), CallKind::Direct).is_none());
         let (heading, _) = end_screen(&EndReason::Dropped, CallKind::Direct).expect("screen");
         assert_eq!(heading, "Call dropped");
-        assert_eq!(retry_label(CallKind::Direct), "Call back");
+        assert_eq!(retry_label(CallKind::Direct), "Call Back");
         assert_eq!(retry_label(CallKind::Group), "Rejoin");
     }
 

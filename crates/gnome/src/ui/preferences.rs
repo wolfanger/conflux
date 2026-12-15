@@ -36,7 +36,7 @@ pub fn show(
     on_change: impl Fn() + 'static,
 ) {
     let dialog = adw::PreferencesDialog::builder()
-        .title("Settings")
+        .title("Preferences")
         .search_enabled(true)
         .build();
     dialog.add(&general_page(&context, &settings, Rc::new(on_change)));
@@ -52,18 +52,18 @@ fn general_page(
 ) -> adw::PreferencesPage {
     let current = settings.borrow().clone();
     let autostart = switch_row(
-        &format!("Auto-start {}", crate::APP_NAME),
+        &format!("Auto-Start {}", crate::APP_NAME),
         None,
         current.autostart,
     );
     let background = switch_row(
-        "Open application in background",
+        "Open Application in Background",
         None,
         current.open_in_background,
     );
     background.set_sensitive(current.autostart);
     let keep_running = switch_row(
-        "On close, keep the application running",
+        "On Close, Keep the Application Running",
         Some("Closing the window keeps chats and calls coming in"),
         current.run_in_background,
     );
@@ -121,7 +121,7 @@ fn general_page(
 
 fn notifications_page(settings: &Rc<RefCell<Settings>>) -> adw::PreferencesPage {
     let notifications = switch_row(
-        "Desktop notifications",
+        "Desktop Notifications",
         Some("New chat messages and @mentions in channels. Incoming calls always ring."),
         settings.borrow().notifications,
     );
@@ -133,7 +133,7 @@ fn notifications_page(settings: &Rc<RefCell<Settings>>) -> adw::PreferencesPage 
         settings.replace(new);
     });
     let group = adw::PreferencesGroup::builder()
-        .title("Notifications and activity")
+        .title("Notifications and Activity")
         .build();
     group.add(&notifications);
     let page = adw::PreferencesPage::builder()
@@ -157,7 +157,7 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     speaker.fill(empty.output_entries(), &DeviceChoice::SystemDefault);
     microphone.fill(empty.input_entries(), &DeviceChoice::SystemDefault);
     let test_call = adw::ButtonRow::builder()
-        .title("Make a test call")
+        .title("Make a Test Call")
         .start_icon_name("call-start-symbolic")
         .build();
     {
@@ -165,7 +165,7 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         test_call.connect_activated(move |_| calls.test_call());
     }
     let audio = adw::PreferencesGroup::builder()
-        .title("Audio devices")
+        .title("Audio Devices")
         .build();
     audio.add(&speaker.row);
     audio.add(&microphone.row);
@@ -173,14 +173,14 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
 
     let mic = calls.mic();
     let noise = switch_row(
-        "Noise suppression",
+        "Noise Suppression",
         Some(NOISE_DETAIL),
         mic.noise_suppression,
     );
-    let gain = switch_row("Automatically adjust mic sensitivity", None, mic.auto_gain);
-    let music = switch_row("Music mode", None, mic.music_mode);
+    let gain = switch_row("Automatically Adjust Mic Sensitivity", None, mic.auto_gain);
+    let music = switch_row("Music Mode", None, mic.music_mode);
     let processing = adw::PreferencesGroup::builder()
-        .title("Audio settings")
+        .title("Audio Settings")
         .build();
     processing.add(&noise);
     processing.add(&gain);

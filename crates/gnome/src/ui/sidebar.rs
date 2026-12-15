@@ -288,7 +288,7 @@ impl Sidebar {
         header.pack_end(
             &gtk::Button::builder()
                 .icon_name("document-edit-symbolic")
-                .tooltip_text("New chat (Ctrl+N)")
+                .tooltip_text("New Chat (Ctrl+N)")
                 .action_name("win.new-chat")
                 .build(),
         );

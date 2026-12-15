@@ -177,7 +177,7 @@ fn post_label(root: Option<&MessageRecord>) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let shown = words[..words.len().min(EXCERPT_WORDS)].join(" ");
     if words.len() > EXCERPT_WORDS {
-        format!("{shown} ...")
+        format!("{shown} …")
     } else {
         shown
     }

@@ -118,12 +118,12 @@ impl Typing {
     }
 }
 
-/// "Mei Lin is typing...", "2 people are typing...", or nothing.
+/// "Mei Lin is typing…", "2 people are typing…", or nothing.
 pub fn label(names: &[String]) -> Option<String> {
     match names {
         [] => None,
-        [only] => Some(format!("{only} is typing...")),
-        many => Some(format!("{} people are typing...", many.len())),
+        [only] => Some(format!("{only} is typing…")),
+        many => Some(format!("{} people are typing…", many.len())),
     }
 }
 
@@ -147,7 +147,7 @@ mod tests {
         typing.start("chat", "mei", "Mei Lin", start, at(0));
         assert_eq!(
             label(&typing.names("chat")).as_deref(),
-            Some("Mei Lin is typing...")
+            Some("Mei Lin is typing…")
         );
         assert!(!typing.expire(start + Duration::from_secs(21)));
         assert!(typing.expire(start + REMOTE_TIMEOUT));
@@ -177,7 +177,7 @@ mod tests {
         typing.start("chat", "mei", "Mei Lin", now, at(1));
         assert_eq!(
             label(&typing.names("chat")).as_deref(),
-            Some("2 people are typing...")
+            Some("2 people are typing…")
         );
         assert!(typing.stop("chat", "mei"));
         assert_eq!(typing.names("chat"), ["Jonas Weber"]);

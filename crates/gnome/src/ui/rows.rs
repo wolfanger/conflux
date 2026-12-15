@@ -381,18 +381,18 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
         menu.append_item(&entry);
     };
     add("Reply", "msg.reply");
-    add("Copy text", "msg.copy");
+    add("Copy Text", "msg.copy");
     if item.own {
         if item.editable {
             add("Edit", "msg.edit");
         }
         add("Delete", "msg.delete");
     }
-    // Any emoji as a reaction, as Teams' "More reactions": Teams' own key for it.
+    // Any emoji as a reaction, as Teams' "More Reactions": Teams' own key for it.
     // Made when first opened: a chooser holds every emoji, too much for each row.
     let emoji = gtk::MenuButton::builder()
         .icon_name("face-smile-symbolic")
-        .tooltip_text("More reactions")
+        .tooltip_text("More Reactions")
         .css_classes(["flat", "circular"])
         .build();
     let message_id = item.id.clone();
@@ -412,7 +412,7 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
     bar.append(&emoji);
     let more = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
-        .tooltip_text("More options")
+        .tooltip_text("More Options")
         .menu_model(&menu)
         .css_classes(["flat", "circular"])
         .build();

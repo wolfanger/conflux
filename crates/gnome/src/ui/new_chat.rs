@@ -155,7 +155,7 @@ impl NewChat {
         results_page.append(&list);
         let start_page = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
-            .title("You're starting a new conversation")
+            .title("You're Starting a New Conversation")
             .description("Type your first message below.")
             .build();
         let body = gtk::Stack::builder().vexpand(true).build();

@@ -1,5 +1,5 @@
-//! "Transfer call", as Rusty Teams offers it: the people of your 1:1 chats with a search, each
-//! with "Transfer now" (blind) and "Consult first" (call them while the first call waits on
+//! "Transfer Call", as Rusty Teams offers it: the people of your 1:1 chats with a search, each
+//! with "Transfer Now" (blind) and "Consult First" (call them while the first call waits on
 //! hold, then transfer).
 
 use std::rc::Rc;
@@ -21,7 +21,7 @@ pub fn show(
     chosen: impl Fn(Choice) + 'static,
 ) {
     let dialog = adw::Dialog::builder()
-        .title("Transfer call")
+        .title("Transfer Call")
         .content_width(420)
         .content_height(480)
         .build();
@@ -53,12 +53,12 @@ pub fn show(
             .build();
         row.add_prefix(&context.avatar(candidate.person.user_id(), &candidate.person.name, 32));
         let consult = gtk::Button::builder()
-            .label("Consult first")
+            .label("Consult First")
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
         let now = gtk::Button::builder()
-            .label("Transfer now")
+            .label("Transfer Now")
             .valign(gtk::Align::Center)
             .css_classes(["suggested-action"])
             .build();

@@ -1,7 +1,7 @@
 //! Joining meetings, after Rusty Teams (`crates/app/src/views/prejoin_view.rs`, `join_dialog.rs`,
 //! `crates/app-state/src/call/join.rs`): the Join button of a meeting chat, meeting links,
 //! "Join with a meeting ID", and the pre-join screen where you pick camera, microphone and
-//! devices before "Join now".
+//! devices before "Join Now".
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,7 +21,7 @@ use crate::ui::device_row::DeviceRow;
 
 const CHOOSE_AV: &str = "Choose your video and audio settings, then join";
 const CAMERA_OFF: &str = "Your camera is off";
-const STARTING_CAMERA: &str = "Starting camera...";
+const STARTING_CAMERA: &str = "Starting camera…";
 const JOIN_BY_ID: &str = "Join with a meeting ID";
 const PREVIEW_WIDTH: u32 = 640;
 const PREVIEW_SIZE: (i32, i32) = (400, 225);
@@ -255,7 +255,7 @@ impl CallUi {
     }
 
     /// The pre-join screen: your video or "Your camera is off", camera and microphone on or off,
-    /// the devices, Cancel and "Join now".
+    /// the devices, Cancel and "Join Now".
     fn prejoin(
         self: &Rc<Self>,
         target: MeetingTarget,
@@ -392,7 +392,7 @@ impl CallUi {
             .css_classes(["pill"])
             .build();
         let join = gtk::Button::builder()
-            .label("Join now")
+            .label("Join Now")
             .css_classes(["pill", "suggested-action"])
             .build();
         let buttons = gtk::Box::builder()
@@ -458,9 +458,9 @@ impl CallUi {
                     "camera-disabled-symbolic"
                 });
                 camera.set_tooltip_text(Some(if current.camera_on {
-                    "Turn camera off"
+                    "Turn Camera Off"
                 } else {
-                    "Turn camera on"
+                    "Turn Camera On"
                 }));
                 mic.set_active(current.mic_on);
                 mic.set_icon_name(if current.mic_on {

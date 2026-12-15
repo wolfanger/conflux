@@ -30,7 +30,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         |time: NaiveTime| times.iter().position(|choice| *choice == time).unwrap_or(0) as u32;
 
     let dialog = adw::Dialog::builder()
-        .title("New meeting")
+        .title("New Meeting")
         .content_width(480)
         .content_height(640)
         .build();
@@ -57,14 +57,14 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     let main = adw::PreferencesGroup::builder()
         .description("Teams meeting link is added")
         .build();
-    let title = adw::EntryRow::builder().title("Add a title").build();
+    let title = adw::EntryRow::builder().title("Add a Title").build();
     main.add(&title);
     page.add(&main);
 
     // People: suggestions from your chats as you type; an address is taken as it is.
     let people_group = adw::PreferencesGroup::builder().title("People").build();
     let people_entry = adw::EntryRow::builder()
-        .title("Invite people")
+        .title("Invite People")
         .show_apply_button(true)
         .build();
     people_group.add(&people_entry);

@@ -348,7 +348,7 @@ impl CallUi {
 
     // Transfer.
 
-    /// "Transfer...": the people of your 1:1 chats, without the person in the call.
+    /// "Transfer…": the people of your 1:1 chats, without the person in the call.
     pub(super) fn open_transfer(self: &Rc<Self>, window: &Rc<CallWindow>) {
         if !window.model().can_transfer() || self.held.borrow().is_some() {
             return;
@@ -365,7 +365,7 @@ impl CallUi {
             };
             match choice {
                 transfer::Choice::Now(candidate) => {
-                    call.notice(&format!("Transferring to {}...", candidate.person.name));
+                    call.notice(&format!("Transferring to {}…", candidate.person.name));
                     call.send(calling::CallCommand::Transfer {
                         target: calling::Callee {
                             mri: candidate.person.mri,
