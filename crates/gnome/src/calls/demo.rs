@@ -162,11 +162,11 @@ fn has_video(info: &CallInfo, index: usize) -> bool {
 }
 
 fn roster(info: &CallInfo, sharer: Option<&str>) -> Vec<RosterEntry> {
-    // Teams makes everyone in the organization a presenter by default, who may admit.
+    // You started the demo meeting: organizers admit, mute and remove people.
     let me = RosterEntry {
         mri: OWN_MRI.to_owned(),
         display_name: "Sam Sample".to_owned(),
-        role: (info.kind == CallKind::Meeting).then_some(MeetingRole::Presenter),
+        role: (info.kind == CallKind::Meeting).then_some(MeetingRole::Organizer),
         ..RosterEntry::default()
     };
     std::iter::once(me)
@@ -201,14 +201,26 @@ fn with_hands(mut entries: Vec<RosterEntry>, hands: &[(String, u64)]) -> Vec<Ros
     entries
 }
 
+/// What the organizer did to the demo call's people: muted and removed, by mri.
+#[derive(Default)]
+struct Moderated {
+    muted: HashSet<String>,
+    removed: HashSet<String>,
+}
+
 /// Everyone: the call's people, with their hands, then the guests (in the lobby or let in).
 fn scene(
     info: &CallInfo,
     sharer: Option<&str>,
     hands: &[(String, u64)],
     guests: &[RosterEntry],
+    moderated: &Moderated,
 ) -> Vec<RosterEntry> {
     let mut entries = roster(info, sharer);
+    entries.retain(|entry| !moderated.removed.contains(&entry.mri));
+    for entry in &mut entries {
+        entry.muted |= moderated.muted.contains(&entry.mri);
+    }
     entries.extend(guests.iter().cloned());
     with_hands(entries, hands)
 }
@@ -351,6 +363,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let mut hands: Vec<(String, u64)> = Vec::new();
     let mut next_rank = 1u64;
     let mut guests: Vec<RosterEntry> = Vec::new();
+    let mut moderated = Moderated::default();
     loop {
         tokio::select! {
             command = control.recv() => match command {
@@ -419,7 +432,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
                         control.send(CallUpdate::OwnHand(None));
                     }
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
                 // Teams sends your reaction back to you, as here.
                 Some(CallCommand::SendReaction(reaction)) if meeting => {
@@ -431,17 +444,40 @@ async fn run(mut control: CallControl, info: CallInfo) {
                         .filter(|guest| guest.mri == mri)
                         .for_each(|guest| guest.in_lobby = false);
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
                 Some(CallCommand::AdmitAll) => {
                     guests.iter_mut().for_each(|guest| guest.in_lobby = false);
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
                 Some(CallCommand::Deny { mri }) => {
                     guests.retain(|guest| guest.mri != mri);
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
+                }
+                Some(CallCommand::MuteParticipant { mri }) if meeting => {
+                    moderated.muted.insert(mri);
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
+                }
+                Some(CallCommand::MuteAll) if meeting => {
+                    let others = info.people.iter().map(|person| person.mri.clone());
+                    moderated.muted.extend(others);
+                    guests.iter_mut().filter(|guest| !guest.in_lobby).for_each(|guest| guest.muted = true);
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
+                }
+                Some(CallCommand::RemoveParticipant { mri }) if meeting => {
+                    hands.retain(|(hand, _)| *hand != mri);
+                    guests.retain(|guest| guest.mri != mri);
+                    if video.sharer.as_deref() == Some(mri.as_str()) {
+                        video.sharer = None;
+                        control.send(CallUpdate::ScreenShare(None));
+                    }
+                    moderated.removed.insert(mri);
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
                 Some(CallCommand::Transfer { .. }) => {
                     control.send(CallUpdate::TransferResult { succeeded: true });
@@ -458,7 +494,10 @@ async fn run(mut control: CallControl, info: CallInfo) {
                 }
                 // The own microphone hears the room, quieter than the person talking.
                 let local = if muted { 0.0 } else { speech(tick, 1.7) * 0.6 };
-                let turn = talkers[(tick / TURN_TICKS) as usize % talkers.len()].clone();
+                // Nobody removed or muted speaks.
+                let turn = talkers[(tick / TURN_TICKS) as usize % talkers.len()]
+                    .clone()
+                    .filter(|mri| !moderated.removed.contains(mri) && !moderated.muted.contains(mri));
                 let remote = if turn.is_some() { speech(tick, 0.0) } else { 0.002 };
                 control.send(CallUpdate::Levels { local, remote });
                 if turn != speaking {
@@ -469,7 +508,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     video.sharer = presenter.clone();
                     control.send(CallUpdate::ScreenShare(video.sharer.clone()));
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
                 if meeting
                     && tick == REACTION_AFTER_TICKS
@@ -485,7 +524,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     hands.push((person.mri.clone(), next_rank));
                     next_rank += 1;
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
                 let knocking = LOBBY_GUESTS.iter().find(|(_, _, after)| *after == tick);
                 if info.kind == CallKind::Meeting
@@ -498,7 +537,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
                         ..RosterEntry::default()
                     });
                     let sharer = video.sharer.as_deref();
-                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests)));
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
                 publish_video(&control, &info, &video, tick);
             }

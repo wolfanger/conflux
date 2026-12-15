@@ -101,6 +101,10 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - The lobby, for organizers and presenters (Teams' default "Who can admit from the lobby"): a
   bar at the top of the call lists who waits, with Admit and Deny, and Admit all when two or
   more wait; a toast says when someone starts waiting
+- Moderation, for organizers and co-organizers of a meeting (as in Rusty Teams; presenters only
+  admit): each other person's tile has an options button with Mute (while their microphone is
+  on) and Remove From Meeting..., which asks first; Mute Everyone sits above the tiles. Failures
+  show as toasts
 - Chat during a call: the Chat button opens the meeting's chat (or the chat the call started
   from) beside the call, with everything the main chat view has. Channel meetings are not
   shown there yet
@@ -128,7 +132,7 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - Runs in the background after the window is closed; auto-start on login
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
+Not yet: a channel meeting's thread beside the call, Google and CalDAV
 calendars, guest orgs, personal Teams accounts, Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.

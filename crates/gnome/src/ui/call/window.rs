@@ -162,6 +162,9 @@ struct TileWidgets {
     muted: gtk::Image,
     sharing: gtk::Image,
     caption: gtk::Label,
+    /// Mute and Remove From Meeting, for those who may; (can mute, can remove) as built.
+    menu: gtk::MenuButton,
+    menu_built: Cell<(bool, bool)>,
     /// Video pictures arrived since the camera came on.
     showing_video: Cell<bool>,
 }
@@ -202,6 +205,7 @@ pub struct CallWindow {
     lobby_bar: gtk::Box,
     lobby_title: gtk::Label,
     lobby_admit_all: gtk::Button,
+    mute_everyone: gtk::Button,
     lobby_list: gtk::ListBox,
     /// Who was waiting at the last look, with their toast: a newcomer gets one, and it goes
     /// when they are let in or turned away.
@@ -302,6 +306,17 @@ impl CallWindow {
             .orientation(gtk::Orientation::Vertical)
             .build();
         stage.append(&screen_box);
+        // "Mute Everyone" above the people, for organizers.
+        let mute_everyone = gtk::Button::builder()
+            .label("Mute Everyone")
+            .action_name("call.mute-all")
+            .halign(gtk::Align::End)
+            .margin_top(12)
+            .margin_end(12)
+            .visible(false)
+            .css_classes(["pill"])
+            .build();
+        stage.append(&mute_everyone);
         stage.append(&scroller);
         // Your own video, small in the corner, as in Teams.
         let self_view = gtk::Picture::builder()
@@ -631,6 +646,7 @@ impl CallWindow {
             lobby_bar,
             lobby_title,
             lobby_admit_all,
+            mute_everyone,
             lobby_list,
             lobby_seen: RefCell::default(),
             lobby_rows: RefCell::default(),
@@ -846,6 +862,36 @@ impl CallWindow {
             }
         });
         self.actions.add_action(&deny);
+        let mute = gio::SimpleAction::new("mute-person", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        mute.connect_activate(move |_, parameter| {
+            let mri = parameter.and_then(|value| value.get::<String>());
+            if let (Some(this), Some(mri)) = (weak.upgrade(), mri)
+                && this.model.borrow().can_manage()
+            {
+                this.send(CallCommand::MuteParticipant { mri });
+            }
+        });
+        self.actions.add_action(&mute);
+        let remove = gio::SimpleAction::new("remove-person", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        remove.connect_activate(move |_, parameter| {
+            let mri = parameter.and_then(|value| value.get::<String>());
+            if let (Some(this), Some(mri)) = (weak.upgrade(), mri) {
+                this.confirm_remove(mri);
+            }
+        });
+        self.actions.add_action(&remove);
+        let mute_all = gio::SimpleAction::new("mute-all", None);
+        let weak = Rc::downgrade(self);
+        mute_all.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade()
+                && this.model.borrow().can_manage()
+            {
+                this.send(CallCommand::MuteAll);
+            }
+        });
+        self.actions.add_action(&mute_all);
         let admit_all = gio::SimpleAction::new("admit-all", None);
         let weak = Rc::downgrade(self);
         admit_all.connect_activate(move |_, _| {
@@ -1136,7 +1182,8 @@ impl CallWindow {
                 self.update_consult(|consult| consult.replacement = Some(replacement));
             }
             Changed::Notice(text) => {
-                self.toasts.add_toast(adw::Toast::new(&text));
+                self.toasts
+                    .add_toast(adw::Toast::new(model::notice_text(&text)));
             }
             Changed::Hand => self.refresh_hand(),
             Changed::Chat => self.refresh_chat(),
@@ -1410,8 +1457,37 @@ impl CallWindow {
         }
     }
 
+    /// Removing someone is final: ask first, as the GNOME HIG wants for destructive actions.
+    fn confirm_remove(self: &Rc<Self>, mri: String) {
+        let model = self.model.borrow();
+        if !model.can_manage() {
+            return;
+        }
+        let name = model.name_of(&mri);
+        drop(model);
+        let alert = adw::AlertDialog::new(
+            Some(&format!("Remove {name} From the Meeting?")),
+            Some("They leave the call and can only come back if they join again."),
+        );
+        alert.add_response("cancel", "Cancel");
+        alert.add_response("remove", "Remove");
+        alert.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        alert.set_default_response(Some("cancel"));
+        alert.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        alert.connect_response(Some("remove"), move |_, _| {
+            if let Some(this) = weak.upgrade()
+                && this.model.borrow().can_manage()
+            {
+                this.send(CallCommand::RemoveParticipant { mri: mri.clone() });
+            }
+        });
+        alert.present(Some(&self.window));
+    }
+
     fn refresh_people(&self) {
         let model = self.model.borrow();
+        self.mute_everyone.set_visible(model.can_mute_everyone());
         let tiles = model.tiles();
         let content = model.content_on_stage();
         drop(model);
@@ -1522,6 +1598,22 @@ impl CallWindow {
             .spacing(6)
             .css_classes(["call-tile"])
             .build();
+        // Moderation sits in the corner of the picture, only for those who may.
+        let menu = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text("Options")
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .margin_top(6)
+            .margin_end(6)
+            .visible(false)
+            .css_classes(["circular"])
+            .build();
+        // The dark style goes on the button only: on the menu button, its menu would take it too.
+        if let Some(button) = menu.first_child() {
+            button.add_css_class("osd");
+        }
+        media.add_overlay(&menu);
         widget.append(&sized(media.upcast_ref(), width, height));
         widget.append(&plate);
         widget.append(&caption);
@@ -1535,6 +1627,8 @@ impl CallWindow {
                 muted,
                 sharing,
                 caption,
+                menu,
+                menu_built: Cell::new((false, false)),
                 showing_video: Cell::new(false),
             },
         )
@@ -1547,6 +1641,23 @@ impl CallWindow {
         } else {
             widgets.ring.remove_css_class("speaking");
             widgets.media.remove_css_class("speaking");
+        }
+        let moderation = (tile.can_mute, tile.can_remove);
+        widgets.menu.set_visible(tile.can_mute || tile.can_remove);
+        if widgets.menu_built.replace(moderation) != moderation {
+            let menu = gio::Menu::new();
+            let mri = tile.mri.to_variant();
+            if tile.can_mute {
+                let item = gio::MenuItem::new(Some("Mute"), None);
+                item.set_action_and_target_value(Some("call.mute-person"), Some(&mri));
+                menu.append_item(&item);
+            }
+            if tile.can_remove {
+                let item = gio::MenuItem::new(Some("Remove From Meeting…"), None);
+                item.set_action_and_target_value(Some("call.remove-person"), Some(&mri));
+                menu.append_item(&item);
+            }
+            widgets.menu.set_menu_model(Some(&menu));
         }
         widgets.muted.set_visible(tile.muted);
         widgets.sharing.set_visible(tile.sharing);

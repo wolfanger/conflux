@@ -21,6 +21,17 @@ pub const YOU_ON_HOLD: &str = "You're on hold";
 pub const LOBBY: &str = "Waiting in the lobby…";
 pub const NO_MICROPHONE: &str = "No microphone found";
 pub const NO_CAMERA: &str = "No camera found";
+/// The English text of an engine notice about muting or removing people; other notices pass
+/// through unchanged. The texts are Rusty Teams' (`calls.notice.*` in `en.yml`).
+pub fn notice_text(notice: &str) -> &str {
+    match notice {
+        "calls.notice.mute_participant_failed" => "Could not mute that person",
+        "calls.notice.mute_all_failed" => "Could not mute everyone",
+        "calls.notice.remove_participant_failed" => "Could not remove that person",
+        other => other,
+    }
+}
+
 /// Up to this many people get the large video, as in Rusty Teams' gallery.
 const LARGE_GALLERY_TILES: usize = 4;
 /// Lit segments of the microphone level row, as in Teams.
@@ -74,6 +85,10 @@ pub struct Tile {
     pub caption: Option<&'static str>,
     /// Their hand is up: its place in the queue of raised hands, from 1.
     pub hand: Option<usize>,
+    /// You may mute them: they are in the call with the microphone on.
+    pub can_mute: bool,
+    /// You may remove them from the meeting.
+    pub can_remove: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -373,6 +388,7 @@ impl CallModel {
     pub fn tiles(&self) -> Vec<Tile> {
         let own = self.own_mri.as_deref();
         let roster_hands = &raised_hands(&self.roster);
+        let manage = self.can_manage();
         let others: Vec<&RosterEntry> = self
             .roster
             .iter()
@@ -407,6 +423,8 @@ impl CallModel {
                         sharing: entry.sharing,
                         hand: hand_place(roster_hands, &entry.mri),
                         caption: None,
+                        can_mute: manage && !entry.muted,
+                        can_remove: manage,
                     }
                 })
                 .collect();
@@ -425,6 +443,8 @@ impl CallModel {
                 sharing: false,
                 caption,
                 hand: None,
+                can_mute: false,
+                can_remove: false,
             })
             .collect()
     }
@@ -479,6 +499,30 @@ impl CallModel {
                 )
         });
         allowed && self.info.kind == CallKind::Meeting && self.can_react()
+    }
+
+    /// Organizers and co-organizers mute everyone and remove people from a meeting, as in Rusty
+    /// Teams (`can_manage` in `app-call-model`): presenters admit but do not moderate. Not
+    /// while you wait in the lobby yourself.
+    pub fn can_manage(&self) -> bool {
+        let organizes = self
+            .own_mri
+            .as_deref()
+            .and_then(|own| self.roster.iter().find(|entry| entry.mri == own))
+            .is_some_and(|entry| {
+                entry.organizer || entry.role == Some(calling::MeetingRole::Organizer)
+            });
+        organizes && self.info.kind == CallKind::Meeting && self.can_react()
+    }
+
+    /// "Mute Everyone" is offered while someone else in the call still has the microphone on.
+    pub fn can_mute_everyone(&self) -> bool {
+        self.can_manage()
+            && self.roster.iter().any(|entry| {
+                !entry.muted
+                    && !entry.in_lobby
+                    && Some(entry.mri.as_str()) != self.own_mri.as_deref()
+            })
     }
 
     /// Hands and reactions need you in the call: connected (or reconnecting), not in the lobby.
@@ -938,6 +982,69 @@ mod tests {
                 emoji: "\u{1F44F}".to_owned(),
             }
         );
+    }
+
+    #[test]
+    fn organizers_mute_and_remove_but_presenters_and_attendees_do_not() {
+        let entry = |mri: &str, role, muted, in_lobby| RosterEntry {
+            mri: mri.to_owned(),
+            display_name: mri.to_owned(),
+            role: Some(role),
+            muted,
+            in_lobby,
+            ..RosterEntry::default()
+        };
+        let in_meeting = |own_role| {
+            let mut model = direct();
+            model.info.kind = CallKind::Meeting;
+            model.apply(CallUpdate::OwnIdentity {
+                mri: "8:orgid:me".to_owned(),
+            });
+            model.apply(CallUpdate::State(CallState::Connected {
+                since: std::time::Instant::now(),
+            }));
+            model.apply(CallUpdate::Roster(vec![
+                entry("8:orgid:me", own_role, false, false),
+                entry("8:orgid:ana", calling::MeetingRole::Attendee, false, false),
+                entry("8:orgid:ben", calling::MeetingRole::Attendee, true, false),
+            ]));
+            model
+        };
+        for role in [
+            calling::MeetingRole::Presenter,
+            calling::MeetingRole::Attendee,
+        ] {
+            let model = in_meeting(role);
+            assert!(!model.can_manage() && !model.can_mute_everyone());
+            assert!(
+                model
+                    .tiles()
+                    .iter()
+                    .all(|tile| !tile.can_mute && !tile.can_remove)
+            );
+        }
+        let mut model = in_meeting(calling::MeetingRole::Organizer);
+        assert!(model.can_manage() && model.can_mute_everyone());
+        // Only the unmuted can be muted; both can be removed; you are not among the tiles.
+        let flags: Vec<_> = model
+            .tiles()
+            .iter()
+            .map(|tile| (tile.can_mute, tile.can_remove))
+            .collect();
+        assert_eq!(flags, vec![(true, true), (false, true)]);
+        // Everyone else already muted: nothing left for "Mute Everyone".
+        model.apply(CallUpdate::Roster(vec![
+            entry("8:orgid:me", calling::MeetingRole::Organizer, false, false),
+            entry("8:orgid:ben", calling::MeetingRole::Attendee, true, false),
+            entry("8:orgid:zed", calling::MeetingRole::Attendee, false, true),
+        ]));
+        assert!(!model.can_mute_everyone());
+        // Not in a lobby yourself, and not outside meetings.
+        model.apply(CallUpdate::Lobby(true));
+        assert!(!model.can_manage());
+        let mut call = in_meeting(calling::MeetingRole::Organizer);
+        call.info.kind = CallKind::Group;
+        assert!(!call.can_manage());
     }
 
     #[test]
