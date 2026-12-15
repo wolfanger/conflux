@@ -35,9 +35,22 @@ fn move_folders(data: &Path, flatpak_apps: &Path, others: &[PathBuf]) {
         let Ok(entries) = std::fs::read_dir(&parent) else {
             continue;
         };
+        let mut modes = Vec::new();
         for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str().and_then(new_name) {
+            let old = entry.file_name().to_string_lossy().into_owned();
+            let Some(name) = new_name(&old) else {
+                continue;
+            };
+            if old.ends_with(".mode") {
+                modes.push((old, name));
+            } else {
                 move_entry(&entry.path(), &parent.join(name));
+            }
+        }
+        // A profile's `.mode` file goes with it: not while the profile stays behind (in use).
+        for (old, name) in modes {
+            if !parent.join(old.trim_end_matches(".mode")).exists() {
+                move_entry(&parent.join(&old), &parent.join(name));
             }
         }
     }
@@ -139,6 +152,7 @@ mod tests {
             std::fs::create_dir_all(folder).unwrap();
         }
         std::fs::write(data.join("teams-rs-gnome-chrome.mode"), "x").unwrap();
+        std::fs::write(flatpak.join("teams-rs-gnome-chrome.mode"), "x").unwrap();
         // Left by a browser that is gone: the profile moves anyway.
         std::os::unix::fs::symlink(
             "host-4000000000",
@@ -167,6 +181,10 @@ mod tests {
         assert!(
             flatpak.join("teams-rs-gnome-chrome").exists(),
             "open profile stays"
+        );
+        assert!(
+            flatpak.join("teams-rs-gnome-chrome.mode").exists(),
+            "and so does its mode file"
         );
         assert!(!flatpak.join("conflux-chrome").exists());
         // The new name was taken: the old folder stays where it is.
