@@ -316,6 +316,16 @@ impl Window {
         GtkWindowExt::set_focus(&self.window, Some(&self.sidebar.initial_focus));
         self.sidebar.capture_search_keys();
         let weak = Rc::downgrade(self);
+        self.sidebar
+            .connect_found(move |conversation_id, message_id| {
+                if let Some(window) = weak.upgrade() {
+                    window.open_id(conversation_id);
+                    window.conversation.reveal(message_id);
+                    // The results stay in sight, for the next one.
+                    window.sidebar.show_page("chat");
+                }
+            });
+        let weak = Rc::downgrade(self);
         self.sidebar.connect_open(move |target, activated| {
             if let Some(window) = weak.upgrade() {
                 window.open(target, activated);
@@ -636,6 +646,16 @@ impl Window {
     }
 
     fn add_chat_actions(self: &Rc<Self>) {
+        let search = gio::SimpleAction::new("search", None);
+        let weak = Rc::downgrade(self);
+        search.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade() {
+                // Narrow, the sidebar is a page of its own.
+                window.split.set_show_content(false);
+                window.sidebar.start_search();
+            }
+        });
+        self.window.add_action(&search);
         let new_chat = gio::SimpleAction::new("new-chat", None);
         let weak = Rc::downgrade(self);
         new_chat.connect_activate(move |_, _| {

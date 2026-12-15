@@ -32,6 +32,8 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 ## What works
 
 - Chat list with unread, muted and meeting chats, previews and times; search
+- Search (Ctrl+F): chats and channels by name, and the messages holding every word typed
+  (in the cache, newest first; `from:name` for a sender). A found message opens marked
 - Teams and channels, collapsible, unread channels in bold
 - Messages: day separators, sender grouping, own messages on the right, rich text (bold, italics,
   links, lists, code, quotes, tables as text), reactions, edited and importance labels
@@ -118,7 +120,7 @@ asks you to sign in. The cache is in `~/.local/share/teams-rs-gnome`, preference
 
 Not yet: a channel meeting's thread beside the call, muting or removing people, Google and CalDAV
 calendars, activity feed, upload progress, a channel's Files tab
-(the SharePoint library), mentioning a channel, team or tag, message search, guest orgs, personal Teams accounts,
+(the SharePoint library), mentioning a channel, team or tag, guest orgs, personal Teams accounts,
 Flatpak. Per
 `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in
 another one ends the first one (and a held one), as Rusty Teams does; Teams would put it on hold.

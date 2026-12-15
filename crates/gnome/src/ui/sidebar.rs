@@ -133,6 +133,11 @@ fn matches(query: &str, text: &str) -> bool {
 
 /// Gets the conversation and whether it was activated (click, Enter) rather than only selected.
 type OpenHandler = Box<dyn Fn(Target, bool)>;
+/// A found message was picked: its conversation and its id.
+type FoundHandler = Box<dyn Fn(&str, &str)>;
+
+/// Found messages listed at most.
+const FOUND_LIMIT: usize = 40;
 
 pub struct Sidebar {
     pub widget: adw::ToolbarView,
@@ -153,6 +158,11 @@ pub struct Sidebar {
     query: Rc<RefCell<String>>,
     suppress: Cell<bool>,
     on_open: RefCell<Option<OpenHandler>>,
+    /// Messages found by the search, under the chats it finds.
+    found_section: gtk::Box,
+    found_list: gtk::ListBox,
+    found: RefCell<Vec<store::SearchHit>>,
+    on_found: RefCell<Option<FoundHandler>>,
     presence: RefCell<std::collections::HashMap<String, crate::status::Seen>>,
     /// The dots in the list, to repaint them without rebuilding the rows.
     dots: RefCell<Vec<(String, glib::WeakRef<gtk::Box>)>>,
@@ -202,11 +212,34 @@ impl Sidebar {
                 .build(),
         ));
 
+        let found_list = gtk::ListBox::builder()
+            .css_classes(["navigation-sidebar"])
+            .build();
+        found_list.update_property(&[gtk::accessible::Property::Label("Messages")]);
+        let found_section = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .visible(false)
+            .build();
+        found_section.append(
+            &gtk::Label::builder()
+                .label("Messages")
+                .xalign(0.0)
+                .margin_start(12)
+                .margin_top(12)
+                .margin_bottom(6)
+                .css_classes(["heading", "dim-label"])
+                .build(),
+        );
+        found_section.append(&found_list);
+        let chat_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        chat_page.append(&chat_list);
+        chat_page.append(&found_section);
+
         let stack = adw::ViewStack::new();
         stack.add_titled_with_icon(
             &gtk::ScrolledWindow::builder()
                 .hscrollbar_policy(gtk::PolicyType::Never)
-                .child(&chat_list)
+                .child(&chat_page)
                 .build(),
             Some("chat"),
             "Chat",
@@ -241,7 +274,7 @@ impl Sidebar {
         header.pack_start(status);
         let search_button = gtk::ToggleButton::builder()
             .icon_name("system-search-symbolic")
-            .tooltip_text("Search")
+            .tooltip_text("Search (Ctrl+F)")
             .build();
         header.pack_start(&search_button);
         header.pack_end(
@@ -301,6 +334,10 @@ impl Sidebar {
             query,
             suppress: Cell::new(false),
             on_open: RefCell::default(),
+            found_section,
+            found_list,
+            found: RefCell::default(),
+            on_found: RefCell::default(),
             presence: RefCell::default(),
             dots: RefCell::default(),
             watched: RefCell::default(),
@@ -352,9 +389,131 @@ impl Sidebar {
                 sidebar.chat_filter.changed(gtk::FilterChange::Different);
                 sidebar.reselect_chat();
                 sidebar.rebuild_teams();
+                sidebar.find_messages();
+            }
+        });
+        let weak = Rc::downgrade(&sidebar);
+        sidebar.found_list.connect_row_activated(move |_, row| {
+            let Some(sidebar) = weak.upgrade() else {
+                return;
+            };
+            let hit = sidebar.found.borrow().get(row.index() as usize).cloned();
+            if let (Some(hit), Some(handler)) = (hit, sidebar.on_found.borrow().as_ref()) {
+                handler(&hit.conversation_id, &hit.message_id);
             }
         });
         sidebar
+    }
+
+    /// Ctrl+F: the search bar, its entry focused (a second Ctrl+F selects what is typed).
+    pub fn start_search(&self) {
+        self.search_bar.set_search_mode(true);
+        if let Some(entry) = self
+            .search_bar
+            .child()
+            .and_downcast::<adw::Clamp>()
+            .and_then(|clamp| clamp.child())
+        {
+            entry.grab_focus();
+        }
+    }
+
+    pub fn connect_found(&self, handler: impl Fn(&str, &str) + 'static) {
+        *self.on_found.borrow_mut() = Some(Box::new(handler));
+    }
+
+    /// Messages that hold every word searched for (from the cache, newest first), listed
+    /// under the chats. Two letters at least: one finds nearly everything.
+    fn find_messages(&self) {
+        let query = self.query.borrow().clone();
+        let hits = if query.chars().count() < 2 {
+            Vec::new()
+        } else {
+            self.context
+                .backend
+                .store
+                .search_messages(&query, None, FOUND_LIMIT)
+                .unwrap_or_else(|error| {
+                    log::warn!("messages not searched: {error}");
+                    Vec::new()
+                })
+        };
+        self.found_list.remove_all();
+        for hit in &hits {
+            self.found_list.append(&self.found_row(hit));
+        }
+        self.found_section.set_visible(!hits.is_empty());
+        // Messages found, no chat: the list's "No Results" would say the opposite.
+        let chats = self.chat_filtered.n_items() > 0;
+        self.chat_list.set_visible(chats || hits.is_empty());
+        *self.found.borrow_mut() = hits;
+    }
+
+    /// Where a message is: a chat's name, or a channel and its team.
+    fn place_of(&self, conversation_id: &str) -> String {
+        if let Some(item) = self
+            .chat_items
+            .borrow()
+            .iter()
+            .find(|item| item.id == conversation_id)
+        {
+            return item.title.clone();
+        }
+        self.teams
+            .borrow()
+            .iter()
+            .find_map(|team| {
+                team.channels
+                    .iter()
+                    .find(|channel| channel.id == conversation_id)
+                    .map(|channel| format!("{} \u{2022} {}", channel.name, team.name))
+            })
+            .unwrap_or_default()
+    }
+
+    fn found_row(&self, hit: &store::SearchHit) -> gtk::ListBoxRow {
+        let sender = gtk::Label::builder()
+            .label(hit.sender_name.as_deref().unwrap_or("Unknown"))
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(pango::EllipsizeMode::End)
+            .css_classes(["heading"])
+            .build();
+        let time = gtk::Label::builder()
+            .label(format::list_time(hit.created_at, Local::now()))
+            .css_classes(["caption", "dim-label", "numeric"])
+            .build();
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        top.append(&sender);
+        top.append(&time);
+        let place = self.place_of(&hit.conversation_id);
+        let place = gtk::Label::builder()
+            // A one-to-one chat is named after the sender: once is enough.
+            .visible(Some(place.as_str()) != hit.sender_name.as_deref())
+            .label(place)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        let snippet = gtk::Label::builder()
+            .label(snippet_markup(&hit.snippet))
+            .use_markup(true)
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .lines(2)
+            .ellipsize(pango::EllipsizeMode::End)
+            .build();
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        content.append(&top);
+        content.append(&place);
+        content.append(&snippet);
+        gtk::ListBoxRow::builder().child(&content).build()
     }
 
     /// The visible tab changed: "chat", "teams" or "calendar".
@@ -760,4 +919,41 @@ fn channel_row(channel: &ChannelItem) -> gtk::ListBoxRow {
         label.add_css_class("heading");
     }
     gtk::ListBoxRow::builder().child(&label).build()
+}
+
+/// A search snippet with its matched words in bold.
+fn snippet_markup(snippet: &str) -> String {
+    let mut markup = String::new();
+    let mut rest = snippet;
+    while let Some(start) = rest.find(store::HIGHLIGHT_START) {
+        markup.push_str(&glib::markup_escape_text(&rest[..start]));
+        rest = &rest[start + store::HIGHLIGHT_START.len_utf8()..];
+        let end = rest.find(store::HIGHLIGHT_END).unwrap_or(rest.len());
+        markup.push_str("<b>");
+        markup.push_str(&glib::markup_escape_text(&rest[..end]));
+        markup.push_str("</b>");
+        rest = rest
+            .get(end + store::HIGHLIGHT_END.len_utf8()..)
+            .unwrap_or_default();
+    }
+    markup.push_str(&glib::markup_escape_text(rest));
+    crate::format::one_line(&markup).replace("...", "\u{2026}")
+}
+
+#[cfg(test)]
+mod snippet_tests {
+    use super::snippet_markup;
+
+    #[test]
+    fn found_words_are_bold_and_the_rest_is_escaped() {
+        let snippet = format!(
+            "a <tag> & {}plan{} b",
+            store::HIGHLIGHT_START,
+            store::HIGHLIGHT_END
+        );
+        assert_eq!(
+            snippet_markup(&snippet),
+            "a &lt;tag&gt; &amp; <b>plan</b> b"
+        );
+    }
 }

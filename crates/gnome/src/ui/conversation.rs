@@ -19,6 +19,8 @@ use crate::backend::{Body, Command};
 use crate::typing;
 
 const PAGE: usize = 60;
+/// Messages read from the cache at most to show one found by search.
+const REVEAL_LIMIT: usize = 3000;
 const STICK_SLACK: f64 = 48.0;
 /// A position anchor that no relayout used within this time is dropped.
 const ANCHOR_WINDOW: std::time::Duration = std::time::Duration::from_millis(400);
@@ -316,6 +318,50 @@ impl Conversation {
         } else if let Some(row) = self.list.row_at_index(row.min(last)) {
             row.grab_focus();
         }
+    }
+
+    /// Shows a message found by search: older pages come from the cache until it is among the
+    /// rows, then the view scrolls to it and marks it for a moment.
+    pub fn reveal(&self, message_id: &str) {
+        let holds = |row: &Row| match row {
+            Row::Message(item) => item.id == message_id,
+            Row::Post { root, replies } => {
+                root.id == message_id || replies.iter().any(|reply| reply.id == message_id)
+            }
+            _ => false,
+        };
+        // Reading further up: new rows must not pull the view back down.
+        self.stick.set(false);
+        let index = loop {
+            if let Some(index) = self.rows.borrow().iter().position(holds) {
+                break index;
+            }
+            let loaded = self.rows.borrow().len();
+            if self.limit.get() >= REVEAL_LIMIT {
+                return;
+            }
+            self.limit.set(self.limit.get() + PAGE);
+            self.reload();
+            if self.rows.borrow().len() == loaded {
+                return;
+            }
+        };
+        self.anchor.set(None);
+        let Some(row) = self.list.row_at_index(index as i32) else {
+            return;
+        };
+        if let Some(viewport) = self.scroller.child().and_downcast::<gtk::Viewport>() {
+            let scroll = gtk::ScrollInfo::new();
+            scroll.set_enable_horizontal(false);
+            viewport.scroll_to(&row, Some(scroll));
+        }
+        row.add_css_class("found");
+        let row = row.downgrade();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(3), move || {
+            if let Some(row) = row.upgrade() {
+                row.remove_css_class("found");
+            }
+        });
     }
 
     /// Builds the rows again for new pictures; skipped while the user reads further up, where
