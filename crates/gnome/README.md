@@ -78,6 +78,10 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   - the call button in 1:1 and group chats (Alt+Shift+A); the Echo chat starts Teams' test call
   - a call window, as in Teams: people with a speaking ring and a muted badge, the call's state
     and length, Mute (Ctrl+Shift+M) and Leave (Ctrl+Shift+H), from any window
+  - push to talk, as in Rusty Teams: hold Ctrl+Space while muted to talk, let go to be muted
+    again; "Unmuted – release Ctrl+Space to mute" shows on the stage meanwhile. It works in the
+    main window and the call window, not while typing in a text field. Wayland gives apps no
+    global keys, so only while a Conflux window has focus
   - microphone menu on the mute button's arrow: pick the microphone, a live level row, noise
     suppression, automatic mic sensitivity and music mode; speaker menu next to it
   - incoming calls ring with Teams' ringtone, a ring window and a notification with Decline and
@@ -139,8 +143,9 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   tenant, and every view reloads. A guest organization has no Calendar tab, chat files go to your
   home OneDrive and calls keep ringing on the home organization. One that cannot connect offers
   "Back to <home organization>". The open one is kept in `orgs.json` for the next start
-- Calendar, a sidebar tab as in Teams: a month to pick a day and the meetings of the next seven
-  days with Join from five minutes before the start; Day, Work week, Week and Month views with
+- Calendar, a sidebar tab as in Teams: a month to pick a day (in a narrow window the day's view
+  opens, with Back to the month) and the meetings of the next seven days with Join from five
+  minutes before the start; Day, Work week, Week and Month views with
   overlapping meetings side by side, all-day events as bars, the now line, busy, tentative, free
   and out of office looks; a meeting's details with Join, Copy join info, Chat with
   participants, Accept / Tentative / Decline, attendees and the description; delete or cancel
@@ -209,6 +214,8 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   and a new window replaces the old one.
 - `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
   tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
+  `ui/call/push_to_talk.rs` is Rusty Teams' push to talk
+  (`crates/app-call-model/src/push_to_talk.rs`) with the keys for both windows.
   `ui/call/captions.rs` keeps the caption lines and the transcript after
   `crates/app-call-model/src/{model,transcript}.rs`; the engine (`calling::captions`) invites
   Teams' captions bot and reads its results.

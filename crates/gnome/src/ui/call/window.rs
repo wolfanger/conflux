@@ -21,6 +21,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::CallUi;
 use super::captions;
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
+use super::push_to_talk::{self, PushToTalk};
 use crate::backend::Command;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
@@ -233,6 +234,9 @@ pub struct CallWindow {
     hand_button: gtk::Button,
     /// Reactions float up here for a moment.
     floating: gtk::Box,
+    /// Ctrl+Space held while muted, and Rusty Teams' chip saying so on the stage.
+    push_to_talk: Cell<PushToTalk>,
+    push_to_talk_hint: gtk::Label,
     /// The chat beside the call, as Teams' Chat panel; made when first shown.
     chat_split: adw::OverlaySplitView,
     chat_view: adw::ToolbarView,
@@ -436,6 +440,16 @@ impl CallWindow {
         stage_bottom.append(&floating);
         stage_bottom.append(&captions_band);
         stage_overlay.add_overlay(&stage_bottom);
+        let push_to_talk_hint = gtk::Label::builder()
+            .label(push_to_talk::HINT)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Start)
+            .margin_top(12)
+            .visible(false)
+            .can_target(false)
+            .css_classes(["call-push-to-talk"])
+            .build();
+        stage_overlay.add_overlay(&push_to_talk_hint);
         let share_banner = adw::Banner::builder().button_label("Stop Sharing").build();
         // On hold the stage says so, with Resume when you held the call.
         let resume = gtk::Button::builder()
@@ -824,6 +838,8 @@ impl CallWindow {
             toasts,
             hand_button,
             floating,
+            push_to_talk: Cell::default(),
+            push_to_talk_hint,
             chat_split,
             chat_view,
             chat_button,
@@ -848,6 +864,7 @@ impl CallWindow {
         });
         this.add_actions();
         this.window.insert_action_group("call", Some(&this.actions));
+        push_to_talk::connect(&this.window, this.calls.clone());
         let weak = Rc::downgrade(&this);
         this.chat_button.connect_active_notify(move |button| {
             let Some(this) = weak.upgrade() else {
@@ -1006,6 +1023,35 @@ impl CallWindow {
 
     pub fn ended(&self) -> bool {
         self.model.borrow().ended()
+    }
+
+    /// Push to talk: unmutes the muted call until `release_push_to_talk`. True when the call
+    /// took the keys (it is still going), muted or not.
+    pub fn press_push_to_talk(&self) -> bool {
+        if self.ended() {
+            return false;
+        }
+        let mut talk = self.push_to_talk.get();
+        let command = {
+            let model = self.model.borrow();
+            talk.press(model.muted, model.can_unmute())
+        };
+        self.push_to_talk.set(talk);
+        self.push_to_talk_hint.set_visible(talk.is_held());
+        if let Some(command) = command {
+            self.send(CallCommand::Mute(command));
+        }
+        true
+    }
+
+    pub fn release_push_to_talk(&self) {
+        let mut talk = self.push_to_talk.get();
+        let command = talk.release();
+        self.push_to_talk.set(talk);
+        self.push_to_talk_hint.set_visible(talk.is_held());
+        if let Some(command) = command {
+            self.send(CallCommand::Mute(command));
+        }
     }
 
     pub fn toggle_camera(&self) {

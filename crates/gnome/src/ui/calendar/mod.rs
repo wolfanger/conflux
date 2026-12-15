@@ -38,6 +38,7 @@ pub const NOTIFICATION_PREFIX: &str = "meeting-";
 
 type Toast = Box<dyn Fn(&str)>;
 type OpenChat = Box<dyn Fn(&str)>;
+type ShowView = Box<dyn Fn()>;
 /// A day column's children and where they go, shared with its layout.
 type ColumnChildren = Rc<RefCell<Vec<Placed>>>;
 
@@ -89,6 +90,8 @@ pub struct CalendarUi {
     now_line: RefCell<Option<(glib::WeakRef<gtk::Widget>, ColumnChildren)>>,
     toast: RefCell<Option<Toast>>,
     open_chat: RefCell<Option<OpenChat>>,
+    /// Brings the view into sight when the window shows one pane at a time.
+    show_view: RefCell<Option<ShowView>>,
 }
 
 /// The view in a narrow pane: Today and the arrows go to a bottom bar and New Meeting shows its
@@ -320,6 +323,7 @@ impl CalendarUi {
             now_line: RefCell::default(),
             toast: RefCell::default(),
             open_chat: RefCell::default(),
+            show_view: RefCell::default(),
         });
         this.add_actions();
         this.connect_signals();
@@ -347,6 +351,12 @@ impl CalendarUi {
     /// Opens a meeting's chat ("Chat with participants").
     pub fn set_open_chat(&self, open: impl Fn(&str) + 'static) {
         *self.open_chat.borrow_mut() = Some(Box::new(open));
+    }
+
+    /// What picking a day in the month does besides showing it: in a narrow window, go to the
+    /// view, as a picked chat goes to its conversation.
+    pub fn set_show_view(&self, show: impl Fn() + 'static) {
+        *self.show_view.borrow_mut() = Some(Box::new(show));
     }
 
     fn notice(&self, text: &str) {
@@ -420,17 +430,60 @@ impl CalendarUi {
         });
         let weak = Rc::downgrade(self);
         self.mini.connect_day_selected(move |mini| {
-            if let Some(this) = weak.upgrade() {
-                let picked = mini.date();
-                if let Some(date) = NaiveDate::from_ymd_opt(
-                    picked.year(),
-                    picked.month() as u32,
-                    picked.day_of_month() as u32,
-                ) {
-                    this.show_date(date);
-                }
+            if let (Some(this), Some(date)) = (weak.upgrade(), picked_date(mini)) {
+                this.show_date(date);
             }
         });
+        // A click on a day, or Space on one, is a pick even when the day was already selected,
+        // which `day-selected` does not report: the view follows and comes into sight.
+        let click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(self);
+        click.connect_released(move |click, _, x, y| {
+            let on_day = click
+                .widget()
+                .and_then(|mini| mini.pick(x, y, gtk::PickFlags::DEFAULT))
+                .is_some_and(|picked| picked.has_css_class("day-number"));
+            if on_day && let Some(this) = weak.upgrade() {
+                this.day_picked();
+            }
+        });
+        self.mini.add_controller(click);
+        let keys = gtk::EventControllerKey::new();
+        // Before the month's own handler, which takes Space; the pick follows once it is done.
+        // Only on the days: Space on the header's arrows changes the month.
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |keys, key, _, _| {
+            let on_days = keys.widget().is_some_and(|mini| mini.has_focus());
+            if on_days && matches!(key, gtk::gdk::Key::space | gtk::gdk::Key::KP_Space) {
+                let weak = weak.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.day_picked();
+                    }
+                });
+            }
+            glib::Propagation::Proceed
+        });
+        self.mini.add_controller(keys);
+    }
+
+    /// A day picked in the month: the view shows it, also when it was already selected but the
+    /// month's arrows moved on since, and comes into sight in a narrow window.
+    fn day_picked(self: &Rc<Self>) {
+        let Some(date) = picked_date(&self.mini) else {
+            return;
+        };
+        let shown = {
+            let state = self.state.borrow();
+            state.span.dates(state.start).contains(&date)
+        };
+        if !shown {
+            self.show_date(date);
+        }
+        if let Some(show) = self.show_view.borrow().as_ref() {
+            show();
+        }
     }
 
     fn start_timers(self: &Rc<Self>) {
@@ -1123,6 +1176,16 @@ fn allocate_column(placed: &[Placed], width: i32) {
         };
         widget.size_allocate(&gtk::Allocation::new(x, y, w, h), -1);
     }
+}
+
+/// The day selected in the month.
+fn picked_date(mini: &gtk::Calendar) -> Option<NaiveDate> {
+    let picked = mini.date();
+    NaiveDate::from_ymd_opt(
+        picked.year(),
+        picked.month() as u32,
+        picked.day_of_month() as u32,
+    )
 }
 
 fn clear(container: &impl IsA<gtk::Widget>) {

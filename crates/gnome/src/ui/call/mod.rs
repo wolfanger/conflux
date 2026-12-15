@@ -4,6 +4,7 @@
 mod captions;
 mod join;
 pub mod model;
+pub mod push_to_talk;
 mod ring;
 mod transfer;
 pub mod window;
@@ -153,6 +154,20 @@ impl CallUi {
     pub fn toggle_camera(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.toggle_camera();
+        }
+    }
+
+    /// Ctrl+Space went down in a Conflux window: true when a call took the keys.
+    pub fn press_push_to_talk(&self) -> bool {
+        self.current
+            .borrow()
+            .as_ref()
+            .is_some_and(|call| call.press_push_to_talk())
+    }
+
+    pub fn release_push_to_talk(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.release_push_to_talk();
         }
     }
 

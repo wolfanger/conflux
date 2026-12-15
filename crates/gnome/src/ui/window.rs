@@ -330,6 +330,18 @@ impl Window {
                 }
             });
             let weak = Rc::downgrade(&this);
+            this.calendar.set_show_view(move || {
+                if let Some(window) = weak.upgrade()
+                    && window.split.is_collapsed()
+                {
+                    // Narrow, the page title is what the back button and screen readers name.
+                    if let Some(page) = window.split.content() {
+                        page.set_title("Calendar");
+                    }
+                    window.split.set_show_content(true);
+                }
+            });
+            let weak = Rc::downgrade(&this);
             this.sidebar.connect_page(move |page| {
                 if let Some(window) = weak.upgrade() {
                     let calendar = page == "calendar";
@@ -360,6 +372,8 @@ impl Window {
     fn connect_signals(self: &Rc<Self>) {
         GtkWindowExt::set_focus(&self.window, Some(&self.sidebar.initial_focus));
         self.sidebar.capture_search_keys();
+        // Push to talk works here too, as in Rusty Teams' main window.
+        super::call::push_to_talk::connect(&self.window, Rc::downgrade(&self.calls));
         let weak = Rc::downgrade(self);
         self.activity
             .connect_open(move |conversation_id, message_id| {
