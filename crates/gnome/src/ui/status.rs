@@ -32,6 +32,9 @@ pub struct StatusMenu {
     header_note: gtk::Label,
     set: gio::SimpleAction,
     duration: gio::SimpleAction,
+    /// The section holding the Duration entry, whose label says why it is greyed.
+    more: gio::Menu,
+    durations: gio::Menu,
     reset: gio::SimpleAction,
     toast: RefCell<Option<super::call::Toast>>,
     orgs: gtk::Box,
@@ -39,6 +42,19 @@ pub struct StatusMenu {
     /// The org of each row, and whether it is the open one.
     org_rows: Rc<RefCell<Vec<(String, bool)>>>,
     sign_in_badge: gtk::Image,
+}
+
+/// The Duration entry of the status menu. While no status of your own (other than Available)
+/// is set there is nothing to time, so the entry is greyed and its label says what to do first.
+fn duration_entry(durations: &gio::Menu, can_time: bool) -> gio::MenuItem {
+    if can_time {
+        gio::MenuItem::new_submenu(Some("Duration"), durations)
+    } else {
+        gio::MenuItem::new(
+            Some("Duration (Set a Status First)"),
+            Some("status.duration-unavailable"),
+        )
+    }
 }
 
 /// A presence dot in Teams' colours.
@@ -163,6 +179,8 @@ impl StatusMenu {
         item.set_attribute_value("custom", Some(&"header".to_variant()));
         top.append_item(&item);
         menu.append_section(None, &top);
+        let more = gio::Menu::new();
+        let durations = gio::Menu::new();
         if own_status {
             let choices = gio::Menu::new();
             for kind in CHOICES {
@@ -172,8 +190,6 @@ impl StatusMenu {
                 );
             }
             menu.append_section(None, &choices);
-            let more = gio::Menu::new();
-            let durations = gio::Menu::new();
             for (index, duration) in StatusDuration::ALL.iter().enumerate() {
                 let item = gio::MenuItem::new(Some(duration.label()), None);
                 item.set_action_and_target_value(
@@ -182,7 +198,7 @@ impl StatusMenu {
                 );
                 durations.append_item(&item);
             }
-            more.append_submenu(Some("Duration"), &durations);
+            more.append_item(&duration_entry(&durations, true));
             more.append(Some("Reset Status"), Some("status.reset"));
             menu.append_section(None, &more);
             let message = gio::Menu::new();
@@ -203,11 +219,16 @@ impl StatusMenu {
         let set =
             gio::SimpleAction::new_stateful("set", Some(glib::VariantTy::STRING), &"".to_variant());
         let duration = gio::SimpleAction::new("duration", Some(glib::VariantTy::UINT32));
+        // Always disabled: the greyed Duration entry shown instead of the submenu while there is
+        // nothing to time, so it can't open with every duration greyed (Rusty disables the entry).
+        let duration_menu = gio::SimpleAction::new("duration-unavailable", None);
+        duration_menu.set_enabled(false);
         let reset = gio::SimpleAction::new("reset", None);
         let message_action = gio::SimpleAction::new("message", None);
         let group = gio::SimpleActionGroup::new();
         group.add_action(&set);
         group.add_action(&duration);
+        group.add_action(&duration_menu);
         group.add_action(&reset);
         group.add_action(&message_action);
         button.insert_action_group("status", Some(&group));
@@ -224,6 +245,8 @@ impl StatusMenu {
             header_note,
             set,
             duration,
+            more,
+            durations,
             reset,
             toast: RefCell::default(),
             orgs,
@@ -378,7 +401,15 @@ impl StatusMenu {
             .set_visible(note.is_some_and(|note| !note.is_empty()));
         let current = status.forced.map(|forced| forced.kind.code()).unwrap_or("");
         self.set.set_state(&current.to_variant());
-        self.duration.set_enabled(self.duration_target().is_some());
+        let can_time = self.duration_target().is_some();
+        self.duration.set_enabled(can_time);
+        let shows_submenu =
+            self.more.n_items() > 0 && self.more.item_link(0, gio::MENU_LINK_SUBMENU).is_some();
+        if self.more.n_items() > 0 && shows_submenu != can_time {
+            self.more.remove(0);
+            self.more
+                .insert_item(0, &duration_entry(&self.durations, can_time));
+        }
         self.reset.set_enabled(status.forced.is_some());
     }
 
