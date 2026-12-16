@@ -301,7 +301,16 @@ pub fn body_of(record: &store::MessageRecord) -> Option<Body> {
     if record.deleted {
         return None;
     }
-    let spans: Vec<Span> = teams_core::message_spans(record)
+    let all_spans = teams_core::message_spans(record);
+    // Saving puts back only quotes that name the quoted message (`inline_quotes` needs a
+    // non-empty `itemid`): one without would vanish, so such a reply is not edited here.
+    if all_spans.iter().any(|span| {
+        matches!(span, Span::Quote { message_id, .. }
+            if message_id.as_deref().is_none_or(str::is_empty))
+    }) {
+        return None;
+    }
+    let spans: Vec<Span> = all_spans
         .into_iter()
         .filter(|span| !matches!(span, Span::Quote { .. }))
         .collect();
@@ -721,6 +730,21 @@ mod tests {
             assert!(teams_core::message_quote(&record).is_some());
             let body = body_of(&record).expect("a reply can be edited");
             assert_eq!(body.html, "Yes, at noon");
+        }
+    }
+
+    /// A quote that doesn't name the quoted message can't be put back on save, so the reply
+    /// isn't offered for editing rather than losing its quote.
+    #[test]
+    fn a_reply_whose_quote_names_no_message_is_not_edited() {
+        for itemid in ["", r#" itemid="""#] {
+            let record = store::MessageRecord {
+                body_html: format!(
+                    r#"<blockquote itemtype="http://schema.skype.com/Reply"{itemid}><strong itemprop="mri" itemid="8:orgid:ada">Ada</strong><p itemprop="preview">Lunch?</p></blockquote><p>Yes, at noon</p>"#
+                ),
+                ..Default::default()
+            };
+            assert!(body_of(&record).is_none(), "itemid: {itemid:?}");
         }
     }
 
