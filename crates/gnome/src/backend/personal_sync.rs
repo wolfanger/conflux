@@ -30,6 +30,8 @@ use super::browser_host::BrowserHost;
 use super::{Connection, Event, EventSender, emit, incoming_for};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
+/// The longest wait between failed passes.
+const SYNC_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
 const CONVERSATIONS_PAGE_SIZE: usize = 200;
 const MAX_CONVERSATION_PAGES: usize = 10;
@@ -208,6 +210,7 @@ pub(super) async fn supervise(
     let notify_since = Utc::now();
     let mut first_pass = true;
     let mut shown: Option<Connection> = None;
+    let mut failures = 0u32;
     loop {
         let connection = match sync_once(&lanes, &store, &events, &mut cache, notify_since).await {
             Ok(()) => {
@@ -220,14 +223,20 @@ pub(super) async fn supervise(
                     // path's own status does this there).
                     emit(&events, Event::AvatarsChanged);
                 }
+                failures = 0;
                 host.note_online();
                 Connection::Online
             }
             Err(error) => {
+                failures = failures.saturating_add(1);
                 log::warn!("personal sync: {error}");
-                host.shown(Connection::Offline(super::live::shorten(
-                    &error.to_string(),
-                )))
+                let connection = connection_for(&error);
+                // The teams.live.com session ended: the sign-in window opens, as on the work
+                // path.
+                if connection == Connection::SignIn {
+                    host.sign_in_needed();
+                }
+                host.shown(connection)
             }
         };
         // Every eight seconds: only a change goes to the window.
@@ -235,7 +244,24 @@ pub(super) async fn supervise(
             shown = Some(connection.clone());
             emit(&events, Event::Connection(connection));
         }
-        tokio::time::sleep(SYNC_INTERVAL).await;
+        tokio::time::sleep(super::live_backoff::jittered(sync_wait(failures))).await;
+    }
+}
+
+/// What a failed pass shows: a sign-in that ended asks for a new one.
+fn connection_for(error: &chatsvc::Error) -> Connection {
+    match error {
+        chatsvc::Error::Session(inner) => super::live::connection_for(inner),
+        other => Connection::Offline(super::live::shorten(&other.to_string())),
+    }
+}
+
+/// Every [`SYNC_INTERVAL`]; after failed passes longer each time, up to [`SYNC_RETRY_MAX`].
+fn sync_wait(failures: u32) -> Duration {
+    if failures == 0 {
+        SYNC_INTERVAL
+    } else {
+        super::live_backoff::doubling(SYNC_INTERVAL, SYNC_RETRY_MAX, failures)
     }
 }
 
@@ -1903,6 +1929,15 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id, "48:notes");
         assert_eq!(merged[1].id, "19:uni01_example@thread.v2");
+    }
+
+    #[test]
+    fn failed_passes_wait_longer_and_an_ended_sign_in_asks_for_a_new_one() {
+        assert_eq!(sync_wait(0), SYNC_INTERVAL);
+        assert!(sync_wait(2) > sync_wait(1));
+        assert_eq!(sync_wait(30), SYNC_RETRY_MAX);
+        let ended = chatsvc::Error::Session(session::Error::LoginRequired("x".into()));
+        assert_eq!(connection_for(&ended), Connection::SignIn);
     }
 
     #[test]

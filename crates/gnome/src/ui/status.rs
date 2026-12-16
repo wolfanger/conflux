@@ -189,6 +189,13 @@ impl StatusMenu {
             message.append(Some("Set Status Message"), Some("status.message"));
             menu.append_section(None, &message);
         }
+        // Rusty Teams' Switch account: asks for the email again, so a folder can go from work
+        // to personal and back. Not in the demo, as there.
+        if !context.backend.demo {
+            let account = gio::Menu::new();
+            account.append(Some("Switch Account"), Some("app.switch-account"));
+            menu.append_section(None, &account);
+        }
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.add_child(&card, "header");
         button.set_popover(Some(&popover));

@@ -38,6 +38,9 @@ struct State {
     badge: RefCell<Option<LauncherBadge>>,
     /// The first start's question for the email, until it is answered.
     first_start: RefCell<Option<adw::ApplicationWindow>>,
+    /// Work Teams refused a personal account and the personal path runs on trial: the folder
+    /// keeps it only once its sign-in has worked (the first sync).
+    personal_trial: Cell<bool>,
 }
 
 pub fn run(arguments: Arguments) -> glib::ExitCode {
@@ -64,6 +67,7 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         tray: RefCell::default(),
         badge: RefCell::default(),
         first_start: RefCell::default(),
+        personal_trial: Cell::new(false),
     });
 
     {
@@ -170,6 +174,15 @@ fn ask_for_email(app: &adw::Application, state: &Rc<State>) {
             }
         }
     });
+    // Closed unanswered: the next activation asks again.
+    let weak = Rc::downgrade(state);
+    prompt.connect_close_request(move |_| {
+        if let Some(state) = weak.upgrade() {
+            state.first_start.borrow_mut().take();
+        }
+        glib::Propagation::Proceed
+    });
+    // Shown also on a start in the background: the app cannot sign in without it.
     prompt.present();
     *state.first_start.borrow_mut() = Some(prompt);
 }
@@ -306,6 +319,15 @@ fn listen(state: &Rc<State>, events: backend::Events, generation: u64) {
                 switch_to_personal(&state);
                 continue;
             }
+            // The personal sign-in worked: from now on the folder is personal.
+            if matches!(
+                event,
+                backend::Event::Connection(backend::Connection::Online)
+            ) && state.personal_trial.replace(false)
+            {
+                log::info!("personal sign-in worked: the account folder is personal now");
+                account::adopt(TeamsContext::Personal, "");
+            }
             let window = state.window.borrow().clone();
             if let Some(window) = window {
                 let tray_changed = matches!(
@@ -433,37 +455,45 @@ fn switch_to_personal(state: &Rc<State>) {
     ) else {
         return;
     };
+    let Some(app) = window
+        .window
+        .application()
+        .and_then(|app| app.downcast::<adw::Application>().ok())
+    else {
+        return;
+    };
     if backend.context == TeamsContext::Personal {
         return;
     }
-    log::info!("work Teams refused a personal account: switching to the personal path");
-    account::adopt(TeamsContext::Personal, "");
+    log::info!("work Teams refused a personal account: trying the personal path");
+    // Kept only once the personal sign-in works; until then the next start is work again.
+    state.personal_trial.set(true);
     state.switching.set(true);
     window.show_switching("your personal account");
+    // What the work backend still sends is dropped.
+    let generation = state.generation.get() + 1;
+    state.generation.set(generation);
     let state = state.clone();
     glib::spawn_future_local(async move {
         let retired = backend.clone();
         crate::runtime::run_blocking(move || retired.retire()).await;
-        let started = backend::live::start(&Orgs::default(), TeamsContext::Personal);
-        let (personal, events) = match started {
-            Ok(started) => started,
-            Err(error) => {
-                log::error!("personal account not opened: {error}");
-                state.switching.set(false);
-                window.hide_switching();
-                window.toast(&format!("Could not open the personal account: {error}"));
-                return;
-            }
-        };
-        let generation = state.generation.get() + 1;
-        state.generation.set(generation);
+        let (personal, events) =
+            match backend::live::start(&Orgs::default(), TeamsContext::Personal) {
+                Ok(started) => started,
+                Err(error) => {
+                    // The work backend is stopped: nothing is left to show.
+                    log::error!("personal account not opened: {error}");
+                    state.personal_trial.set(false);
+                    state.backend.borrow_mut().take();
+                    state.window.borrow_mut().take();
+                    state.switching.set(false);
+                    window.window.set_hide_on_close(false);
+                    window.window.destroy();
+                    fatal(&app, &error.to_string());
+                    return;
+                }
+            };
         *state.backend.borrow_mut() = Some(personal.clone());
-        let Some(app) = window.window.application() else {
-            return;
-        };
-        let Ok(app) = app.downcast::<adw::Application>() else {
-            return;
-        };
         let replacement = Window::new(
             &app,
             personal,
@@ -474,6 +504,42 @@ fn switch_to_personal(state: &Rc<State>) {
         replace_window(&state, &window, replacement);
         state.switching.set(false);
         listen(&state, events, generation);
+    });
+}
+
+/// Rusty Teams' Switch account (`AppState::switch_account`): forgets whether the folder is work
+/// or personal and asks for the email again. Rusty Teams relaunches for it; here the backend
+/// stops and the email page replaces the window.
+fn switch_account(app: &adw::Application, state: &Rc<State>) {
+    if state.arguments.demo || state.switching.get() {
+        return;
+    }
+    let Some(window) = state.window.borrow().clone() else {
+        return;
+    };
+    let calls = window.calls();
+    if calls.in_call() || calls.latest_ring().is_some() {
+        window.toast("Leave the call to switch accounts");
+        return;
+    }
+    account::clear();
+    state.switching.set(true);
+    state.personal_trial.set(false);
+    state.generation.set(state.generation.get() + 1);
+    state.open_guest.borrow_mut().take();
+    state.drafts.borrow_mut().clear();
+    window.show_switching("another account");
+    let backend = state.backend.borrow_mut().take();
+    let (app, state) = (app.clone(), state.clone());
+    glib::spawn_future_local(async move {
+        if let Some(backend) = backend {
+            crate::runtime::run_blocking(move || backend.retire()).await;
+        }
+        state.window.borrow_mut().take();
+        ask_for_email(&app, &state);
+        window.window.set_hide_on_close(false);
+        window.window.destroy();
+        state.switching.set(false);
     });
 }
 
@@ -624,6 +690,12 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build()
     };
+    let switch_account_entry = {
+        let state = state.clone();
+        gio::ActionEntry::builder("switch-account")
+            .activate(move |app: &adw::Application, _, _| switch_account(app, &state))
+            .build()
+    };
     let switch = {
         let state = state.clone();
         gio::ActionEntry::builder("switch-org")
@@ -655,6 +727,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
         join_meeting,
         show_calendar,
         switch,
+        switch_account_entry,
         accept,
         accept_video,
         decline,

@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const CONTEXT_FILE: &str = "account-context.json";
+/// Left by Switch Account (Rusty Teams' `SKIP_PROFILE_DETECTION_FILE`): the next start asks for
+/// the email even though the folder ran the work path; saving a choice removes it.
+const SKIP_DETECTION_FILE: &str = "switch-account-skip-profile-detection";
+/// The folders' name before the app was Conflux (`migrate.rs`).
+const OLD_PREFIX: &str = "teams-rs-gnome";
 /// The personal account's cache, beside the work one (`cache.sqlite3`), as in Rusty Teams.
 pub const PERSONAL_DATABASE: &str = "cache-personal.sqlite3";
 
@@ -118,7 +123,10 @@ impl AccountContext {
             std::fs::create_dir_all(parent)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)
+        std::fs::write(path, bytes)?;
+        // A pending Switch Account has served its purpose once a choice is saved.
+        let _ = std::fs::remove_file(skip_marker(path));
+        Ok(())
     }
 
     /// Empties a typed email in the file and keeps the rest: once a sign-in has finished that
@@ -138,6 +146,13 @@ pub fn path() -> PathBuf {
     crate::paths::data_dir().join(CONTEXT_FILE)
 }
 
+fn skip_marker(context_path: &Path) -> PathBuf {
+    context_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(SKIP_DETECTION_FILE)
+}
+
 /// The kind kept for this account folder. Without one, a folder that already ran the work path
 /// (its cache, its organizations or its sign-in browser profile) stays work without asking, as
 /// Rusty Teams' `load_or_detect_existing`; `None` means a first start, which asks for an email.
@@ -145,25 +160,32 @@ pub fn load_or_detect() -> Option<AccountContext> {
     load_or_detect_in(
         &crate::paths::data_dir(),
         &gtk::glib::user_data_dir(),
+        &gtk::glib::home_dir().join(".var/app"),
         crate::paths::scope(),
     )
 }
 
-fn load_or_detect_in(data_dir: &Path, profile_root: &Path, scope: &str) -> Option<AccountContext> {
+/// `data_root` holds the account folders, the sign-in profiles and the profiles' `.mode` files
+/// (wherever the profile is); a Flatpak browser keeps its profile in its own folder under
+/// `flatpak_apps` (`browser::Config`).
+fn load_or_detect_in(
+    data_dir: &Path,
+    data_root: &Path,
+    flatpak_apps: &Path,
+    scope: &str,
+) -> Option<AccountContext> {
     let path = data_dir.join(CONTEXT_FILE);
     if path.is_file() {
         return Some(AccountContext::load(&path));
     }
-    let traces = [
-        data_dir.join(crate::orgs::HOME_DATABASE),
-        data_dir.join(crate::orgs::ORGS_FILE),
-    ];
-    let profiles =
-        ["chrome", "firefox"].map(|engine| profile_root.join(format!("{scope}-{engine}")));
-    let worked_before =
-        traces.iter().any(|trace| trace.is_file()) || profiles.iter().any(|dir| dir.is_dir());
-    if !worked_before {
+    if skip_marker(&path).is_file() {
         return None;
+    }
+    if !ran_work_path(data_root, flatpak_apps, scope) {
+        // The same folder under its old name, which `migrate.rs` has not moved yet (Teams RS
+        // still ran). Nothing is saved: a new folder would keep the move from happening.
+        let old_scope = scope.replacen(crate::PROJECT, OLD_PREFIX, 1);
+        return ran_work_path(data_root, flatpak_apps, &old_scope).then(AccountContext::default);
     }
     let context = AccountContext::default();
     if let Err(error) = context.save(&path) {
@@ -172,15 +194,68 @@ fn load_or_detect_in(data_dir: &Path, profile_root: &Path, scope: &str) -> Optio
     Some(context)
 }
 
+/// The account folder `scope` has a cache or organizations, or its sign-in browser left a
+/// profile (also a Flatpak browser's) or its `.mode` file.
+fn ran_work_path(data_root: &Path, flatpak_apps: &Path, scope: &str) -> bool {
+    let data_dir = data_root.join(scope);
+    let traces = [crate::orgs::HOME_DATABASE, crate::orgs::ORGS_FILE];
+    if traces.iter().any(|file| data_dir.join(file).is_file()) {
+        return true;
+    }
+    let mut parents = vec![data_root.to_path_buf()];
+    if let Ok(apps) = std::fs::read_dir(flatpak_apps) {
+        parents.extend(apps.flatten().map(|app| app.path().join("data")));
+    }
+    ["chrome", "firefox"].iter().any(|engine| {
+        let profile = format!("{scope}-{engine}");
+        data_root.join(format!("{profile}.mode")).is_file()
+            || parents.iter().any(|parent| parent.join(&profile).is_dir())
+    })
+}
+
+/// Rusty Teams' Switch account (`clear_and_skip_profile_detection`): forgets the kind, so the
+/// email is asked for again, also on the next start.
+pub fn clear() {
+    clear_in(&path());
+}
+
+fn clear_in(context_path: &Path) {
+    let marker = skip_marker(context_path);
+    if let Some(parent) = marker.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        log::warn!("switch account: folder not created: {error}");
+        return;
+    }
+    if let Err(error) = std::fs::write(&marker, b"") {
+        log::warn!("switch account: marker not written: {error}");
+        return;
+    }
+    match std::fs::remove_file(context_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            let _ = std::fs::remove_file(&marker);
+            log::warn!("switch account: {CONTEXT_FILE} not removed: {error}");
+        }
+    }
+}
+
 /// Keeps `context` for this account folder from now on.
 pub fn adopt(context: TeamsContext, account_key: &str) -> AccountContext {
     adopt_in(&path(), context, account_key)
 }
 
+/// A personal account keeps no email: only a work account's first sign-in uses it (Rusty
+/// Teams' `TypedEmail` is work only).
 fn adopt_in(path: &Path, context: TeamsContext, account_key: &str) -> AccountContext {
+    let account_key = match context {
+        TeamsContext::Work => account_key.trim().to_owned(),
+        TeamsContext::Personal => String::new(),
+    };
     let adopted = AccountContext {
         context,
-        account_key: account_key.trim().to_owned(),
+        account_key,
     };
     if let Err(error) = adopted.save(path) {
         log::warn!("{CONTEXT_FILE} not saved: {error}");
@@ -192,13 +267,66 @@ fn adopt_in(path: &Path, context: TeamsContext, account_key: &str) -> AccountCon
 mod tests {
     use super::*;
 
+    fn no_flatpaks() -> PathBuf {
+        PathBuf::from("/nonexistent/.var/app")
+    }
+
+    #[test]
+    fn a_flatpak_browser_profile_or_a_mode_file_is_a_work_install_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let apps = folder.path().join("apps");
+        let data = folder.path().join("conflux-a");
+        std::fs::create_dir_all(apps.join("org.mozilla.firefox/data/conflux-a-firefox")).unwrap();
+        let found = load_or_detect_in(&data, folder.path(), &apps, "conflux-a");
+        assert_eq!(found.map(|found| found.context), Some(TeamsContext::Work));
+        let data = folder.path().join("conflux-b");
+        std::fs::write(folder.path().join("conflux-b-chrome.mode"), b"").unwrap();
+        let found = load_or_detect_in(&data, folder.path(), &apps, "conflux-b");
+        assert_eq!(found.map(|found| found.context), Some(TeamsContext::Work));
+    }
+
+    #[test]
+    fn a_folder_not_moved_yet_is_work_and_nothing_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = folder.path().join("teams-rs-gnome-work");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(crate::orgs::HOME_DATABASE), b"").unwrap();
+        let data = folder.path().join("conflux-work");
+        let found = load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux-work");
+        assert_eq!(found, Some(AccountContext::default()));
+        // The move needs the new folder free.
+        assert!(!data.exists());
+    }
+
+    #[test]
+    fn switch_account_asks_again_until_a_choice_is_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().join("conflux");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join(crate::orgs::HOME_DATABASE), b"").unwrap();
+        let path = data.join(CONTEXT_FILE);
+        adopt_in(&path, TeamsContext::Personal, "");
+        clear_in(&path);
+        assert!(!path.exists());
+        assert_eq!(
+            load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux"),
+            None
+        );
+        adopt_in(&path, TeamsContext::Work, "");
+        assert!(!skip_marker(&path).exists());
+        assert_eq!(
+            load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux"),
+            Some(AccountContext::default())
+        );
+    }
+
     #[test]
     fn a_folder_that_ran_the_work_path_stays_work_without_asking() {
         let folder = tempfile::tempdir().unwrap();
         let data = folder.path().join("conflux");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join(crate::orgs::HOME_DATABASE), b"").unwrap();
-        let found = load_or_detect_in(&data, folder.path(), "conflux");
+        let found = load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux");
         assert_eq!(found, Some(AccountContext::default()));
         // Kept for the next start.
         assert_eq!(
@@ -212,7 +340,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let data = folder.path().join("conflux-home");
         std::fs::create_dir_all(folder.path().join("conflux-home-firefox")).unwrap();
-        let found = load_or_detect_in(&data, folder.path(), "conflux-home");
+        let found = load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux-home");
         assert_eq!(found.map(|found| found.context), Some(TeamsContext::Work));
     }
 
@@ -222,7 +350,7 @@ mod tests {
         std::fs::create_dir_all(folder.path().join("conflux-chrome")).unwrap();
         let data = folder.path().join("conflux-home");
         assert_eq!(
-            load_or_detect_in(&data, folder.path(), "conflux-home"),
+            load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux-home"),
             None
         );
         assert!(!data.join(CONTEXT_FILE).exists());
@@ -239,9 +367,10 @@ mod tests {
             TeamsContext::Personal,
             " ada@outlook.example ",
         );
-        assert_eq!(personal.account_key, "ada@outlook.example");
+        // Only a work sign-in uses the typed email.
+        assert_eq!(personal.account_key, "");
         assert_eq!(
-            load_or_detect_in(&data, folder.path(), "conflux"),
+            load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux"),
             Some(personal)
         );
     }

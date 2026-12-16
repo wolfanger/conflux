@@ -48,7 +48,7 @@ pub fn show(
     // A personal account has no channels and no calls here: nothing for them shows.
     let capabilities = context.backend.capabilities();
     dialog.add(&general_page(&context, &settings, Rc::new(on_change)));
-    dialog.add(&notifications_page(&settings, capabilities.calls));
+    dialog.add(&notifications_page(&settings, capabilities));
     if capabilities.calls {
         dialog.add(&devices_page(&context, &calls));
     }
@@ -169,10 +169,13 @@ fn general_page(
     page
 }
 
-fn notifications_page(settings: &Rc<RefCell<Settings>>, calls: bool) -> adw::PreferencesPage {
+fn notifications_page(
+    settings: &Rc<RefCell<Settings>>,
+    capabilities: crate::account::Capabilities,
+) -> adw::PreferencesPage {
     let notifications = switch_row(
         "Desktop Notifications",
-        Some(if calls {
+        Some(if capabilities.calls {
             "New chat messages and @mentions in channels. Incoming calls always ring."
         } else {
             "New chat messages."
@@ -187,7 +190,11 @@ fn notifications_page(settings: &Rc<RefCell<Settings>>, calls: bool) -> adw::Pre
         settings.replace(new);
     });
     let group = adw::PreferencesGroup::builder()
-        .title("Notifications and Activity")
+        .title(if capabilities.activity {
+            "Notifications and Activity"
+        } else {
+            "Notifications"
+        })
         .build();
     group.add(&notifications);
     let page = adw::PreferencesPage::builder()

@@ -726,7 +726,9 @@ impl Window {
                 true,
             ),
             Connection::UnsupportedAccount => (
-                "Personal Microsoft accounts are not supported. Sign in with a work or school account."
+                // Shown while the app goes over to the personal path, or where it cannot (a guest
+                // organization is open): Switch Account in the account menu does it by hand.
+                "Work Teams does not take this personal Microsoft account. Sign in with a work or school account, or choose Switch Account in the account menu to use it as a personal account."
                     .to_owned(),
                 false,
                 true,
@@ -828,7 +830,7 @@ impl Window {
                 Some("Sign In"),
             ),
             Connection::UnsupportedAccount => (
-                "Personal Microsoft accounts are not supported",
+                "Work Teams does not take personal Microsoft accounts",
                 Some("Sign In"),
             ),
             Connection::Offline(_) => ("Offline. Showing saved messages", None),

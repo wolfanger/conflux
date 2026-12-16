@@ -152,6 +152,17 @@ pub(super) async fn handle_commands(
     events: EventSender,
 ) {
     let receipts = Receipts::default();
+    // Messages go one after the other, in the order they were written, as Rusty Teams' outbox
+    // sends them; everything else runs side by side.
+    let (sends, mut queued) = mpsc::unbounded_channel::<(Session, Command)>();
+    {
+        let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
+        tokio::spawn(async move {
+            while let Some((session, command)) = queued.recv().await {
+                run_command(&session, &store, &events, &receipts, command).await;
+            }
+        });
+    }
     while let Some(command) = commands.recv().await {
         if let Command::ShowSignIn = command {
             host.show_sign_in();
@@ -160,6 +171,10 @@ pub(super) async fn handle_commands(
         let session = session_rx.borrow().clone();
         let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
         if let Some(session) = session {
+            if matches!(command, Command::Send { .. }) {
+                let _ = sends.send((session, command));
+                continue;
+            }
             tokio::spawn(async move {
                 run_command(&session, &store, &events, &receipts, command).await
             });

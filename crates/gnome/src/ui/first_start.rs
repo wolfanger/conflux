@@ -89,11 +89,12 @@ pub fn show(
                 // Offline or no answer: the work path, as an `Unknown` realm.
                 let realm = match realm {
                     Some(Ok(realm)) => realm,
-                    Some(Err(error)) => {
-                        log::info!("user realm not read: {error}");
+                    // The error is a string with the request's URL, which names the email:
+                    // never logged.
+                    Some(Err(_)) | None => {
+                        log::info!("user realm not read: starting as a work account");
                         session::RealmKind::Unknown
                     }
-                    None => session::RealmKind::Unknown,
                 };
                 chosen(TeamsContext::of_realm(realm), typed);
             });

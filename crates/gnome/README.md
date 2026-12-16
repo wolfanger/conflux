@@ -34,9 +34,11 @@ Personal Microsoft accounts (Teams Free on `teams.live.com`) work as in Rusty Te
 each account folder is either work or personal, kept in `account-context.json` there. The first
 start of a new folder asks for your email and Microsoft's user realm tells the two apart (no
 answer means work); a folder that ran before (its cache, `orgs.json` or its sign-in profile)
-stays work without asking. `--personal` makes the folder personal. Work Teams refusing the
-account that signed in (a personal one) switches the folder to personal, as Rusty Teams'
-relaunch does. A personal account has its own browser profile (`conflux-chrome-personal`), cache
+stays work without asking. `--personal` makes the folder personal, as in Rusty Teams. When work
+Teams refuses the account that signed in (a personal one), the app goes over to the personal path,
+as Rusty Teams' relaunch does; the folder keeps it only once the personal sign-in has worked.
+Switch Account in the account menu (Rusty Teams' "Switch account", not in the demo) forgets the
+choice and asks for the email again, so a folder can go back from personal to work. A personal account has its own browser profile (`conflux-chrome-personal`), cache
 (`cache-personal.sqlite3`) and pictures (`images-personal`), so a work and a personal account run
 side by side with `--account`, e.g. `conflux --account home --personal`.
 
@@ -234,8 +236,7 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   the browser) and no @mentions; Preferences has no Devices page
 
 Not yet: Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
-Teams' calendar picker), Rusty Teams' "Switch account" between work and personal in one folder
-(use `--account` folders), Flatpak; from Rusty Teams' calls,
+Teams' calendar picker), Flatpak; from Rusty Teams' calls,
 caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
 (and a held one), as Rusty Teams does; Teams would put it on hold.
 

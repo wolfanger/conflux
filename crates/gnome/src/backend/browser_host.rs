@@ -47,6 +47,9 @@ struct Host {
     window_failed: Mutex<Option<String>>,
     /// The email typed at the first start, for a work account's first sign-in.
     typed_email: Arc<TypedEmail>,
+    /// The browser's loops (supervisor, broker sign-on, hiding after the sign-in); `stop` ends
+    /// them, so none outlives the host when the app goes over to the personal path.
+    loops: Mutex<Vec<tokio::task::AbortHandle>>,
 }
 
 /// Rusty Teams' `LoginLaunch`: Microsoft's requests for a sign-in open the window once until
@@ -104,7 +107,17 @@ impl BrowserHost {
             login_launch: AtomicU8::new(LoginLaunch::Idle as u8),
             window_failed: Mutex::new(None),
             typed_email: Arc::new(TypedEmail::new(crate::account::path(), context)),
+            loops: Mutex::default(),
         }))
+    }
+
+    /// Runs one of the browser's loops until `stop`.
+    fn spawn_loop(&self, work: impl std::future::Future<Output = ()> + Send + 'static) {
+        let handle = tokio::spawn(work).abort_handle();
+        if let Ok(mut loops) = self.0.loops.lock() {
+            loops.retain(|running| !running.is_finished());
+            loops.push(handle);
+        }
     }
 
     /// A sync worked and live updates are not refused (also after a sign-in that needed no
@@ -252,7 +265,7 @@ impl BrowserHost {
         // Single sign-on through the Microsoft identity broker (Intune), when the machine has
         // one. It holds work accounts only (ADR 0028).
         if !personal {
-            tokio::spawn(browser::broker_sso(browser.clone(), move || {
+            self.spawn_loop(browser::broker_sso(browser.clone(), move || {
                 meta(META_USER_ID)
             }));
         }
@@ -262,7 +275,7 @@ impl BrowserHost {
         let host = self.clone();
         let supervisor_browser = browser.clone();
         let supervisor_notify = headless_notify.clone();
-        tokio::spawn(async move {
+        self.spawn_loop(async move {
             let first_run = !Path::new(&supervisor_browser.config().profile).exists();
             if first_run {
                 host.request_sign_in_window(&supervisor_browser, false)
@@ -274,7 +287,7 @@ impl BrowserHost {
                 host.sign_in(Connection::SignIn);
             }
             let _ = init_done_tx.send(true);
-            tokio::spawn(
+            host.spawn_loop(
                 host.clone()
                     .hide_after_login(supervisor_browser.clone(), supervisor_notify.clone()),
             );
@@ -359,6 +372,11 @@ impl BrowserHost {
 
     /// Closes the browser on quit, so its profile is released for the next start.
     pub async fn stop(&self) {
+        if let Ok(mut loops) = self.0.loops.lock() {
+            for running in loops.drain(..) {
+                running.abort();
+            }
+        }
         if let Some(browser) = self.0.browser.get().cloned() {
             let _ = tokio::time::timeout(STOP_TIMEOUT, browser.stop()).await;
         }
