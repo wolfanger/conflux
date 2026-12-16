@@ -273,10 +273,17 @@ fn main() {
             }
 
             if x86 || arm {
-                let cuda_home = PathBuf::from(match env::var("CUDA_HOME") {
-                    Ok(p) => p,
-                    Err(_) => "/usr/local/cuda".to_owned(),
-                });
+                // CUDA_HOME, then CUDA_PATH (set by Arch's and NVIDIA's installers), then the
+                // usual install folders: Arch puts CUDA in /opt/cuda, not /usr/local/cuda.
+                println!("cargo:rerun-if-env-changed=CUDA_HOME");
+                println!("cargo:rerun-if-env-changed=CUDA_PATH");
+                let cuda_home = ["CUDA_HOME", "CUDA_PATH"]
+                    .iter()
+                    .filter_map(|name| env::var(name).ok())
+                    .chain(["/usr/local/cuda".to_owned(), "/opt/cuda".to_owned()])
+                    .map(PathBuf::from)
+                    .find(|home| home.join("include").join("cuda.h").exists())
+                    .unwrap_or_else(|| PathBuf::from("/usr/local/cuda"));
                 let cuda_include_dir = cuda_home.join("include");
 
                 // libcuda and libnvcuvid are dlopened, so do not link them.

@@ -86,6 +86,15 @@ statically linked: a binary release must also point to the corresponding source 
 relink (this repository and `LK_CUSTOM_WEBRTC`). The build enables H.264, which is covered by
 patents in some countries.
 
+NVIDIA hardware video codecs: when the build finds CUDA's `cuda.h` (`CUDA_HOME`, `CUDA_PATH`,
+`/usr/local/cuda` or `/opt/cuda`), `webrtc-sys` compiles NVIDIA's Video Codec SDK samples in
+`vendor/webrtc-sys/src/nvidia/NvCodec` (copied from github.com/NVIDIA/video-sdk-samples; ©
+NVIDIA Corporation). Eight of those files refer to the NVIDIA Video Codec SDK licence agreement,
+three carry an MIT-style notice. A build without CUDA leaves them out. Before shipping a binary
+built with CUDA, check those terms. The NVIDIA driver libraries (`libcuda`, `libnvcuvid`,
+`libnvidia-encode`) are not shipped: they are loaded at run time when present, and calls fall
+back to VA-API or software codecs when they are not.
+
 ## Microsoft
 
 Microsoft, Microsoft Teams and Office are trademarks of the Microsoft group of companies.
