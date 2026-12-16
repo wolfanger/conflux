@@ -249,21 +249,24 @@ pub fn is_all_day<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> bool {
             && end.time() >= NaiveTime::from_hms_opt(23, 59, 0).unwrap_or(NaiveTime::MIN))
 }
 
-/// The dates an all-day event covers, end excluded. Teams sends the days as local midnight or
-/// as UTC midnight; whichever of the two is a midnight names the date.
+/// The dates an all-day event covers, end excluded. Teams sends a flagged all-day event as
+/// midnight in UTC or in the mailbox's zone, which may not be this computer's: a local midnight
+/// names the date, else the nearest UTC midnight (Rusty Teams #755). A timed event over whole
+/// days covers the local days it touches.
 fn all_day_dates<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> (NaiveDate, NaiveDate) {
     let date = |at: DateTime<Utc>| {
         let local = at.with_timezone(zone);
-        if local.time() == NaiveTime::MIN || at.time() != NaiveTime::MIN {
+        if local.time() == NaiveTime::MIN || !event.all_day {
             local.date_naive()
         } else {
-            at.date_naive()
+            (at + Duration::hours(12)).date_naive()
         }
     };
     let first = date(event.start);
     let mut end = date(event.end);
-    if event.end.with_timezone(zone).time()
-        >= NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()
+    if !event.all_day
+        && event.end.with_timezone(zone).time()
+            >= NaiveTime::from_hms_opt(23, 59, 0).unwrap_or_default()
     {
         end += Duration::days(1);
     }
@@ -933,6 +936,61 @@ mod tests {
             (bars[1].event, bars[1].first, bars[1].last, bars[1].lane),
             (0, 1, 1, 1)
         );
+    }
+
+    /// Rusty Teams #755: a one-day all-day event sent as UTC midnight covers one day in any
+    /// time zone, and a three-day one each of its days once.
+    #[test]
+    fn an_all_day_event_covers_its_own_days_in_any_time_zone() {
+        let dates: Vec<_> = (14..=18).map(|day| date(2026, 12, day)).collect();
+        let holiday = CalendarEvent {
+            all_day: true,
+            start: at(2026, 12, 15, 0, 0),
+            end: at(2026, 12, 16, 0, 0),
+            ..Default::default()
+        };
+        let trip = CalendarEvent {
+            end: at(2026, 12, 18, 0, 0),
+            ..holiday.clone()
+        };
+        for hours in [-10, -5, 0, 1, 9, 14] {
+            let zone = FixedOffset::east_opt(hours * 3600).unwrap();
+            let laid = days(&[holiday.clone(), trip.clone()], &dates, &zone);
+            let covered: Vec<_> = laid.iter().map(|day| day.all_day.clone()).collect();
+            assert_eq!(
+                covered,
+                [vec![], vec![0, 1], vec![1], vec![1], vec![]],
+                "UTC{hours:+}"
+            );
+        }
+    }
+
+    /// Sent as midnight in the mailbox's zone while this computer is elsewhere (travelling):
+    /// the nearest UTC midnight names the day, as Rusty Teams #755. A local midnight still
+    /// counts first, for zones more than 12 hours from UTC.
+    #[test]
+    fn an_all_day_event_from_another_zone_keeps_its_day() {
+        let rome = FixedOffset::east_opt(3600).unwrap();
+        let new_york = FixedOffset::west_opt(5 * 3600).unwrap();
+        let tokyo = FixedOffset::east_opt(9 * 3600).unwrap();
+        let in_rome = CalendarEvent {
+            all_day: true,
+            start: midnight(date(2026, 12, 15), &rome),
+            end: midnight(date(2026, 12, 16), &rome),
+            ..Default::default()
+        };
+        let one_day = (date(2026, 12, 15), date(2026, 12, 16));
+        for zone in [rome, new_york, tokyo] {
+            assert_eq!(all_day_dates(&in_rome, &zone), one_day, "{zone}");
+        }
+        let kiribati = FixedOffset::east_opt(14 * 3600).unwrap();
+        let in_kiribati = CalendarEvent {
+            all_day: true,
+            start: midnight(date(2026, 12, 15), &kiribati),
+            end: midnight(date(2026, 12, 16), &kiribati),
+            ..Default::default()
+        };
+        assert_eq!(all_day_dates(&in_kiribati, &kiribati), one_day);
     }
 
     #[test]
