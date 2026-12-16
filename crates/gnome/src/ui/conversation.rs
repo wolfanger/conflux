@@ -451,7 +451,7 @@ impl Conversation {
         } else {
             let mut rows = rows::chat_rows(&records, me.as_deref(), rows::today());
             let backend = &self.context.backend;
-            rows::add_receipt(&mut rows, rows::today(), |id| {
+            rows::add_receipts(&mut rows, |id| {
                 records
                     .iter()
                     .find(|record| record.message_id == id)

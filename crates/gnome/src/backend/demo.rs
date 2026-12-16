@@ -441,12 +441,14 @@ async fn run(
                 let first = message(&id, (ME, MY_NAME), Utc::now(), &body.shown_html());
                 store_own(&store, &events, first);
             }
-            Command::SetReadReceipts(on) => {
+            Command::SetReadReceipts { on, saved } => {
                 let mut document = teams_core::stored_chat_settings(&store);
                 document.apply(teams_core::ChatSettingChange::ReadReceipts(on));
-                if teams_core::store_chat_settings(&store, &document).is_ok() {
+                let done = teams_core::store_chat_settings(&store, &document).is_ok();
+                if done {
                     emit(&events, Event::ReceiptsChanged(None));
                 }
+                let _ = saved.try_send(done);
             }
             Command::Open(_)
             | Command::OpenThread { .. }

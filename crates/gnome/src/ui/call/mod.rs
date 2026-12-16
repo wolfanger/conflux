@@ -81,6 +81,10 @@ pub struct CallUi {
     look: RefCell<backgrounds::Look>,
     look_revision: Cell<u64>,
     look_watchers: RefCell<Vec<Box<dyn Fn() -> bool>>>,
+    /// Told when a call starts or ends (Preferences' camera test gives the camera to the call).
+    call_watchers: RefCell<Vec<Box<dyn Fn() -> bool>>>,
+    /// The background picker's thumbnails, decoded once (`backgrounds.rs`).
+    thumbnails: RefCell<std::collections::HashMap<std::path::PathBuf, gtk::gdk::Texture>>,
 }
 
 impl CallUi {
@@ -99,10 +103,12 @@ impl CallUi {
             recording_policy: Cell::default(),
             look: RefCell::new(backgrounds::Look::load(
                 &context.backend.store,
-                context.backend.demo,
+                context.backend.demo_folder(),
             )),
             look_revision: Cell::default(),
             look_watchers: RefCell::default(),
+            call_watchers: RefCell::default(),
+            thumbnails: RefCell::default(),
             context,
         })
     }
@@ -152,6 +158,19 @@ impl CallUi {
         [&self.current, &self.held]
             .iter()
             .any(|call| call.borrow().as_ref().is_some_and(|call| !call.ended()))
+    }
+
+    /// Called whenever a call starts or ends until it returns false (its widget is gone).
+    pub(crate) fn watch_calls(&self, watcher: impl Fn() -> bool + 'static) {
+        self.call_watchers.borrow_mut().push(Box::new(watcher));
+    }
+
+    fn calls_changed(&self) {
+        let mut watchers = std::mem::take(&mut *self.call_watchers.borrow_mut());
+        watchers.retain(|watcher| watcher());
+        let mut list = self.call_watchers.borrow_mut();
+        watchers.append(&mut list);
+        *list = watchers;
     }
 
     pub fn present(&self) {
@@ -378,6 +397,7 @@ impl CallUi {
         if let Some(old) = self.current.replace(Some(window)) {
             old.window.close();
         }
+        self.calls_changed();
     }
 
     /// Who may record follows the org's policy, read when the first call starts.
@@ -406,6 +426,7 @@ impl CallUi {
         if let EndReason::Failed(text) = reason {
             self.notice(text);
         }
+        self.calls_changed();
         let output = window.model().output.clone();
         if !matches!(reason, EndReason::Cancelled) {
             *self.tone.borrow_mut() = Player::play(Tone::CallEnded, &output);

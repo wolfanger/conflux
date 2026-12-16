@@ -132,8 +132,12 @@ pub enum Command {
     },
     MarkRead(String),
     /// Teams' Read receipts setting (`readReceiptsEnabled`), saved to the Teams account as Rusty
-    /// Teams' Settings › Chats › Read receipts.
-    SetReadReceipts(bool),
+    /// Teams' Settings › Chats › Read receipts. `saved` hears whether Teams took it; the cache
+    /// changes only when it did.
+    SetReadReceipts {
+        on: bool,
+        saved: async_channel::Sender<bool>,
+    },
     /// An activity item was opened: by the id of its message in the feed.
     MarkActivityRead(String),
     MarkAllActivityRead,
@@ -288,6 +292,11 @@ impl Backend {
     /// What the window offers for this account (Rusty Teams' `mode.capabilities()`).
     pub fn capabilities(&self) -> crate::account::Capabilities {
         self.context.capabilities()
+    }
+
+    /// The demo's folder for this process, removed at shutdown; none in a live backend.
+    pub fn demo_folder(&self) -> Option<&std::path::Path> {
+        self.demo_folder.as_deref().map(tempfile::TempDir::path)
     }
 
     /// Stops ringing on this device and the sign-in browser, so its profile is free for the next

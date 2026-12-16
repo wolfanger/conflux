@@ -12,6 +12,7 @@ mod files;
 mod format;
 mod markup;
 mod migrate;
+mod open_link;
 mod orgs;
 mod paths;
 mod recap;

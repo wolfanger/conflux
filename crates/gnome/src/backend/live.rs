@@ -1235,17 +1235,22 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             }
         }
         Command::ShowSignIn => {}
-        Command::SetReadReceipts(on) => {
-            match engine
+        Command::SetReadReceipts { on, saved } => {
+            let done = match engine
                 .save_chat_setting(teams_core::ChatSettingChange::ReadReceipts(on))
                 .await
             {
-                Ok(_) => emit(events, Event::ReceiptsChanged(None)),
+                Ok(_) => {
+                    emit(events, Event::ReceiptsChanged(None));
+                    true
+                }
                 Err(error) => {
                     log::warn!("read receipts setting not saved: {error}");
                     emit(events, Event::Failed(SETTING_FAILED.to_owned()));
+                    false
                 }
-            }
+            };
+            let _ = saved.try_send(done);
         }
         Command::SetAvailability(forced) => {
             if let Err(error) = engine.set_own_availability(forced).await {

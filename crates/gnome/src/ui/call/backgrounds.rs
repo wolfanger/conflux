@@ -6,7 +6,7 @@
 //! way, where Rusty Teams lists them in its camera menu.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -30,16 +30,13 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn load(store: &store::Store, demo: bool) -> Look {
+    /// `demo_folder`: the demo's folder of this process, where its pictures are painted.
+    pub fn load(store: &store::Store, demo_folder: Option<&Path>) -> Look {
         Look {
             pick: effects::load_background(store),
             effects: effects::load_effects(store),
             customs: effects::load_customs(store),
-            library: if demo {
-                effects::demo_library()
-            } else {
-                Library::in_data_dir()
-            },
+            library: demo_folder.map_or_else(Library::in_data_dir, effects::demo_library),
         }
     }
 
@@ -259,14 +256,14 @@ impl CallUi {
             .valign(gtk::Align::Start)
             .build();
         grid.update_property(&[gtk::accessible::Property::Label(TITLE)]);
-        let picks: Rc<RefCell<Vec<BackgroundPick>>> = Rc::default();
-        fill(&grid, &picks, &self.look.borrow());
+        let shown: Rc<RefCell<Vec<Tile>>> = Rc::default();
+        self.fill_picker(&grid, &shown);
         {
-            let (this, picks) = (Rc::downgrade(self), picks.clone());
+            let (this, shown) = (Rc::downgrade(self), shown.clone());
             grid.connect_child_activated(move |_, child| {
                 let pick = usize::try_from(child.index())
                     .ok()
-                    .and_then(|index| picks.borrow().get(index).cloned());
+                    .and_then(|index| Some(shown.borrow().get(index)?.pick.clone()));
                 if let (Some(this), Some(pick)) = (this.upgrade(), pick)
                     && this.look.borrow().pick != pick
                 {
@@ -275,13 +272,13 @@ impl CallUi {
             });
         }
         {
-            let (weak_grid, weak_calls, picks) =
-                (grid.downgrade(), Rc::downgrade(self), picks.clone());
+            let (weak_grid, weak_calls, shown) =
+                (grid.downgrade(), Rc::downgrade(self), shown.clone());
             self.watch_look(move || {
                 let (Some(grid), Some(calls)) = (weak_grid.upgrade(), weak_calls.upgrade()) else {
                     return false;
                 };
-                fill(&grid, &picks, &calls.look.borrow());
+                calls.fill_picker(&grid, &shown);
                 true
             });
         }
@@ -329,95 +326,196 @@ impl CallUi {
     }
 }
 
-/// The picker's tiles again, the current pick selected.
-fn fill(grid: &gtk::FlowBox, picks: &RefCell<Vec<BackgroundPick>>, look: &Look) {
-    grid.remove_all();
-    let tiles = look.tiles();
-    for (pick, name, picture) in &tiles {
-        let child = gtk::FlowBoxChild::builder()
-            .child(&tile(pick, name, picture.as_deref(), *pick == look.pick))
-            .tooltip_text(name)
-            .build();
-        child.update_property(&[gtk::accessible::Property::Label(name)]);
-        child.update_state(&[gtk::accessible::State::Selected(Some(*pick == look.pick))]);
-        grid.append(&child);
-        if *pick == look.pick {
-            grid.select_child(&child);
-        }
-    }
-    *picks.borrow_mut() = tiles.into_iter().map(|(pick, _, _)| pick).collect();
+/// A tile of the picker: what it picks, and the parts that show whether it is the chosen one.
+struct Tile {
+    pick: BackgroundPick,
+    name: String,
+    picture: Option<PathBuf>,
+    child: gtk::FlowBoxChild,
+    frame: gtk::Overlay,
+    check: gtk::Image,
 }
 
-fn tile(
-    pick: &BackgroundPick,
-    name: &str,
-    picture: Option<&std::path::Path>,
-    chosen: bool,
-) -> gtk::Widget {
-    let frame = gtk::Overlay::builder()
-        .width_request(THUMBNAIL.0)
-        .height_request(THUMBNAIL.1)
-        .halign(gtk::Align::Center)
-        .overflow(gtk::Overflow::Hidden)
-        .css_classes(["card", "background-tile"])
-        .build();
-    if chosen {
-        frame.add_css_class("chosen");
-        frame.add_overlay(
-            &gtk::Image::builder()
-                .icon_name("object-select-symbolic")
-                .halign(gtk::Align::End)
-                .valign(gtk::Align::Start)
-                .margin_top(4)
-                .margin_end(4)
-                .css_classes(["background-chosen"])
+impl Tile {
+    fn show_chosen(&self, grid: &gtk::FlowBox, chosen: bool) {
+        if chosen {
+            self.frame.add_css_class("chosen");
+            grid.select_child(&self.child);
+        } else {
+            self.frame.remove_css_class("chosen");
+            grid.unselect_child(&self.child);
+        }
+        self.check.set_visible(chosen);
+        self.child
+            .update_state(&[gtk::accessible::State::Selected(Some(chosen))]);
+    }
+}
+
+impl CallUi {
+    /// The picker after a change of the look: a new choice only moves the mark, so keyboard focus
+    /// stays on the tile; the tiles are built again only when they changed (a picture added,
+    /// Microsoft's list or a thumbnail arrived), and focus then goes to the chosen one.
+    fn fill_picker(self: &Rc<Self>, grid: &gtk::FlowBox, shown: &RefCell<Vec<Tile>>) {
+        let (tiles, chosen) = {
+            let look = self.look.borrow();
+            (look.tiles(), look.pick.clone())
+        };
+        let same = {
+            let shown = shown.borrow();
+            shown.len() == tiles.len()
+                && shown
+                    .iter()
+                    .zip(&tiles)
+                    .all(|(tile, (pick, name, picture))| {
+                        tile.pick == *pick && tile.name == *name && tile.picture == *picture
+                    })
+        };
+        let refocus = !same && grid.focus_child().is_some();
+        if !same {
+            grid.remove_all();
+            let built: Vec<Tile> = tiles
+                .into_iter()
+                .map(|(pick, name, picture)| self.tile(pick, name, picture))
+                .collect();
+            for tile in &built {
+                grid.append(&tile.child);
+            }
+            *shown.borrow_mut() = built;
+        }
+        for tile in shown.borrow().iter() {
+            let is_chosen = tile.pick == chosen;
+            tile.show_chosen(grid, is_chosen);
+            if is_chosen && refocus {
+                tile.child.grab_focus();
+            }
+        }
+    }
+
+    fn tile(self: &Rc<Self>, pick: BackgroundPick, name: String, picture: Option<PathBuf>) -> Tile {
+        let frame = gtk::Overlay::builder()
+            .width_request(THUMBNAIL.0)
+            .height_request(THUMBNAIL.1)
+            .halign(gtk::Align::Center)
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["card", "background-tile"])
+            .build();
+        let check = gtk::Image::builder()
+            .icon_name("object-select-symbolic")
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .margin_top(4)
+            .margin_end(4)
+            .visible(false)
+            .css_classes(["background-chosen"])
+            .build();
+        frame.add_overlay(&check);
+        let icon = match pick {
+            BackgroundPick::None => Some("action-unavailable-symbolic"),
+            BackgroundPick::Blur => Some("weather-fog-symbolic"),
+            _ => None,
+        };
+        let cached = picture
+            .as_ref()
+            .and_then(|path| self.thumbnails.borrow().get(path).cloned());
+        match (icon, cached, &picture) {
+            (Some(icon), _, _) => frame.set_child(Some(
+                &gtk::Image::builder().icon_name(icon).pixel_size(32).build(),
+            )),
+            (None, Some(texture), _) => frame.set_child(Some(&thumbnail(&texture))),
+            // Not decoded yet (or not in the cache yet): a picture sign until it is.
+            (None, None, path) => {
+                frame.set_child(Some(
+                    &gtk::Image::builder()
+                        .icon_name("image-x-generic-symbolic")
+                        .pixel_size(32)
+                        .build(),
+                ));
+                if let Some(path) = path {
+                    self.load_thumbnail(path, &frame);
+                }
+            }
+        }
+        let column = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        column.append(&frame);
+        column.append(
+            &gtk::Label::builder()
+                .label(&name)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .max_width_chars(14)
+                .css_classes(["caption"])
                 .build(),
         );
+        let child = gtk::FlowBoxChild::builder()
+            .child(&column)
+            .tooltip_text(&name)
+            .build();
+        child.update_property(&[gtk::accessible::Property::Label(&name)]);
+        Tile {
+            pick,
+            name,
+            picture,
+            child,
+            frame,
+            check,
+        }
     }
-    let icon = match pick {
-        BackgroundPick::None => Some("action-unavailable-symbolic"),
-        BackgroundPick::Blur => Some("weather-fog-symbolic"),
-        _ => None,
-    };
-    let texture = picture.and_then(|path| {
-        gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, THUMBNAIL.0, THUMBNAIL.1, true)
+
+    /// Decodes a thumbnail off the main thread (your own pictures can be large) and keeps it, so
+    /// the picker does not decode it again.
+    fn load_thumbnail(self: &Rc<Self>, path: &Path, frame: &gtk::Overlay) {
+        let (this, frame, path) = (Rc::downgrade(self), frame.downgrade(), path.to_owned());
+        glib::spawn_future_local(async move {
+            let file = path.clone();
+            // A pixbuf stays on its thread: its pixels come over.
+            let decoded = gio::spawn_blocking(move || {
+                let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(
+                    &file,
+                    THUMBNAIL.0,
+                    THUMBNAIL.1,
+                    true,
+                )
+                .ok()?;
+                Some((
+                    pixbuf.width(),
+                    pixbuf.height(),
+                    pixbuf.has_alpha(),
+                    pixbuf.rowstride(),
+                    pixbuf.read_pixel_bytes(),
+                ))
+            })
+            .await
             .ok()
-            .map(|pixbuf| gdk::Texture::for_pixbuf(&pixbuf))
-    });
-    match (icon, texture) {
-        (Some(icon), _) => frame.set_child(Some(
-            &gtk::Image::builder().icon_name(icon).pixel_size(32).build(),
-        )),
-        (None, Some(texture)) => frame.set_child(Some(
-            &gtk::Picture::builder()
-                .paintable(&texture)
-                .content_fit(gtk::ContentFit::Cover)
-                .build(),
-        )),
-        // Not in the cache (yet): a picture sign until the thumbnail arrives.
-        (None, None) => frame.set_child(Some(
-            &gtk::Image::builder()
-                .icon_name("image-x-generic-symbolic")
-                .pixel_size(32)
-                .build(),
-        )),
+            .flatten();
+            let Some((width, height, alpha, stride, pixels)) = decoded else {
+                return;
+            };
+            let format = if alpha {
+                gdk::MemoryFormat::R8g8b8a8
+            } else {
+                gdk::MemoryFormat::R8g8b8
+            };
+            let texture: gdk::Texture =
+                gdk::MemoryTexture::new(width, height, format, &pixels, stride as usize).upcast();
+            if let Some(this) = this.upgrade() {
+                this.thumbnails.borrow_mut().insert(path, texture.clone());
+            }
+            if let Some(frame) = frame.upgrade() {
+                frame.set_child(Some(&thumbnail(&texture)));
+            }
+        });
     }
-    let column = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .margin_top(6)
-        .margin_bottom(6)
-        .margin_start(6)
-        .margin_end(6)
-        .build();
-    column.append(&frame);
-    column.append(
-        &gtk::Label::builder()
-            .label(name)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(14)
-            .css_classes(["caption"])
-            .build(),
-    );
-    column.upcast()
+}
+
+fn thumbnail(texture: &gdk::Texture) -> gtk::Picture {
+    gtk::Picture::builder()
+        .paintable(texture)
+        .content_fit(gtk::ContentFit::Cover)
+        .build()
 }

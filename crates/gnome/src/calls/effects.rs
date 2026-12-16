@@ -7,8 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use calling::blur::BlurSettings;
 use calling::{
@@ -284,9 +283,10 @@ fn demo_gradient(index: usize, (width, height): (u32, u32)) -> image::RgbImage {
     })
 }
 
-/// The demo's library, made up in the temporary folder, as Rusty Teams' `demo_library`.
-pub fn demo_library() -> Library {
-    let mut library = Library::new(std::env::temp_dir().join("conflux-demo-backgrounds"));
+/// The demo's library, painted into `folder` (the demo's own folder of this process, removed
+/// on exit), as Rusty Teams' `demo_library`.
+pub fn demo_library(folder: &Path) -> Library {
+    let mut library = Library::new(folder.join(CACHE_DIR));
     library.images = DEMO_NAMES
         .iter()
         .enumerate()
@@ -309,23 +309,34 @@ pub fn demo_library() -> Library {
                 let _ = std::fs::create_dir_all(parent);
             }
             if let Err(error) = demo_gradient(index, size).save(&path) {
-                log::warn!("demo background {}: {error}", path.display());
+                log::warn!("demo background {}: {error}", shown_name(&path));
             }
         }
     }
     library
 }
 
-/// Puts a background choice on a camera's effect settings, as Rusty Teams' preview does: the
-/// camera stays covered while a picture loads, and a newer choice wins over a slower load.
+/// Puts a background choice on a camera's effect settings, as Rusty Teams' preview does
+/// (`CameraPreview::sync_background`): the camera stays covered while a picture loads, and a
+/// newer choice wins over a slower load. The request check and the change of the settings
+/// happen under one lock, so a load that finishes late cannot overwrite a newer choice.
 #[derive(Clone, Default)]
 pub struct BackgroundApplier {
-    request: Arc<AtomicU64>,
+    latest: Arc<Mutex<BackgroundRequest>>,
+}
+
+#[derive(Default)]
+struct BackgroundRequest {
+    id: u64,
+    /// The newest picture could not be used: the camera stays covered.
+    failed: bool,
 }
 
 impl BackgroundApplier {
     pub fn apply(&self, blur: &Arc<BlurSettings>, choice: BackgroundChoice) {
-        let request = self.request.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut latest = self.latest.lock().expect("background request lock");
+        latest.id += 1;
+        latest.failed = false;
         match choice {
             BackgroundChoice::None | BackgroundChoice::Blur => {
                 blur.set_picture(None);
@@ -334,10 +345,11 @@ impl BackgroundApplier {
             BackgroundChoice::Pending => blur.wait_for_background(),
             BackgroundChoice::Image(path) => {
                 blur.wait_for_background();
-                let (blur, latest) = (blur.clone(), self.request.clone());
+                let (request, blur, latest) = (latest.id, blur.clone(), self.latest.clone());
                 std::thread::spawn(move || {
                     let picture = BackgroundPicture::load(&path);
-                    if latest.load(Ordering::SeqCst) != request {
+                    let mut latest = latest.lock().expect("background request lock");
+                    if latest.id != request {
                         return;
                     }
                     match picture {
@@ -346,12 +358,26 @@ impl BackgroundApplier {
                             blur.set_enabled(true);
                         }
                         // The camera stays covered: a background was asked for.
-                        Err(error) => log::warn!("background {}: {error}", path.display()),
+                        Err(error) => {
+                            latest.failed = true;
+                            log::warn!("background {}: {error}", shown_name(&path));
+                        }
                     }
                 });
             }
         }
     }
+
+    /// The newest picture could not be used (Rusty Teams' `background_failed`).
+    pub fn failed(&self) -> bool {
+        self.latest.lock().expect("background request lock").failed
+    }
+}
+
+/// A picture as the log names it: the file's name, not where it lies.
+fn shown_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -462,9 +488,61 @@ mod tests {
         );
     }
 
+    /// Waits for the loading thread a while; the result must hold, not appear late.
+    fn settled(applier: &BackgroundApplier, want_failed: bool) -> bool {
+        for _ in 0..100 {
+            if applier.failed() == want_failed {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn a_picture_that_does_not_load_says_so_and_keeps_the_camera_covered() {
+        let folder = tempfile::tempdir().expect("folder");
+        let (applier, blur) = (
+            BackgroundApplier::default(),
+            Arc::new(BlurSettings::default()),
+        );
+        applier.apply(
+            &blur,
+            BackgroundChoice::Image(folder.path().join("missing.png")),
+        );
+        assert!(settled(&applier, true));
+        applier.apply(&blur, BackgroundChoice::Blur);
+        assert!(!applier.failed());
+        assert!(blur.enabled());
+    }
+
+    #[test]
+    fn a_newer_choice_wins_over_an_earlier_load() {
+        let folder = tempfile::tempdir().expect("folder");
+        let (applier, blur) = (
+            BackgroundApplier::default(),
+            Arc::new(BlurSettings::default()),
+        );
+        applier.apply(
+            &blur,
+            BackgroundChoice::Image(folder.path().join("missing.png")),
+        );
+        applier.apply(&blur, BackgroundChoice::None);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!applier.failed());
+        assert!(!blur.enabled());
+    }
+
     #[test]
     fn the_demo_library_paints_its_pictures() {
-        let library = demo_library();
+        let folder = tempfile::tempdir().expect("folder");
+        let library = demo_library(folder.path());
+        assert!(
+            library
+                .cache
+                .thumbnail_path(&library.images[0])
+                .starts_with(folder.path())
+        );
         assert_eq!(library.shown().len(), SHOWN_IMAGES);
         assert!(
             library

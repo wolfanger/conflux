@@ -1,7 +1,7 @@
 //! Settings, laid out like Teams' own: General, Notifications and activity, Devices. Texts are
 //! Teams' where Teams has the setting. Everything saves as soon as it changes.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -22,6 +22,79 @@ const CHANNEL_POST_ORDERS: [(&str, ChannelPostOrder); 2] = [
     ("Newest Activity First", ChannelPostOrder::NewestFirst),
     ("Oldest First", ChannelPostOrder::OldestFirst),
 ];
+
+/// Teams' Read receipts setting as Preferences saves it, after Rusty Teams' `save_chat_setting`:
+/// the switch shows the choice at once, and a failed save puts back the value before it. One save
+/// runs at a time and the newest choice goes last, so replies cannot arrive out of order. The
+/// cache keeps what Teams has: the backend stores the setting only once Teams took it.
+#[derive(Default)]
+pub struct ReadReceipts {
+    /// The newest choice while saves run.
+    latest: Cell<Option<bool>>,
+    /// The choice to send after the running save.
+    next: Cell<Option<bool>>,
+    /// The switches shown and their handlers, so they can be set back without saving.
+    switches: RefCell<Vec<(glib::WeakRef<adw::SwitchRow>, glib::SignalHandlerId)>>,
+}
+
+impl ReadReceipts {
+    fn stored(context: &Ctx) -> bool {
+        teams_core::stored_chat_settings(&context.backend.store)
+            .settings()
+            .read_receipts
+    }
+
+    /// What a newly opened switch shows: the newest choice, or what Teams has.
+    fn shown(&self, context: &Ctx) -> bool {
+        self.latest.get().unwrap_or_else(|| Self::stored(context))
+    }
+
+    fn show_on(&self, switch: &adw::SwitchRow, handler: glib::SignalHandlerId) {
+        let mut switches = self.switches.borrow_mut();
+        switches.retain(|(switch, _)| switch.upgrade().is_some());
+        switches.push((switch.downgrade(), handler));
+    }
+
+    /// The switches show `on` without saving it.
+    fn show(&self, on: bool) {
+        for (switch, handler) in self.switches.borrow().iter() {
+            if let Some(switch) = switch.upgrade() {
+                switch.block_signal(handler);
+                switch.set_active(on);
+                switch.unblock_signal(handler);
+            }
+        }
+    }
+
+    fn choose(context: &Ctx, on: bool) {
+        let saves = &context.read_receipts;
+        let running = saves.latest.replace(Some(on)).is_some();
+        saves.next.set(Some(on));
+        if running {
+            return;
+        }
+        let context = context.clone();
+        glib::spawn_future_local(async move {
+            let saves = &context.read_receipts;
+            while let Some(on) = saves.next.take() {
+                if on == Self::stored(&context) {
+                    continue;
+                }
+                let (saved, reply) = async_channel::bounded(1);
+                context.backend.send(Command::SetReadReceipts { on, saved });
+                if !reply.recv().await.unwrap_or(false) {
+                    // Rolled back: later choices go with it, the toast says it failed.
+                    saves.next.set(None);
+                }
+            }
+            saves.latest.set(None);
+            saves.show(Self::stored(&context));
+        });
+    }
+}
+
+/// The field of `CameraEffects` a switch of Preferences › Devices turns on and off.
+type EffectField = fn(&mut calling::CameraEffects) -> &mut bool;
 
 fn switch_row(title: &str, subtitle: Option<&str>, active: bool) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
@@ -151,15 +224,16 @@ fn general_page(
     let read_receipts = switch_row(
         "Read Receipts",
         Some("Let people know when you've seen their messages and know when they've seen yours"),
-        teams_core::stored_chat_settings(&context.backend.store)
-            .settings()
-            .read_receipts,
+        context.read_receipts.shown(context),
     );
     {
-        let backend = context.backend.clone();
-        read_receipts.connect_active_notify(move |row| {
-            backend.send(Command::SetReadReceipts(row.is_active()))
+        let weak = Rc::downgrade(context);
+        let handler = read_receipts.connect_active_notify(move |row| {
+            if let Some(context) = weak.upgrade() {
+                ReadReceipts::choose(&context, row.is_active());
+            }
         });
+        context.read_receipts.show_on(&read_receipts, handler);
     }
     let chats = adw::PreferencesGroup::builder()
         .title("Chats and Channels")
@@ -245,16 +319,6 @@ fn effect_rows(calls: &Rc<CallUi>) -> Vec<gtk::Widget> {
         let calls = calls.clone();
         background.connect_activated(move |row| calls.show_backgrounds(row));
     }
-    {
-        let row = background.downgrade();
-        calls.watch_look(move || {
-            let (Some(row), Some(text)) = (row.upgrade(), name()) else {
-                return false;
-            };
-            row.set_subtitle(&text);
-            true
-        });
-    }
     let effects = calls.look().effects;
     let mirror = switch_row(
         "Mirror My Video",
@@ -271,34 +335,83 @@ fn effect_rows(calls: &Rc<CallUi>) -> Vec<gtk::Widget> {
         .selected(effects::soft_focus_level(effects.soft_focus_strength) as u32)
         .visible(effects.soft_focus)
         .build();
-    let save = {
-        let calls = calls.clone();
-        let (mirror, framing, brightness, soft_focus, strength) = (
-            mirror.clone(),
-            framing.clone(),
-            brightness.clone(),
-            soft_focus.clone(),
-            strength.clone(),
-        );
-        Rc::new(move || {
-            strength.set_visible(soft_focus.is_active());
-            let level = effects::SOFT_FOCUS_LEVELS
-                .get(strength.selected() as usize)
-                .map_or(calling::effects::SOFT_FOCUS_DEFAULT, |(_, level)| *level);
-            calls.set_effects(calling::CameraEffects {
-                mirror: mirror.is_active(),
-                auto_framing: framing.is_active(),
-                adjust_brightness: brightness.is_active(),
-                soft_focus: soft_focus.is_active(),
-                soft_focus_strength: level,
-            });
-        })
-    };
-    for row in [&mirror, &framing, &brightness, &soft_focus] {
-        let save = save.clone();
-        row.connect_active_notify(move |_| save());
+    // Each switch changes only its own effect, so a change made elsewhere (the call's camera
+    // menu, Turn Off Effects) is not undone by the next toggle here.
+    let switches: [(&adw::SwitchRow, EffectField); 4] = [
+        (&mirror, |effects| &mut effects.mirror),
+        (&framing, |effects| &mut effects.auto_framing),
+        (&brightness, |effects| &mut effects.adjust_brightness),
+        (&soft_focus, |effects| &mut effects.soft_focus),
+    ];
+    for (row, field) in switches {
+        let calls = Rc::downgrade(calls);
+        row.connect_active_notify(move |row| {
+            let Some(calls) = calls.upgrade() else {
+                return;
+            };
+            let mut changed = calls.look().effects;
+            if *field(&mut changed) != row.is_active() {
+                *field(&mut changed) = row.is_active();
+                calls.set_effects(changed);
+            }
+        });
     }
-    strength.connect_selected_notify(move |_| save());
+    {
+        let calls = Rc::downgrade(calls);
+        strength.connect_selected_notify(move |row| {
+            let (Some(calls), Some((_, level))) = (
+                calls.upgrade(),
+                effects::SOFT_FOCUS_LEVELS.get(row.selected() as usize),
+            ) else {
+                return;
+            };
+            let mut changed = calls.look().effects;
+            if effects::soft_focus_level(changed.soft_focus_strength) != row.selected() as usize {
+                changed.soft_focus_strength = *level;
+                calls.set_effects(changed);
+            }
+        });
+    }
+    // The rows follow every change of the look, wherever it was made.
+    {
+        let rows = (
+            background.downgrade(),
+            [
+                mirror.downgrade(),
+                framing.downgrade(),
+                brightness.downgrade(),
+                soft_focus.downgrade(),
+            ],
+            strength.downgrade(),
+        );
+        let calls_weak = Rc::downgrade(calls);
+        calls.watch_look(move || {
+            let (Some(calls), Some(background), Some(strength)) =
+                (calls_weak.upgrade(), rows.0.upgrade(), rows.2.upgrade())
+            else {
+                return false;
+            };
+            let (text, effects) = {
+                let look = calls.look();
+                (look.library.name(&look.pick), look.effects)
+            };
+            background.set_subtitle(&text);
+            let actives = [
+                effects.mirror,
+                effects.auto_framing,
+                effects.adjust_brightness,
+                effects.soft_focus,
+            ];
+            for (row, active) in rows.1.iter().zip(actives) {
+                if let Some(row) = row.upgrade() {
+                    row.set_active(active);
+                }
+            }
+            strength.set_selected(effects::soft_focus_level(effects.soft_focus_strength) as u32);
+            strength.set_visible(effects.soft_focus);
+            true
+        });
+    }
     vec![
         background.upcast(),
         mirror.upcast(),

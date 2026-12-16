@@ -22,6 +22,8 @@ const IMAGE_MAX: (i32, i32) = (360, 270);
 /// Pictures whose size the message does not say.
 const IMAGE_DEFAULT: (i32, i32) = (320, 180);
 const FILE_CARD_WIDTH: i32 = 280;
+/// A link of a kind that is not opened (`open_link`); own text.
+const LINK_REFUSED: &str = "This link can't be opened";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum State {
@@ -105,13 +107,41 @@ impl Downloads {
     }
 }
 
+/// Opens a link from Teams data (a message, a file, a recording, a call's whiteboard) in the
+/// desktop's handler, after Rusty Teams' `open_url`: only links `open_link::openable_url`
+/// allows; anything else (files, shares, local handlers) is refused with a toast.
 pub(super) fn open_in_browser(widget: &impl IsA<gtk::Widget>, url: &str) {
+    let Some(url) = crate::open_link::openable_url(url) else {
+        log::info!(
+            "refused to open a link: {}",
+            crate::open_link::scheme_of(url)
+        );
+        toast_near(widget.upcast_ref(), LINK_REFUSED);
+        return;
+    };
     let window = widget.root().and_downcast::<gtk::Window>();
-    gtk::UriLauncher::new(url).launch(window.as_ref(), gio::Cancellable::NONE, |result| {
+    gtk::UriLauncher::new(&url).launch(window.as_ref(), gio::Cancellable::NONE, |result| {
         if let Err(error) = result {
             log::warn!("link not opened: {error}");
         }
     });
+}
+
+/// A toast in the window that shows `widget`: its own overlay, or the window's when `widget` is
+/// the window (the main and call windows have their overlay as content).
+fn toast_near(widget: &gtk::Widget, text: &str) {
+    let overlay = widget
+        .ancestor(adw::ToastOverlay::static_type())
+        .or_else(|| {
+            widget
+                .root()
+                .and_downcast::<adw::ApplicationWindow>()
+                .and_then(|window| window.content())
+        })
+        .and_downcast::<adw::ToastOverlay>();
+    if let Some(overlay) = overlay {
+        overlay.add_toast(adw::Toast::new(text));
+    }
 }
 
 fn show_in_folder(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {

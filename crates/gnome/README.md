@@ -54,7 +54,9 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   links, lists, code, quotes, tables as text), reactions, edited and importance labels
 - Pictures in messages (click opens the image viewer) and file cards: a click downloads into
   Downloads with progress, the next click shows it in its folder; Open in browser and Copy link.
-  Loop components open in the browser
+  Loop components open in the browser. Links from Teams data (messages, files, recordings, a
+  call's whiteboard) open only as Rusty Teams' `openable_url` allows (web, mail, phone, Teams,
+  Office documents on https); others, such as files or shares, are refused with a toast
 - Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,
   in "This week" and "Earlier", downloading like the cards
 - A channel's files, its SharePoint library (Teams' Files tab), in the same dialog: "In Library"
@@ -83,11 +85,12 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   and answers in the thread in a channel. Delete leaves "This message has been deleted." with
   Undo. A click on a reaction under a message adds yours or takes it back
 - "Name is typing..." under the messages, and Teams hears when you type (every 20 seconds at most)
-- Read receipts in chats, as in Rusty Teams: under your last message "Sent" (a check) until
-  someone read up to it, then "Seen" with the time in a 1:1 chat, "Seen by" the names or "Seen
-  by everyone" in a group (an eye; who saw it when in the tooltip). Meeting chats only say Sent.
-  Read when a chat opens and live after Teams' read receipt events. Preferences › General ›
-  Read Receipts is Teams' own setting, saved to the account; while it is off none show
+- Read receipts in chats, as in Rusty Teams: beside each message you sent a small check
+  ("Sent") until someone read up to it, then an eye: "Seen" in a 1:1 chat, "Seen by" the names
+  or "Seen by everyone" in a group, in Rusty Teams' words as its tooltip and for screen readers.
+  Meeting chats only say Sent. Read when a chat opens and live after Teams' read receipt events.
+  Preferences › General › Read Receipts is Teams' own setting, saved to the account (one save
+  at a time; a save Teams refuses puts the switch back, with a toast); while it is off none show
 - Attach (or drop files on the conversation): files go up with the message, into your OneDrive
   for chats and the channel's folder for channels, as Teams does; a bar above the box shows
   each file's upload
@@ -137,9 +140,11 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   up to six of your own (Add Image…, a JPG or PNG from the file chooser). Microsoft's pictures
   are downloaded at run time into `~/.local/share/conflux/call-backgrounds` (nothing of
   Microsoft's ships with the app); until a chosen one is there the camera stays covered.
-  Preferences › Devices also has the effect switches, Soft Focus Strength (Low, Medium, High) and
-  a camera test, which runs only while the page is shown and says when the call holds the
-  camera. The choice is saved per account under Rusty Teams' keys and applies from the start of
+  Preferences › Devices also has the effect switches (they follow changes made in a call, and
+  each changes only its own effect), Soft Focus Strength (Low, Medium, High) and a camera test,
+  which runs only while the page is shown, gives the camera to a call that starts ("Camera is in
+  use by the call") and takes it back when the call ends. A picture that cannot be used keeps
+  the camera covered and the pre-join preview and the camera test say so. The choice is saved per account under Rusty Teams' keys and applies from the start of
   every call, on the pre-join preview and in the camera test. The effects work on the camera's
   frames only while some are on, and stop with the camera; framing, brightness,
   soft focus and the background go to the others too, the mirror only to your own view
@@ -294,7 +299,7 @@ camera is a test pattern: the pre-join preview, the camera test and your video i
 run it through the real effects (segmentation, blur, picture, framing, brightness, soft focus,
 mirror), but the person model finds no person in it, so Blur and pictures cover most of the
 pattern rather than a person's surroundings. Its twelve background pictures are made-up
-gradients written to the temporary folder (`conflux-demo-backgrounds`). In a demo meeting the
+gradients painted into the demo's own temporary folder, removed when the app quits. In a demo meeting the
 first person shares a whiteboard (example.com) from 5 to 60 seconds in, under the screen share,
 and More › Whiteboard opens a made-up example.com board. The Weekly sync chat's Recap has its last three meetings, a week apart, each with its
 "Recording is ready" line in the chat: the oldest

@@ -545,6 +545,6 @@ button.reaction.mine {
   padding: 2px;
 }
 
-.receipt {
-  font-size: 0.8em;
+.receipt.seen {
+  color: var(--accent-color);
 }

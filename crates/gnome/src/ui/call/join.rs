@@ -164,6 +164,17 @@ impl CameraPreview {
     fn failure(&self) -> Option<String> {
         self.failure.lock().expect("preview failure").clone()
     }
+
+    /// The chosen picture could not be used: the camera stays covered and the preview says so,
+    /// as Rusty Teams' pre-join and Settings previews (`background_failed`).
+    fn background_failed(&self) -> bool {
+        self.applier.failed()
+    }
+}
+
+/// Rusty Teams' `BACKGROUND_IMAGE_FAILED_NOTICE` in the previews.
+fn background_failed_text() -> String {
+    super::model::notice_text(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)
 }
 
 impl CallUi {
@@ -611,6 +622,9 @@ impl CallUi {
                 if let Some(detail) = preview.failure() {
                     failed.set_label(&format!("Camera could not start: {detail}"));
                     stage.set_visible_child_name("failed");
+                } else if preview.background_failed() {
+                    failed.set_label(&background_failed_text());
+                    stage.set_visible_child_name("failed");
                 } else if let Some(texture) = preview.latest().and_then(texture) {
                     picture.set_paintable(Some(&texture));
                     stage.set_visible_child_name("video");
@@ -688,6 +702,8 @@ impl CallUi {
         stage.add_named(&status, Some("status"));
         stage.update_property(&[gtk::accessible::Property::Label("Camera preview")]);
         let painter: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+        // Whether the shown state is "Camera is in use by the call".
+        let blocked = Rc::new(Cell::new(false));
         let stop = {
             let (preview, painter) = (preview.clone(), painter.clone());
             move || {
@@ -698,11 +714,12 @@ impl CallUi {
             }
         };
         let start: Rc<dyn Fn()> = {
-            let (calls, stage, status, stop) = (
+            let (calls, stage, status, stop, blocked) = (
                 Rc::downgrade(self),
                 stage.clone(),
                 status.clone(),
                 stop.clone(),
+                blocked.clone(),
             );
             Rc::new(move || {
                 stop();
@@ -710,7 +727,8 @@ impl CallUi {
                     return;
                 };
                 stage.set_visible_child_name("status");
-                if this.in_call() {
+                blocked.set(this.in_call());
+                if blocked.get() {
                     status.set_label(CAMERA_IN_USE);
                     return;
                 }
@@ -731,6 +749,9 @@ impl CallUi {
                     if let Some(detail) = preview.failure() {
                         status.set_label(&format!("Camera could not start: {detail}"));
                         stage.set_visible_child_name("status");
+                    } else if preview.background_failed() {
+                        status.set_label(&background_failed_text());
+                        stage.set_visible_child_name("status");
                     } else if let Some(texture) = preview.latest().and_then(texture) {
                         picture.set_paintable(Some(&texture));
                         stage.set_visible_child_name("video");
@@ -745,6 +766,26 @@ impl CallUi {
             stage.connect_map(move |_| start());
         }
         stage.connect_unmap(move |_| stop());
+        // A call starting takes the camera from the test, and the test takes it back after the
+        // call while the page is still shown, as Rusty Teams' `sync_preview_block`.
+        {
+            let (calls, start, stage) = (
+                Rc::downgrade(self),
+                Rc::downgrade(&start),
+                stage.downgrade(),
+            );
+            self.watch_calls(move || {
+                let (Some(calls), Some(start), Some(stage)) =
+                    (calls.upgrade(), start.upgrade(), stage.upgrade())
+                else {
+                    return false;
+                };
+                if stage.is_mapped() && blocked.get() != calls.in_call() {
+                    start();
+                }
+                true
+            });
+        }
         stage.set_size_request(PREVIEW_NARROW.0, PREVIEW_NARROW.1);
         stage.set_halign(gtk::Align::Center);
         stage.set_margin_top(12);
