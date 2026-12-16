@@ -11,6 +11,7 @@ pub mod demo;
 mod library;
 pub use library::UploadEvent;
 pub mod live;
+mod live_backoff;
 mod org_watch;
 mod recap;
 pub use recap::RecapFile;
@@ -72,6 +73,13 @@ impl Body {
 pub enum Command {
     /// A conversation was opened: fetch what is newer than the cache.
     Open(String),
+    /// One post of a channel was opened (a channel meeting's chat): that post and its replies,
+    /// also when it is older than the channel's cached pages (Rusty Teams'
+    /// `open_channel_thread`).
+    OpenThread {
+        channel_id: String,
+        root_id: String,
+    },
     LoadOlder(String),
     Send {
         conversation_id: String,

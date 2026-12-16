@@ -3,9 +3,10 @@
 //! GNOME app shows today: chats, channels, messages and notifications.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-use chatsvc::{EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent};
+use chatsvc::{EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent, StatusKind};
 use graph::Graph;
 use session::{Session, SessionConfig, Transport};
 use store::Store;
@@ -22,9 +23,25 @@ type Engine = SyncEngine<Graph>;
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
+/// How often the chat list and the folders are read again while live updates are off or
+/// failing, and how soon a failed read is tried again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
+/// The same while live updates arrive (Rusty Teams since b033db8a): pushes carry new messages,
+/// and a reconnect resyncs at once, so this only catches what Teams never pushes.
+const LIVE_REFRESH_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// The chat list alone while live updates arrive: no push carries a read done on another
+/// device, so this clears its unread mark.
+const LIVE_CHATS_INTERVAL: Duration = Duration::from_secs(3 * 60);
+/// How often the sync loop checks which read is due.
+const SYNC_TICK: Duration = Duration::from_secs(60);
+/// Between two chats whose list line is looked up after a sync.
+const LINE_FILL_PAUSE: Duration = Duration::from_millis(500);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
+/// Failed starts in a row double the wait up to this; each start looks up a token in the tab.
+const REALTIME_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// A start counts as working once it stayed up this long, or once something arrived on it.
+const REALTIME_PROVEN_AFTER: Duration = Duration::from_secs(60);
 const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
 const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
@@ -43,6 +60,8 @@ pub(crate) struct Shared {
     transport: Arc<dyn Transport>,
     launcher: Arc<crate::calls::launcher::Launcher>,
     live_retry: Arc<Notify>,
+    /// A finished sign-in: the open org reconnects everything at once.
+    reconnect: Arc<Notify>,
     /// The browser's and the call engine's events, passed on to the open org's channel.
     process: EventSender,
     route: Arc<std::sync::Mutex<EventSender>>,
@@ -75,7 +94,8 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
         });
     }
     let live_retry = Arc::new(Notify::new());
-    let host = BrowserHost::new(account, process.clone(), live_retry.clone());
+    let reconnect = Arc::new(Notify::new());
+    let host = BrowserHost::new(account, process.clone(), reconnect.clone());
     let transport = {
         let _runtime = crate::runtime::runtime().enter();
         host.start(store.clone())
@@ -90,6 +110,7 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
         transport,
         launcher,
         live_retry,
+        reconnect,
         process,
         route,
     };
@@ -114,9 +135,19 @@ pub(super) fn switch(
 }
 
 fn open_store(orgs: &Orgs) -> std::io::Result<Arc<Store>> {
-    Store::open(&crate::paths::data_dir().join(orgs.database_file()))
-        .map(Arc::new)
-        .map_err(|error| std::io::Error::other(error.to_string()))
+    let folder = crate::paths::data_dir();
+    let open = |file: &str| {
+        Store::open(&folder.join(file))
+            .map(Arc::new)
+            .map_err(|error| std::io::Error::other(error.to_string()))
+    };
+    let store = open(&orgs.database_file())?;
+    // As Rusty Teams (`Store::take_app_settings_from`): a guest org's cache keeps its chats, the
+    // app's settings (devices, microphone, join choices) stay in the home org's cache.
+    if orgs.active_guest().is_some() {
+        store.take_app_settings_from(open(crate::orgs::HOME_DATABASE)?);
+    }
+    Ok(store)
 }
 
 fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender) -> Backend {
@@ -253,14 +284,49 @@ async fn supervise(
     });
     tasks.spawn(presence_resubscribe_loop(engine.clone()));
     let (nudge, nudges) = mpsc::unbounded_channel();
+    let network_back = Arc::new(Notify::new());
+    // Live updates arrive: the chat list and folders are read less often.
+    let live = Arc::new(AtomicBool::new(false));
+    tasks.spawn(reconnect_loop(
+        shared.reconnect.clone(),
+        [home.clone(), session.clone()],
+        shared.launcher.clone(),
+        nudge.clone(),
+        shared.live_retry.clone(),
+    ));
     tasks.spawn(realtime_loop(
         session,
         engine.clone(),
         events.clone(),
         nudge,
         shared.live_retry.clone(),
+        network_back.clone(),
+        live.clone(),
     ));
-    refresh_loop(engine, events, nudges).await;
+    refresh_loop(engine, events, nudges, network_back, live).await;
+}
+
+/// A finished sign-in reconnects at once, as Rusty Teams' `reconnect_loop` (97e1a70c): token
+/// waits may start again (Microsoft refused them while the sign-in page showed), the chat list
+/// and folders are read now (pushes may have been missed) and live updates connect again.
+async fn reconnect_loop(
+    reconnect: Arc<Notify>,
+    sessions: [Session; 2],
+    launcher: Arc<crate::calls::launcher::Launcher>,
+    nudge: mpsc::UnboundedSender<Resync>,
+    live_retry: Arc<Notify>,
+) {
+    loop {
+        reconnect.notified().await;
+        for session in &sessions {
+            session.end_token_cooldowns();
+        }
+        launcher.end_token_cooldowns();
+        if nudge.send(Resync::Full).is_err() {
+            return;
+        }
+        live_retry.notify_one();
+    }
 }
 
 /// Reads the account's organizations once per start, retried a few times while sign-in settles,
@@ -398,33 +464,126 @@ async fn watch_presence(engine: &Engine, user_ids: Vec<String>) {
     }
 }
 
+/// What a nudge to the sync loop asks for (Rusty Teams' `Resync`). Nudges that arrive together
+/// are merged into the larger one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Resync {
+    /// The chat list: unread marks, new chats, renames.
+    Chats,
+    /// The chat list and the folders, as on the interval: pushes may have been missed.
+    Full,
+}
+
+/// When the chat list and the folders are read, Rusty Teams' `SyncClock` (b033db8a).
+#[derive(Debug, Default)]
+struct SyncClock {
+    /// The last full read that worked. Cleared by a failed one, so it is tried again.
+    full_ok: Option<Instant>,
+    /// The last full read started, worked or not.
+    full_tried: Option<Instant>,
+    /// The last chat list read that worked, alone or as part of a full read.
+    chats_ok: Option<Instant>,
+    /// The last chat list read started, worked or not.
+    chats_tried: Option<Instant>,
+}
+
+impl SyncClock {
+    /// While live updates are off or failing, a full read every [`REFRESH_INTERVAL`]. While live,
+    /// a full read every [`LIVE_REFRESH_INTERVAL`] and the chat list every [`LIVE_CHATS_INTERVAL`].
+    /// A failed read is tried again after [`REFRESH_INTERVAL`] either way.
+    fn due(&self, live: bool, now: Instant) -> Option<Resync> {
+        // Reads start a moment after their tick, so the next tick comes a little short of them.
+        const SLACK: Duration = Duration::from_secs(5);
+        let due = |at: Option<Instant>, every: Duration| {
+            at.is_none_or(|at| now.saturating_duration_since(at) + SLACK >= every)
+        };
+        let full = due(self.full_tried, REFRESH_INTERVAL)
+            && (!live || due(self.full_ok, LIVE_REFRESH_INTERVAL));
+        if full {
+            Some(Resync::Full)
+        } else if live
+            && due(self.chats_ok, LIVE_CHATS_INTERVAL)
+            && due(self.chats_tried, REFRESH_INTERVAL)
+        {
+            Some(Resync::Chats)
+        } else {
+            None
+        }
+    }
+
+    fn record(&mut self, resync: Resync, started: Instant, chats_ok: bool, folders_ok: bool) {
+        self.chats_tried = Some(started);
+        if chats_ok {
+            self.chats_ok = Some(started);
+        }
+        if resync == Resync::Full {
+            self.full_tried = Some(started);
+            self.full_ok = (chats_ok && folders_ok).then_some(started);
+        }
+    }
+}
+
+/// `network_back`: a read that works after failing wakes a live start waiting out its backoff.
+/// `live`: live updates arrive, so reads are rarer.
 async fn refresh_loop(
     engine: Arc<Engine>,
     events: EventSender,
-    mut nudges: mpsc::UnboundedReceiver<()>,
+    mut nudges: mpsc::UnboundedReceiver<Resync>,
+    network_back: Arc<Notify>,
+    live: Arc<AtomicBool>,
 ) {
-    let mut interval = tokio::time::interval(REFRESH_INTERVAL);
+    let mut sync_failing = false;
+    let mut clock = SyncClock::default();
+    let mut interval = tokio::time::interval(SYNC_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tokio::select! {
-            _ = interval.tick() => {}
-            nudge = nudges.recv() => {
-                if nudge.is_none() {
-                    return;
-                }
-                tokio::time::sleep(REFRESH_SETTLE).await;
-                while nudges.try_recv().is_ok() {}
+        let resync = tokio::select! {
+            _ = interval.tick() => {
+                let Some(resync) = clock.due(live.load(Ordering::SeqCst), Instant::now()) else {
+                    continue;
+                };
+                resync
             }
-        }
+            nudge = nudges.recv() => {
+                let Some(mut resync) = nudge else {
+                    return;
+                };
+                tokio::time::sleep(REFRESH_SETTLE).await;
+                while let Ok(more) = nudges.try_recv() {
+                    resync = resync.max(more);
+                }
+                resync
+            }
+        };
+        let started = Instant::now();
         match engine.refresh_sidebar().await {
             Ok(_) => {
+                if std::mem::take(&mut sync_failing) {
+                    network_back.notify_waiters();
+                }
                 emit(&events, Event::Connection(Connection::Online));
                 emit(&events, Event::SidebarChanged);
-                if let Err(error) = engine.refresh_folders().await {
+                // Listed chats get their line without being opened (Rusty Teams' 7242543c);
+                // stops once this org's window is gone.
+                let (line_engine, line_events) = (engine.clone(), events.clone());
+                tokio::spawn(async move {
+                    line_engine
+                        .fill_unknown_lines(LINE_FILL_PAUSE, || !line_events.is_closed())
+                        .await
+                });
+                if resync == Resync::Chats {
+                    clock.record(resync, started, true, false);
+                    continue;
+                }
+                let folders = engine.refresh_folders().await;
+                clock.record(resync, started, true, folders.is_ok());
+                if let Err(error) = folders {
                     log::debug!("chat folders not refreshed: {error}");
                 }
             }
             Err(error) => {
+                clock.record(resync, started, false, false);
+                sync_failing = true;
                 log::warn!("sidebar refresh failed: {error}");
                 let connection = connection_for_core(&error);
                 let wait = retry_after(&connection);
@@ -439,23 +598,53 @@ async fn realtime_loop(
     session: Session,
     engine: Arc<Engine>,
     events: EventSender,
-    nudge: mpsc::UnboundedSender<()>,
+    nudge: mpsc::UnboundedSender<Resync>,
     live_retry: Arc<Notify>,
+    network_back: Arc<Notify>,
+    live: Arc<AtomicBool>,
 ) {
+    // Failed starts back off, as Rusty Teams' since 85bd0e43.
+    let mut failed_starts = 0u32;
     loop {
         let config = RealtimeConfig {
             initially_active: true,
             retry: Some(live_retry.clone()),
             ..RealtimeConfig::default()
         };
-        match Realtime::start_with(&session, config).await {
+        let (start, woke) =
+            super::live_backoff::noticing_resume(Realtime::start_with(&session, config)).await;
+        if woke {
+            failed_starts = 0;
+        }
+        match start {
             Ok(mut realtime) => {
                 log::info!("live updates connected");
-                let _ = nudge.send(());
+                let started = tokio::time::Instant::now();
+                let mut proven = false;
+                // Each start reads everything again; inside it, pushes missed since a drop.
+                let _ = nudge.send(Resync::Full);
+                let mut gap = false;
                 // The feed is read once connected, then again on each push to it.
                 let activity = engine.clone();
                 tokio::spawn(async move { activity.refresh_activity().await });
                 while let Some(event) = realtime.recv().await {
+                    if !proven && proves_live(&event) {
+                        proven = true;
+                        failed_starts = 0;
+                    }
+                    match &event {
+                        RealtimeEvent::Message(_) => live.store(true, Ordering::SeqCst),
+                        RealtimeEvent::Status(status) => {
+                            live.store(
+                                live_after(status.kind, live.load(Ordering::SeqCst)),
+                                Ordering::SeqCst,
+                            );
+                            if let Some(resync) = resync_after(status.kind, &mut gap) {
+                                let _ = nudge.send(resync);
+                            }
+                        }
+                        _ => {}
+                    }
                     match event {
                         RealtimeEvent::Message(message) => {
                             if message.conversation_id.as_deref() == Some(chatsvc::ACTIVITY_FEED_ID)
@@ -513,26 +702,117 @@ async fn realtime_loop(
                         }
                     }
                 }
-                log::info!("live updates disconnected, reconnecting");
+                live.store(false, Ordering::SeqCst);
+                // A start that drops before it worked counts as a failed one, or it would loop
+                // at the base wait.
+                if start_worked(proven, started.elapsed()) {
+                    failed_starts = 0;
+                } else {
+                    failed_starts = failed_starts.saturating_add(1);
+                }
+                log::info!(
+                    "live updates disconnected, reconnecting in {} s",
+                    realtime_retry(failed_starts).as_secs()
+                );
             }
             Err(error) => {
-                log::warn!("live updates did not start: {error}");
+                live.store(false, Ordering::SeqCst);
+                failed_starts = failures_after_error(failed_starts, awaits_sign_in(&error));
+                log::warn!(
+                    "live updates did not start (try {failed_starts}, next in {} s): {error}",
+                    realtime_retry(failed_starts).as_secs()
+                );
                 if session::is_consumer_token_refused(&error.to_string()) {
                     emit(&events, Event::Connection(Connection::UnsupportedAccount));
                 }
             }
         }
+        let wait = super::live_backoff::jittered(realtime_retry(failed_starts));
         tokio::select! {
-            _ = tokio::time::sleep(REALTIME_RETRY) => {}
-            _ = live_retry.notified() => {}
+            resumed = super::live_backoff::sleep_noticing_resume(wait) => {
+                if resumed {
+                    failed_starts = 0;
+                }
+            }
+            // A finished sign-in, or a sync that works again after failing: the network is back.
+            _ = live_retry.notified() => failed_starts = 0,
+            _ = network_back.notified() => failed_starts = 0,
         }
     }
 }
 
+/// Whether pushes arrive after this status (Rusty Teams' `live_after`).
+fn live_after(kind: StatusKind, live: bool) -> bool {
+    match kind {
+        StatusKind::Connected => true,
+        // An error can mean pushes stopped while the socket stays up (a failed registration), so
+        // fall back to the 120 s cadence until the next connect.
+        StatusKind::Disconnected | StatusKind::Error => false,
+        StatusKind::MessageLoss => live,
+    }
+}
+
+/// The read a status inside one live start asks for (Rusty Teams' `LiveGap`, cc22327d): all of
+/// it after a connect that follows a drop (`gap`), or after a message loss. The start itself
+/// already read everything, so its first connect asks for nothing.
+fn resync_after(kind: StatusKind, gap: &mut bool) -> Option<Resync> {
+    match kind {
+        StatusKind::Connected => std::mem::take(gap).then_some(Resync::Full),
+        StatusKind::MessageLoss => Some(Resync::Full),
+        StatusKind::Disconnected | StatusKind::Error => {
+            *gap = true;
+            None
+        }
+    }
+}
+
+/// Anything but a status that is not Connected shows the connection carries pushes.
+fn proves_live(event: &RealtimeEvent) -> bool {
+    match event {
+        RealtimeEvent::Status(status) => status.kind == StatusKind::Connected,
+        _ => true,
+    }
+}
+
+fn start_worked(proven: bool, up_for: Duration) -> bool {
+    proven || up_for >= REALTIME_PROVEN_AFTER
+}
+
+/// The session was refused, or its tab shows the sign-in page after that: a finished sign-in
+/// brings live updates back (`reconnect_loop`), so the wait stays short.
+fn awaits_sign_in(error: &chatsvc::Error) -> bool {
+    matches!(
+        error,
+        chatsvc::Error::Session(inner)
+            if inner.refresh_refused() || matches!(inner, session::Error::LoginRequired(_))
+    )
+}
+
+fn failures_after_error(failed_starts: u32, awaits_sign_in: bool) -> u32 {
+    if awaits_sign_in {
+        1
+    } else {
+        failed_starts.saturating_add(1)
+    }
+}
+
+/// The wait before the next start; after a start that worked and then ended, the base wait.
+fn realtime_retry(failed_starts: u32) -> Duration {
+    super::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts)
+}
+
 /// New or changed message: fetch it into the cache; a new one from someone else may notify.
+/// The chat list read a live event asks for (Rusty Teams' `event_resync`). A new message or a
+/// thread change can mark a chat unread, rename it or add it; the folders only change on the
+/// interval or after a reconnect.
+fn event_resync(kind: EventKind, unknown: bool) -> Option<Resync> {
+    (unknown || matches!(kind, EventKind::NewMessage | EventKind::ThreadUpdate))
+        .then_some(Resync::Chats)
+}
+
 async fn handle_message_event(
     engine: Arc<Engine>,
-    nudge: mpsc::UnboundedSender<()>,
+    nudge: mpsc::UnboundedSender<Resync>,
     events: EventSender,
     event: MessageEvent,
 ) {
@@ -547,11 +827,16 @@ async fn handle_message_event(
         (EventKind::MessageUpdate | EventKind::NewMessage, _) => {
             engine.fetch_newer(&conversation_id).await.map(|_| ())
         }
-        _ => return,
+        _ => {
+            if let Some(resync) = event_resync(event.kind, false) {
+                let _ = nudge.send(resync);
+            }
+            return;
+        }
     };
     let unknown = matches!(outcome, Err(teams_core::Error::UnknownConversation(_)));
-    if unknown || event.kind == EventKind::NewMessage {
-        let _ = nudge.send(());
+    if let Some(resync) = event_resync(event.kind, unknown) {
+        let _ = nudge.send(resync);
     }
     if outcome.is_err() || event.kind != EventKind::NewMessage {
         return;
@@ -648,6 +933,14 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::Open(id) => {
             if let Err(error) = engine.fetch_newer(&id).await {
                 log::warn!("conversation not refreshed: {error}");
+            }
+        }
+        Command::OpenThread {
+            channel_id,
+            root_id,
+        } => {
+            if let Err(error) = engine.open_channel_thread(&channel_id, &root_id).await {
+                log::warn!("channel thread not refreshed: {error}");
             }
         }
         Command::LoadOlder(id) => {
@@ -980,4 +1273,138 @@ async fn send_uploading(
         }
     };
     sent.map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(start: Instant, seconds: u64) -> Instant {
+        start + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn sync_clock_reads_fully_every_two_minutes_until_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        assert_eq!(clock.due(false, start), Some(Resync::Full));
+        clock.record(Resync::Full, start, true, true);
+        assert_eq!(clock.due(false, after(start, 60)), None);
+        assert_eq!(clock.due(false, after(start, 119)), Some(Resync::Full));
+    }
+
+    #[test]
+    fn sync_clock_reads_the_chat_list_every_three_minutes_and_all_every_ten_while_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        assert_eq!(clock.due(true, start), Some(Resync::Full));
+        clock.record(Resync::Full, start, true, true);
+        assert_eq!(clock.due(true, after(start, 120)), None);
+        assert_eq!(clock.due(true, after(start, 180)), Some(Resync::Chats));
+        clock.record(Resync::Chats, after(start, 180), true, false);
+        assert_eq!(clock.due(true, after(start, 300)), None);
+        assert_eq!(clock.due(true, after(start, 360)), Some(Resync::Chats));
+        // A chat list read for a new message counts too.
+        clock.record(Resync::Chats, after(start, 340), true, false);
+        assert_eq!(clock.due(true, after(start, 360)), None);
+        assert_eq!(clock.due(true, after(start, 599)), Some(Resync::Full));
+    }
+
+    #[test]
+    fn a_failed_read_is_tried_again_after_two_minutes_while_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        clock.record(Resync::Full, start, true, true);
+        clock.record(Resync::Chats, after(start, 180), false, false);
+        assert_eq!(clock.due(true, after(start, 240)), None);
+        assert_eq!(clock.due(true, after(start, 299)), Some(Resync::Chats));
+        // A reconnect's full read whose folders fail is tried again on the two minute cadence.
+        clock.record(Resync::Full, after(start, 300), true, false);
+        assert_eq!(clock.due(true, after(start, 360)), None);
+        assert_eq!(clock.due(true, after(start, 420)), Some(Resync::Full));
+        clock.record(Resync::Full, after(start, 420), true, true);
+        assert_eq!(clock.due(true, after(start, 540)), None);
+    }
+
+    #[test]
+    fn a_drop_or_message_loss_inside_a_start_reads_everything_again() {
+        let mut gap = false;
+        assert_eq!(resync_after(StatusKind::Connected, &mut gap), None);
+        assert_eq!(resync_after(StatusKind::Disconnected, &mut gap), None);
+        assert_eq!(
+            resync_after(StatusKind::Connected, &mut gap),
+            Some(Resync::Full)
+        );
+        assert_eq!(resync_after(StatusKind::Connected, &mut gap), None);
+        assert_eq!(
+            resync_after(StatusKind::MessageLoss, &mut gap),
+            Some(Resync::Full)
+        );
+        assert_eq!(resync_after(StatusKind::Error, &mut gap), None);
+        assert_eq!(
+            resync_after(StatusKind::Connected, &mut gap),
+            Some(Resync::Full)
+        );
+        assert!(!live_after(StatusKind::Error, true));
+        assert!(live_after(StatusKind::MessageLoss, true));
+        assert!(!live_after(StatusKind::MessageLoss, false));
+    }
+
+    #[test]
+    fn new_messages_and_thread_changes_read_the_chat_list() {
+        assert_eq!(
+            event_resync(EventKind::NewMessage, false),
+            Some(Resync::Chats)
+        );
+        assert_eq!(
+            event_resync(EventKind::ThreadUpdate, false),
+            Some(Resync::Chats)
+        );
+        assert_eq!(event_resync(EventKind::MessageUpdate, false), None);
+        assert_eq!(
+            event_resync(EventKind::MessageUpdate, true),
+            Some(Resync::Chats)
+        );
+        assert!(Resync::Full.max(Resync::Chats) == Resync::Full);
+    }
+
+    #[test]
+    fn a_start_that_drops_at_once_still_backs_off() {
+        assert!(!start_worked(false, Duration::from_secs(5)));
+        assert!(start_worked(false, REALTIME_PROVEN_AFTER));
+        assert!(start_worked(true, Duration::ZERO));
+        assert_eq!(realtime_retry(0), REALTIME_RETRY);
+        assert_eq!(realtime_retry(3), REALTIME_RETRY * 4);
+        assert_eq!(realtime_retry(30), REALTIME_RETRY_MAX);
+    }
+
+    #[test]
+    fn a_start_that_awaits_a_sign_in_keeps_the_base_wait() {
+        let failed = |error| awaits_sign_in(&chatsvc::Error::Session(error));
+        assert!(failed(session::Error::LoginRequired("x".into())));
+        assert!(failed(session::Error::NoFreshToken {
+            scope: "s".into(),
+            detail: "invalid_grant".into(),
+        }));
+        assert!(!failed(session::Error::NoAppTab));
+        let mut failed_starts = 0;
+        for _ in 0..4 {
+            failed_starts = failures_after_error(failed_starts, true);
+        }
+        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY);
+        failed_starts = failures_after_error(failed_starts, false);
+        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY * 2);
+    }
+
+    #[test]
+    fn only_a_connected_status_or_a_push_proves_the_connection() {
+        let status = |kind| {
+            RealtimeEvent::Status(chatsvc::StatusEvent {
+                kind,
+                detail: String::new(),
+            })
+        };
+        assert!(proves_live(&status(StatusKind::Connected)));
+        assert!(!proves_live(&status(StatusKind::Disconnected)));
+    }
 }

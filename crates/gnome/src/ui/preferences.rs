@@ -12,10 +12,15 @@ use super::Ctx;
 use super::call::CallUi;
 use super::device_row::DeviceRow;
 use crate::backend::Command;
-use crate::settings::{self, Settings};
+use crate::settings::{self, ChannelPostOrder, Settings};
 
 const MUSIC_MODE_NOTE: &str = "Off while music mode is on";
 const NOISE_DETAIL: &str = "Removes background noise from your microphone";
+/// Rusty Teams' Settings › Chats › Channel posts, in the order of its choices.
+const CHANNEL_POST_ORDERS: [(&str, ChannelPostOrder); 2] = [
+    ("Newest Activity First", ChannelPostOrder::NewestFirst),
+    ("Oldest First", ChannelPostOrder::OldestFirst),
+];
 
 fn switch_row(title: &str, subtitle: Option<&str>, active: bool) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
@@ -111,6 +116,35 @@ fn general_page(
         let save = save.clone();
         row.connect_active_notify(move |_| save());
     }
+
+    let post_order = adw::ComboRow::builder()
+        .title("Channel Posts")
+        .subtitle("Order of posts in a channel's Posts feed")
+        .model(&gtk::StringList::new(
+            &CHANNEL_POST_ORDERS.map(|(label, _)| label),
+        ))
+        .selected(
+            CHANNEL_POST_ORDERS
+                .iter()
+                .position(|(_, order)| *order == current.channel_post_order)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    {
+        let (settings, save) = (settings.clone(), save.clone());
+        post_order.connect_selected_notify(move |row| {
+            let Some((_, order)) = CHANNEL_POST_ORDERS.get(row.selected() as usize) else {
+                return;
+            };
+            settings.borrow_mut().channel_post_order = *order;
+            save();
+        });
+    }
+    let chats = adw::PreferencesGroup::builder()
+        .title("Chats and Channels")
+        .build();
+    chats.add(&post_order);
+    page.add(&chats);
 
     if !context.backend.demo {
         let sign_in = adw::ButtonRow::builder()

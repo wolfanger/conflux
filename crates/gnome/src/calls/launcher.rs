@@ -33,6 +33,9 @@ pub struct Launcher {
     default_mic: Mutex<MicSettings>,
     default_camera: Mutex<DeviceChoice>,
     started: AtomicBool,
+    /// The engine's sessions, kept across retries: a fresh session would forget the token
+    /// cooldown.
+    sessions: Arc<OnceCell<(Session, Session)>>,
 }
 
 /// How a call starts: the camera on or off, and whether it runs beside a held call (consult).
@@ -49,7 +52,17 @@ impl Launcher {
             default_mic: Mutex::new(mic),
             default_camera: Mutex::new(camera),
             started: AtomicBool::new(false),
+            sessions: Arc::new(OnceCell::new()),
         })
+    }
+
+    /// After a sign-in, token waits may start again at once, as Rusty Teams' `reconnect_loop`
+    /// lets the sync sessions do.
+    pub fn end_token_cooldowns(&self) {
+        if let Some((session, poll_session)) = self.sessions.get() {
+            session.end_token_cooldowns();
+            poll_session.end_token_cooldowns();
+        }
     }
 
     /// Starts the engine once; later calls do nothing. Rings and ring ends go to `events`.
@@ -58,8 +71,7 @@ impl Launcher {
             return;
         }
         let launcher = self.clone();
-        // Kept across retries: a fresh session would forget the token cooldown.
-        let sessions = Arc::new(OnceCell::new());
+        let sessions = self.sessions.clone();
         crate::runtime::spawn(async move {
             let (engine, mut engine_events) = start_with_retry(
                 || start_engine(transport.clone(), sessions.clone()),

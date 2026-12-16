@@ -65,6 +65,8 @@ pub struct Window {
 struct RecapState {
     listed: crate::recap::Listed<(crate::recap::RecordingsKey, Vec<chatsvc::Occurrence>)>,
     shown: Vec<chatsvc::Occurrence>,
+    /// The open chat's recordings are being listed: `shown` is not known yet.
+    loading: bool,
 }
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -471,6 +473,8 @@ impl Window {
     pub fn apply_settings(&self) {
         let settings = self.settings.borrow();
         self.window.set_hide_on_close(settings.run_in_background);
+        self.conversation
+            .set_post_order(settings.channel_post_order);
     }
 
     pub fn handle(&self, event: Event) {
@@ -1134,7 +1138,11 @@ impl Window {
         let check = self.recap_check.get() + 1;
         self.recap_check.set(check);
         self.recap_button.set_visible(false);
-        self.recap.borrow_mut().shown.clear();
+        {
+            let mut recap = self.recap.borrow_mut();
+            recap.shown.clear();
+            recap.loading = false;
+        }
         let backend = &self.context.backend;
         let meeting_chat = !target.channel
             && backend
@@ -1165,15 +1173,20 @@ impl Window {
             self.recap.clone(),
             self.recap_check.clone(),
         );
+        state.borrow_mut().loading = true;
         glib::spawn_future_local(async move {
-            let occurrences = match backend.recap_occurrences(&id).await {
+            let listed = backend.recap_occurrences(&id).await;
+            let mut state = state.borrow_mut();
+            if recap_check.get() == check {
+                state.loading = false;
+            }
+            let occurrences = match listed {
                 Ok(occurrences) => occurrences,
                 Err(error) => {
                     log::debug!("recordings not listed: {error}");
                     return;
                 }
             };
-            let mut state = state.borrow_mut();
             if let Some(key) = key {
                 state.listed.insert(id, (key, occurrences.clone()));
             }
@@ -1186,7 +1199,29 @@ impl Window {
 
     /// A recording's line, as Rusty Teams' `open_recording`: the Recap at its meeting when the
     /// chat's Recap lists it, else the recording in the browser.
-    fn open_recording(&self, message_id: &str, url: &str) {
+    /// Clicked while the chat's recordings are still being listed, it waits for the list, so it
+    /// does not open the browser where a moment later it would open the Recap.
+    fn open_recording(self: &Rc<Self>, message_id: &str, url: &str) {
+        if self.recap.borrow().loading {
+            let (weak, check) = (Rc::downgrade(self), self.recap_check.get());
+            let (message_id, url) = (message_id.to_owned(), url.to_owned());
+            glib::spawn_future_local(async move {
+                loop {
+                    glib::timeout_future(std::time::Duration::from_millis(100)).await;
+                    let Some(window) = weak.upgrade() else {
+                        return;
+                    };
+                    if window.recap_check.get() != check {
+                        return;
+                    }
+                    if !window.recap.borrow().loading {
+                        window.open_recording(&message_id, &url);
+                        return;
+                    }
+                }
+            });
+            return;
+        }
         let index = crate::recap::occurrence_of(&self.recap.borrow().shown, message_id);
         match (index, self.conversation.target()) {
             (Some(index), Some(target)) => self.open_recap(&target, index),
@@ -1264,6 +1299,11 @@ impl Window {
             self.sidebar.unread_chats(),
             &chrono::Local::now(),
         )
+    }
+
+    /// The dock's count, as Rusty Teams': new Activity and chats with new messages.
+    pub fn badge_count(&self) -> usize {
+        crate::badge::count(self.sidebar.activity_count(), self.sidebar.unread_chats())
     }
 
     /// A status picked in the tray, through the status menu's own action.

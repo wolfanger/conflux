@@ -11,6 +11,7 @@ use store::{MessageImportance, MessageRecord};
 use super::Ctx;
 use crate::format;
 use crate::markup;
+use crate::settings::ChannelPostOrder;
 
 /// Messages from one sender within this gap share a header.
 const GROUP_GAP_MINUTES: i64 = 5;
@@ -250,8 +251,15 @@ pub fn chat_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) 
     rows
 }
 
-/// Channel rows: one card per post with its cached replies under it, oldest post first.
-pub fn channel_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) -> Vec<Row> {
+/// Channel rows: one card per post with its cached replies under it, as Rusty Teams'
+/// `thread_list_rows`: ordered by each post's newest activity (a reply moves its post), newest or
+/// oldest first. No day separators, as there; each time names its day instead.
+pub fn channel_rows(
+    records: &[MessageRecord],
+    me: Option<&str>,
+    today: NaiveDate,
+    order: ChannelPostOrder,
+) -> Vec<Row> {
     let ids: HashSet<&str> = records.iter().map(|r| r.message_id.as_str()).collect();
     let root_of = |record: &MessageRecord| -> Option<String> {
         record
@@ -268,14 +276,26 @@ pub fn channel_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDat
             None => roots.push(record),
         }
     }
-    let mut rows = Vec::new();
-    let mut day: Option<NaiveDate> = None;
-    for root in roots {
-        let root_day = format::local_day(root.created_at);
-        if day != Some(root_day) {
-            rows.push(Row::Day(format::day_label(root_day, today)));
-            day = Some(root_day);
+    let activity = |root: &MessageRecord| {
+        replies
+            .get(&root.message_id)
+            .into_iter()
+            .flatten()
+            .map(|reply| reply.created_at)
+            .fold(root.created_at, DateTime::max)
+    };
+    match order {
+        ChannelPostOrder::NewestFirst => {
+            roots.sort_by_key(|root| std::cmp::Reverse(activity(root)))
         }
+        ChannelPostOrder::OldestFirst => roots.sort_by_key(|root| activity(root)),
+    }
+    let post_item = |record: &MessageRecord, first: bool| MessageItem {
+        time: format::post_time(record.created_at, today),
+        ..item(record, me, first)
+    };
+    let mut rows = Vec::new();
+    for root in roots {
         if is_event(root) {
             rows.extend(event_row(root));
             continue;
@@ -289,11 +309,11 @@ pub fn channel_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDat
             .map(|reply| {
                 let first = !continues(previous.as_ref(), reply);
                 previous = Some((reply.sender_id.clone(), reply.created_at));
-                item(reply, me, first)
+                post_item(reply, first)
             })
             .collect();
         rows.push(Row::Post {
-            root: item(root, me, true),
+            root: post_item(root, true),
             replies: thread,
         });
     }
@@ -984,7 +1004,12 @@ mod tests {
                 Some("missing-root"),
             ),
         ];
-        let rows = channel_rows(&records, None, format::local_day(start));
+        let rows = channel_rows(
+            &records,
+            None,
+            format::local_day(start),
+            ChannelPostOrder::OldestFirst,
+        );
         let posts: Vec<(String, Vec<String>)> = rows
             .iter()
             .filter_map(|row| match row {
@@ -998,11 +1023,41 @@ mod tests {
         assert_eq!(
             posts,
             vec![
-                ("p1".into(), vec!["r1".into()]),
                 ("p2".into(), vec![]),
+                ("p1".into(), vec!["r1".into()]),
                 ("r2".into(), vec![]),
             ]
         );
+    }
+
+    #[test]
+    fn channel_posts_follow_their_newest_activity_in_the_chosen_order() {
+        let start = noon();
+        let records = vec![
+            record("p1", "ann", start, None),
+            record("p2", "bob", start + Duration::minutes(1), None),
+            record("p3", "cat", start + Duration::minutes(2), None),
+            record("r1", "bob", start + Duration::minutes(3), Some("p1")),
+        ];
+        let roots = |order| -> Vec<String> {
+            channel_rows(&records, None, format::local_day(start), order)
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Post { root, .. } => Some(root.id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // The reply makes p1 the newest activity.
+        assert_eq!(roots(ChannelPostOrder::NewestFirst), ["p1", "p3", "p2"]);
+        assert_eq!(roots(ChannelPostOrder::OldestFirst), ["p2", "p3", "p1"]);
+        let rows = channel_rows(
+            &records,
+            None,
+            format::local_day(start),
+            ChannelPostOrder::NewestFirst,
+        );
+        assert!(!rows.iter().any(|row| matches!(row, Row::Day(_))));
     }
 
     #[test]

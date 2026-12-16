@@ -23,6 +23,20 @@ pub fn clock(at: DateTime<Utc>) -> String {
     at.with_timezone(&Local).format("%H:%M").to_string()
 }
 
+/// A channel post's or reply's time, which names its day as the feed has no day separators:
+/// Rusty Teams' `post_time_label`.
+pub fn post_time(at: DateTime<Utc>, today: NaiveDate) -> String {
+    let local = at.with_timezone(&Local);
+    let clock = local.format("%H:%M");
+    match (today - local.date_naive()).num_days() {
+        ..=0 => clock.to_string(),
+        1 => format!("Yesterday {clock}"),
+        2..=6 => format!("{} {clock}", local.format("%a")),
+        _ if local.year() == today.year() => format!("{} {clock}", local.format("%-d %b")),
+        _ => format!("{} {clock}", local.format("%-d %b %Y")),
+    }
+}
+
 /// Day separator in the message list.
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     match (today - day).num_days() {
@@ -65,6 +79,22 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(list_time(earlier, now), "09:05");
+    }
+
+    #[test]
+    fn post_times_name_their_day() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let at = |day: u32, month: u32, year: i32| {
+            Local
+                .with_ymd_and_hms(year, month, day, 9, 5, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        assert_eq!(post_time(at(14, 12, 2026), today), "09:05");
+        assert_eq!(post_time(at(13, 12, 2026), today), "Yesterday 09:05");
+        assert_eq!(post_time(at(10, 12, 2026), today), "Thu 09:05");
+        assert_eq!(post_time(at(2, 3, 2026), today), "2 Mar 09:05");
+        assert_eq!(post_time(at(2, 3, 2025), today), "2 Mar 2025 09:05");
     }
 
     #[test]

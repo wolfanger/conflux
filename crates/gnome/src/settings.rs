@@ -17,6 +17,20 @@ pub struct Settings {
     pub autostart: bool,
     /// Started on login: stay in the background instead of opening the window.
     pub open_in_background: bool,
+    pub channel_post_order: ChannelPostOrder,
+}
+
+/// The order of a channel's posts, Rusty Teams' `ChannelPostOrder` (its Settings › Chats, kept
+/// locally there too): by each post's newest activity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelPostOrder {
+    /// The newest at the bottom, above the box, as in a chat.
+    OldestFirst,
+    /// Teams' Posts feed: the newest activity on top. Also what an unknown value reads as.
+    #[default]
+    #[serde(other)]
+    NewestFirst,
 }
 
 impl Default for Settings {
@@ -26,6 +40,7 @@ impl Default for Settings {
             notifications: true,
             autostart: false,
             open_in_background: true,
+            channel_post_order: ChannelPostOrder::default(),
         }
     }
 }
@@ -130,4 +145,27 @@ fn executable() -> String {
         || crate::PROJECT.to_owned(),
         |path| path.display().to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channel_posts_default_to_newest_first_and_an_unknown_order_keeps_the_rest() {
+        assert_eq!(
+            Settings::default().channel_post_order,
+            ChannelPostOrder::NewestFirst
+        );
+        let old: Settings = serde_json::from_str(r#"{"notifications": false}"#).unwrap();
+        assert_eq!(old.channel_post_order, ChannelPostOrder::NewestFirst);
+        let oldest: Settings =
+            serde_json::from_str(r#"{"channel_post_order": "oldest_first"}"#).unwrap();
+        assert_eq!(oldest.channel_post_order, ChannelPostOrder::OldestFirst);
+        let unknown: Settings =
+            serde_json::from_str(r#"{"notifications": false, "channel_post_order": "sideways"}"#)
+                .unwrap();
+        assert!(!unknown.notifications);
+        assert_eq!(unknown.channel_post_order, ChannelPostOrder::NewestFirst);
+    }
 }

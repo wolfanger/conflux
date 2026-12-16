@@ -49,7 +49,11 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   or item count; a folder opens as a page of its own with a back button. A file downloads like a
   card; the row menu has Open in Browser, Download and Copy Link. Each folder has New Folder…,
   Upload… (several files, with a progress bar) and Open in Browser
-- Channel posts as cards with their replies, Reply and new posts
+- Channel posts as cards with their replies, Reply and new posts. As in Rusty Teams, the Posts
+  feed is ordered by each post's newest activity (a reply moves its post), each time naming its
+  day ("Yesterday 09:20", "Mon 14:05"); Preferences › General › Channel Posts picks Newest
+  Activity First (Teams' default: newest on top, the box to start a post above them) or Oldest
+  First (newest at the bottom, the box below)
 - Formatted messages, as Teams' composer: Format (Ctrl+Shift+X) shows bold, italic, underline,
   strikethrough, code, bulleted and numbered lists, quote and Insert link; Ctrl+B, Ctrl+I and
   Ctrl+U work anyway. With the bar shown Enter starts a new line and Ctrl+Enter sends; lists go
@@ -72,12 +76,24 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 - New chat (pencil button, Ctrl+N): pick people from your chats or the directory in "To:", name a
   group if you like; the first message makes the chat. One person you already chat with gets
   the message in that chat
-- Live updates over the Teams realtime socket, read state synced to Teams
-- Desktop notifications for chats and channel @mentions; clicking one opens the conversation
+- Live updates over the Teams realtime socket, read state synced to Teams. As in Rusty Teams,
+  a live start that fails waits longer each time (up to 5 minutes, with jitter, from the start
+  again after the computer wakes or the network comes back); while live updates arrive the chat
+  list is read every 3 minutes and everything every 10 (else every 2), and a drop or message
+  loss reads everything again. Chats listed without their last line get it after a sync
+- Sign-in, as in Rusty Teams: if the sign-in window does not open, the browser is restarted
+  once, then signed in without a window; a finished sign-in ends the token waits of every
+  session (also the calls') and live updates and a sync start again at once
+- Desktop notifications for chats and channel @mentions; clicking one opens the conversation,
+  also one the lists do not show yet
+- The unread count on the dock icon (Ubuntu Dock, Dash to Dock, Plank, KDE's task manager), over
+  the Unity LauncherEntry D-Bus signal, with Rusty Teams' rule: new activity plus chats with
+  new messages (muted ones left out). Not in `--demo`
 - Audio calls, on the Teams call engine from `crates/calling`:
   - the call button in 1:1 and group chats (Alt+Shift+A); the Echo chat starts Teams' test call
   - a call window, as in Teams: people with a speaking ring and a muted badge, the call's state
-    and length, Mute (Ctrl+Shift+M) and Leave (Ctrl+Shift+H), from any window
+    and length, Mute (Ctrl+Shift+M) and Leave (Ctrl+Shift+H), from any window. While the
+    microphone still starts or did not start, the unmuted Mute button is dimmed and says why
   - push to talk, as in Rusty Teams: hold Ctrl+Space while muted to talk, let go to be muted
     again; "Unmuted – release Ctrl+Space to mute" shows on the stage meanwhile. It works in the
     main window and the call window, not while typing in a text field. Wayland gives apps no
@@ -148,7 +164,8 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   a recording. Listing a chat's recordings reads its whole history, so it runs once per chat and
   session until a new recording arrives. A recording's "Recording is ready" line in the chat has
   Rusty Teams' View Recap, which opens the Recap at that meeting; where the Recap does not list it
-  (or in the chat beside a call), the recording opens in the browser, as Rusty Teams does
+  (or in the chat beside a call), the recording opens in the browser, as Rusty Teams does.
+  Clicked while the chat's recordings are still being listed, it waits for the list
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -164,8 +181,11 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   when they need a new sign-in (also on your picture). Picking one switches to it: its own cache
   (`cache-<tenant id>.sqlite3` beside `cache.sqlite3`), a new Teams session and sync for its
   tenant, and every view reloads. A guest organization has no Calendar tab, chat files go to your
-  home OneDrive and calls keep ringing on the home organization. One that cannot connect offers
-  "Back to <home organization>". The open one is kept in `orgs.json` for the next start
+  home OneDrive and calls keep ringing on the home organization; as in Rusty Teams, its call
+  devices and microphone settings are the home organization's. One that cannot connect offers
+  "Back to <home organization>". The open one is kept in `orgs.json` for the next start. Unlike
+  Rusty Teams, a switch is refused during a call (the call window belongs to the main window), and
+  a guest org that refuses you is left to "Back to" rather than left on its own
 - Calendar, a sidebar tab as in Teams: a month to pick a day (in a narrow window the day's view
   opens, with Back to the month) and the meetings of the next seven days with Join from five
   minutes before the start; Day, Work week, Week and Month views with
@@ -186,10 +206,12 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   status menu's), Notifications (Preferences on that page) and Quit, which asks first during a
   call, in the main window. Clicking the icon (a double click in GNOME) hides or shows the
   window; closing the window then hides it to the tray. Without a tray nothing changes; the icon
-  comes when a tray appears. `--demo` has one too
+  comes when a tray appears. `--demo` has none, as Rusty Teams' demo, so it does not stand in for
+  a real instance
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
-Not yet: Google and CalDAV calendars, personal Teams accounts, Flatpak; from Rusty Teams' calls,
+Not yet: Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
+Teams' calendar picker), personal Teams accounts, Flatpak; from Rusty Teams' calls,
 caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
 (and a held one), as Rusty Teams does; Teams would put it on hold.
 
@@ -205,7 +227,9 @@ follows. The Weekly sync chat's Recap has its last three meetings, a week apart,
 "Recording is ready" line in the chat: the oldest
 recorded only its sound and the older two expire within the week; a download writes a short note
 and Delete takes one out for the session. In Platform Team › General the "Sprint review" post is a running
-channel meeting, joined from its link or the channel's Join. The account is also a guest in
+channel meeting, joined from its link or the channel's Join; the call's Chat button opens that
+post's thread, where replies go, as Rusty Teams sends them (a channel meeting without its post
+has no Chat button). The account is also a guest in
 Northwind Traders (its own chats and a team, two unread in the status menu) and in Fabrikam, which
 asks for a sign-in and offers the way back.
 
@@ -273,9 +297,15 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   StatusNotifierItem over D-Bus through `ksni`, as there (Rusty Teams' `tray-icon` crate needs
   GTK 3 on Linux, which cannot load into a GTK 4 process). It runs on the tokio runtime and
   hands what is picked to the GTK main loop; status items go through the status menu's actions.
-  The item's bus name has the process id, so a demo and a real instance both show. Its icons are
+  The item's bus name has the process id. Its icons are
   `data/icons/hicolor/symbolic/apps/*-symbolic.svg`; from the source tree the host reads them
   there (`IconThemePath`).
+- `badge.rs` is the dock's unread count after `crates/app-base/src/notify/platform/linux_badge.rs`:
+  the `com.canonical.Unity.LauncherEntry` `Update` signal for
+  `application://io.github.wolfanger.Conflux.desktop`, sent on a change and again when a dock
+  (`com.canonical.Unity`) appears.
+- `backend/live_backoff.rs` is `crates/app-state/src/live_backoff.rs` as it is (doubling waits
+  with jitter, noticing a wake from sleep), used by the live start and `backend/org_watch.rs`.
 - Lists use `GtkListBox` over a `gio::ListStore`; `ui::splice_diff` replaces only the changed
   middle of a list, so a new message does not rebuild the rest.
 - App settings live in `~/.config/conflux/settings.json` (no GSettings schema to

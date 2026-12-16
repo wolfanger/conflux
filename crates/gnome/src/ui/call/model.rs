@@ -23,22 +23,114 @@ pub const YOU_ON_HOLD: &str = "You're on hold";
 pub const LOBBY: &str = "Waiting in the lobby…";
 pub const NO_MICROPHONE: &str = "No microphone found";
 pub const NO_CAMERA: &str = "No camera found";
-/// The English text of an engine notice about muting or removing people; other notices pass
-/// through unchanged. The texts are Rusty Teams' (`calls.notice.*` in `en.yml`).
-pub fn notice_text(notice: &str) -> &str {
-    match notice {
-        "calls.notice.mute_participant_failed" => "Could not mute that person",
-        "calls.notice.mute_all_failed" => "Could not mute everyone",
-        "calls.notice.remove_participant_failed" => "Could not remove that person",
-        "calls.notice.caption_language_failed" => "Could not change the spoken language",
-        "calls.notice.consent_first" => "Accept the recording notice first",
-        "calls.notice.recording_join_failed" => "The recording service could not join",
-        "calls.notice.confirm_recording_failed" => "Could not confirm the recording notice",
-        "calls.notice.recording_not_started" => "The recording did not start",
-        "calls.notice.recording_start_failed" => "The recording could not start",
-        "calls.notice.recording_stop_failed" => "The recording could not be stopped",
-        other => other,
-    }
+/// The English text of an engine notice: `calling::notices` sends catalog keys, with details
+/// after `NOTICE_DETAIL_SEP` for `%{detail}` and `%{detail2}`. The texts are Rusty Teams'
+/// (`calls.notice.*` in `crates/app-base/locales/en.yml`). A notice that is no key is shown as it
+/// is.
+pub fn notice_text(notice: &str) -> String {
+    let mut parts = notice.split(calling::notices::NOTICE_DETAIL_SEP);
+    let key = parts.next().unwrap_or_default();
+    let Some(template) = notice_template(key) else {
+        if key.starts_with(NOTICE_PREFIX) {
+            log::warn!("call notice without a text: {key}");
+            return GENERIC_NOTICE.to_owned();
+        }
+        return notice.to_owned();
+    };
+    // A detail can be a key itself (why a share stopped).
+    let detail = |text: Option<&str>| {
+        let text = text.unwrap_or_default();
+        notice_template(text).map_or_else(|| text.to_owned(), str::to_owned)
+    };
+    let (first, second) = (detail(parts.next()), detail(parts.next()));
+    template
+        .replace("%{detail2}", &second)
+        .replace("%{detail}", &first)
+}
+
+const NOTICE_PREFIX: &str = "calls.notice.";
+const GENERIC_NOTICE: &str = "Something went wrong in the call";
+
+fn notice_template(key: &str) -> Option<&'static str> {
+    use calling::notices::*;
+    Some(match key {
+        CONSENT_FIRST_NOTICE => "Accept the recording notice first",
+        ON_HOLD_NOTICE => "Resume the call first",
+        CHANGE_RUNNING_NOTICE => "Another change is still running, try again in a moment",
+        VIDEO_FAILED_NOTICE => "Video could not start, the call stays audio only",
+        SHARE_QUEUED_NOTICE => "Sharing starts in a moment",
+        SHARE_REFUSED_NOTICE => "The other side did not accept the screen share",
+        NOT_CONNECTED_FOR_VIDEO => "Video starts once the call is connected",
+        PORTAL_UNAVAILABLE_NOTICE => "Screen sharing needs a desktop portal on this system",
+        SHARE_SOURCE_GONE_NOTICE => "The shared source is no longer available",
+        CALL_TRANSFERRED_NOTICE => "Call transferred",
+        TRANSFER_FAILED_NOTICE => "The transfer did not go through",
+        RECORDING_JOIN_FAILED_NOTICE => "The recording service could not join",
+        ECHO_TEST_FAILED_NOTICE => "The test call could not start",
+        CAPTIONS_JOIN_FAILED_NOTICE => "The captions service could not join",
+        CAPTION_LANGUAGE_FAILED_NOTICE => "Could not change the spoken language",
+        CAMERA_START_NOTICE => "Camera could not start: %{detail}",
+        CAMERA_RESTART_NOTICE => "Camera could not restart: %{detail}",
+        SHARING_START_NOTICE => "Sharing could not start: %{detail}",
+        RAISE_HAND_FAILED_NOTICE => "Could not raise your hand",
+        LOWER_HAND_FAILED_NOTICE => "Could not lower your hand",
+        LOWER_THAT_HAND_FAILED_NOTICE => "Could not lower that hand",
+        LOWER_ALL_HANDS_FAILED_NOTICE => "Could not lower all hands",
+        CONFIRM_RECORDING_FAILED_NOTICE => "Could not confirm the recording notice",
+        HOLD_FAILED_NOTICE => "Could not put the call on hold",
+        RESUME_FAILED_NOTICE => "Could not resume the call",
+        TRANSFER_NOT_ALLOWED_NOTICE => "This call cannot be transferred",
+        TRANSFER_CALL_FAILED_NOTICE => "Could not transfer the call",
+        TRANSFERRING_NOTICE => "Transferring to %{detail}...",
+        WHITEBOARDS_MEETINGS_ONLY_NOTICE => "Whiteboards belong to meetings",
+        WHITEBOARD_OPEN_FAILED_NOTICE => "The whiteboard could not be opened",
+        REACTION_FAILED_NOTICE => "Could not send the reaction",
+        RECORDING_NOT_STARTED_NOTICE => "The recording did not start",
+        RECORDING_START_FAILED_NOTICE => "The recording could not start",
+        CAPTIONS_START_FAILED_NOTICE => "Captions could not start",
+        HOLD_CHANGE_FAILED_NOTICE => "The hold did not go through",
+        RECORDING_STOP_FAILED_NOTICE => "The recording could not be stopped",
+        BACKGROUND_IMAGE_FAILED_NOTICE => "That background image could not be used",
+        CAMERA_EFFECTS_FAILED_NOTICE => {
+            "Camera effects couldn’t start. Your video stays hidden while a background is selected."
+        }
+        CAMERA_STOPPED_NOTICE => "Camera stopped: %{detail}",
+        SCREEN_SHARE_STOPPED_NOTICE => "Screen share stopped: %{detail}",
+        ADMIT_FAILED_NOTICE => "Could not admit that person",
+        ADMIT_ALL_FAILED_NOTICE => "Could not admit everyone",
+        DENY_FAILED_NOTICE => "Could not deny that person",
+        REMOVE_PARTICIPANT_FAILED_NOTICE => "Could not remove that person",
+        MUTE_PARTICIPANT_FAILED_NOTICE => "Could not mute that person",
+        MUTE_ALL_FAILED_NOTICE => "Could not mute everyone",
+        MEETING_LOCK_FAILED_NOTICE => "Could not change the meeting lock",
+        CHANGE_ROLE_FAILED_NOTICE => "Could not change that role",
+        MIC_SETTING_FAILED_NOTICE => "Could not change that microphone setting",
+        CAMERA_SETTING_FAILED_NOTICE => "Could not change that camera setting",
+        ATTENDEE_SETTINGS_FAILED_NOTICE => "Could not change the attendee settings",
+        INVITE_PERSON_FAILED_NOTICE => "Could not invite that person",
+        SPOTLIGHT_FAILED_NOTICE => "Could not spotlight that person",
+        STOP_SPOTLIGHT_FAILED_NOTICE => "Could not stop the spotlight",
+        CAPTIONS_NO_CHAT_NOTICE => "This call has no chat for the captions and the recording",
+        MIC_DEFAULT_FALLBACK_NOTICE => {
+            "The picked microphone could not be captured while sharing sound, using the default one"
+        }
+        MIC_UNAVAILABLE_SHARING_NOTICE => {
+            "The microphone could not be captured while sharing sound, others cannot hear you"
+        }
+        COMPUTER_SOUND_FAILED_NOTICE => "Computer sound could not start, sharing without it",
+        MIC_PROCESSING_FAILED_NOTICE => {
+            "Microphone processing could not start, using the standard microphone"
+        }
+        MIC_STARTING_NOTICE => "Your microphone is still starting, others cannot hear you yet",
+        MIC_START_FAILED_NOTICE => {
+            "Your microphone could not start, others cannot hear you. Mute and unmute to try again, or pick another microphone."
+        }
+        DEVICE_DISCONNECTED_NOTICE => "%{detail} disconnected.",
+        DEVICE_DISCONNECTED_USING_NOTICE => "%{detail} disconnected. Using %{detail2}.",
+        STOP_REASON_MACOS => "macOS stopped the capture",
+        STOP_REASON_SYSTEM => "the system stopped the capture",
+        _ => return None,
+    })
 }
 
 /// Up to this many people get the large video, as in Rusty Teams' gallery.
@@ -115,6 +207,9 @@ pub struct CallModel {
     pub progress: Option<Progress>,
     pub muted: bool,
     pub listen_only: bool,
+    /// Whether the others hear your microphone when you are not muted: Teams connects the call
+    /// before the microphone records (Rusty Teams' `mic_status`).
+    pub mic_status: calling::MicStatus,
     pub devices: DeviceLists,
     pub input: DeviceChoice,
     pub output: DeviceChoice,
@@ -181,6 +276,7 @@ impl CallModel {
             progress: None,
             muted: false,
             listen_only: false,
+            mic_status: calling::MicStatus::Ready,
             devices: DeviceLists::default(),
             input,
             output,
@@ -248,6 +344,10 @@ impl CallModel {
             }
             CallUpdate::ListenOnly(listen_only) => {
                 self.listen_only = listen_only;
+                Changed::Muted
+            }
+            CallUpdate::Microphone(status) => {
+                self.mic_status = status;
                 Changed::Muted
             }
             CallUpdate::Devices(devices) => {
@@ -411,6 +511,23 @@ impl CallModel {
 
     pub fn can_unmute(&self) -> bool {
         !self.listen_only
+    }
+
+    /// You are not muted, but the others cannot hear you: the microphone still starts or did
+    /// not start. What the mute button says then, as Rusty Teams' `mic_action`.
+    pub fn unheard(&self) -> Option<&'static str> {
+        use calling::MicStatus;
+        use calling::notices::*;
+        let key = match self.mic_status {
+            _ if self.muted || self.hold != HoldState::Active || !self.can_unmute() => {
+                return None;
+            }
+            MicStatus::Ready => return None,
+            MicStatus::Starting => MIC_STARTING_NOTICE,
+            MicStatus::Failed => MIC_START_FAILED_NOTICE,
+            MicStatus::FailedWhileSharing => MIC_UNAVAILABLE_SHARING_NOTICE,
+        };
+        notice_template(key)
     }
 
     fn connecting_text(&self) -> &'static str {
@@ -1302,5 +1419,74 @@ mod tests {
             notice_text("calls.notice.consent_first"),
             "Accept the recording notice first"
         );
+    }
+
+    #[test]
+    fn an_unmuted_user_is_unheard_until_the_microphone_records() {
+        let mut model = direct();
+        assert_eq!(model.unheard(), None);
+        assert_eq!(
+            model.apply(CallUpdate::Microphone(calling::MicStatus::Starting)),
+            Changed::Muted
+        );
+        assert_eq!(
+            model.unheard(),
+            Some("Your microphone is still starting, others cannot hear you yet")
+        );
+        model.apply(CallUpdate::Muted(true));
+        assert_eq!(model.unheard(), None);
+        model.apply(CallUpdate::Muted(false));
+        model.apply(CallUpdate::Microphone(
+            calling::MicStatus::FailedWhileSharing,
+        ));
+        assert!(model.unheard().unwrap().contains("while sharing sound"));
+        model.apply(CallUpdate::Microphone(calling::MicStatus::Ready));
+        assert_eq!(model.unheard(), None);
+    }
+
+    /// Every key `calling::notices` declares, read from its source so a new one is not missed.
+    #[test]
+    fn every_engine_notice_has_a_text() {
+        let source = include_str!("../../../../calling/src/notices.rs");
+        let keys: Vec<&str> = source
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("pub const "))
+            .filter_map(|line| line.split_once(": &str = \""))
+            .filter_map(|(_, rest)| rest.strip_suffix("\";"))
+            .collect();
+        assert!(keys.len() > 60, "{keys:?}");
+        for key in keys {
+            let text = notice_text(key);
+            assert!(
+                !text.contains("calls.notice") && text != GENERIC_NOTICE,
+                "{key}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn notice_details_fill_the_text() {
+        use calling::notices::*;
+        assert_eq!(
+            notice_text(&notice_with_two_details(
+                DEVICE_DISCONNECTED_USING_NOTICE,
+                "USB Headset",
+                "Built-in Audio"
+            )),
+            "USB Headset disconnected. Using Built-in Audio."
+        );
+        assert_eq!(
+            notice_text(&notice_with_detail(CAMERA_START_NOTICE, "device busy")),
+            "Camera could not start: device busy"
+        );
+        assert_eq!(
+            notice_text(&notice_with_detail(
+                SCREEN_SHARE_STOPPED_NOTICE,
+                STOP_REASON_SYSTEM
+            )),
+            "Screen share stopped: the system stopped the capture"
+        );
+        assert_eq!(notice_text("Plain text"), "Plain text");
+        assert_eq!(notice_text("calls.notice.unknown"), GENERIC_NOTICE);
     }
 }

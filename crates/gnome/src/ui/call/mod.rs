@@ -467,6 +467,8 @@ impl CallUi {
             .map(|tile| tile.name)
             .unwrap_or_else(|| call.model().info.title.clone());
         call.send(calling::CallCommand::Hold(true));
+        // A popped-out share would stay on screen without its call.
+        call.bring_back_share();
         call.window.set_visible(false);
         self.current.borrow_mut().take();
         *self.held.borrow_mut() = Some(call.clone());

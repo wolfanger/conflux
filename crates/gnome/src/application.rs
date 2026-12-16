@@ -9,6 +9,7 @@ use calling::AcceptMode;
 use gtk::{gio, glib};
 
 use crate::backend::{self, Backend};
+use crate::badge::LauncherBadge;
 use crate::orgs::{self, Orgs};
 use crate::settings::Settings;
 use crate::tray::{self, Tray};
@@ -32,6 +33,8 @@ struct State {
     drafts: RefCell<HashMap<Option<String>, HashMap<String, backend::Body>>>,
     /// The tray icon, from the first window on; it shows while a tray host is there.
     tray: RefCell<Option<Rc<Tray>>>,
+    /// The unread count on the dock's icon.
+    badge: RefCell<Option<LauncherBadge>>,
 }
 
 pub fn run(arguments: Arguments) -> glib::ExitCode {
@@ -56,6 +59,7 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         open_guest: RefCell::default(),
         drafts: RefCell::default(),
         tray: RefCell::default(),
+        badge: RefCell::default(),
     });
 
     {
@@ -149,7 +153,8 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
     if !(first && state.arguments.background) {
         window.window.present();
     }
-    if state.tray.borrow().is_none() {
+    // A demo leaves the desktop's tray and dock to a real instance, as Rusty Teams' demo does.
+    if !state.arguments.demo && state.tray.borrow().is_none() {
         let weak = Rc::downgrade(state);
         let tray = Tray::start(window.tray_state(), {
             let app = app.clone();
@@ -161,15 +166,26 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         });
         *state.tray.borrow_mut() = Some(tray);
     }
+    if !state.arguments.demo && state.badge.borrow().is_none() {
+        *state.badge.borrow_mut() = Some(LauncherBadge::start());
+    }
     *state.window.borrow_mut() = Some(window);
+    sync_tray(state);
     listen(state, events, 0);
 }
 
-/// The tray follows your status and the chats with new messages.
+/// The tray follows your status and the chats with new messages; the dock's count the chats
+/// with new messages and the new Activity.
 fn sync_tray(state: &State) {
     let window = state.window.borrow().clone();
-    if let (Some(tray), Some(window)) = (state.tray.borrow().as_ref(), window) {
+    let Some(window) = window else {
+        return;
+    };
+    if let Some(tray) = state.tray.borrow().as_ref() {
         tray.sync(window.tray_state());
+    }
+    if let Some(badge) = state.badge.borrow().as_ref() {
+        badge.set_count(window.badge_count());
     }
 }
 
@@ -236,7 +252,9 @@ fn listen(state: &Rc<State>, events: backend::Events, generation: u64) {
             if let Some(window) = window {
                 let tray_changed = matches!(
                     event,
-                    backend::Event::SidebarChanged | backend::Event::OwnStatus(_)
+                    backend::Event::SidebarChanged
+                        | backend::Event::OwnStatus(_)
+                        | backend::Event::ActivityChanged
                 );
                 window.handle(event);
                 if tray_changed {
@@ -559,12 +577,11 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             }
         }),
         // Rusty Teams' "Zoom in on shared content" and its siblings: Alt+Shift+=, - and 0, also
-        // by the symbols Shift gives those keys.
-        (
-            "call-zoom-in",
-            &["<Alt><Shift>plus", "<Alt><Shift>equal"],
-            |calls| calls.zoom_share(ZoomStep::In),
-        ),
+        // by the symbols Shift gives those keys. Not by "=" itself: on German and Italian
+        // layouts Shift+0 types it, and Alt+Shift+0 resets.
+        ("call-zoom-in", &["<Alt><Shift>plus"], |calls| {
+            calls.zoom_share(ZoomStep::In)
+        }),
         (
             "call-zoom-out",
             &["<Alt><Shift>underscore", "<Alt><Shift>minus"],

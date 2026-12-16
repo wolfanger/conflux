@@ -15,6 +15,7 @@ use super::rows::{self, Row};
 use super::{Ctx, Target, splice_diff};
 
 use crate::backend::{Body, Command};
+use crate::settings::ChannelPostOrder;
 use crate::typing;
 
 const PAGE: usize = 60;
@@ -31,8 +32,13 @@ pub struct Conversation {
     rows: RefCell<Vec<Row>>,
     scroller: gtk::ScrolledWindow,
     list: gtk::ListBox,
-    /// Keep the newest message in view while the list grows.
+    /// Keep the newest message in view while the list grows: at the bottom, or at the top of a
+    /// channel whose newest posts come first.
     stick: Cell<bool>,
+    /// How a channel orders its posts (Preferences › Chats and Channels).
+    post_order: Cell<ChannelPostOrder>,
+    /// The box, the upload and the typing line, above the posts or below the messages.
+    typing_clamp: adw::Clamp,
     /// Distance from the bottom to restore after older messages were added above.
     anchor: Rc<Cell<Option<f64>>>,
     target: RefCell<Option<Target>>,
@@ -106,15 +112,14 @@ impl Conversation {
             .visible(false)
             .build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        widget.append(&scroller);
         // The typing line, the upload and the composer line up with the messages' clamp.
-        widget.append(
-            &adw::Clamp::builder()
-                .maximum_size(960)
-                .tightening_threshold(600)
-                .child(&typing_label)
-                .build(),
-        );
+        let typing_clamp = adw::Clamp::builder()
+            .maximum_size(960)
+            .tightening_threshold(600)
+            .child(&typing_label)
+            .build();
+        widget.append(&scroller);
+        widget.append(&typing_clamp);
         widget.append(&upload);
         widget.append(&composer.widget);
 
@@ -126,6 +131,8 @@ impl Conversation {
             scroller,
             list: list.clone(),
             stick: Cell::new(true),
+            post_order: Cell::new(ChannelPostOrder::default()),
+            typing_clamp,
             anchor: Rc::new(Cell::new(None)),
             target: RefCell::default(),
             limit: Cell::new(PAGE),
@@ -166,10 +173,7 @@ impl Conversation {
         let weak = Rc::downgrade(&conversation);
         adjustment.connect_value_changed(move |adjustment| {
             if let Some(conversation) = weak.upgrade() {
-                let bottom = adjustment.upper() - adjustment.page_size();
-                conversation
-                    .stick
-                    .set(adjustment.value() >= bottom - STICK_SLACK);
+                conversation.stick.set(conversation.at_rest(adjustment));
             }
         });
         let weak = Rc::downgrade(&conversation);
@@ -180,8 +184,8 @@ impl Conversation {
         });
         let weak = Rc::downgrade(&conversation);
         conversation.scroller.connect_edge_reached(move |_, edge| {
-            if edge == gtk::PositionType::Top
-                && let Some(conversation) = weak.upgrade()
+            if let Some(conversation) = weak.upgrade()
+                && edge == conversation.older_edge()
             {
                 conversation.load_older();
             }
@@ -243,8 +247,78 @@ impl Conversation {
         row.upcast()
     }
 
-    /// After the list grew: stay at the bottom, or keep the reading position when older messages
-    /// came in above.
+    /// A channel whose newest posts come first: they are on top, older ones load at the bottom
+    /// and the box sits above them, as Rusty Teams' Posts feed.
+    fn newest_on_top(&self) -> bool {
+        self.post_order.get() == ChannelPostOrder::NewestFirst
+            && self
+                .target
+                .borrow()
+                .as_ref()
+                .is_some_and(|target| target.channel && target.thread_root.is_none())
+    }
+
+    /// Where the newest messages are, so the view stays there.
+    fn at_rest(&self, adjustment: &gtk::Adjustment) -> bool {
+        if self.newest_on_top() {
+            adjustment.value() <= STICK_SLACK
+        } else {
+            adjustment.value() >= adjustment.upper() - adjustment.page_size() - STICK_SLACK
+        }
+    }
+
+    /// The edge that loads older messages when reached.
+    fn older_edge(&self) -> gtk::PositionType {
+        if self.newest_on_top() {
+            gtk::PositionType::Bottom
+        } else {
+            gtk::PositionType::Top
+        }
+    }
+
+    /// The box above a channel's posts when the newest come first, else below the messages.
+    fn place_composer(&self) {
+        let parts: [&gtk::Widget; 4] = [
+            self.scroller.upcast_ref(),
+            self.typing_clamp.upcast_ref(),
+            self.upload.upcast_ref(),
+            self.composer.widget.upcast_ref(),
+        ];
+        let order: Vec<&gtk::Widget> = if self.newest_on_top() {
+            vec![parts[3], parts[2], parts[1], parts[0]]
+        } else {
+            parts.to_vec()
+        };
+        let mut previous: Option<&gtk::Widget> = None;
+        for part in order {
+            self.widget.reorder_child_after(part, previous);
+            previous = Some(part);
+        }
+    }
+
+    /// Preferences › Chats and Channels: an open channel shows its posts in the new order.
+    pub fn set_post_order(&self, order: ChannelPostOrder) {
+        if self.post_order.replace(order) == order {
+            return;
+        }
+        let channel = self
+            .target
+            .borrow()
+            .as_ref()
+            .is_some_and(|target| target.channel && target.thread_root.is_none());
+        if !channel {
+            return;
+        }
+        self.place_composer();
+        self.stick.set(true);
+        self.anchor.set(None);
+        self.model.remove_all();
+        self.rows.borrow_mut().clear();
+        self.reload();
+    }
+
+    /// After the list grew: stay with the newest messages, or keep the reading position when
+    /// older messages came in above.
     ///
     /// GTK reports the new height while it lays out the list, and a value set then does not
     /// move the view until something else changes size; so the value is set after the layout.
@@ -255,7 +329,12 @@ impl Conversation {
             None => return,
         };
         let adjustment = adjustment.clone();
+        let top = from_bottom.is_none() && self.newest_on_top();
         glib::idle_add_local_once(move || {
+            if top {
+                adjustment.set_value(0.0);
+                return;
+            }
             let from_bottom = from_bottom.unwrap_or_else(|| adjustment.page_size());
             adjustment.set_value(adjustment.upper() - from_bottom);
         });
@@ -317,8 +396,15 @@ impl Conversation {
         self.model.remove_all();
         self.rows.borrow_mut().clear();
         *self.target.borrow_mut() = Some(target.clone());
+        self.place_composer();
         self.reload();
-        self.context.backend.send(Command::Open(target.id));
+        self.context.backend.send(match target.thread_root {
+            Some(root_id) => Command::OpenThread {
+                channel_id: target.id,
+                root_id,
+            },
+            None => Command::Open(target.id),
+        });
         // After the click that opened the chat has finished, or focus stays on the list row.
         let composer = Rc::downgrade(&self.composer);
         glib::idle_add_local_once(move || {
@@ -350,7 +436,12 @@ impl Conversation {
         let read = records.len();
         let me = self.context.me();
         let rows = if target.channel {
-            rows::channel_rows(&records, me.as_deref(), rows::today())
+            rows::channel_rows(
+                &records,
+                me.as_deref(),
+                rows::today(),
+                self.post_order.get(),
+            )
         } else {
             rows::chat_rows(&records, me.as_deref(), rows::today())
         };
@@ -359,8 +450,9 @@ impl Conversation {
         let focus = self.take_list_focus();
         let (prefix, suffix) = splice_diff(&self.model, &mut self.rows.borrow_mut(), rows);
         self.restore_list_focus(focus);
-        // Rows added above the reading position (older messages): keep what the user reads in
-        // place. Changes further down leave the top where it is anyway.
+        // Rows added above the reading position (older messages, or posts with new activity on
+        // top): keep what the user reads in place. Changes further down leave the top where it
+        // is anyway.
         if !self.stick.get() && suffix > 0 && prefix <= 1 {
             self.anchor.set(Some(from_bottom));
             let anchor = self.anchor.clone();
@@ -483,7 +575,7 @@ impl Conversation {
         });
         // Rows above it can still change height once laid out at their width: it is shown
         // again then. A message already in sight does not move the view, and only a move updates
-        // `stick`: once laid out, it is whether the view is at the bottom, as always.
+        // `stick`: once laid out, it is whether the view is at the newest messages, as always.
         let weak = Rc::downgrade(self);
         glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
             if let Some(conversation) = weak.upgrade() {
@@ -498,10 +590,7 @@ impl Conversation {
                     viewport.scroll_to(&row, Some(scroll));
                 }
                 let adjustment = conversation.scroller.vadjustment();
-                let bottom = adjustment.upper() - adjustment.page_size();
-                conversation
-                    .stick
-                    .set(adjustment.value() >= bottom - STICK_SLACK);
+                conversation.stick.set(conversation.at_rest(&adjustment));
             }
         });
         true

@@ -6,6 +6,7 @@
 //! upstream sign-in flow changes.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -32,17 +33,46 @@ struct Host {
     account: Account,
     events: EventSender,
     browser: OnceLock<browser::Browser>,
-    live_retry: Arc<Notify>,
+    /// Told when a sign-in finished: everything reconnects at once.
+    reconnect: Arc<Notify>,
+    /// The sign-in window did not open, even after a second start: Microsoft's next request
+    /// for a sign-in leaves the hidden browser running; the banner's Sign In tries again.
+    window_failed: AtomicBool,
 }
 
 impl BrowserHost {
-    pub fn new(account: Account, events: EventSender, live_retry: Arc<Notify>) -> BrowserHost {
+    pub fn new(account: Account, events: EventSender, reconnect: Arc<Notify>) -> BrowserHost {
         BrowserHost(Arc::new(Host {
             account,
             events,
             browser: OnceLock::new(),
-            live_retry,
+            reconnect,
+            window_failed: AtomicBool::new(false),
         }))
+    }
+
+    /// Opens the sign-in window, as Rusty Teams' `open_login_window` (97e1a70c): a browser
+    /// that did not come up gets one more start after the old one is killed; when that fails
+    /// too, the hidden browser starts again, so the app keeps its Teams tab.
+    async fn open_sign_in_window(&self, browser: &browser::Browser) {
+        self.sign_in(Connection::SignIn);
+        let Err(first) = browser.login_window().await else {
+            self.0.window_failed.store(false, Ordering::SeqCst);
+            return;
+        };
+        log::warn!("sign-in window did not open ({first}), trying again");
+        let _ = browser.stop_or_kill().await;
+        let Err(second) = browser.login_window().await else {
+            self.0.window_failed.store(false, Ordering::SeqCst);
+            return;
+        };
+        log::error!("sign-in window did not open again ({second}), back to the hidden browser");
+        let _ = browser.stop_or_kill().await;
+        if let Err(error) = browser.headless().await {
+            log::error!("hidden browser did not start: {error}");
+        }
+        self.0.window_failed.store(true, Ordering::SeqCst);
+        self.sign_in(Connection::NoBrowser(second.to_string()));
     }
 
     fn sign_in(&self, connection: Connection) {
@@ -90,13 +120,9 @@ impl BrowserHost {
         let supervisor_notify = headless_notify.clone();
         tokio::spawn(async move {
             let first_run = !Path::new(&supervisor_browser.config().profile).exists();
-            let outcome = if first_run {
-                host.sign_in(Connection::SignIn);
-                supervisor_browser.login_window().await
-            } else {
-                supervisor_browser.ensure_running().await
-            };
-            if let Err(error) = &outcome {
+            if first_run {
+                host.open_sign_in_window(&supervisor_browser).await;
+            } else if let Err(error) = supervisor_browser.ensure_running().await {
                 log::warn!("browser launch failed: {error}");
                 host.sign_in(Connection::NoBrowser(error.to_string()));
             } else if supervisor_browser.is_visible_managed() {
@@ -118,12 +144,12 @@ impl BrowserHost {
                             host.sign_in(Connection::SignIn);
                             continue;
                         }
-                        log::info!("Teams sign-in required: opening the browser window");
-                        host.sign_in(Connection::SignIn);
-                        if let Err(error) = supervisor_browser.login_window().await {
-                            log::error!("sign-in window did not open: {error}");
-                            host.sign_in(Connection::NoBrowser(error.to_string()));
+                        // Opening it again would stop the hidden browser just brought back.
+                        if host.0.window_failed.load(Ordering::SeqCst) {
+                            continue;
                         }
+                        log::info!("Teams sign-in required: opening the browser window");
+                        host.open_sign_in_window(&supervisor_browser).await;
                     }
                     browser::BrowserEvent::Hung => log::warn!("browser hung, restarting"),
                     browser::BrowserEvent::Died => {
@@ -162,13 +188,7 @@ impl BrowserHost {
             return;
         }
         let host = self.clone();
-        tokio::spawn(async move {
-            host.sign_in(Connection::SignIn);
-            if let Err(error) = browser.login_window().await {
-                log::error!("sign-in window did not open: {error}");
-                host.sign_in(Connection::NoBrowser(error.to_string()));
-            }
-        });
+        tokio::spawn(async move { host.open_sign_in_window(&browser).await });
     }
 
     /// Closes the sign-in pages of these guest orgs left in the browser, as Rusty Teams'
@@ -226,7 +246,7 @@ impl BrowserHost {
             match browser.headless().await {
                 Ok(()) => {
                     headless_notify.notify_waiters();
-                    self.0.live_retry.notify_waiters();
+                    self.0.reconnect.notify_waiters();
                 }
                 Err(error) => {
                     log::error!("browser did not switch to headless: {error}");

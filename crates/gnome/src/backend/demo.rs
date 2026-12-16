@@ -115,6 +115,12 @@ fn open_store(orgs: &Orgs) -> std::io::Result<Arc<Store>> {
             Some(_) => {}
         }
     }
+    // The app's settings stay in the home org's cache, as in the live backend.
+    if orgs.active_guest().is_some() {
+        let home = folder()?.path().join(crate::orgs::HOME_DATABASE);
+        let home = Store::open(&home).map_err(|error| std::io::Error::other(error.to_string()))?;
+        store.take_app_settings_from(Arc::new(home));
+    }
     Ok(Arc::new(store))
 }
 
@@ -356,6 +362,7 @@ async fn run(
                 store_own(&store, &events, first);
             }
             Command::Open(_)
+            | Command::OpenThread { .. }
             | Command::LoadOlder(_)
             | Command::FetchAvatars(_)
             | Command::Typing { .. }
@@ -1424,6 +1431,31 @@ mod mention_tests {
         let store = Store::open(&folder.path().join("demo.db")).unwrap();
         seed(&store);
         (folder, store)
+    }
+
+    #[test]
+    fn a_guest_org_keeps_the_app_settings_in_the_home_cache() {
+        let mut orgs = Orgs {
+            active: None,
+            list: org_list(),
+        };
+        let home = open_store(&orgs).unwrap();
+        orgs.active = Some(NORTHWIND_ORG.to_owned());
+        let guest = open_store(&orgs).unwrap();
+        crate::calls::save_device(
+            &guest,
+            crate::calls::INPUT_KEY,
+            &calling::DeviceChoice::Device("usb-headset".into()),
+        );
+        assert_eq!(
+            crate::calls::load_device(&home, crate::calls::INPUT_KEY),
+            calling::DeviceChoice::Device("usb-headset".into())
+        );
+        // The org's own data stays in its cache.
+        assert_ne!(
+            guest.sidebar().unwrap().chats.len(),
+            home.sidebar().unwrap().chats.len()
+        );
     }
 
     #[test]

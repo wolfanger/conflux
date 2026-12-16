@@ -445,6 +445,11 @@ impl Sidebar {
             .count()
     }
 
+    /// The new Activity items, as the Activity tab's badge shows them.
+    pub fn activity_count(&self) -> u32 {
+        self.activity_page.badge_number()
+    }
+
     pub fn set_activity_count(&self, count: u32) {
         self.activity_page.set_badge_number(count);
         self.activity_page.set_needs_attention(count > 0);
@@ -893,12 +898,14 @@ impl Sidebar {
             });
         }
         let teams = self.teams.borrow();
-        let (team, channel) = teams.iter().find_map(|team| {
+        let Some((team, channel)) = teams.iter().find_map(|team| {
             team.channels
                 .iter()
                 .find(|channel| channel.id == id)
                 .map(|channel| (team, channel))
-        })?;
+        }) else {
+            return self.select_cached(id);
+        };
         self.stack.set_visible_child_name("teams");
         self.expanded.borrow_mut().insert(team.id.clone());
         Some(Target {
@@ -906,6 +913,32 @@ impl Sidebar {
             title: channel.name.clone(),
             subtitle: team.name.clone(),
             channel: true,
+            thread_root: None,
+        })
+    }
+
+    /// A conversation the cache has but the list does not show yet (a notification of a chat
+    /// that came before the next sync): opened all the same, as Rusty Teams'
+    /// `selection_for_or_store` (fe6d4bb8).
+    fn select_cached(&self, id: &str) -> Option<Target> {
+        let store = &self.context.backend.store;
+        if let Some(channel) = store.channel(id).ok().flatten() {
+            let team = store.team(&channel.team_id).ok().flatten();
+            return Some(Target {
+                id: channel.id,
+                title: channel.name,
+                subtitle: team.map(|team| team.name).unwrap_or_default(),
+                channel: true,
+                thread_root: None,
+            });
+        }
+        let chat = store.chat(id).ok().flatten()?;
+        let item = chat_item(&chat, self.context.me().as_deref());
+        Some(Target {
+            id: item.id,
+            title: item.title,
+            subtitle: item.subtitle,
+            channel: false,
             thread_root: None,
         })
     }

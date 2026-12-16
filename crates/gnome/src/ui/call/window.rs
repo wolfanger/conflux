@@ -1597,7 +1597,7 @@ impl CallWindow {
             }
             Changed::Notice(text) => {
                 self.toasts
-                    .add_toast(adw::Toast::new(model::notice_text(&text)));
+                    .add_toast(adw::Toast::new(&model::notice_text(&text)));
                 if text == calling::notices::CONSENT_FIRST_NOTICE {
                     self.refresh_consent();
                 }
@@ -1634,17 +1634,24 @@ impl CallWindow {
     /// The Chat button shows when the call has a chat to show; a meeting's own chat, once
     /// known, replaces the one it started from.
     fn refresh_chat(&self) {
-        let id = self.model.borrow().chat_id();
-        self.chat_button.set_visible(id.is_some());
-        if let Some(id) = id
+        let target = self.chat_target();
+        self.chat_button.set_visible(target.is_some());
+        if target.is_none() {
+            self.chat_button.set_active(false);
+        }
+        if let Some(target) = target
             && let Some(chat) = self.chat.borrow().as_ref()
             && let Some(open) = chat.target()
+            && open != target
         {
-            let target = self.chat_target(id);
-            if open != target {
-                chat.open(target);
-            }
+            chat.open(target);
         }
+    }
+
+    /// The shared screen's own window closes and the share comes back to the stage, before
+    /// this window hides (a call put on hold to consult first).
+    pub fn bring_back_share(&self) {
+        self.share_stage.bring_back();
     }
 
     /// The panel is open on that chat in the active call window: it counts as seen.
@@ -1715,37 +1722,49 @@ impl CallWindow {
         }
     }
 
-    /// A channel meeting's chat is in its channel, not a chat of its own.
+    /// A channel meeting's chat is in its channel, as Rusty Teams' `CallChatTarget` tells:
+    /// signaling can name a flat meeting chat (`19:meeting_…`) instead.
     fn is_channel(&self, id: &str) -> bool {
         let store = &self.context.backend.store;
-        !id.starts_with("19:meeting_") && store.chat(id).ok().flatten().is_none()
+        !id.starts_with("19:meeting_")
+            && (id.ends_with("@thread.tacv2") || store.channel(id).ok().flatten().is_some())
     }
 
-    /// In a channel, the meeting's chat is the reply thread of its post: the one its join link
-    /// names, else the newest meeting post in the channel. Without one the panel shows the
-    /// channel, as Rusty Teams does.
-    fn chat_target(&self, id: String) -> Target {
-        let (title, link_root) = {
+    /// The chat beside the call. In a channel it is the reply thread of the meeting's post, where
+    /// Rusty Teams sends it (fae4db5c): the post the join link or Teams' meeting names (the
+    /// meeting's `message_id`), else the newest meeting post in the channel. A channel meeting
+    /// without one has no chat, as in Rusty Teams: a message there would be a new post.
+    fn chat_target(&self) -> Option<Target> {
+        let (id, title, named) = {
             let model = self.model.borrow();
-            (model.info.title.clone(), model.info.thread_root.clone())
+            let id = model.chat_id()?;
+            let anchor = model
+                .info
+                .meeting
+                .as_ref()
+                .filter(|meeting| meeting.thread_id == id)
+                .and_then(|meeting| meeting.message_id.clone());
+            let named = model.info.thread_root.clone().or(anchor);
+            (id, model.info.title.clone(), named)
         };
         let channel = self.is_channel(&id);
-        let thread_root = channel
-            .then(|| {
-                link_root.or_else(|| {
-                    let store = &self.context.backend.store;
-                    let messages = store.messages(&id, None, MEETING_POST_SCAN).ok()?;
-                    crate::calls::meeting::meeting_post(&messages)
-                })
-            })
-            .flatten();
-        Target {
+        let thread_root = if channel {
+            let named = named.filter(|root| !root.trim().is_empty() && root != "0");
+            Some(named.or_else(|| {
+                let store = &self.context.backend.store;
+                let messages = store.messages(&id, None, MEETING_POST_SCAN).ok()?;
+                crate::calls::meeting::meeting_post(&messages)
+            })?)
+        } else {
+            None
+        };
+        Some(Target {
             id,
             title,
             subtitle: String::new(),
             channel,
             thread_root,
-        }
+        })
     }
 
     /// Opens the chat in the panel the first time it is shown.
@@ -1753,12 +1772,12 @@ impl CallWindow {
         if self.chat.borrow().is_some() {
             return;
         }
-        let Some(id) = self.model.borrow().chat_id() else {
+        let Some(target) = self.chat_target() else {
             return;
         };
         let chat = Conversation::new(self.context.clone());
         self.chat_view.set_content(Some(&chat.widget));
-        chat.open(self.chat_target(id));
+        chat.open(target);
         *self.chat.borrow_mut() = Some(chat);
     }
 
@@ -2732,7 +2751,11 @@ impl CallWindow {
 
     fn refresh_mute(&self) {
         let model = self.model.borrow();
-        let (icon, tooltip) = if model.mic_on() {
+        // Not muted, but nobody hears you yet: dimmed, saying why, still a mute button.
+        let unheard = model.unheard();
+        let (icon, tooltip) = if let Some(hint) = unheard {
+            ("microphone-sensitivity-high-symbolic", hint)
+        } else if model.mic_on() {
             (
                 "microphone-sensitivity-high-symbolic",
                 "Mute (Ctrl+Shift+M)",
@@ -2752,6 +2775,11 @@ impl CallWindow {
             self.mic.remove_css_class("muted");
         } else {
             self.mic.add_css_class("muted");
+        }
+        if unheard.is_some() {
+            self.mic.add_css_class("dimmed");
+        } else {
+            self.mic.remove_css_class("dimmed");
         }
         if let Some(action) = self.action("mute") {
             action.set_enabled(model.can_unmute());

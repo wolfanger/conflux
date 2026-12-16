@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const ORGS_FILE: &str = "orgs.json";
-const HOME_DATABASE: &str = "cache.sqlite3";
+pub const HOME_DATABASE: &str = "cache.sqlite3";
 /// Rusty Teams' `status_menu.org_sign_in`, the tooltip of the warning sign.
 pub const SIGN_IN_PROBLEM: &str =
     "There was a problem with this organization. Switch to learn more.";

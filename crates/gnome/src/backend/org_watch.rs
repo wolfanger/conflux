@@ -19,8 +19,9 @@ const REFUSED_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
 /// Other failures back off too, less far: every retry asks the browser for a token, and for a
 /// guest tenant that may reload the shared Teams tab (a refused one does not, `session.rs`).
 const OTHER_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
-/// Other failures are logged the first time and then every 20th, as Rusty Teams does.
-const LOG_EVERY: u32 = 20;
+/// Other failures are logged the first time and then every 2nd (about every 10 minutes once the
+/// wait is at its cap), as Rusty Teams does since 85bd0e43.
+const LOG_EVERY: u32 = 2;
 /// Chats only, like the default Teams settings for other orgs; channel posts and system threads
 /// stay quiet.
 const CHANNEL_SUFFIX: &str = "@thread.tacv2";
@@ -44,7 +45,12 @@ pub(super) async fn watch(
     // Whether the window was told this org needs a sign-in.
     let mut told_sign_in = false;
     loop {
-        match Realtime::start_with(&session, RealtimeConfig::default()).await {
+        let (start, woke) = super::live_backoff::noticing_resume(Realtime::start_with(
+            &session,
+            RealtimeConfig::default(),
+        ))
+        .await;
+        match start {
             Ok(mut realtime) => {
                 if let Some(tries) = failures.recovered() {
                     log::info!("live updates for another org work again after {tries} tries");
@@ -97,6 +103,9 @@ pub(super) async fn watch(
                 }
             }
             Err(error) => {
+                if woke {
+                    failures.resumed();
+                }
                 let refused =
                     matches!(&error, chatsvc::Error::Session(inner) if inner.refresh_refused());
                 if refused
@@ -119,7 +128,10 @@ pub(super) async fn watch(
                 }
             }
         }
-        tokio::time::sleep(failures.wait()).await;
+        let wait = super::live_backoff::jittered(failures.wait());
+        if super::live_backoff::sleep_noticing_resume(wait).await {
+            failures.resumed();
+        }
     }
 }
 
@@ -145,6 +157,13 @@ impl Failures {
         }
     }
 
+    /// After a resume from system sleep the wait starts over. One failure stays counted, so a
+    /// start that works now is still logged as a recovery; another failure waits twice the base.
+    fn resumed(&mut self) {
+        self.other = self.other.min(1);
+        self.refused = self.refused.min(1);
+    }
+
     /// The failed tries before a start that works, if there were any.
     fn recovered(&mut self) -> Option<u32> {
         let tries = self.refused + self.other;
@@ -160,8 +179,7 @@ impl Failures {
         } else {
             (self.other, OTHER_RETRY_MAX)
         };
-        let doublings = count.saturating_sub(1).min(8);
-        (RETRY * 2u32.pow(doublings)).min(max)
+        super::live_backoff::doubling(RETRY, max, count)
     }
 }
 
@@ -210,10 +228,24 @@ mod tests {
         assert_eq!(failures.wait(), REFUSED_RETRY_MAX);
         assert_eq!(failures.recovered(), Some(32));
         assert_eq!(failures.recovered(), None);
-        // Other failures back off less far and are logged first and every 20th.
-        let logged: Vec<_> = (0..40).filter_map(|_| failures.failed(false)).collect();
-        assert_eq!(logged, [1, 20, 40]);
+        // Other failures back off less far and are logged first and every 2nd.
+        let logged: Vec<_> = (0..9).filter_map(|_| failures.failed(false)).collect();
+        assert_eq!(logged, [1, 2, 4, 6, 8]);
         assert_eq!(failures.wait(), OTHER_RETRY_MAX);
+    }
+
+    #[test]
+    fn a_resume_from_sleep_starts_the_wait_over() {
+        let mut failures = Failures::default();
+        for _ in 0..6 {
+            failures.failed(false);
+        }
+        assert_eq!(failures.wait(), OTHER_RETRY_MAX);
+        failures.resumed();
+        assert_eq!(failures.wait(), RETRY);
+        failures.failed(false);
+        assert_eq!(failures.wait(), RETRY * 2);
+        assert_eq!(failures.recovered(), Some(2));
     }
 
     #[test]
