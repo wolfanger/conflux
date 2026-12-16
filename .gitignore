@@ -18,3 +18,26 @@ dist/
 result
 .DS_Store
 __pycache__/
+
+# Rust: build output, rustfmt backups, Windows debug symbols, coverage and profiling data
+debug/
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+lcov.info
+tarpaulin-report.html
+perf.data*
+mutants.out*/
+
+# AI coding tools: local state, caches and personal settings (AGENTS.md and CLAUDE.md stay tracked)
+.omc/
+CLAUDE.local.md
+.cursor/
+.aider*
+.codex/
+.gemini/
+.continue/
+.windsurf/
+.opencode/
+.serena/
