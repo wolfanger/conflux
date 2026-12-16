@@ -38,3 +38,12 @@ GPUI app in `crates/app`, so backend fixes can be merged from there:
 ```sh
 git fetch upstream && git merge upstream/main
 ```
+
+## License
+
+Conflux is released under the MIT license, © 2026 wolfanger and Conflux contributors. It is based
+on Rusty Teams, MIT licensed, © 2026 Daniel Däschle. See [`LICENSE`](LICENSE) and
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) for the vendored crates, dependencies and
+libraries it uses and their licenses. Microsoft's default call background pictures are
+downloaded from Microsoft at run time when you open the background picker; they are Microsoft's
+and not part of Conflux.

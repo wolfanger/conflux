@@ -5,6 +5,9 @@ edition.workspace = true
 version = "0.1.0"
 license.workspace = true
 publish.workspace = true
+authors = ["wolfanger and Conflux contributors"]
+repository = "https://github.com/wolfanger/conflux"
+homepage = "https://github.com/wolfanger/conflux"
 
 [[bin]]
 name = "conflux"

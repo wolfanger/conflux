@@ -839,7 +839,11 @@ fn show_about(state: &State) {
         .application_name(APP_NAME)
         .application_icon(APP_ID)
         .version(env!("CARGO_PKG_VERSION"))
-        .developer_name("Conflux contributors")
+        .developer_name("wolfanger")
+        .developers(["wolfanger https://github.com/wolfanger"])
+        .website("https://github.com/wolfanger/conflux")
+        .issue_url("https://github.com/wolfanger/conflux/issues")
+        .copyright("© 2026 wolfanger and Conflux contributors")
         .comments(
             "An unofficial Microsoft Teams client.\n\nConflux is an independent community project and is not affiliated with, endorsed by, or sponsored by Microsoft. Microsoft Teams is a trademark of the Microsoft group of companies.",
         )

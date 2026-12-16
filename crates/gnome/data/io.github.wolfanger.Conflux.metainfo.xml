@@ -19,7 +19,9 @@
       Built on the Teams backend of Rusty Teams.
     </p>
   </description>
-  <!-- Add <url type="homepage"> once the project has a public page. -->
+  <url type="homepage">https://github.com/wolfanger/conflux</url>
+  <url type="bugtracker">https://github.com/wolfanger/conflux/issues</url>
+  <url type="vcs-browser">https://github.com/wolfanger/conflux</url>
   <launchable type="desktop-id">io.github.wolfanger.Conflux.desktop</launchable>
   <!-- The app was called Teams RS before it was renamed Conflux. -->
   <replaces>
@@ -29,7 +31,7 @@
     <binary>conflux</binary>
   </provides>
   <developer id="io.github.wolfanger">
-    <name>Conflux contributors</name>
+    <name>wolfanger</name>
   </developer>
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">intense</content_attribute>
