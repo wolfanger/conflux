@@ -1072,10 +1072,25 @@ impl Window {
             if let Some(window) = weak.upgrade()
                 && let Some(target) = window.conversation.target()
             {
-                window.open_recap(&target);
+                window.open_recap(&target, 0);
             }
         });
         self.window.add_action(&recap);
+        // A recording's line in the chat: (its message id, the recording's link).
+        let recording = gio::SimpleAction::new(
+            "recap-recording",
+            Some(&<(String, String)>::static_variant_type()),
+        );
+        let weak = Rc::downgrade(self);
+        recording.connect_activate(move |_, parameter| {
+            if let (Some(window), Some((message_id, url))) = (
+                weak.upgrade(),
+                parameter.and_then(|value| value.get::<(String, String)>()),
+            ) {
+                window.open_recording(&message_id, &url);
+            }
+        });
+        self.window.add_action(&recording);
         self.window.add_action(&join);
         self.window.add_action(&by_id);
         self.window.add_action(&link);
@@ -1169,7 +1184,19 @@ impl Window {
         });
     }
 
-    fn open_recap(&self, target: &Target) {
+    /// A recording's line, as Rusty Teams' `open_recording`: the Recap at its meeting when the
+    /// chat's Recap lists it, else the recording in the browser.
+    fn open_recording(&self, message_id: &str, url: &str) {
+        let index = crate::recap::occurrence_of(&self.recap.borrow().shown, message_id);
+        match (index, self.conversation.target()) {
+            (Some(index), Some(target)) => self.open_recap(&target, index),
+            _ if !url.is_empty() => super::files::open_in_browser(&self.window, url),
+            _ => {}
+        }
+    }
+
+    /// The Recap with the meeting at `selected` picked.
+    fn open_recap(&self, target: &Target, selected: usize) {
         let occurrences = self.recap.borrow().shown.clone();
         if occurrences.is_empty() {
             return;
@@ -1192,7 +1219,14 @@ impl Window {
                 state.shown = remaining;
             }
         });
-        super::recap::show(&self.context, &self.window, target, occurrences, deleted);
+        super::recap::show(
+            &self.context,
+            &self.window,
+            target,
+            occurrences,
+            selected,
+            deleted,
+        );
     }
 
     /// The call buttons: with a call running, its window comes up instead.
@@ -1206,19 +1240,35 @@ impl Window {
         }
     }
 
-    pub fn show_preferences(self: &Rc<Self>) {
+    /// `page`: the name of the page to open on (`notifications`), else the first.
+    pub fn show_preferences(self: &Rc<Self>, page: Option<&str>) {
         let weak = Rc::downgrade(self);
         super::preferences::show(
             &self.window,
             self.context.clone(),
             self.calls.clone(),
             self.settings.clone(),
+            page,
             move || {
                 if let Some(window) = weak.upgrade() {
                     window.apply_settings();
                 }
             },
         );
+    }
+
+    /// What the tray shows: your status and the chats with new messages.
+    pub fn tray_state(&self) -> crate::tray::State {
+        crate::tray::State::new(
+            &self.status.current(),
+            self.sidebar.unread_chats(),
+            &chrono::Local::now(),
+        )
+    }
+
+    /// A status picked in the tray, through the status menu's own action.
+    pub fn status_action(&self, action: &str, target: Option<&glib::Variant>) {
+        let _ = WidgetExt::activate_action(&self.status.button, action, target);
     }
 
     fn withdraw(&self, id: &str) {

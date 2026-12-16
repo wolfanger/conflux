@@ -16,6 +16,7 @@ mod recap;
 mod runtime;
 mod settings;
 mod status;
+mod tray;
 mod typing;
 mod ui;
 

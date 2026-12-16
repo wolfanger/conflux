@@ -92,7 +92,14 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   and Audio or Video to answer a video call (Ctrl+Shift+S / Ctrl+Shift+A)
 - Screen sharing (Ctrl+Shift+E): on Wayland through the system's screen picker (Share entire
   screen, Share a window...), on X11 from a list. A banner shows what you share, with Stop
-  sharing. Someone else's shared screen takes the stage, the people move to a strip below it
+  sharing. Someone else's shared screen takes the stage, the people move to a strip below it.
+  As in Rusty Teams it zooms from 100 % to 400 %: Ctrl+scroll (or a touchpad pinch) around the
+  pointer, Alt+Shift+= and Alt+Shift+- around the middle, from any Conflux window; a drag pans
+  the zoomed screen up to its edges; a chip with the zoom level (Reset Zoom, Alt+Shift+0) fits it
+  again, as does a new size of the stage. Pop Out, beside More, moves the share into a "Shared
+  Content" window of its own, sized to the share's shape (at most 960 by 600), which zooms the
+  same way; the stage says "Shared content is open in its own window" with Bring Back. Closing
+  that window brings the share back, and it closes when the share or the call ends
 - Joining meetings: Join in a meeting chat's header (green with a call icon while the meeting
   runs, also in channels), Teams meeting links in messages, and "Join with a meeting ID" in the
   main menu (the ID field also takes an invitation link). The pre-join screen shows your camera,
@@ -139,7 +146,9 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   attended (Name, Joined, Left, Duration, or that the organization turned the reports off), and
   the files shared in the chat. A meeting that was only transcribed shows its transcript without
   a recording. Listing a chat's recordings reads its whole history, so it runs once per chat and
-  session until a new recording arrives
+  session until a new recording arrives. A recording's "Recording is ready" line in the chat has
+  Rusty Teams' View Recap, which opens the Recap at that meeting; where the Recap does not list it
+  (or in the chat beside a call), the recording opens in the browser, as Rusty Teams does
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -171,20 +180,29 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   call, audio processing, camera). Device and microphone choices are shared with the call menus and saved
   per account, in the Rusty Teams format
 - Runs in the background after the window is closed; auto-start on login
+- A tray icon, as Rusty Teams' on Linux, where the desktop has a tray (KDE Plasma; GNOME with the
+  AppIndicator extension): a dot on it while chats have new messages (muted ones left out). Its
+  menu has Open, your status (the choices, Duration and Reset Status, saved to Teams like the
+  status menu's), Notifications (Preferences on that page) and Quit, which asks first during a
+  call, in the main window. Clicking the icon (a double click in GNOME) hides or shows the
+  window; closing the window then hides it to the tray. Without a tray nothing changes; the icon
+  comes when a tray appears. `--demo` has one too
 - Adaptive layout down to 360 px, light and dark style, system accent color
 
 Not yet: Google and CalDAV calendars, personal Teams accounts, Flatpak; from Rusty Teams' calls,
-caption size and position; a recording's line in the chat does not open the Recap at its
-meeting. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
+caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
 (and a held one), as Rusty Teams does; Teams would put it on hold.
 
 In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
 opened) and the main menu has "Simulate Incoming Call". The "Weekly sync" chat has a running
 meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
-for a few seconds. Live captions in a demo meeting show what the person talking says, word by
+for a few seconds. In a demo meeting the second person shares a screen from 10 to 45 seconds in
+(as in Rusty Teams' demo), to zoom, pop out and see the share end; in a demo group call from
+6 seconds on. Live captions in a demo meeting show what the person talking says, word by
 word until the sentence is final. You organize the demo meetings, so Record and Transcribe starts
 a recording or transcription (after three seconds of "Starting…") and stops it, and the header
-follows. The Weekly sync chat's Recap has its last three meetings, a week apart: the oldest
+follows. The Weekly sync chat's Recap has its last three meetings, a week apart, each with its
+"Recording is ready" line in the chat: the oldest
 recorded only its sound and the older two expire within the week; a download writes a short note
 and Delete takes one out for the session. In Platform Team › General the "Sprint review" post is a running
 channel meeting, joined from its link or the channel's Join. The account is also a guest in
@@ -239,7 +257,11 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   stop a recording or transcription and what Record and Transcribe offers, after
   `crates/app-call-model/src/{record_rights,recording_menu}.rs`; the engine's recorder bot does
   the rest. The org's policy comes from `Backend::recording_policy` (Rusty Teams'
-  `record_load.rs`).
+  `record_load.rs`). `ui/call/share_view.rs` is the shared screen's zoom and pan without GTK,
+  after `crates/app-call-model/src/share_view.rs`; `ui/call/share_stage.rs` draws it after
+  `crates/app/src/views/{call_stage,call_pop_out}.rs`: the screen is an overlay child of a
+  clipping `GtkOverlay` placed by `get-child-position`, so a zoom changes no size, and the
+  pop-out window takes the same widget while the stage shows Bring Back.
 - `recap.rs` holds the Recap's rules without GTK (labels, expiry, the transcript search, file
   names, the listing cache, the demo's recordings) after `crates/app-base/src/{recap,demo_recap}.rs`;
   `backend/recap.rs` reads and deletes through `chatsvc::Recap` and saves the files, and
@@ -247,6 +269,13 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
 - Call tones come from the Teams CDN, as in Teams, and are cached in
   `~/.cache/conflux/sounds`; until then (and in the demo) the freedesktop phone sounds
   play. GStreamer plays them.
+- `tray.rs` is the tray icon after `crates/app-base/src/notify/platform/linux_tray.rs`: a
+  StatusNotifierItem over D-Bus through `ksni`, as there (Rusty Teams' `tray-icon` crate needs
+  GTK 3 on Linux, which cannot load into a GTK 4 process). It runs on the tokio runtime and
+  hands what is picked to the GTK main loop; status items go through the status menu's actions.
+  The item's bus name has the process id, so a demo and a real instance both show. Its icons are
+  `data/icons/hicolor/symbolic/apps/*-symbolic.svg`; from the source tree the host reads them
+  there (`IconThemePath`).
 - Lists use `GtkListBox` over a `gio::ListStore`; `ui::splice_diff` replaces only the changed
   middle of a list, so a new message does not rebuild the rest.
 - App settings live in `~/.config/conflux/settings.json` (no GSettings schema to

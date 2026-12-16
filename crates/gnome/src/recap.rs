@@ -11,6 +11,8 @@ use chatsvc::{Occurrence, RecordingDetails, TranscriptTurn};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 
 pub const TITLE: &str = "Recap";
+/// Rusty Teams' "View recap" on a meeting's recording.
+pub const VIEW_RECAP: &str = "View Recap";
 pub const NO_TRANSCRIPT: &str = "No transcript for this recording.";
 pub const NO_LINES: &str = "No lines match.";
 pub const NO_ATTENDEES: &str = "No attendees recorded.";
@@ -25,6 +27,14 @@ const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 3600;
 /// Meeting chats whose listing is kept; the one listed longest ago goes first.
 const MAX_LISTED_CHATS: usize = 32;
+
+/// The meeting whose recording a chat's "Recording is ready" line is: Rusty Teams' Recap opens
+/// at the occurrence of that message (`open_recording` in `conversation/recap.rs`).
+pub fn occurrence_of(occurrences: &[Occurrence], message_id: &str) -> Option<usize> {
+    occurrences
+        .iter()
+        .position(|occurrence| occurrence.message_id == message_id)
+}
 
 /// A session with only a transcript has no recording card.
 pub fn shows_recording(details: Option<&RecordingDetails>) -> bool {
@@ -389,6 +399,15 @@ mod tests {
             organizer_id: None,
             audio_only: false,
         }
+    }
+
+    #[test]
+    fn a_recording_line_finds_its_meeting_by_message_id() {
+        let demo = demo::occurrences(demo::RECAP_CHAT, Utc::now());
+        assert_eq!(occurrence_of(&demo, "demo-recap-0"), Some(0));
+        assert_eq!(occurrence_of(&demo, "demo-recap-2"), Some(2));
+        assert_eq!(occurrence_of(&demo, "1"), None);
+        assert_eq!(occurrence_of(&[], "demo-recap-0"), None);
     }
 
     #[test]

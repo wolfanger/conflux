@@ -23,6 +23,8 @@ use super::captions;
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use super::push_to_talk::{self, PushToTalk};
 use super::recording::{self, Blocked, RecordAction, RecordMenu};
+use super::share_stage::{ShareStage, ZoomStep};
+use super::share_view;
 use crate::backend::Command;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
@@ -286,9 +288,9 @@ pub struct CallWindow {
     video: Arc<VideoHub>,
     sent_wants: RefCell<Vec<VideoWant>>,
     self_view: gtk::Picture,
-    screen: gtk::Picture,
-    screen_label: gtk::Label,
-    screen_box: gtk::Overlay,
+    /// Someone else's shared screen: on the stage or popped out, zoomed or not.
+    share_stage: Rc<ShareStage>,
+    pop_out: gtk::Button,
     share_banner: adw::Banner,
     camera: adw::SplitButton,
     camera_popover: gtk::PopoverMenu,
@@ -424,32 +426,11 @@ impl CallWindow {
             .child(&people)
             .build();
         // A shared screen takes the stage; the people move to a strip below it.
-        let screen = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Contain)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
-        let screen_label = gtk::Label::builder()
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Start)
-            .margin_start(12)
-            .margin_top(12)
-            .css_classes(["osd", "screen-label"])
-            .build();
-        let screen_box = gtk::Overlay::builder()
-            .child(&screen)
-            .visible(false)
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["shared-screen"])
-            .margin_start(12)
-            .margin_end(12)
-            .margin_top(12)
-            .build();
-        screen_box.add_overlay(&screen_label);
+        let share_stage = ShareStage::new();
         let stage = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .build();
-        stage.append(&screen_box);
+        stage.append(&share_stage.slot);
         // "Mute Everyone" above the people, for organizers.
         let mute_everyone = gtk::Button::builder()
             .label("Mute Everyone")
@@ -732,6 +713,16 @@ impl CallWindow {
         controls.append(&chat_button);
         controls.append(&hand_button);
         controls.append(&react);
+        // Rusty Teams' Pop out, beside More while someone else shares.
+        let pop_out = gtk::Button::builder()
+            .icon_name("adw-external-link-symbolic")
+            .tooltip_text(share_view::POP_OUT_TOOLTIP)
+            .visible(false)
+            .build();
+        pop_out.update_property(&[gtk::accessible::Property::Label(
+            share_view::POP_OUT_TOOLTIP,
+        )]);
+        controls.append(&pop_out);
         controls.append(&more);
         controls.append(&leave);
 
@@ -901,9 +892,8 @@ impl CallWindow {
             video,
             sent_wants: RefCell::default(),
             self_view,
-            screen,
-            screen_label,
-            screen_box,
+            share_stage,
+            pop_out,
             share_banner,
             camera,
             camera_popover,
@@ -992,6 +982,20 @@ impl CallWindow {
         });
         this.connect_transcript(&transcript_scroller);
         this.refresh_chat();
+        let weak = Rc::downgrade(&this);
+        this.share_stage.connect_popped(move || {
+            if let Some(this) = weak.upgrade() {
+                this.refresh_pop_out();
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.pop_out.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade()
+                && let Some(app) = this.window.application().and_downcast::<adw::Application>()
+            {
+                this.share_stage.pop_out(&app, this.window.upcast_ref());
+            }
+        });
         {
             let weak = Rc::downgrade(&this);
             this.share_banner.connect_button_clicked(move |_| {
@@ -1031,10 +1035,12 @@ impl CallWindow {
             });
             let weak = Rc::downgrade(&this);
             this.window.connect_close_request(move |_| {
+                let Some(this) = weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                this.share_stage.bring_back();
                 // Closing the call window leaves the call, as in Teams.
-                if let Some(this) = weak.upgrade()
-                    && !this.model.borrow().ended()
-                {
+                if !this.model.borrow().ended() {
                     this.send(CallCommand::Hangup);
                 }
                 glib::Propagation::Proceed
@@ -2162,7 +2168,7 @@ impl CallWindow {
                 }
                 VideoKey::Screen => {
                     if self.model.borrow().content_on_stage() {
-                        self.screen.set_paintable(Some(&texture));
+                        self.share_stage.set_paintable(Some(&texture));
                     }
                 }
                 VideoKey::LocalScreen => {}
@@ -2186,7 +2192,7 @@ impl CallWindow {
                 self.self_view.set_visible(false);
                 self.self_view.set_paintable(None::<&gdk::Paintable>);
             }
-            VideoKey::Screen => self.screen.set_paintable(None::<&gdk::Paintable>),
+            VideoKey::Screen => self.share_stage.set_paintable(None::<&gdk::Paintable>),
             VideoKey::LocalScreen => {}
         }
     }
@@ -2702,13 +2708,26 @@ impl CallWindow {
                 .map(|tile| tile.name)
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "Someone".to_owned());
-            self.screen_label.set_label(&format!("{name} is sharing"));
+            self.share_stage.show(Some(&format!("{name} is sharing")));
         } else {
-            self.screen.set_paintable(None::<&gdk::Paintable>);
+            self.share_stage.show(None);
         }
-        self.screen_box.set_visible(content);
+        self.refresh_pop_out();
         self.scroller.set_vexpand(!content);
         self.scroller.set_propagate_natural_height(content);
+    }
+
+    /// Pop Out shows while someone else's screen is on this window's stage.
+    fn refresh_pop_out(&self) {
+        let shown = self.model.borrow().content_on_stage() && !self.share_stage.popped();
+        self.pop_out.set_visible(shown);
+    }
+
+    /// Alt+Shift+= / - / 0 from any window: zooms the shared screen, where it is.
+    pub fn zoom_share(&self, step: ZoomStep) {
+        if self.model.borrow().content_on_stage() {
+            self.share_stage.zoom(step);
+        }
     }
 
     fn refresh_mute(&self) {
@@ -2894,6 +2913,7 @@ impl CallWindow {
         }
         self.self_view.set_visible(false);
         self.share_banner.set_revealed(false);
+        self.share_stage.bring_back();
         let kind = self.model.borrow().info.kind;
         if let Some(calls) = self.calls.upgrade() {
             calls.call_ended(self, &reason);

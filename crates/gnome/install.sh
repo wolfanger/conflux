@@ -17,6 +17,7 @@ files=(
   "share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
   "share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
   "share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
+  "share/icons/hicolor/symbolic/apps/$APP_ID-unread-symbolic.svg"
 )
 # Conflux was Teams RS until 2026-12-15: an install under the old names goes. Its cache and
 # sign-in profile move to the new names when Conflux first starts.
@@ -68,6 +69,8 @@ install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg" 
   "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
 install -Dm644 "$DATA/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg" \
   "$PREFIX/share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
+install -Dm644 "$DATA/icons/hicolor/symbolic/apps/$APP_ID-unread-symbolic.svg" \
+  "$PREFIX/share/icons/hicolor/symbolic/apps/$APP_ID-unread-symbolic.svg"
 for file in "${old_files[@]}"; do rm -f "$PREFIX/$file"; done
 # A login entry of Teams RS starts the old program: it now starts Conflux.
 AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"

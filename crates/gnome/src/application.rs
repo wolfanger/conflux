@@ -11,7 +11,8 @@ use gtk::{gio, glib};
 use crate::backend::{self, Backend};
 use crate::orgs::{self, Orgs};
 use crate::settings::Settings;
-use crate::ui::call::CallUi;
+use crate::tray::{self, Tray};
+use crate::ui::call::{CallUi, ZoomStep};
 use crate::ui::window::Window;
 use crate::{APP_ID, APP_NAME, Arguments};
 
@@ -29,6 +30,8 @@ struct State {
     open_guest: RefCell<Option<String>>,
     /// Unsent drafts per organization (`None`: home), kept across switches.
     drafts: RefCell<HashMap<Option<String>, HashMap<String, backend::Body>>>,
+    /// The tray icon, from the first window on; it shows while a tray host is there.
+    tray: RefCell<Option<Rc<Tray>>>,
 }
 
 pub fn run(arguments: Arguments) -> glib::ExitCode {
@@ -52,6 +55,7 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         generation: Cell::new(0),
         open_guest: RefCell::default(),
         drafts: RefCell::default(),
+        tray: RefCell::default(),
     });
 
     {
@@ -71,6 +75,9 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
     {
         let state = state.clone();
         app.connect_shutdown(move |_| {
+            if let Some(tray) = state.tray.borrow().as_ref() {
+                tray.shutdown();
+            }
             if let Some(backend) = state.backend.borrow().as_ref() {
                 backend.shutdown();
             }
@@ -142,8 +149,75 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
     if !(first && state.arguments.background) {
         window.window.present();
     }
+    if state.tray.borrow().is_none() {
+        let weak = Rc::downgrade(state);
+        let tray = Tray::start(window.tray_state(), {
+            let app = app.clone();
+            move |command, token| {
+                if let Some(state) = weak.upgrade() {
+                    tray_command(&app, &state, command, token);
+                }
+            }
+        });
+        *state.tray.borrow_mut() = Some(tray);
+    }
     *state.window.borrow_mut() = Some(window);
     listen(state, events, 0);
+}
+
+/// The tray follows your status and the chats with new messages.
+fn sync_tray(state: &State) {
+    let window = state.window.borrow().clone();
+    if let (Some(tray), Some(window)) = (state.tray.borrow().as_ref(), window) {
+        tray.sync(window.tray_state());
+    }
+}
+
+/// What is picked in the tray, as Rusty Teams' `poll_tray` (`crates/app/src/notify/center.rs`).
+fn tray_command(
+    app: &adw::Application,
+    state: &Rc<State>,
+    command: tray::Command,
+    token: Option<String>,
+) {
+    let Some(window) = state.window.borrow().clone() else {
+        return;
+    };
+    let present = || {
+        // The host's token lets the window come to the front on Wayland.
+        if let Some(token) = &token {
+            window.window.set_startup_id(token);
+        }
+        window.window.present();
+    };
+    match command {
+        tray::Command::Toggle => {
+            if window.window.is_visible() && window.window.is_active() {
+                window.window.set_visible(false);
+            } else {
+                present();
+            }
+        }
+        tray::Command::Open => present(),
+        tray::Command::Notifications => {
+            present();
+            window.show_preferences(Some("notifications"));
+        }
+        tray::Command::Quit => {
+            // The app is not in front for a tray click, so the question shows in the main
+            // window, raised (Rusty Teams' `QuitFrom::MainWindow`).
+            if window.calls().in_call() {
+                present();
+            }
+            quit(app, state, Some(window.window.clone().upcast()));
+        }
+        status => {
+            if let Some((action, target)) = tray::status_action(status) {
+                window.status_action(action, target.as_ref());
+                sync_tray(state);
+            }
+        }
+    }
 }
 
 /// Backend events go to the window of the open organization; those of an earlier one are
@@ -160,7 +234,14 @@ fn listen(state: &Rc<State>, events: backend::Events, generation: u64) {
             }
             let window = state.window.borrow().clone();
             if let Some(window) = window {
+                let tray_changed = matches!(
+                    event,
+                    backend::Event::SidebarChanged | backend::Event::OwnStatus(_)
+                );
                 window.handle(event);
+                if tray_changed {
+                    sync_tray(&state);
+                }
             }
         }
     });
@@ -249,6 +330,7 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         }
         replacement.window.present();
         *state.window.borrow_mut() = Some(replacement);
+        sync_tray(&state);
         window.window.set_hide_on_close(false);
         window.window.destroy();
         state.switching.set(false);
@@ -298,8 +380,8 @@ fn quit_now(app: &adw::Application) {
     app.quit();
 }
 
-/// Teams asks before quitting ends a call.
-fn quit(app: &adw::Application, state: &State) {
+/// Teams asks before quitting ends a call; the question shows on `parent`.
+fn quit(app: &adw::Application, state: &State, parent: Option<gtk::Window>) {
     let calls = state.window.borrow().as_ref().map(|window| window.calls());
     let Some(calls) = calls.filter(|calls| calls.in_call()) else {
         quit_now(app);
@@ -312,7 +394,6 @@ fn quit(app: &adw::Application, state: &State) {
     dialog.add_responses(&[("cancel", "Cancel"), ("quit", "Hang Up and Quit")]);
     dialog.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
     dialog.set_close_response("cancel");
-    let parent = app.active_window();
     let app = app.clone();
     dialog.connect_response(Some("quit"), move |_, _| {
         calls.hang_up_all();
@@ -348,7 +429,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     let quit = {
         let state = state.clone();
         gio::ActionEntry::builder("quit")
-            .activate(move |app: &adw::Application, _, _| quit(app, &state))
+            .activate(move |app: &adw::Application, _, _| quit(app, &state, app.active_window()))
             .build()
     };
     let about = {
@@ -442,41 +523,60 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     ]);
     // Teams' call shortcuts work in every window: the main one, the call and the ring.
     type CallKey = fn(&Rc<CallUi>);
-    let call_keys: [(&str, &str, CallKey); 9] = [
-        ("call-mute", "<Control><Shift>m", |calls| {
+    let call_keys: [(&str, &[&str], CallKey); 12] = [
+        ("call-mute", &["<Control><Shift>m"], |calls| {
             calls.toggle_mute()
         }),
-        ("call-camera", "<Control><Shift>o", |calls| {
+        ("call-camera", &["<Control><Shift>o"], |calls| {
             calls.toggle_camera()
         }),
-        ("call-share", "<Control><Shift>e", |calls| {
+        ("call-share", &["<Control><Shift>e"], |calls| {
             calls.toggle_share()
         }),
-        ("call-hang-up", "<Control><Shift>h", |calls| calls.hang_up()),
-        ("call-hand", "<Control><Shift>k", |calls| {
+        ("call-hang-up", &["<Control><Shift>h"], |calls| {
+            calls.hang_up()
+        }),
+        ("call-hand", &["<Control><Shift>k"], |calls| {
             calls.toggle_hand()
         }),
         // Rusty Teams' "Toggle live captions".
-        ("call-captions", "<Alt><Shift>c", |calls| {
+        ("call-captions", &["<Alt><Shift>c"], |calls| {
             calls.toggle_captions()
         }),
-        ("ring-accept", "<Control><Shift>s", |calls| {
+        ("ring-accept", &["<Control><Shift>s"], |calls| {
             if let Some(ring_id) = calls.latest_ring() {
                 calls.accept(ring_id, AcceptMode::Audio);
             }
         }),
-        ("ring-accept-video", "<Control><Shift>a", |calls| {
+        ("ring-accept-video", &["<Control><Shift>a"], |calls| {
             if let Some(ring_id) = calls.latest_video_ring() {
                 calls.accept(ring_id, AcceptMode::Video);
             }
         }),
-        ("ring-decline", "<Control><Shift>d", |calls| {
+        ("ring-decline", &["<Control><Shift>d"], |calls| {
             if let Some(ring_id) = calls.latest_ring() {
                 calls.decline(ring_id);
             }
         }),
+        // Rusty Teams' "Zoom in on shared content" and its siblings: Alt+Shift+=, - and 0, also
+        // by the symbols Shift gives those keys.
+        (
+            "call-zoom-in",
+            &["<Alt><Shift>plus", "<Alt><Shift>equal"],
+            |calls| calls.zoom_share(ZoomStep::In),
+        ),
+        (
+            "call-zoom-out",
+            &["<Alt><Shift>underscore", "<Alt><Shift>minus"],
+            |calls| calls.zoom_share(ZoomStep::Out),
+        ),
+        (
+            "call-zoom-reset",
+            &["<Alt><Shift>parenright", "<Alt><Shift>0"],
+            |calls| calls.zoom_share(ZoomStep::Reset),
+        ),
     ];
-    for (name, accel, act) in call_keys {
+    for (name, accels, act) in call_keys {
         let state = state.clone();
         let entry = gio::ActionEntry::builder(name)
             .activate(move |_: &adw::Application, _, _| {
@@ -487,7 +587,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build();
         app.add_action_entries([entry]);
-        app.set_accels_for_action(&format!("app.{name}"), &[accel]);
+        app.set_accels_for_action(&format!("app.{name}"), accels);
     }
     if state.arguments.demo {
         let state = state.clone();
@@ -539,6 +639,6 @@ fn show_about(state: &State) {
 
 fn show_preferences(state: &Rc<State>) {
     if let Some(window) = state.window.borrow().as_ref() {
-        window.show_preferences();
+        window.show_preferences(None);
     }
 }

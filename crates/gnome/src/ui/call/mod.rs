@@ -7,6 +7,8 @@ pub mod model;
 pub mod push_to_talk;
 mod recording;
 mod ring;
+mod share_stage;
+mod share_view;
 mod transfer;
 pub mod window;
 
@@ -24,6 +26,7 @@ use gtk::{gio, glib};
 
 use self::model::{CallModel, Consult, ConsultTransfer};
 use self::ring::RingWindow;
+pub use self::share_stage::ZoomStep;
 use self::window::CallWindow;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{self, CAMERA_KEY, CallInfo, INPUT_KEY, OUTPUT_KEY};
@@ -259,6 +262,12 @@ impl CallUi {
     pub fn toggle_captions(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.toggle_captions();
+        }
+    }
+
+    pub fn zoom_share(&self, step: ZoomStep) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.zoom_share(step);
         }
     }
 

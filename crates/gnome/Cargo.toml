@@ -22,6 +22,8 @@ clap.workspace = true
 env_logger = "0.11"
 graph.workspace = true
 gst = { package = "gstreamer", version = "0.25" }
+# The tray icon (StatusNotifierItem over D-Bus), as Rusty Teams' on Linux (crates/app-base).
+ksni = "0.3"
 log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde.workspace = true

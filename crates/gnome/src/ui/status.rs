@@ -291,6 +291,11 @@ impl StatusMenu {
         self.refresh();
     }
 
+    /// The status as the button shows it, for the tray.
+    pub fn current(&self) -> PresenceStatus {
+        self.status.borrow().clone()
+    }
+
     /// A change did not go through; Teams' status comes back by itself.
     pub fn failed(&self, label: &str) {
         if let Some(toast) = self.toast.borrow().as_ref() {

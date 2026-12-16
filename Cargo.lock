@@ -1730,6 +1730,7 @@ dependencies = [
  "graph",
  "gstreamer",
  "gtk4",
+ "ksni",
  "libadwaita",
  "log",
  "reqwest 0.13.5",

@@ -142,6 +142,9 @@ pub fn splice_diff<T: PartialEq + Clone + 'static>(
     (prefix, suffix)
 }
 
+/// The icons in the source tree, for running from it (`cargo run`) before they are installed.
+pub const SOURCE_ICONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons");
+
 pub fn load_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(include_str!("../style.css"));
@@ -152,9 +155,8 @@ pub fn load_css() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
         // Running from the source tree: the app icon is not installed yet.
-        let icons = concat!(env!("CARGO_MANIFEST_DIR"), "/data/icons");
-        if std::path::Path::new(icons).exists() {
-            gtk::IconTheme::for_display(&display).add_search_path(icons);
+        if std::path::Path::new(SOURCE_ICONS).exists() {
+            gtk::IconTheme::for_display(&display).add_search_path(SOURCE_ICONS);
         }
     }
 }

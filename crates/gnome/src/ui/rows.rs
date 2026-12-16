@@ -122,6 +122,12 @@ fn reaction_list(record: &MessageRecord, me: Option<&str>) -> Vec<Reaction> {
 pub enum Row {
     Day(String),
     Event(String),
+    /// A saved recording's line ("Recording is ready"): View Recap opens the Recap at it.
+    Recording {
+        text: String,
+        message_id: String,
+        url: Option<String>,
+    },
     Message(MessageItem),
     /// A channel post with the replies that are cached.
     Post {
@@ -141,6 +147,26 @@ fn event_text(record: &MessageRecord) -> String {
         return event.text(|_, name| name.unwrap_or("Someone").to_owned());
     }
     format::one_line(&teams_core::readable_text(record))
+}
+
+/// An event's line; a saved recording's keeps its message id, which names it in the Recap, as
+/// Rusty Teams' recording card does (`crates/app-state/src/call_rows.rs`).
+fn event_row(record: &MessageRecord) -> Option<Row> {
+    let text = event_text(record);
+    if text.is_empty() {
+        return None;
+    }
+    let recording = teams_core::call_event(record)
+        .filter(|event| event.phase == teams_core::CallPhase::RecordingSaved)
+        .and_then(|event| event.recording);
+    Some(match recording {
+        Some(recording) => Row::Recording {
+            text,
+            message_id: record.message_id.clone(),
+            url: recording.url,
+        },
+        None => Row::Event(text),
+    })
 }
 
 fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
@@ -213,10 +239,7 @@ pub fn chat_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) 
             previous = None;
         }
         if is_event(record) {
-            let text = event_text(record);
-            if !text.is_empty() {
-                rows.push(Row::Event(text));
-            }
+            rows.extend(event_row(record));
             previous = None;
             continue;
         }
@@ -254,10 +277,7 @@ pub fn channel_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDat
             day = Some(root_day);
         }
         if is_event(root) {
-            let text = event_text(root);
-            if !text.is_empty() {
-                rows.push(Row::Event(text));
-            }
+            rows.extend(event_row(root));
             continue;
         }
         let mut previous = None;
@@ -806,6 +826,41 @@ pub fn event_widget(text: &str) -> gtk::Widget {
         .upcast()
 }
 
+/// A saved recording's line with Rusty Teams' View recap: the main window opens the Recap at
+/// that recording (`win.recap-recording`); where it cannot (the chat beside a call), the
+/// recording opens in the browser, as Rusty Teams does when its Recap does not list it.
+pub fn recording_widget(text: &str, message_id: &str, url: Option<&str>) -> gtk::Widget {
+    let line = gtk::Box::builder()
+        .spacing(6)
+        .halign(gtk::Align::Center)
+        .css_classes(["event"])
+        .build();
+    line.append(
+        &gtk::Label::builder()
+            .label(text)
+            .css_classes(["caption", "dim-label"])
+            .build(),
+    );
+    let view = gtk::Button::builder()
+        .label(crate::recap::VIEW_RECAP)
+        .valign(gtk::Align::Center)
+        .css_classes(["link", "caption"])
+        .build();
+    let (message_id, url) = (message_id.to_owned(), url.map(str::to_owned));
+    view.connect_clicked(move |button| {
+        let target = (message_id.clone(), url.clone().unwrap_or_default()).to_variant();
+        if button
+            .activate_action("win.recap-recording", Some(&target))
+            .is_err()
+            && let Some(url) = &url
+        {
+            super::files::open_in_browser(button, url);
+        }
+    });
+    line.append(&view);
+    line.upcast()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -862,6 +917,44 @@ mod tests {
             ]
         );
         assert_eq!(rows[0], Row::Day("Today".into()));
+    }
+
+    #[test]
+    fn a_saved_recording_line_keeps_its_message_and_link() {
+        let start = noon();
+        let event = |phase, recording| teams_core::CallEvent {
+            phase,
+            call_type: teams_core::CallType::Meeting,
+            call_id: "call".into(),
+            duration_seconds: None,
+            initiator_id: None,
+            initiator_name: None,
+            participant_ids: Vec::new(),
+            participant_names: Vec::new(),
+            recording,
+        };
+        let recording = teams_core::Recording {
+            name: Some("Sync-Meeting Recording.mp4".into()),
+            url: Some("https://a.example/sync.mp4".into()),
+            organizer_id: None,
+        };
+        let mut started = record("1", "ann", start, None);
+        started.call_event_json = Some(event(teams_core::CallPhase::Started, None).to_json());
+        let mut saved = record("2", "ann", start + Duration::minutes(5), None);
+        saved.call_event_json =
+            Some(event(teams_core::CallPhase::RecordingSaved, Some(recording)).to_json());
+        let rows = chat_rows(&[started, saved], None, format::local_day(start));
+        assert_eq!(
+            rows[1..],
+            [
+                Row::Event("Meeting started".into()),
+                Row::Recording {
+                    text: "Recording is ready".into(),
+                    message_id: "2".into(),
+                    url: Some("https://a.example/sync.mp4".into()),
+                },
+            ]
+        );
     }
 
     #[test]

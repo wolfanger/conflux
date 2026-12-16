@@ -58,14 +58,17 @@ struct RecapDialog {
     deleted: Deleted,
 }
 
-/// Opens the Recap of the meeting chat `target` with its recordings, newest first.
+/// Opens the Recap of the meeting chat `target` with its recordings, newest first, at the
+/// one at `selected`.
 pub fn show(
     context: &Ctx,
     parent: &impl IsA<gtk::Widget>,
     target: &Target,
     occurrences: Vec<Occurrence>,
+    selected: usize,
     deleted: Deleted,
 ) {
+    let selected = selected.min(occurrences.len().saturating_sub(1));
     let picker = gtk::DropDown::builder()
         .halign(gtk::Align::Center)
         .margin_bottom(6)
@@ -127,7 +130,10 @@ pub fn show(
             this.select(picker.selected() as usize);
         }
     });
-    this.select(0);
+    this.filling.set(true);
+    this.picker.set_selected(selected as u32);
+    this.filling.set(false);
+    this.select(selected);
     this.dialog.present(Some(parent));
     // The dialog's widgets hold the state through their handlers until it closes.
     let keep = RefCell::new(Some(this.clone()));

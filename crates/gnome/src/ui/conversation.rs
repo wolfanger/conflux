@@ -219,6 +219,11 @@ impl Conversation {
         let child = match &*row {
             Row::Day(label) => rows::day_widget(label),
             Row::Event(text) => rows::event_widget(text),
+            Row::Recording {
+                text,
+                message_id,
+                url,
+            } => rows::recording_widget(text, message_id, url.as_deref()),
             Row::Message(item) => rows::message_widget(&self.context, item),
             Row::Post { root, replies } => {
                 let weak = Rc::downgrade(self);

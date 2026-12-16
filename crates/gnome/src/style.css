@@ -134,9 +134,26 @@
   box-shadow: 0 2px 8px color-mix(in srgb, black 35%, transparent);
 }
 
-.shared-screen .screen-label {
+.share-stage {
+  background-color: black;
+}
+
+.share-stage .screen-label {
   padding: 4px 10px;
   border-radius: 6px;
+}
+
+/* The zoom level on a zoomed shared screen, as Rusty Teams' chip; a click resets it. */
+.share-stage button.share-zoom {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+}
+
+/* The share is in its own window: the stage says so. */
+.shared-screen .share-popped {
+  margin: 12px;
+  color: rgb(255 255 255 / 80%);
 }
 
 .call-controls > button.sharing {

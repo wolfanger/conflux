@@ -33,6 +33,7 @@ pub fn show(
     context: Ctx,
     calls: Rc<CallUi>,
     settings: Rc<RefCell<Settings>>,
+    page: Option<&str>,
     on_change: impl Fn() + 'static,
 ) {
     let dialog = adw::PreferencesDialog::builder()
@@ -42,6 +43,9 @@ pub fn show(
     dialog.add(&general_page(&context, &settings, Rc::new(on_change)));
     dialog.add(&notifications_page(&settings));
     dialog.add(&devices_page(&context, &calls));
+    if let Some(page) = page {
+        dialog.set_visible_page_name(page);
+    }
     dialog.present(Some(parent));
 }
 
@@ -62,9 +66,14 @@ fn general_page(
         current.open_in_background,
     );
     background.set_sensitive(current.autostart);
+    // With a tray icon this is Rusty Teams' "close to tray" (`close_to_tray_detail`).
     let keep_running = switch_row(
         "On Close, Keep the Application Running",
-        Some("Closing the window keeps chats and calls coming in"),
+        Some(if crate::tray::available() {
+            "Closing the window hides it to the tray"
+        } else {
+            "Closing the window keeps chats and calls coming in"
+        }),
         current.run_in_background,
     );
     let application = adw::PreferencesGroup::builder()
@@ -138,6 +147,7 @@ fn notifications_page(settings: &Rc<RefCell<Settings>>) -> adw::PreferencesPage 
     group.add(&notifications);
     let page = adw::PreferencesPage::builder()
         .title("Notifications")
+        .name("notifications")
         .icon_name("preferences-system-notifications-symbolic")
         .build();
     page.add(&group);

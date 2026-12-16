@@ -605,6 +605,45 @@ fn message(
     }
 }
 
+/// The Weekly sync's "Recording is ready" lines, as Teams posts them when a recording is saved:
+/// one per meeting its Recap lists (`crate::recap::demo`), under the same message ids.
+fn recording_lines(now: DateTime<Utc>) -> Vec<MessageRecord> {
+    let chat = crate::recap::demo::RECAP_CHAT;
+    crate::recap::demo::occurrences(chat, now)
+        .into_iter()
+        .enumerate()
+        .map(|(index, occurrence)| {
+            let length = occurrence.duration_seconds.unwrap_or_default();
+            let event = teams_core::CallEvent {
+                phase: teams_core::CallPhase::RecordingSaved,
+                call_type: teams_core::CallType::Meeting,
+                call_id: format!("demo-sync-{index}"),
+                duration_seconds: occurrence.duration_seconds,
+                initiator_id: None,
+                initiator_name: None,
+                participant_ids: Vec::new(),
+                participant_names: Vec::new(),
+                recording: Some(teams_core::Recording {
+                    name: occurrence.recording_name,
+                    url: Some(occurrence.recording_url),
+                    organizer_id: occurrence.organizer_id,
+                }),
+            };
+            MessageRecord {
+                conversation_id: chat.to_owned(),
+                message_id: occurrence.message_id,
+                created_at: occurrence.started_at.unwrap_or(now) + Span::seconds(length as i64),
+                attachments_json: "[]".to_owned(),
+                reactions_json: "[]".to_owned(),
+                mentions_json: "[]".to_owned(),
+                links_json: "[]".to_owned(),
+                call_event_json: Some(event.to_json()),
+                ..MessageRecord::default()
+            }
+        })
+        .collect()
+}
+
 /// Files shared with the message: (name, size in bytes).
 fn with_files(mut record: MessageRecord, files: &[(&str, u64)]) -> MessageRecord {
     let list: Vec<_> = files
@@ -934,6 +973,12 @@ pub fn seed(store: &Store) {
         ),
         message("demo-chat-lunch", MEI, at(0, 11, 52), "<p>Ramen!</p>"),
     ];
+    // Before the chats' last messages, which stay their previews.
+    let recordings = recording_lines(Utc::now());
+    let _ = store.upsert_messages(&recordings);
+    for record in &recordings {
+        touch(store, record);
+    }
     let _ = store.upsert_messages(&messages);
     for record in &messages {
         touch(store, record);

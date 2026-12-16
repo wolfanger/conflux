@@ -28,6 +28,9 @@ const TICK: Duration = Duration::from_millis(100);
 const TURN_TICKS: u32 = 28;
 /// In a group call the second person starts sharing a screen after this many ticks.
 const SHARE_AFTER_TICKS: u32 = 60;
+/// In meetings the second person shares from 10 to 45 seconds in, as in Rusty Teams' demo
+/// (`SHARE_START`, `SHARE_END`), so zooming, popping out and the share ending can be tried.
+const MEETING_SHARE_TICKS: (u32, u32) = (100, 450);
 const SCREEN_EVERY_TICKS: u32 = 3;
 /// Spreads the test patterns of different people apart.
 const PHASE: u32 = 97;
@@ -399,10 +402,15 @@ async fn run(mut control: CallControl, info: CallInfo) {
         .map(|person| Some(person.mri.clone()))
         .chain([None])
         .collect();
-    let presenter = (info.kind == CallKind::Group)
+    let presenter = matches!(info.kind, CallKind::Group | CallKind::Meeting)
         .then(|| info.people.get(1))
         .flatten()
         .map(|person| person.mri.clone());
+    let (share_from, share_until) = if info.kind == CallKind::Meeting {
+        (MEETING_SHARE_TICKS.0, Some(MEETING_SHARE_TICKS.1))
+    } else {
+        (SHARE_AFTER_TICKS, None)
+    };
     let mut ticker = tokio::time::interval(TICK);
     let mut tick = 0u32;
     let mut speaking: Option<String> = None;
@@ -601,11 +609,16 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     speaking = turn;
                     control.send(CallUpdate::Speakers(speaking.iter().cloned().collect()));
                 }
-                if tick == SHARE_AFTER_TICKS && presenter.is_some() {
+                if tick == share_from && presenter.is_some() {
                     video.sharer = presenter.clone();
                     control.send(CallUpdate::ScreenShare(video.sharer.clone()));
                     let sharer = video.sharer.as_deref();
                     control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
+                }
+                if Some(tick) == share_until && video.sharer.is_some() {
+                    video.sharer = None;
+                    control.send(CallUpdate::ScreenShare(None));
+                    control.send(CallUpdate::Roster(scene(&info, None, &hands, &guests, &moderated)));
                 }
                 if meeting
                     && tick == REACTION_AFTER_TICKS
@@ -833,6 +846,32 @@ mod tests {
             stopped,
             [CallUpdate::Recording(true), CallUpdate::Transcribing(false)]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_meeting_guest_shares_a_screen_from_ten_to_forty_five_seconds() {
+        let (mut handle, control) = call_channel();
+        let mut meeting = info(CallKind::Meeting);
+        meeting.people = Vec::new();
+        let meeting = with_guests(meeting);
+        let presenter = meeting.people[1].mri.clone();
+        tokio::spawn(run(control, meeting));
+        loop {
+            if let Some(CallUpdate::State(CallState::Connected { .. })) =
+                handle.updates.recv().await
+            {
+                break;
+            }
+        }
+        // The paused test clock moves only on tokio's time.
+        let connected = tokio::time::Instant::now();
+        let mut shares = Vec::new();
+        while shares.len() < 2 {
+            if let Some(CallUpdate::ScreenShare(sharer)) = handle.updates.recv().await {
+                shares.push((sharer, connected.elapsed().as_secs_f64().round()));
+            }
+        }
+        assert_eq!(shares, [(Some(presenter), 10.), (None, 45.)]);
     }
 
     #[tokio::test(start_paused = true)]

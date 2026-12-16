@@ -436,6 +436,15 @@ impl Sidebar {
         self.calendar_page.set_visible(available);
     }
 
+    /// Chats with new messages, muted ones left out (Rusty Teams' `unread_chat_count`).
+    pub fn unread_chats(&self) -> usize {
+        self.chat_items
+            .borrow()
+            .iter()
+            .filter(|chat| chat.unread && !chat.muted)
+            .count()
+    }
+
     pub fn set_activity_count(&self, count: u32) {
         self.activity_page.set_badge_number(count);
         self.activity_page.set_needs_attention(count > 0);
