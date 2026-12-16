@@ -40,17 +40,15 @@ impl ConversationView {
             return;
         }
         let app = self.app.clone();
-        let panel = cx.new(|cx| FindPanel::new(app, selection.clone(), window, cx));
+        let panel = cx.new(|cx| FindPanel::new(app, selection, window, cx));
         let subscription = cx.subscribe_in(
             &panel,
             window,
             move |this, _, event: &FindPanelEvent, window, cx| match event {
                 FindPanelEvent::Close => this.close_find(window, cx),
-                FindPanelEvent::Jump(message_id) => {
-                    let (selection, message_id) = (selection.clone(), message_id.clone());
-                    this.app.update(cx, |state, cx| {
-                        state.jump_to_message(selection, message_id, cx)
-                    });
+                FindPanelEvent::Jump(jump) => {
+                    this.app
+                        .update(cx, |state, cx| state.jump_to(jump.clone(), cx));
                 }
             },
         );
@@ -377,7 +375,7 @@ impl ConversationView {
                 .ghost()
                 .size(px(POP_IN_BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(chat_pop_out::POP_IN_TOOLTIP)
+                .tooltip(chat_pop_out::pop_in_tooltip())
                 .on_click(move |_, window, cx| {
                     chat_pop_out::return_to_main_window(&app, &chat_id, window, cx)
                 })

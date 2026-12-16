@@ -23,7 +23,7 @@ pub(super) fn withhold_media(
         remote,
         control,
     );
-    if local_video.camera_on() {
+    if local_video.camera_on() || local_video.camera_previewing() {
         local_video.stop_camera();
         control.send(CallUpdate::Camera(false));
     }
@@ -234,7 +234,11 @@ pub(super) fn restore_device_track(
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
     if !factory.adm_recording_enabled() {
         factory.set_adm_recording_enabled(true);
-        devices::select_input(factory, input);
+        if !devices::select_input(factory, input) {
+            // `settle_microphone` sees the flag, tries again and tells the user.
+            factory.stop_recording();
+            factory.set_adm_recording_enabled(false);
+        }
     }
     if let Err(error) = swap_audio_track(peer, device_track) {
         timeline.record("microphone track not restored", error.to_string());
@@ -312,9 +316,9 @@ pub(super) fn sync_software_audio(
                 control.send(CallUpdate::ShareSound(false));
             }
             let notice = if plan.computer_sound {
-                "Computer sound could not start, sharing without it"
+                crate::notices::COMPUTER_SOUND_FAILED_NOTICE
             } else {
-                "Microphone processing could not start, using the standard microphone"
+                crate::notices::MIC_PROCESSING_FAILED_NOTICE
             };
             control.send(CallUpdate::Notice(notice.into()));
         }

@@ -160,6 +160,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// yields a message): the same link refused again is an error, not another drop and walk from
     /// the newest page. A different link (from a later catch-up or walk) can be dropped again.
     older_links_dropped: Mutex<HashMap<String, String>>,
+    /// One chat list line fill at a time ([`Self::fill_unknown_lines`]).
+    pub(crate) line_fill_running: AtomicBool,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -205,6 +207,7 @@ impl<R: Remote> SyncEngine<R> {
             bot_partners: Mutex::default(),
             older_links_read: Mutex::default(),
             older_links_dropped: Mutex::default(),
+            line_fill_running: AtomicBool::new(false),
         }
     }
 
@@ -275,6 +278,18 @@ impl<R: Remote> SyncEngine<R> {
             .store
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
             .contains_key(message_id))
+    }
+
+    /// A meeting can open a post older than the channel's cached pages.
+    pub async fn open_channel_thread(&self, conversation_id: &str, root_id: &str) -> Result<()> {
+        if !self.is_cached(conversation_id, root_id)?
+            && let Some(post) = self.open_post(conversation_id, root_id).await?
+            && post.replies_loaded
+        {
+            return Ok(());
+        }
+        self.refresh_thread(conversation_id, root_id).await?;
+        Ok(())
     }
 
     pub async fn refresh_thread(&self, conversation_id: &str, root_id: &str) -> Result<Delta> {
@@ -920,7 +935,7 @@ fn is_stale_link(error: &Error) -> bool {
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
 
-fn error_status(error: &Error) -> Option<u16> {
+pub(crate) fn error_status(error: &Error) -> Option<u16> {
     match error {
         Error::Graph(graph::Error::Session(session::Error::Api { status, .. })) => Some(*status),
         _ => None,

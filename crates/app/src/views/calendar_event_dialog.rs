@@ -52,7 +52,6 @@ const TRACKING_GROUPS: [ResponseType; 4] = [
     ResponseType::Declined,
     ResponseType::NotResponded,
 ];
-const COPY_JOIN_INFO: &str = "Copy join info";
 
 pub enum EventPeekEvent {
     Close,
@@ -330,9 +329,12 @@ impl EventPeek {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_expand(cx)))
     }
 
-    /// Google-only: which calendar owns the event.
+    /// Google and the other Outlook calendars: which calendar owns the event.
     fn calendar_row(&self) -> Option<Div> {
-        if self.event.source != CalendarSource::Google {
+        if !matches!(
+            self.event.source,
+            CalendarSource::Google | CalendarSource::OutlookOther
+        ) {
             return None;
         }
         let name = self
@@ -704,7 +706,7 @@ impl EventPeek {
                         .dropdown_menu(move |menu, _, _| {
                             let info = info.clone();
                             menu.item(
-                                PopupMenuItem::new(COPY_JOIN_INFO)
+                                PopupMenuItem::new(tr("calendar.view.copy_join_info"))
                                     .icon(IconName::Copy)
                                     .on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
@@ -747,7 +749,8 @@ impl EventPeek {
             .gap(px(8.))
             .items_center()
             .children(self.rsvp_menu(cx))
-            .child(self.more_button(cx))
+            // Read-only calendars have nothing to delete.
+            .children((!self.event.source.is_read_only()).then(|| self.more_button(cx)))
             .child(div().flex_1())
             .children(self.google_action_buttons())
             .children(self.join_chat_buttons(cx))
@@ -974,7 +977,9 @@ impl EventPeek {
     }
 
     fn can_rsvp(&self) -> bool {
-        self.event.response != ResponseType::Organizer && self.event.organizer_name.is_some()
+        !self.event.source.is_read_only()
+            && self.event.response != ResponseType::Organizer
+            && self.event.organizer_name.is_some()
     }
 
     /// Outlook-only: Graph RSVP supports sendResponse + comment. Google does not.

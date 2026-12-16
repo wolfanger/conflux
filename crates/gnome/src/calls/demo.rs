@@ -137,6 +137,7 @@ pub fn running_meeting(thread_id: &str) -> Option<calling::MeetingTarget> {
 pub fn meeting_target(meeting_data: Option<serde_json::Value>) -> calling::MeetingTarget {
     calling::MeetingTarget {
         thread_id: MEETING_THREAD.to_owned(),
+        message_id: None,
         tenant_id: "demo-tenant".to_owned(),
         organizer_id: "demo-jonas".to_owned(),
         meeting_data,

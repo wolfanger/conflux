@@ -27,6 +27,8 @@ pub fn is_meeting_chat(chat: &ChatRecord) -> bool {
 pub fn target_of(meeting: &ThreadMeeting) -> MeetingTarget {
     MeetingTarget {
         thread_id: meeting.thread_id.clone(),
+        // The post a channel meeting is anchored to, as Rusty's call/join.rs passes it.
+        message_id: meeting.message_id.clone(),
         tenant_id: meeting.tenant_id.clone(),
         organizer_id: meeting.organizer_id.clone(),
         meeting_data: None,
@@ -58,7 +60,8 @@ pub fn from_link(text: &str) -> Option<Join> {
 /// that post's replies. None for a meeting with a chat of its own.
 pub fn thread_root(link: &str) -> Option<String> {
     match parse_meeting_link(link)? {
-        MeetingLink::Thread(meeting) => meeting.message_id,
+        // A link ends in `/0` when no post is anchored: teams-core keeps that `0`.
+        MeetingLink::Thread(meeting) => meeting.message_id.filter(|id| id != "0"),
         MeetingLink::Code(_) => None,
     }
 }

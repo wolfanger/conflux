@@ -201,6 +201,7 @@ pub struct Composer {
     app: Entity<AppState>,
     input: Entity<TextareaState>,
     conversation_id: Option<String>,
+    draft_thread: Option<String>,
     inline: bool,
     reply: Option<ReplyPreview>,
     editing: Option<EditPreview>,
@@ -270,7 +271,7 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -331,6 +332,12 @@ impl Composer {
         });
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
+        let locale_observer =
+            cx.observe_global::<crate::active_locale::ActiveLocale>(|this, cx| {
+                this.emoji_popup = None;
+                this.update_emoji(cx);
+                cx.notify();
+            });
         let decorations = input.update(cx, |state, cx| {
             (
                 state.create_decorations_collection(Vec::new(), cx),
@@ -342,6 +349,7 @@ impl Composer {
             app,
             input,
             conversation_id: None,
+            draft_thread: None,
             inline: false,
             reply: None,
             editing: None,
@@ -412,7 +420,13 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
-            _subscriptions: [subscription, observer, image_observer, picker_subscription],
+            _subscriptions: [
+                subscription,
+                observer,
+                image_observer,
+                picker_subscription,
+                locale_observer,
+            ],
         }
     }
 
@@ -995,6 +1009,11 @@ impl Composer {
         self
     }
 
+    pub fn with_draft_thread(mut self, root: Option<String>) -> Self {
+        self.draft_thread = root;
+        self
+    }
+
     pub fn set_placeholder(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
         self.input
@@ -1039,7 +1058,7 @@ impl Composer {
             self.format_overflow = false;
             self.reset_importance();
             if !carry {
-                self.load_stored_draft(conversation_id, window, cx);
+                self.load_stored_draft(window, cx);
             }
             cx.notify();
         }
