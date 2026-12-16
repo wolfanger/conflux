@@ -1011,6 +1011,15 @@ fn seed_chats(store: &Store, context: TeamsContext) {
             at(0, 9, 16),
             "<p>The draft is here: <a href=\"https://example.com/migration-plan\">migration plan</a></p>",
         ),
+        with_files(
+            message(
+                SURPRISE_CHAT,
+                JONAS,
+                at(9, 11, 20),
+                "<p>Kickoff notes are in the <a href=\"https://wiki.example.com/release/1.4\">release wiki</a>, and Tomás's budget is attached.</p>",
+            ),
+            &[("Release-Budget-Q4.xlsx", 31_744)],
+        ),
         reactions(
             message(
                 SURPRISE_CHAT,

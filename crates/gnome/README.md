@@ -58,12 +58,23 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   call's whiteboard) open only as Rusty Teams' `openable_url` allows (web, mail, phone, Teams,
   Office documents on https); others, such as files or shares, are refused with a toast
 - Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,
-  in "This week" and "Earlier", downloading like the cards
+  in "This week" and "Earlier", downloading like the cards. Its search (the header's search
+  button or Ctrl+F; Escape closes and clears it) narrows the list as you type, together with
+  All, Files and Links: by the file's name, the link's address and preview title, who shared it,
+  the post and the message's text, without regard to case or accents, every word typed. Down
+  moves from the search into the list. Teams documents search in the Shared tab ("Search for
+  messages and more in Microsoft Teams" on support.microsoft.com); its keyword search there was
+  announced as coming (MC800850, MC1025217). What is searched is what the dialog lists: the
+  newest 5000 messages in the cache. Older messages Conflux has not loaded yet (scroll back in
+  the conversation to load them) are neither listed nor searched
 - A channel's files, its SharePoint library (Teams' Files tab), in the same dialog: "In Library"
   (the default) next to "In Messages". Folders first, then files, with when, by whom and the size
   or item count; a folder opens as a page of its own with a back button. A file downloads like a
   card; the row menu has Open in Browser, Download and Copy Link. Each folder has New Folder…,
-  Upload… (several files, with a progress bar) and Open in Browser
+  Upload… (several files, with a progress bar) and Open in Browser, and the same search over
+  its own list, by name and who changed it last. Subfolders and what is inside files are not
+  searched: that is SharePoint's search (Graph's drive search), which the backend crates do not
+  offer yet. On the first page, the search also narrows "In Messages"
 - Channel posts as cards with their replies, Reply and new posts. As in Rusty Teams, the Posts
   feed is ordered by each post's newest activity (a reply moves its post), each time naming its
   day ("Yesterday 09:20", "Mon 14:05"); Preferences › General › Channel Posts picks Newest
@@ -337,7 +348,7 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   supervisor, port the change here too. `calls/launcher.rs` is the same for
   `crates/app-state/src/call/launcher.rs`.
 - `files.rs` holds what is pure about shared files (names in Downloads, size labels, the Shared
-  list, the library's order and labels) after `crates/app-base/src/downloads.rs` and
+  list, the library's order and labels, and the search's matching: `fold`, `Query`) after `crates/app-base/src/downloads.rs` and
   `channel_files.rs`; `ui/files.rs` draws the cards, pictures and the Shared dialog after
   `crates/app/src/views/attachments.rs` and `shared_tab.rs`, and `ui/library.rs` a channel's
   library in it after `views/conversation/shared.rs`. `backend/library.rs` talks to the library;

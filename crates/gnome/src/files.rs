@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
+use gtk::glib::Unichar;
 use store::MessageRecord;
 use teams_core::{DriveEntry, FileCard, FileKind, LibraryFile};
 
@@ -144,6 +145,10 @@ pub struct SharedItem {
     pub author: String,
     /// The post it was shared in: its subject or its first words.
     pub post_label: String,
+    /// The text of the message it was shared in.
+    pub message_text: String,
+    /// A link's title from its preview, when the message has one for it.
+    pub link_title: Option<String>,
     pub message_id: String,
     pub created_at: DateTime<Utc>,
 }
@@ -163,6 +168,56 @@ impl SharedItem {
                 | (Filter::Files, Content::File(_))
                 | (Filter::Links, Content::Link(_))
         )
+    }
+
+    /// What a search finds it by: the file's name or the link with its title, who shared it,
+    /// the post and the message's text.
+    pub fn search_text(&self) -> String {
+        search_text([
+            self.name(),
+            self.link_title.as_deref().unwrap_or_default(),
+            &self.author,
+            &self.post_label,
+            &self.message_text,
+        ])
+    }
+}
+
+/// Text as a search compares it: without case and accents, so "resume" finds "Résumé" and
+/// "strasse" finds "Straße".
+pub fn fold(text: &str) -> String {
+    let decomposed = gtk::glib::normalize(text, gtk::glib::NormalizeMode::All);
+    gtk::glib::casefold(decomposed)
+        .chars()
+        .filter(|character| !character.is_mark())
+        .collect()
+}
+
+/// What a search looks through, folded once: one field per line, so no word spans two.
+pub fn search_text<'a>(fields: impl IntoIterator<Item = &'a str>) -> String {
+    fold(&fields.into_iter().collect::<Vec<_>>().join("\n"))
+}
+
+/// A search as typed. Every word must be found, each in any field; no words find everything.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Query {
+    words: Vec<String>,
+}
+
+impl Query {
+    pub fn new(text: &str) -> Query {
+        Query {
+            words: fold(text).split_whitespace().map(str::to_owned).collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    /// Whether `text`, from `search_text`, holds every word.
+    pub fn finds(&self, text: &str) -> bool {
+        self.words.iter().all(|word| text.contains(word.as_str()))
     }
 }
 
@@ -196,30 +251,55 @@ pub fn shared_items(records: &[MessageRecord]) -> Vec<SharedItem> {
         .collect();
     let mut items = Vec::new();
     for record in records.iter().filter(|record| !record.deleted) {
-        let root = match record.reply_to_id.as_deref() {
-            Some(root_id) => roots.get(root_id).copied(),
-            None => Some(record),
-        };
-        let label = post_label(root);
-        let author = record.sender_name.clone().unwrap_or_default();
-        let contents = teams_core::files(record)
+        let contents: Vec<Content> = teams_core::files(record)
             .into_iter()
             .map(Content::File)
             .chain(
                 teams_core::public_links(record)
                     .into_iter()
                     .map(Content::Link),
-            );
-        items.extend(contents.map(|content| SharedItem {
-            content,
-            author: author.clone(),
-            post_label: label.clone(),
-            message_id: record.message_id.clone(),
-            created_at: record.created_at,
+            )
+            .collect();
+        if contents.is_empty() {
+            continue;
+        }
+        let root = match record.reply_to_id.as_deref() {
+            Some(root_id) => roots.get(root_id).copied(),
+            None => Some(record),
+        };
+        let label = post_label(root);
+        let author = record.sender_name.clone().unwrap_or_default();
+        let message_text = teams_core::preview_text(&record.body_html).unwrap_or_default();
+        let preview = teams_core::link_preview(record);
+        items.extend(contents.into_iter().map(|content| {
+            let link_title = match &content {
+                Content::Link(url) => preview
+                    .as_ref()
+                    .filter(|preview| same_link(&preview.url, url))
+                    .and_then(|preview| preview.title.clone()),
+                Content::File(_) => None,
+            };
+            SharedItem {
+                content,
+                author: author.clone(),
+                post_label: label.clone(),
+                message_text: message_text.clone(),
+                link_title,
+                message_id: record.message_id.clone(),
+                created_at: record.created_at,
+            }
         }));
     }
     items.sort_by_key(|item| std::cmp::Reverse(item.created_at));
     items
+}
+
+/// The same link, as Rusty Teams matches a preview to its link: case and a last slash aside.
+fn same_link(first: &str, second: &str) -> bool {
+    first
+        .trim()
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case(second.trim().trim_end_matches('/'))
 }
 
 /// "This week" for the last seven days, else "Earlier".
@@ -331,6 +411,14 @@ pub fn entry_subtitle(entry: &DriveEntry, now: DateTime<Local>) -> String {
     } else {
         format!("{modified} \u{b7} {size}")
     }
+}
+
+/// What a search finds a library entry by: its name and who changed it last.
+pub fn entry_search_text(entry: &DriveEntry) -> String {
+    search_text([
+        entry.name.as_str(),
+        entry.modified_by.as_deref().unwrap_or_default(),
+    ])
 }
 
 /// A folder's icon, or the file's by its kind.
@@ -503,9 +591,8 @@ mod tests {
         assert_eq!(group_label(at(7), today), "Earlier");
     }
 
-    #[test]
-    fn shared_items_list_files_and_links_newest_first() {
-        let record = |id: &str, minute: u32, body: &str, attachments: &str| MessageRecord {
+    fn record(id: &str, minute: u32, body: &str, attachments: &str) -> MessageRecord {
+        MessageRecord {
             conversation_id: "c".to_owned(),
             message_id: id.to_owned(),
             sender_name: Some("Ana".to_owned()),
@@ -517,14 +604,15 @@ mod tests {
             mentions_json: "[]".to_owned(),
             links_json: "[]".to_owned(),
             ..MessageRecord::default()
-        };
+        }
+    }
+
+    const PLAN_PDF: &str = r#"[{"content_type":"reference","name":"Plan.pdf","url":"https://example.com/plan.pdf","text":null,"size":2306867}]"#;
+
+    #[test]
+    fn shared_items_list_files_and_links_newest_first() {
         let records = vec![
-            record(
-                "1",
-                1,
-                "<p>The plan</p>",
-                r#"[{"content_type":"reference","name":"Plan.pdf","url":"https://example.com/plan.pdf","text":null,"size":2306867}]"#,
-            ),
+            record("1", 1, "<p>The plan</p>", PLAN_PDF),
             record(
                 "2",
                 2,
@@ -540,6 +628,90 @@ mod tests {
         assert_eq!(items[1].name(), "Plan.pdf");
         assert_eq!(items[1].post_label, "The plan");
         assert!(items[1].matches(Filter::Files) && !items[1].matches(Filter::Links));
+    }
+
+    #[test]
+    fn a_search_ignores_case_and_accents() {
+        assert_eq!(fold("Résumé ÜBERBLICK"), "resume uberblick");
+        assert_eq!(fold("Straße"), "strasse");
+        assert_eq!(fold("ＰＬＡＮ ﬁnal"), "plan final");
+        let found = |query: &str, text: &str| Query::new(query).finds(&search_text([text]));
+        assert!(found("resume", "Résumé.docx"));
+        assert!(found("RÉSUMÉ", "resume.docx"));
+        assert!(found("zoe", "Zoë Brontë"));
+        assert!(found("Plan", "Rollout-plan.PDF"));
+        assert!(!found("plane", "Rollout-Plan.pdf"));
+    }
+
+    #[test]
+    fn every_word_of_a_search_must_be_found_in_any_field() {
+        let text = search_text(["Rollout-Plan.pdf", "Mei Lin"]);
+        assert!(Query::new("plan mei").finds(&text));
+        assert!(Query::new("  mei   rollout ").finds(&text));
+        assert!(!Query::new("plan jonas").finds(&text));
+        // A word does not run on from one field into the next.
+        assert!(!Query::new("pdfmei").finds(&text));
+    }
+
+    #[test]
+    fn an_empty_search_finds_everything() {
+        for query in ["", "   ", "\t\n"] {
+            let query = Query::new(query);
+            assert!(query.is_empty());
+            assert!(query.finds(""));
+            assert!(query.finds(&search_text(["Plan.pdf"])));
+        }
+        assert!(!Query::new("plan").is_empty());
+    }
+
+    #[test]
+    fn shared_items_are_found_by_name_sender_link_and_message() {
+        let preview = teams_core::LinkPreview {
+            url: "https://www.github.com/conflux/releases".to_owned(),
+            title: Some("Release notes 1.4".to_owned()),
+            description: Some("What changed".to_owned()),
+            image_url: None,
+            image_width: None,
+            image_height: None,
+        };
+        let mut linked = record(
+            "2",
+            2,
+            r#"<p>Changelog: <a href="https://www.github.com/conflux/releases">releases</a></p>"#,
+            "[]",
+        );
+        linked.links_json = preview.links_json();
+        let mut planned = record("1", 1, "<p>Budget for the Q4 launch</p>", PLAN_PDF);
+        planned.sender_name = Some("Tomás Díaz".to_owned());
+        let items = shared_items(&[planned, linked]);
+        let [link, file] = &items[..] else {
+            panic!("two items: {items:?}");
+        };
+        let finds = |item: &SharedItem, query: &str| Query::new(query).finds(&item.search_text());
+        // A link by its host, its address and its preview's title.
+        assert!(finds(link, "github.com"));
+        assert!(finds(link, "conflux/releases"));
+        assert!(finds(link, "release notes"));
+        assert!(!finds(link, "gitlab"));
+        // A file by its name, who shared it and the message it came with.
+        assert!(finds(file, "plan.pdf"));
+        assert!(finds(file, "tomas"));
+        assert!(finds(file, "DIAZ plan"));
+        assert!(finds(file, "budget launch"));
+        assert!(!finds(file, "github"));
+        // The file's own address is not searched: every library link holds the same words.
+        assert!(!finds(file, "example.com"));
+    }
+
+    #[test]
+    fn library_entries_are_found_by_name_and_who_changed_them() {
+        let mut file = entry("Überblick-Q4.xlsx", None, 1);
+        file.modified_by = Some("Mei Lin".to_owned());
+        let text = entry_search_text(&file);
+        assert!(Query::new("uberblick").finds(&text));
+        assert!(Query::new("q4 mei").finds(&text));
+        assert!(!Query::new("jonas").finds(&text));
+        assert!(Query::new("design").finds(&entry_search_text(&entry("Design", Some(2), 0))));
     }
 
     #[test]

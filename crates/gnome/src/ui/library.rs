@@ -3,7 +3,8 @@
 //! (the default) and "In Messages" switch at the top. The library starts at the channel's
 //! folder; a folder opens as a page of its own, whose back button takes Rusty's breadcrumbs'
 //! place. Folders come first, then files by name. A file downloads like its card in a message;
-//! each folder page has New Folder…, Upload… and Open in Browser.
+//! each folder page has New Folder…, Upload… and Open in Browser, and a search (Ctrl+F) that
+//! narrows the folder's list as you type.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -16,8 +17,12 @@ use gtk::{gio, glib};
 use teams_core::DriveEntry;
 
 use super::Ctx;
+use super::files::Search;
 use crate::backend::UploadEvent;
 use crate::files;
+
+/// Own text: only the folder's own list is searched, not its subfolders.
+const SEARCH_FOLDER: &str = "Search this folder";
 
 /// The dialog's library: its pages and what they show.
 struct Library {
@@ -38,8 +43,11 @@ impl Library {
     /// Opens a folder on a page of its own.
     fn push(self: &Rc<Self>, entry: &DriveEntry) {
         let view = FolderView::new(self, Some(entry.clone()));
+        let header = adw::HeaderBar::new();
+        header.pack_start(&view.search.button);
         let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
+        toolbar.add_top_bar(&header);
+        toolbar.add_top_bar(&view.search.bar);
         toolbar.set_content(Some(&view.content));
         toolbar.add_bottom_bar(&view.actions);
         let page = adw::NavigationPage::builder()
@@ -62,6 +70,20 @@ impl Library {
             .collect();
         for view in views {
             view.load(true);
+        }
+    }
+
+    /// Ctrl+F: the search of the page shown.
+    fn start_search(&self) {
+        let visible = self.navigation.visible_page();
+        let view = self
+            .pages
+            .borrow()
+            .iter()
+            .find(|(page, _)| Some(page) == visible.as_ref())
+            .map(|(_, view)| view.clone());
+        if let Some(view) = view {
+            view.search.start();
         }
     }
 
@@ -92,6 +114,9 @@ struct FolderView {
     failed: adw::StatusPage,
     list: adw::PreferencesPage,
     group: RefCell<Option<adw::PreferencesGroup>>,
+    /// The folder's entries as listed, each with what a search finds it by.
+    entries: RefCell<Vec<(DriveEntry, String)>>,
+    search: Search,
     /// Counts loads, so an older answer does not overwrite a newer one.
     generation: Cell<u64>,
     /// When the shown entries were listed: their download links are fresh for a while.
@@ -155,7 +180,10 @@ impl FolderView {
         stack.add_named(&spinner, Some("loading"));
         stack.add_named(&failed, Some("failed"));
         stack.add_named(&empty, Some("empty"));
+        stack.add_named(&super::files::no_results(), Some("no-results"));
         stack.add_named(&list, Some("items"));
+        let search = Search::new(SEARCH_FOLDER);
+        search.down_into(&stack);
 
         let upload_label = gtk::Label::builder()
             .xalign(0.0)
@@ -196,6 +224,8 @@ impl FolderView {
             failed,
             list,
             group: RefCell::default(),
+            entries: RefCell::default(),
+            search,
             generation: Cell::new(0),
             listed_at: Cell::new(None),
             upload,
@@ -210,6 +240,14 @@ impl FolderView {
         if let Some(folder) = folder {
             view.set_folder(folder);
         }
+        let weak = Rc::downgrade(&view);
+        view.search.entry.connect_search_changed(move |_| {
+            if let Some(view) = weak.upgrade()
+                && let Some(library) = view.library.upgrade()
+            {
+                view.render(&library.context);
+            }
+        });
         let weak = Rc::downgrade(&view);
         retry.connect_clicked(move |_| {
             if let Some(view) = weak.upgrade() {
@@ -254,11 +292,7 @@ impl FolderView {
         };
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
-        let listed = matches!(
-            self.stack.visible_child_name().as_deref(),
-            Some("items" | "empty")
-        );
-        let quiet = quiet && listed;
+        let quiet = quiet && self.listed();
         if !quiet {
             self.stack.set_visible_child_name("loading");
         }
@@ -300,16 +334,15 @@ impl FolderView {
         });
     }
 
+    /// Whether the folder's list is shown, rather than loading or its failure.
+    fn listed(&self) -> bool {
+        matches!(
+            self.stack.visible_child_name().as_deref(),
+            Some("items" | "empty" | "no-results")
+        )
+    }
+
     fn show(self: &Rc<Self>, context: &Ctx, entries: Vec<DriveEntry>) {
-        if let Some(group) = self.group.take() {
-            self.list.remove(&group);
-        }
-        if entries.is_empty() {
-            self.stack.set_visible_child_name("empty");
-            return;
-        }
-        let group = adw::PreferencesGroup::new();
-        let now = chrono::Local::now();
         // Graph may leave a child's drive out of its parent reference: it is the folder's.
         let drive_id = self
             .folder
@@ -322,8 +355,41 @@ impl FolderView {
                 entry.drive_id.clone_from(&drive_id);
             }
         }
-        for entry in &entries {
+        *self.entries.borrow_mut() = entries
+            .into_iter()
+            .map(|entry| {
+                let text = files::entry_search_text(&entry);
+                (entry, text)
+            })
+            .collect();
+        self.stack.set_visible_child_name("items");
+        self.render(context);
+    }
+
+    /// The listed entries the search finds, as rows.
+    fn render(self: &Rc<Self>, context: &Ctx) {
+        if !self.listed() {
+            return;
+        }
+        if let Some(group) = self.group.take() {
+            self.list.remove(&group);
+        }
+        let entries = self.entries.borrow();
+        if entries.is_empty() {
+            self.stack.set_visible_child_name("empty");
+            return;
+        }
+        let query = self.search.query();
+        let group = adw::PreferencesGroup::new();
+        let now = chrono::Local::now();
+        let mut found = false;
+        for (entry, _) in entries.iter().filter(|(_, text)| query.finds(text)) {
             group.add(&self.row(context, entry, now));
+            found = true;
+        }
+        if !found {
+            self.stack.set_visible_child_name("no-results");
+            return;
         }
         self.list.add(&group);
         *self.group.borrow_mut() = Some(group);
@@ -556,14 +622,9 @@ fn folder_menu(row: &adw::ActionRow, url: &str) -> gtk::MenuButton {
 }
 
 /// The Shared dialog of a channel: "In Library" with the channel's folder, and "In Messages"
-/// with `filter` over `messages`, as a chat's dialog shows them.
-pub fn show(
-    context: &Ctx,
-    parent: &impl IsA<gtk::Widget>,
-    target: &super::Target,
-    filter: &adw::ToggleGroup,
-    messages: &gtk::Stack,
-) {
+/// with the files and links of its posts, as a chat's dialog shows them. One search narrows
+/// both.
+pub fn show(context: &Ctx, parent: &impl IsA<gtk::Widget>, target: &super::Target) {
     let title = format!("Shared in {}", target.title);
     let navigation = adw::NavigationView::new();
     let toasts = adw::ToastOverlay::new();
@@ -576,6 +637,8 @@ pub fn show(
         pages: RefCell::default(),
     });
     let root = FolderView::new(&library, None);
+    let (filter, messages) = super::files::shared_in_messages(context, target, &root.search.entry);
+    root.search.down_into(&messages);
 
     let scope = adw::ToggleGroup::new();
     scope.add(
@@ -592,12 +655,13 @@ pub fn show(
     );
     scope.set_active_name(Some("library"));
     let header = adw::HeaderBar::builder().title_widget(&scope).build();
+    header.pack_start(&root.search.button);
 
     filter.set_margin_top(6);
     messages.set_vexpand(true);
     let in_messages = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    in_messages.append(filter);
-    in_messages.append(messages);
+    in_messages.append(&filter);
+    in_messages.append(&messages);
     let pages = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::Crossfade)
         .build();
@@ -606,14 +670,22 @@ pub fn show(
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    toolbar.add_top_bar(&root.search.bar);
     toolbar.set_content(Some(&pages));
     toolbar.add_bottom_bar(&root.actions);
     {
-        let toolbar = toolbar.clone();
+        let (toolbar, root) = (toolbar.clone(), Rc::downgrade(&root));
         scope.connect_active_name_notify(move |scope| {
             let library = scope.active_name().as_deref() != Some("messages");
             pages.set_visible_child_name(if library { "library" } else { "messages" });
             toolbar.set_reveal_bottom_bars(library);
+            if let Some(root) = root.upgrade() {
+                root.search.set_placeholder(if library {
+                    SEARCH_FOLDER
+                } else {
+                    super::files::SEARCH_SHARED
+                });
+            }
         });
     }
 
@@ -643,6 +715,14 @@ pub fn show(
         .content_height(super::files::SHARED_HEIGHT)
         .child(&toasts)
         .build();
+    {
+        let library = Rc::downgrade(&library);
+        super::files::search_shortcut(&dialog, move || {
+            if let Some(library) = library.upgrade() {
+                library.start_search();
+            }
+        });
+    }
     // The dialog owns the library: its folders go when it closes.
     dialog.connect_closed(move |_| library.pages.borrow_mut().clear());
     dialog.present(Some(parent));
