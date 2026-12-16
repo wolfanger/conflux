@@ -97,6 +97,9 @@ fn notice_template(key: &str) -> Option<&'static str> {
         }
         CAMERA_STOPPED_NOTICE => "Camera stopped: %{detail}",
         SCREEN_SHARE_STOPPED_NOTICE => "Screen share stopped: %{detail}",
+        SHARE_STOPPED_GROUP_CALL_NOTICE => {
+            "Screen sharing stopped when the call became a group call"
+        }
         ADMIT_FAILED_NOTICE => "Could not admit that person",
         ADMIT_ALL_FAILED_NOTICE => "Could not admit everyone",
         DENY_FAILED_NOTICE => "Could not deny that person",
@@ -1610,6 +1613,10 @@ mod tests {
                 STOP_REASON_SYSTEM
             )),
             "Screen share stopped: the system stopped the capture"
+        );
+        assert_eq!(
+            notice_text(SHARE_STOPPED_GROUP_CALL_NOTICE),
+            "Screen sharing stopped when the call became a group call"
         );
         assert_eq!(notice_text("Plain text"), "Plain text");
         assert_eq!(notice_text("calls.notice.unknown"), GENERIC_NOTICE);
