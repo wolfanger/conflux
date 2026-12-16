@@ -40,6 +40,9 @@ const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
 /// Failed starts in a row double the wait up to this; each start looks up a token in the tab.
 const REALTIME_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// The longest wait while a start awaits a sign-in: one that finished without a window, or in
+/// another app, is not signalled here (Rusty Teams keeps the base 15 s).
+const REALTIME_SIGN_IN_MAX: Duration = Duration::from_secs(60);
 /// A start counts as working once it stayed up this long, or once something arrived on it.
 const REALTIME_PROVEN_AFTER: Duration = Duration::from_secs(60);
 const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
@@ -231,7 +234,7 @@ async fn supervise(
                 log::info!("Teams session not ready: {error}");
                 let connection = connection_for(&error);
                 let wait = retry_after(&connection);
-                emit(&events, Event::Connection(connection));
+                emit(&events, Event::Connection(shared.host.shown(connection)));
                 tokio::time::sleep(wait).await;
             }
         }
@@ -601,11 +604,14 @@ async fn refresh_loop(
                 if std::mem::take(&mut sync_failing) {
                     network_back.notify_waiters();
                 }
-                let connection = connection_after_sync(live_refused.load(Ordering::SeqCst));
+                let connection = connection_after_sync(
+                    live_refused.load(Ordering::SeqCst),
+                    host.awaits_sign_in().await,
+                );
                 if connection == Connection::Online {
                     host.note_online();
                 }
-                emit(&events, Event::Connection(connection));
+                emit(&events, Event::Connection(host.shown(connection)));
                 emit(&events, Event::SidebarChanged);
                 // Listed chats get their line without being opened (Rusty Teams' 7242543c);
                 // stops once this org's window is gone.
@@ -631,7 +637,7 @@ async fn refresh_loop(
                 log::warn!("sidebar refresh failed: {error}");
                 let connection = connection_for_core(&error);
                 let wait = retry_after(&connection);
-                emit(&events, Event::Connection(connection));
+                emit(&events, Event::Connection(host.shown(connection)));
                 tokio::time::sleep(wait).await;
             }
         }
@@ -667,9 +673,12 @@ async fn realtime_loop(
         if woke {
             failed_starts = 0;
         }
+        // The start failed for a sign-in: the wait stays short.
+        let awaiting_sign_in;
         match start {
             Ok(mut realtime) => {
                 log::info!("live updates connected");
+                awaiting_sign_in = false;
                 let started = tokio::time::Instant::now();
                 let mut proven = false;
                 // Signed in again: sync now, so the app shows itself online without waiting.
@@ -766,26 +775,31 @@ async fn realtime_loop(
                 }
                 log::info!(
                     "live updates disconnected, reconnecting in {} s",
-                    realtime_retry(failed_starts).as_secs()
+                    realtime_wait(failed_starts, awaiting_sign_in).as_secs()
                 );
             }
             Err(error) => {
                 live.store(false, Ordering::SeqCst);
                 gap.lost();
-                // Waiting for a sign-in backs off too: a finished one wakes this at once
-                // (`reconnect_loop`), as the network coming back does (`network_back`).
+                // Waiting for a sign-in backs off too, up to a minute: a finished one wakes
+                // this at once (`reconnect_loop`), as the network coming back does
+                // (`network_back`).
                 failed_starts = failed_starts.saturating_add(1);
+                awaiting_sign_in = awaits_sign_in(&error);
                 log::warn!(
                     "live updates did not start (try {failed_starts}, next in {} s): {error}",
-                    realtime_retry(failed_starts).as_secs()
+                    realtime_wait(failed_starts, awaiting_sign_in).as_secs()
                 );
                 // Microsoft refused the session's renewal: retrying cannot heal it, a sign-in
                 // can, so the app asks for one, as Rusty Teams does (#297). A guest org's
-                // refusal shows in its sync. Any other failure clears the mark.
+                // refusal shows in its sync. Any other failure clears the mark, and a sync
+                // shows the app online again without waiting for its turn.
                 let refused = session.tenant().is_none() && live_start_refused(&error);
-                live_refused.store(refused, Ordering::SeqCst);
+                if live_refused.swap(refused, Ordering::SeqCst) && !refused {
+                    let _ = nudge.send(Resync::Full);
+                }
                 if refused {
-                    emit(&events, Event::Connection(Connection::SignIn));
+                    emit(&events, Event::Connection(host.shown(Connection::SignIn)));
                     host.sign_in_needed();
                 }
                 if session::is_consumer_token_refused(&error.to_string()) {
@@ -793,7 +807,7 @@ async fn realtime_loop(
                 }
             }
         }
-        let wait = super::live_backoff::jittered(realtime_retry(failed_starts));
+        let wait = super::live_backoff::jittered(realtime_wait(failed_starts, awaiting_sign_in));
         tokio::select! {
             resumed = super::live_backoff::sleep_noticing_resume(wait) => {
                 if resumed {
@@ -861,10 +875,11 @@ fn live_start_refused(error: &chatsvc::Error) -> bool {
 }
 
 /// What a sync that worked says about the connection: online, unless live updates were refused
-/// (Rusty Teams' `connection_after_sync`). Chats can still load on access tokens that have not
-/// expired yet, and calling that online would hide the sign-in the session needs.
-fn connection_after_sync(live_refused: bool) -> Connection {
-    if live_refused {
+/// (Rusty Teams' `connection_after_sync`) or the browser waits for a sign-in. Chats can still
+/// load on access tokens that have not expired yet, and calling that online would hide the
+/// sign-in the session needs (and open a window the user closed again).
+fn connection_after_sync(live_refused: bool, browser_awaits_sign_in: bool) -> Connection {
+    if live_refused || browser_awaits_sign_in {
         Connection::SignIn
     } else {
         Connection::Online
@@ -888,7 +903,26 @@ fn realtime_retry(failed_starts: u32) -> Duration {
     super::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts)
 }
 
-/// New or changed message: fetch it into the cache; a new one from someone else may notify.
+/// The same, at most [`REALTIME_SIGN_IN_MAX`] while the last start awaited a sign-in.
+fn realtime_wait(failed_starts: u32, awaiting_sign_in: bool) -> Duration {
+    let wait = realtime_retry(failed_starts);
+    if awaiting_sign_in {
+        wait.min(REALTIME_SIGN_IN_MAX)
+    } else {
+        wait
+    }
+}
+
+/// The session was refused, or its tab shows the sign-in page after that (Rusty Teams'
+/// `awaits_sign_in`).
+fn awaits_sign_in(error: &chatsvc::Error) -> bool {
+    live_start_refused(error)
+        || matches!(
+            error,
+            chatsvc::Error::Session(session::Error::LoginRequired(_))
+        )
+}
+
 /// The chat list read a live event asks for (Rusty Teams' `event_resync`). A new message or a
 /// thread change can mark a chat unread, rename it or add it; the folders only change on the
 /// interval or after a reconnect.
@@ -897,6 +931,7 @@ fn event_resync(kind: EventKind, unknown: bool) -> Option<Resync> {
         .then_some(Resync::Chats)
 }
 
+/// New or changed message: fetch it into the cache; a new one from someone else may notify.
 async fn handle_message_event(
     engine: Arc<Engine>,
     nudge: mpsc::UnboundedSender<Resync>,
@@ -1480,8 +1515,24 @@ mod tests {
             detail: "invalid_grant".into(),
         }));
         assert!(!refused(session::Error::NoAppTab));
-        assert_eq!(connection_after_sync(true), Connection::SignIn);
-        assert_eq!(connection_after_sync(false), Connection::Online);
+        assert_eq!(connection_after_sync(true, false), Connection::SignIn);
+        assert_eq!(connection_after_sync(false, true), Connection::SignIn);
+        assert_eq!(connection_after_sync(false, false), Connection::Online);
+    }
+
+    #[test]
+    fn a_start_awaiting_a_sign_in_waits_a_minute_at_most() {
+        let awaits = |error| awaits_sign_in(&chatsvc::Error::Session(error));
+        assert!(awaits(session::Error::LoginRequired("x".into())));
+        assert!(awaits(session::Error::NoFreshToken {
+            scope: "s".into(),
+            detail: "invalid_grant".into(),
+        }));
+        assert!(!awaits(session::Error::NoAppTab));
+        assert_eq!(realtime_wait(1, true), REALTIME_RETRY);
+        assert_eq!(realtime_wait(2, true), REALTIME_RETRY * 2);
+        assert_eq!(realtime_wait(10, true), REALTIME_SIGN_IN_MAX);
+        assert_eq!(realtime_wait(10, false), REALTIME_RETRY_MAX);
     }
 
     #[test]

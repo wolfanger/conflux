@@ -7,7 +7,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use store::Store;
@@ -37,6 +37,10 @@ struct Host {
     reconnect: Arc<Notify>,
     /// A [`LoginLaunch`]: whether the sign-in window was opened since the app was last online.
     login_launch: AtomicU8,
+    /// Why the sign-in window did not open, until it is opened again or the app is online: a
+    /// sign-in asked for meanwhile is shown as that failure (Rusty Teams keeps its
+    /// `BrowserSignInState::Failed` apart from the connection).
+    window_failed: Mutex<Option<String>>,
 }
 
 /// Rusty Teams' `LoginLaunch`: Microsoft's requests for a sign-in open the window once until
@@ -86,15 +90,51 @@ impl BrowserHost {
             browser: OnceLock::new(),
             reconnect,
             login_launch: AtomicU8::new(LoginLaunch::Idle as u8),
+            window_failed: Mutex::new(None),
         }))
     }
 
-    /// The app is online (also after a sign-in that needed no window): Microsoft's next request
-    /// for a sign-in opens the window again.
+    /// A sync worked and live updates are not refused (also after a sign-in that needed no
+    /// window): Microsoft's next request for a sign-in opens the window again.
     pub fn note_online(&self) {
         self.0
             .login_launch
             .store(LoginLaunch::Idle as u8, Ordering::SeqCst);
+        self.set_window_failed(None);
+    }
+
+    fn set_window_failed(&self, detail: Option<String>) {
+        if let Ok(mut failed) = self.0.window_failed.lock() {
+            *failed = detail;
+        }
+    }
+
+    /// The connection as the window should show it: a sign-in asked for while the sign-in
+    /// window could not open is that failure, with its Try Again.
+    pub fn shown(&self, connection: Connection) -> Connection {
+        let failed = self
+            .0
+            .window_failed
+            .lock()
+            .ok()
+            .and_then(|failed| failed.clone());
+        shown(connection, failed)
+    }
+
+    /// The browser shows the sign-in window, or its hidden Teams tab the sign-in page: a sync
+    /// on tokens that have not expired yet does not make the app online.
+    pub async fn awaits_sign_in(&self) -> bool {
+        let Some(browser) = self.0.browser.get().cloned() else {
+            return false;
+        };
+        if browser.is_visible_managed() {
+            return true;
+        }
+        !browser.is_busy()
+            && browser
+                .status()
+                .await
+                .is_ok_and(|status| status.login_state == browser::LoginState::Required)
     }
 
     /// Opens the sign-in window unless it shows, is opening, or (unless `force`) was opened
@@ -124,6 +164,7 @@ impl BrowserHost {
         {
             return;
         }
+        self.set_window_failed(None);
         self.open_sign_in_window(browser).await;
         // Also when it failed: each request would otherwise stop the hidden browser just
         // brought back and fail again. The banner's button still tries again.
@@ -150,11 +191,12 @@ impl BrowserHost {
         if let Err(error) = browser.headless().await {
             log::error!("hidden browser did not start: {error}");
         }
-        self.sign_in(Connection::SignInFailed(second.to_string()));
+        self.set_window_failed(Some(second.to_string()));
+        self.sign_in(Connection::SignIn);
     }
 
     fn sign_in(&self, connection: Connection) {
-        emit(&self.0.events, Event::Connection(connection));
+        emit(&self.0.events, Event::Connection(self.shown(connection)));
     }
 
     /// Starts the browser (headless when a profile exists, else the sign-in window) and returns the
@@ -325,7 +367,8 @@ impl BrowserHost {
             }
             stable = 0;
             log::info!("Teams sign-in finished: moving the browser to the background");
-            self.note_online();
+            // Not online yet: a live start Microsoft still refuses opens no window again
+            // until a sync shows the app online.
             self.sign_in(Connection::Connecting);
             match browser.headless().await {
                 Ok(()) => {
@@ -340,6 +383,14 @@ impl BrowserHost {
                 }
             }
         }
+    }
+}
+
+/// A sign-in asked for while the window failed to open is that failure.
+fn shown(connection: Connection, window_failed: Option<String>) -> Connection {
+    match (connection, window_failed) {
+        (Connection::SignIn, Some(detail)) => Connection::SignInFailed(detail),
+        (connection, _) => connection,
     }
 }
 
@@ -530,5 +581,16 @@ mod tests {
         for launch in [LoginLaunch::Idle, LoginLaunch::Opening, LoginLaunch::Shown] {
             assert_eq!(LoginLaunch::from_u8(launch as u8), launch);
         }
+    }
+
+    #[test]
+    fn a_sign_in_asked_for_after_the_window_failed_shows_the_failure() {
+        let failed = Some("no display".to_owned());
+        assert_eq!(
+            shown(Connection::SignIn, failed.clone()),
+            Connection::SignInFailed("no display".into())
+        );
+        assert_eq!(shown(Connection::Online, failed), Connection::Online);
+        assert_eq!(shown(Connection::SignIn, None), Connection::SignIn);
     }
 }
