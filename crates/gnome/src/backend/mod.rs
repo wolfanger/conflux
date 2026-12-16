@@ -131,6 +131,9 @@ pub enum Command {
         files: Vec<std::path::PathBuf>,
     },
     MarkRead(String),
+    /// Teams' Read receipts setting (`readReceiptsEnabled`), saved to the Teams account as Rusty
+    /// Teams' Settings › Chats › Read receipts.
+    SetReadReceipts(bool),
     /// An activity item was opened: by the id of its message in the feed.
     MarkActivityRead(String),
     MarkAllActivityRead,
@@ -173,6 +176,8 @@ pub enum Event {
         percent: u8,
     },
     MessagesChanged(String),
+    /// Who has seen your messages in this chat changed; `None`: the Read receipts setting did.
+    ReceiptsChanged(Option<String>),
     AvatarsChanged,
     /// A new message from someone else, for a desktop notification.
     Incoming(Incoming),
@@ -359,6 +364,28 @@ impl Backend {
             }
         }
         found
+    }
+
+    /// Who has seen your message in a chat, as Rusty Teams' `raw_receipts` and `shown_receipt`:
+    /// Teams' read horizons of the chat, nothing while your Read receipts setting is off, for a
+    /// personal account, in channels and before Teams told who read the chat.
+    pub fn receipt(&self, record: &MessageRecord) -> teams_core::ReceiptState {
+        if self.context == crate::account::TeamsContext::Personal
+            || !teams_core::stored_chat_settings(&self.store)
+                .settings()
+                .read_receipts
+        {
+            return teams_core::ReceiptState::Unknown;
+        }
+        if self.demo {
+            return demo::receipt(&self.store, record);
+        }
+        self.engine
+            .as_ref()
+            .and_then(|engine| engine.borrow().clone())
+            .map_or(teams_core::ReceiptState::Unknown, |engine| {
+                engine.receipt_state_for(record)
+            })
     }
 
     /// The org's policy on recording and transcribing calls and meetings, as Rusty Teams reads it
@@ -599,6 +626,35 @@ fn emit(events: &EventSender, event: Event) {
     let _ = events.try_send(event);
 }
 
+const REACTION_FAILED: &str = "Could not send the reaction";
+
+/// A reaction id of the rows (`like`, `yes-tone2`, a raw emoji, an org's emoji) as Rusty Teams
+/// sends it, `api_reaction(&reaction_glyph(id))` in `crates/app-state/src/rows.rs`: the emoji
+/// with its skin tone, which teams-core turns into the chat service's key (it refuses Teams'
+/// names in a chat); ❤ with its emoji sign, which Graph wants in a channel. An org's emoji
+/// stays its key.
+pub(crate) fn teams_reaction(id: &str) -> String {
+    let glyph = match id {
+        "like" => "\u{1F44D}".to_owned(),
+        "heart" => "\u{2764}".to_owned(),
+        "laugh" => "\u{1F606}".to_owned(),
+        "surprised" => "\u{1F62E}".to_owned(),
+        "sad" => "\u{1F641}".to_owned(),
+        "angry" => "\u{1F620}".to_owned(),
+        other => chatsvc::reaction_glyph_for_key(other).unwrap_or_else(|| other.to_owned()),
+    };
+    match glyph.trim_end_matches('\u{FE0F}') {
+        "\u{2764}" => "\u{2764}\u{FE0F}".to_owned(),
+        bare => bare.to_owned(),
+    }
+}
+
+/// Whether Teams' chat path takes the reaction: teams-core refuses one the chat service has no
+/// key for (`remote.rs`, "this reaction in a chat"); channels fall back to Graph.
+pub(crate) fn chat_takes_reaction(id: &str) -> bool {
+    chatsvc::reaction_key(&teams_reaction(id)).is_some()
+}
+
 /// Whether a newly arrived message should become a desktop notification, and with which text.
 /// Chats notify unless muted; channels only when the message mentions the user, as Teams does by
 /// default (channel banners are opt-in per channel).
@@ -736,4 +792,53 @@ async fn demo_download(
     part.write_all(b"A file from the Conflux demo.\n")
         .map_err(|error| error.to_string())?;
     finish_part(part, directory, name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reactions_go_to_teams_as_their_emoji() {
+        // The quick reactions and the other old names.
+        assert_eq!(teams_reaction("like"), "\u{1F44D}");
+        assert_eq!(teams_reaction("heart"), "\u{2764}\u{FE0F}");
+        assert_eq!(teams_reaction("laugh"), "\u{1F606}");
+        assert_eq!(teams_reaction("surprised"), "\u{1F62E}");
+        // Raw emoji, as Graph reports them, keep their skin tone; ❤ gets its emoji sign.
+        assert_eq!(teams_reaction("\u{1F44D}\u{1F3FD}"), "\u{1F44D}\u{1F3FD}");
+        assert_eq!(teams_reaction("\u{2764}"), "\u{2764}\u{FE0F}");
+        // The chat service's keys, as the emoji picker and Teams' sync give them.
+        assert_eq!(teams_reaction("yes-tone2"), "\u{1F44D}\u{1F3FC}");
+        let rofl = chatsvc::reaction_key("\u{1F923}").expect("Teams has a key for it");
+        assert_eq!(teams_reaction(&rofl), "\u{1F923}");
+        // An org's own emoji stays its key.
+        let custom = "turtle_baloon;0-nde-d2-eb18d74d0e7acd4b26c5c3ce164eb92a";
+        assert_eq!(teams_reaction(custom), custom);
+    }
+
+    #[test]
+    fn the_chat_path_takes_every_reaction_the_rows_send() {
+        for id in [
+            "like",
+            "heart",
+            "laugh",
+            "surprised",
+            "sad",
+            "angry",
+            "yes-tone5",
+            "\u{1F44D}\u{1F3FF}",
+            "\u{2764}\u{FE0F}",
+            "turtle_baloon;0-nde-d2-eb18d74d0e7acd4b26c5c3ce164eb92a",
+        ] {
+            assert!(chat_takes_reaction(id), "{id}");
+        }
+        // The toned key reaches Teams, and removing it also clears the plain ones.
+        assert_eq!(
+            chatsvc::reaction_keys(&teams_reaction("yes-tone5")),
+            ["yes-tone5", "like", "yes"]
+        );
+        // A name the chat service never had, as before the fix for every name.
+        assert!(!chat_takes_reaction("no-such-reaction"));
+    }
 }

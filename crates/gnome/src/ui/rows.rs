@@ -36,6 +36,78 @@ pub struct MessageItem {
     pub editable: bool,
     pub files: Vec<teams_core::FileCard>,
     pub images: Vec<teams_core::ImageRef>,
+    /// Under your last message in a chat: whether it was seen.
+    pub receipt: Option<Receipt>,
+}
+
+/// Teams' read state of your message, in Rusty Teams' words (`receipt_label`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Receipt {
+    pub seen: bool,
+    /// "Sent", "Seen 14:05" (with the time in a 1:1 chat), "Seen by everyone", "Seen by Bea".
+    pub label: String,
+    /// The same with who saw it when, for the tooltip and screen readers.
+    pub detail: String,
+}
+
+/// Rusty Teams' `receipt_label` (`crates/app-state/src/rows.rs`): "Sent" until someone read up
+/// to the message; then "Seen" in a 1:1 chat, and in a group "Seen by everyone" or the names of
+/// those who did. Nothing while it is not known (others' messages, channels, receipts off).
+pub fn receipt(state: &teams_core::ReceiptState, today: NaiveDate) -> Option<Receipt> {
+    let when = |reader: &teams_core::ReceiptReader| format::post_time(reader.at, today);
+    match state {
+        teams_core::ReceiptState::Sent => Some(Receipt {
+            seen: false,
+            label: "Sent".to_owned(),
+            detail: "Sent, not seen yet".to_owned(),
+        }),
+        teams_core::ReceiptState::Read {
+            readers,
+            total_others,
+        } if *total_others > 1 => {
+            let label = if readers.len() >= *total_others {
+                "Seen by everyone".to_owned()
+            } else {
+                let names: Vec<&str> = readers.iter().map(|reader| reader.name.as_str()).collect();
+                format!("Seen by {}", names.join(", "))
+            };
+            let who: Vec<String> = readers
+                .iter()
+                .map(|reader| format!("{} at {}", reader.name, when(reader)))
+                .collect();
+            Some(Receipt {
+                seen: true,
+                label,
+                detail: format!("Seen by {}", who.join(", ")),
+            })
+        }
+        teams_core::ReceiptState::Read { readers, .. } => {
+            let at = readers.last().map(when);
+            Some(Receipt {
+                seen: true,
+                label: at
+                    .as_ref()
+                    .map_or("Seen".to_owned(), |at| format!("Seen {at}")),
+                detail: at.map_or("Seen".to_owned(), |at| format!("Seen at {at}")),
+            })
+        }
+        teams_core::ReceiptState::Unknown => None,
+    }
+}
+
+/// Puts the read state under your last message, which `state_of` gives by message id.
+pub fn add_receipt(
+    rows: &mut [Row],
+    today: NaiveDate,
+    state_of: impl FnOnce(&str) -> teams_core::ReceiptState,
+) {
+    let last_own = rows.iter_mut().rev().find_map(|row| match row {
+        Row::Message(item) if item.own && !item.deleted => Some(item),
+        _ => None,
+    });
+    if let Some(item) = last_own {
+        item.receipt = receipt(&state_of(&item.id), today);
+    }
 }
 
 /// The reactions with one emoji, and the Teams reaction id a click sends.
@@ -212,6 +284,7 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
         editable: editable(record),
         files,
         images,
+        receipt: None,
     }
 }
 
@@ -722,7 +795,41 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
         });
         content.append(&reactions);
     }
+    if let Some(receipt) = &item.receipt {
+        content.append(&receipt_widget(receipt));
+    }
     row.append(&content);
+    line.upcast()
+}
+
+/// A small dim line under your last message: a check for Sent, an eye for Seen.
+fn receipt_widget(receipt: &Receipt) -> gtk::Widget {
+    let line = gtk::Box::builder()
+        .spacing(4)
+        .halign(gtk::Align::End)
+        .tooltip_text(&receipt.detail)
+        .accessible_role(gtk::AccessibleRole::Status)
+        .css_classes(["receipt", "dim-label"])
+        .build();
+    line.update_property(&[gtk::accessible::Property::Label(&receipt.detail)]);
+    let icon = gtk::Image::builder()
+        .icon_name(if receipt.seen {
+            "view-reveal-symbolic"
+        } else {
+            "object-select-symbolic"
+        })
+        .pixel_size(12)
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .build();
+    line.append(&icon);
+    line.append(
+        &gtk::Label::builder()
+            .label(&receipt.label)
+            .ellipsize(pango::EllipsizeMode::End)
+            .max_width_chars(40)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build(),
+    );
     line.upcast()
 }
 
@@ -1113,6 +1220,69 @@ mod tests {
         everyone.body_html = "<p><at id=\"0\">Everyone</at> lunch</p>".to_owned();
         everyone.mentions_json = r#"[{"name":"Everyone","id":0,"group":true}]"#.to_owned();
         assert!(!editable(&everyone));
+    }
+
+    #[test]
+    fn receipts_say_sent_seen_or_who_saw_it() {
+        let today = format::local_day(noon());
+        let reader = |name: &str| teams_core::ReceiptReader {
+            name: name.to_owned(),
+            at: noon(),
+        };
+        let read = |readers, total_others| {
+            receipt(
+                &teams_core::ReceiptState::Read {
+                    readers,
+                    total_others,
+                },
+                today,
+            )
+            .map(|receipt| (receipt.seen, receipt.label, receipt.detail))
+        };
+        let clock = format::clock(noon());
+        assert_eq!(
+            read(vec![reader("Bea")], 1),
+            Some((true, format!("Seen {clock}"), format!("Seen at {clock}")))
+        );
+        assert_eq!(
+            read(vec![reader("Bea"), reader("Cy")], 2).map(|seen| seen.1),
+            Some("Seen by everyone".to_owned())
+        );
+        assert_eq!(
+            read(vec![reader("Bea")], 3),
+            Some((
+                true,
+                "Seen by Bea".to_owned(),
+                format!("Seen by Bea at {clock}")
+            ))
+        );
+        let sent = receipt(&teams_core::ReceiptState::Sent, today).expect("sent");
+        assert_eq!((sent.seen, sent.label.as_str()), (false, "Sent"));
+        assert_eq!(receipt(&teams_core::ReceiptState::Unknown, today), None);
+    }
+
+    #[test]
+    fn the_receipt_goes_under_your_last_message_only() {
+        let records = [
+            record("1", "me", noon(), None),
+            record("2", "me", noon(), None),
+            record("3", "ann", noon(), None),
+        ];
+        let mut rows = chat_rows(&records, Some("me"), format::local_day(noon()));
+        let mut asked = Vec::new();
+        add_receipt(&mut rows, format::local_day(noon()), |id| {
+            asked.push(id.to_owned());
+            teams_core::ReceiptState::Sent
+        });
+        assert_eq!(asked, ["2"]);
+        let shown: Vec<(&str, bool)> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Message(item) => Some((item.id.as_str(), item.receipt.is_some())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, [("1", false), ("2", true), ("3", false)]);
     }
 
     #[test]

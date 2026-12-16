@@ -449,7 +449,17 @@ impl Conversation {
                 self.post_order.get(),
             )
         } else {
-            rows::chat_rows(&records, me.as_deref(), rows::today())
+            let mut rows = rows::chat_rows(&records, me.as_deref(), rows::today());
+            let backend = &self.context.backend;
+            rows::add_receipt(&mut rows, rows::today(), |id| {
+                records
+                    .iter()
+                    .find(|record| record.message_id == id)
+                    .map_or(teams_core::ReceiptState::Unknown, |record| {
+                        backend.receipt(record)
+                    })
+            });
+            rows
         };
         let adjustment = self.scroller.vadjustment();
         let from_bottom = adjustment.upper() - adjustment.value();

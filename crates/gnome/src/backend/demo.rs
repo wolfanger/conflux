@@ -19,7 +19,10 @@ use store::{
 };
 use tokio::sync::mpsc;
 
-use super::{Backend, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for};
+use super::{
+    Backend, Command, Connection, Event, EventSender, Events, REACTION_FAILED, Tasks,
+    chat_takes_reaction, emit, incoming_for,
+};
 use crate::account::TeamsContext;
 use crate::orgs::{Org, Orgs};
 
@@ -34,6 +37,50 @@ const SURPRISE_DELAY: Duration = Duration::from_secs(20);
 const ECHO_DELAY: Duration = Duration::from_millis(2500);
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// The messages a demo receipt looks through after yours.
+const RECEIPT_WINDOW: usize = 200;
+
+/// Who has seen your message in a demo chat. Rusty Teams' demo reads every message but the
+/// newest (`read_message_ids`); here those who wrote after it have seen it, when they wrote, so
+/// the Echo Bot's reply makes yours "Seen" and a group chat names who saw it.
+pub(super) fn receipt(store: &Store, record: &MessageRecord) -> teams_core::ReceiptState {
+    let chat = store.chat(&record.conversation_id).ok().flatten();
+    let (Some(chat), Some(ME), false) = (chat, record.sender_id.as_deref(), record.deleted) else {
+        return teams_core::ReceiptState::Unknown;
+    };
+    // Teams keeps no read horizons in meeting chats: Rusty Teams' `sent_only`.
+    if chat.kind == "meeting" {
+        return teams_core::ReceiptState::Sent;
+    }
+    let later = store
+        .messages(&record.conversation_id, None, RECEIPT_WINDOW)
+        .unwrap_or_default();
+    let mut readers: Vec<teams_core::ReceiptReader> = Vec::new();
+    for message in later.iter().filter(|message| {
+        message.created_at > record.created_at && message.sender_id.as_deref() != Some(ME)
+    }) {
+        let name = message.sender_name.clone().unwrap_or_default();
+        if !readers.iter().any(|reader| reader.name == name) {
+            readers.push(teams_core::ReceiptReader {
+                name,
+                at: message.created_at,
+            });
+        }
+    }
+    if readers.is_empty() {
+        return teams_core::ReceiptState::Sent;
+    }
+    let others = chat
+        .members
+        .iter()
+        .filter(|member| member.user_id.as_deref() != Some(ME))
+        .count();
+    teams_core::ReceiptState::Read {
+        total_others: others.max(readers.len()),
+        readers,
+    }
+}
 
 /// Jonas joins a call a few seconds after the chat list asks, so the dot changes live.
 static JONAS_IN_CALL: AtomicBool = AtomicBool::new(false);
@@ -325,6 +372,16 @@ async fn run(
                     emit(&events, Event::SidebarChanged);
                 }
             }
+            // Refused where the real chat path refuses it (`remote.rs`), so the demo shows it.
+            Command::React {
+                conversation_id,
+                reaction,
+                ..
+            } if !chat_takes_reaction(&reaction)
+                && store.chat(&conversation_id).ok().flatten().is_some() =>
+            {
+                emit(&events, Event::Failed(REACTION_FAILED.to_owned()));
+            }
             Command::React {
                 conversation_id,
                 message_id,
@@ -383,6 +440,13 @@ async fn run(
                 emit(&events, Event::ChatCreated(id.clone()));
                 let first = message(&id, (ME, MY_NAME), Utc::now(), &body.shown_html());
                 store_own(&store, &events, first);
+            }
+            Command::SetReadReceipts(on) => {
+                let mut document = teams_core::stored_chat_settings(&store);
+                document.apply(teams_core::ChatSettingChange::ReadReceipts(on));
+                if teams_core::store_chat_settings(&store, &document).is_ok() {
+                    emit(&events, Event::ReceiptsChanged(None));
+                }
             }
             Command::Open(_)
             | Command::OpenThread { .. }
@@ -1487,6 +1551,39 @@ mod mention_tests {
         let store = Store::open(&folder.path().join("demo.db")).unwrap();
         seed(&store);
         (folder, store)
+    }
+
+    #[test]
+    fn a_demo_message_is_seen_by_those_who_wrote_after_it() {
+        let (_folder, store) = seeded();
+        // After the seeded messages, in whole seconds as the cache keeps them.
+        let at = Utc.with_ymd_and_hms(2040, 1, 1, 12, 0, 0).unwrap();
+        let mine = message("demo-chat-lunch", ME_PAIR, at, "<p>Pizza?</p>");
+        store.upsert_messages(std::slice::from_ref(&mine)).unwrap();
+        assert_eq!(receipt(&store, &mine), teams_core::ReceiptState::Sent);
+        let answer = message("demo-chat-lunch", MEI, at + Span::minutes(1), "<p>Yes</p>");
+        store
+            .upsert_messages(std::slice::from_ref(&answer))
+            .unwrap();
+        assert_eq!(
+            receipt(&store, &mine),
+            teams_core::ReceiptState::Read {
+                readers: vec![teams_core::ReceiptReader {
+                    name: "Mei Lin".to_owned(),
+                    at: answer.created_at,
+                }],
+                total_others: 2,
+            }
+        );
+        // Only your own messages, and only in chats; meeting chats say Sent.
+        assert_eq!(receipt(&store, &answer), teams_core::ReceiptState::Unknown);
+        let meeting = message("demo-chat-sync", ME_PAIR, at, "<p>Agenda</p>");
+        store
+            .upsert_messages(std::slice::from_ref(&meeting))
+            .unwrap();
+        let reply = message("demo-chat-sync", MEI, at + Span::minutes(1), "<p>Ok</p>");
+        store.upsert_messages(std::slice::from_ref(&reply)).unwrap();
+        assert_eq!(receipt(&store, &meeting), teams_core::ReceiptState::Sent);
     }
 
     #[test]

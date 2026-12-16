@@ -397,6 +397,7 @@ async fn run_command(
         | Command::Typing { .. }
         | Command::MarkActivityRead(_)
         | Command::MarkAllActivityRead
+        | Command::SetReadReceipts(_)
         | Command::ShowSignIn => {}
     }
 }

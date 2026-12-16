@@ -544,3 +544,7 @@ button.reaction.mine {
   border-radius: 999px;
   padding: 2px;
 }
+
+.receipt {
+  font-size: 0.8em;
+}

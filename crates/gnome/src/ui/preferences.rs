@@ -147,9 +147,24 @@ fn general_page(
             save();
         });
     }
+    // Rusty Teams' Settings › Chats › Read receipts: a Teams setting, kept in the account.
+    let read_receipts = switch_row(
+        "Read Receipts",
+        Some("Let people know when you've seen their messages and know when they've seen yours"),
+        teams_core::stored_chat_settings(&context.backend.store)
+            .settings()
+            .read_receipts,
+    );
+    {
+        let backend = context.backend.clone();
+        read_receipts.connect_active_notify(move |row| {
+            backend.send(Command::SetReadReceipts(row.is_active()))
+        });
+    }
     let chats = adw::PreferencesGroup::builder()
         .title("Chats and Channels")
         .build();
+    chats.add(&read_receipts);
     chats.add(&post_order);
     chats.set_visible(context.backend.capabilities().teams_and_channels);
     page.add(&chats);

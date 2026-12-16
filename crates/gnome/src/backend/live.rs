@@ -17,7 +17,8 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use super::browser_host::BrowserHost;
 use super::{
-    Backend, Body, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for,
+    Backend, Body, Command, Connection, Event, EventSender, Events, REACTION_FAILED, Tasks, emit,
+    incoming_for, teams_reaction,
 };
 use crate::account::TeamsContext;
 use crate::orgs::{Org, Orgs};
@@ -362,6 +363,14 @@ async fn supervise(
             log::debug!("own status not loaded: {error}");
         }
     });
+    // The account's Read receipts setting, as Rusty Teams reads it at the start.
+    let (chat_settings, settings_events) = (engine.clone(), events.clone());
+    tokio::spawn(async move {
+        match chat_settings.refresh_chat_settings().await {
+            Ok(_) => emit(&settings_events, Event::ReceiptsChanged(None)),
+            Err(error) => log::debug!("chat settings not read: {error}"),
+        }
+    });
     tasks.spawn(presence_resubscribe_loop(engine.clone()));
     let (nudge, nudges) = mpsc::unbounded_channel();
     let network_back = Arc::new(Notify::new());
@@ -516,6 +525,9 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
             CoreEvent::PresenceStatusChanged(status) => Some(Event::OwnStatus(status)),
             CoreEvent::PresenceChanged => Some(Event::PresenceChanged),
             CoreEvent::ActivityChanged => Some(Event::ActivityChanged),
+            CoreEvent::ReceiptsChanged { conversation_id } => {
+                Some(Event::ReceiptsChanged(Some(conversation_id)))
+            }
             CoreEvent::Error { message } => {
                 log::warn!("sync: {message}");
                 None
@@ -1135,6 +1147,11 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             if let Err(error) = engine.fetch_newer(&id).await {
                 log::warn!("conversation not refreshed: {error}");
             }
+            // Who has seen your messages, read when a chat opens as in Rusty Teams; channels
+            // are left out there. Live updates keep it current from then on.
+            if let Err(error) = engine.refresh_receipts(&id).await {
+                log::debug!("read receipts not read: {error}");
+            }
         }
         Command::OpenThread {
             channel_id,
@@ -1218,6 +1235,18 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             }
         }
         Command::ShowSignIn => {}
+        Command::SetReadReceipts(on) => {
+            match engine
+                .save_chat_setting(teams_core::ChatSettingChange::ReadReceipts(on))
+                .await
+            {
+                Ok(_) => emit(events, Event::ReceiptsChanged(None)),
+                Err(error) => {
+                    log::warn!("read receipts setting not saved: {error}");
+                    emit(events, Event::Failed(SETTING_FAILED.to_owned()));
+                }
+            }
+        }
         Command::SetAvailability(forced) => {
             if let Err(error) = engine.set_own_availability(forced).await {
                 log::warn!("status not set: {error}");
@@ -1239,6 +1268,8 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             reaction,
             on,
         } => {
+            // teams-core wants the emoji, as Rusty Teams sends it; a name fails in a chat.
+            let reaction = teams_reaction(&reaction);
             let done = if on {
                 engine
                     .set_reaction(&conversation_id, &message_id, &reaction)
@@ -1347,8 +1378,8 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
     }
 }
 
-const REACTION_FAILED: &str = "Could not send the reaction";
 const EDIT_FAILED: &str = "Could not edit the message";
+const SETTING_FAILED: &str = "Could not save the setting";
 const DELETE_FAILED: &str = "Could not delete the message";
 const RESTORE_FAILED: &str = "Could not restore the message";
 

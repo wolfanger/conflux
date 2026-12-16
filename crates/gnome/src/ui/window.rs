@@ -570,6 +570,15 @@ impl Window {
                     }
                 }
             }
+            Event::ReceiptsChanged(id) => {
+                if id.is_none_or(|id| {
+                    self.conversation
+                        .target()
+                        .is_some_and(|target| target.id == id)
+                }) {
+                    self.conversation.reload();
+                }
+            }
             Event::ActivityChanged => self.activity.reload(),
             Event::AvatarsChanged => {
                 self.context.avatars_changed();

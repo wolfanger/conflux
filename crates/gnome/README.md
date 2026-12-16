@@ -83,6 +83,11 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   and answers in the thread in a channel. Delete leaves "This message has been deleted." with
   Undo. A click on a reaction under a message adds yours or takes it back
 - "Name is typing..." under the messages, and Teams hears when you type (every 20 seconds at most)
+- Read receipts in chats, as in Rusty Teams: under your last message "Sent" (a check) until
+  someone read up to it, then "Seen" with the time in a 1:1 chat, "Seen by" the names or "Seen
+  by everyone" in a group (an eye; who saw it when in the tooltip). Meeting chats only say Sent.
+  Read when a chat opens and live after Teams' read receipt events. Preferences › General ›
+  Read Receipts is Teams' own setting, saved to the account; while it is off none show
 - Attach (or drop files on the conversation): files go up with the message, into your OneDrive
   for chats and the channel's folder for channels, as Teams does; a bar above the box shows
   each file's upload
@@ -272,7 +277,9 @@ caption size and position. Per `GUARDRAILS.md` there are no buttons for these un
 (and a held one), as Rusty Teams does; Teams would put it on hold.
 
 In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
-opened) and the main menu has "Simulate Incoming Call". The "Weekly sync" chat has a running
+opened) and the main menu has "Simulate Incoming Call". In demo chats your message is seen by
+whoever wrote after it (the Echo Bot's reply makes it "Seen"), and reactions the chat service
+has no key for fail as they would on a real account. The "Weekly sync" chat has a running
 meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
 for a few seconds. In a demo meeting the second person shares a screen from 10 to 45 seconds in
 (as in Rusty Teams' demo), to zoom, pop out and see the share end; in a demo group call from
