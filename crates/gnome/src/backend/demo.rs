@@ -407,7 +407,9 @@ async fn run(
                 message_id,
                 body,
             } => change(&store, &events, &conversation_id, &message_id, |record| {
-                record.body_html = body.shown_html();
+                // The quote, pictures and files stay, as on Teams (Rusty Teams #748).
+                let preserved = teams_core::edit_preserved(record);
+                record.body_html = preserved.wrap_body_html(&body.shown_html());
                 record.edited_at = Some(Utc::now());
             }),
             Command::Delete {

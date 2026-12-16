@@ -1183,7 +1183,7 @@ mod tests {
         let mut colored = plain.clone();
         colored.body_html = "<p>See <span style=\"color:#ff0000\">red</span></p>".to_owned();
         assert!(!editable(&colored));
-        // Saving would drop the quote of the message replied to.
+        // A reply: the box holds its text, saving keeps the quote (Rusty Teams #748).
         let mut reply = plain.clone();
         reply.body_html = format!(
             "{}<p>Yes</p>",
@@ -1193,7 +1193,7 @@ mod tests {
                 sender_name: Some("Mei Lin".to_owned()),
             })
         );
-        assert!(!editable(&reply));
+        assert!(editable(&reply));
         // The box can name people, not everyone.
         let mut everyone = plain.clone();
         everyone.body_html = "<p><at id=\"0\">Everyone</at> lunch</p>".to_owned();

@@ -332,14 +332,23 @@ async fn run_command(
             message_id,
             body,
         } => {
-            let original = stored_message(store, &conversation_id, &message_id);
-            let html = edit_html(original.as_ref(), &body.html);
+            let preserved = stored_message(store, &conversation_id, &message_id)
+                .as_ref()
+                .map(teams_core::edit_preserved)
+                .unwrap_or_default();
+            let (html, quoted) = edit_html(&preserved, &body.html);
             let messages = chatsvc::personal::messages(session);
-            match chatsvc::personal::edit_html(&messages, &conversation_id, &message_id, &html)
-                .await
+            match chatsvc::personal::edit_html_with_quotes(
+                &messages,
+                &conversation_id,
+                &message_id,
+                &html,
+                quoted.as_deref(),
+            )
+            .await
             {
                 Ok(()) => change(store, events, &conversation_id, &message_id, |record| {
-                    record.body_html = html;
+                    record.body_html = preserved.wrap_body_html(&body.html);
                     record.edited_at = Some(Utc::now());
                 }),
                 Err(error) => {
@@ -557,16 +566,16 @@ fn message_properties(quoted: Option<&MessageRecord>) -> Value {
     })
 }
 
-/// An edit keeps the message's quote and pictures, as Rusty Teams' `personal_edit_html` (#699).
-fn edit_html(original: Option<&MessageRecord>, html: &str) -> String {
-    let Some(record) = original else {
-        return html.to_owned();
-    };
-    let quote = teams_core::message_quote(record)
-        .map(|quote| teams_core::quote_html(&quote))
-        .unwrap_or_default();
-    let preserved = teams_core::edit_preserved(record);
-    format!("{quote}{html}{}", preserved.images_html)
+/// An edit keeps the message's quotes, cards and pictures: the body Teams gets and the
+/// `qtdMsgs` its quotes need, as Rusty Teams' `personal_edit_html` (#748). The cached copy keeps
+/// the attachment tags instead ([`teams_core::EditPreserved::wrap_body_html`]), so it shows each
+/// quote once.
+fn edit_html(preserved: &teams_core::EditPreserved, html: &str) -> (String, Option<String>) {
+    let (mut body, quoted) =
+        teams_core::chatsvc_kept_html(&preserved.kept, &preserved.quote_html, "8:live:");
+    body.push_str(html);
+    body.push_str(&preserved.images_html);
+    (body, quoted)
 }
 
 /// The conversation's newest messages into the store; whether any came.
@@ -801,10 +810,47 @@ mod tests {
             "me",
             "<p>Look</p><p><img src=\"https://example.com/a.png\" itemtype=\"http://schema.skype.com/AMSImage\"></p>",
         );
-        let edited = edit_html(Some(&original), "<p>Look at this</p>");
+        let (edited, quoted) = edit_html(
+            &teams_core::edit_preserved(&original),
+            "<p>Look at this</p>",
+        );
         assert!(edited.starts_with("<p>Look at this</p>"));
         assert!(edited.contains("<img"));
-        assert_eq!(edit_html(None, "<p>x</p>"), "<p>x</p>");
+        assert_eq!(quoted, None);
+        assert_eq!(
+            edit_html(&Default::default(), "<p>x</p>"),
+            ("<p>x</p>".to_owned(), None)
+        );
+    }
+
+    /// Rusty Teams' `personal_reply_edits_keep_one_quote_locally_and_on_the_wire` (#748): an
+    /// inline quote and a quote attachment both stay one quote, in the cache and for Teams.
+    #[test]
+    fn an_edited_reply_keeps_one_quote_in_the_cache_and_for_teams() {
+        let inline = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"><strong itemprop="mri" itemid="8:live:ada">Ada</strong><p itemprop="preview">hi</p></blockquote>"#;
+        let reference = r#"[{"content_type":"messageReference","id":"42","content":"{\"messageId\":\"42\",\"messagePreview\":\"hi\",\"messageSender\":{\"user\":{\"id\":\"ada\",\"displayName\":\"Ada\"}}}","quote":{"message_id":"42","preview":"hi","sender_name":"Ada"}}]"#;
+        for (body, attachments) in [
+            (inline, "[]"),
+            (r#"<attachment id="42"></attachment>"#, reference),
+        ] {
+            let mut cached = record("1", "me", &format!("{body}old"));
+            cached.attachments_json = attachments.into();
+            let preserved = teams_core::edit_preserved(&cached);
+            cached.body_html = preserved.wrap_body_html("changed");
+            let quotes = teams_core::message_spans(&cached)
+                .into_iter()
+                .filter(|span| matches!(span, teams_core::Span::Quote { .. }))
+                .count();
+            assert_eq!(quotes, 1);
+            let (html, quoted) = edit_html(&preserved, "changed");
+            assert!(html.ends_with("</blockquote>changed"));
+            assert!(html.contains(r#"itemid="8:live:ada""#));
+            assert!(!html.contains("<attachment"));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&quoted.unwrap()).unwrap(),
+                serde_json::json!([{"messageId":"42","sender":"8:live:ada","time":42}])
+            );
+        }
     }
 
     #[test]

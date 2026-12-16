@@ -243,16 +243,19 @@ pub fn supported(draft: &Draft) -> bool {
 }
 
 /// One of your messages as the box edits it: its formatting, and its mentions as "@Name" with
-/// the people they name. `None` when the box could not keep all of it.
+/// the people they name. `None` when the box could not keep all of it. A reply's quote stays out
+/// of the box: saving puts it back (`teams_core::edit_preserved`), as Rusty Teams'
+/// `message_draft` (#748).
 pub fn body_of(record: &store::MessageRecord) -> Option<Body> {
-    if record.deleted
-        || !teams_core::quotes(record).is_empty()
-        || teams_core::message_quote(record).is_some()
-    {
+    if record.deleted {
         return None;
     }
-    let spans = teams_core::message_spans(record);
-    // A reply's quote and an org's own emoji have no place in the box: saving would drop them.
+    let spans: Vec<Span> = teams_core::message_spans(record)
+        .into_iter()
+        .filter(|span| !matches!(span, Span::Quote { .. }))
+        .collect();
+    // A quote inside the text and an org's own emoji have no place in the box: saving would
+    // drop them.
     if spans.iter().any(lost_in_the_box) {
         return None;
     }
@@ -263,7 +266,7 @@ pub fn body_of(record: &store::MessageRecord) -> Option<Body> {
     {
         return None;
     }
-    let draft = Draft::from_spans(&spans);
+    let draft = Draft::from_spans(&spans).trimmed();
     if !supported(&draft) {
         return None;
     }
@@ -635,6 +638,30 @@ mod tests {
             })
             .collect();
         (text.to_owned(), styles)
+    }
+
+    /// A reply is edited without its quote, which saving puts back (Rusty Teams #748): the
+    /// quote in the text and the one in an attachment alike.
+    #[test]
+    fn a_reply_is_edited_without_its_quote() {
+        let inline = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"><strong itemprop="mri" itemid="8:orgid:ada">Ada</strong><p itemprop="preview">Lunch?</p></blockquote><p>Yes, at noon</p>"#;
+        let reference = r#"[{"content_type":"messageReference","id":"42","content":"{\"messageId\":\"42\",\"messagePreview\":\"Lunch?\",\"messageSender\":{\"user\":{\"id\":\"ada\",\"displayName\":\"Ada\"}}}","quote":{"message_id":"42","preview":"Lunch?","sender_name":"Ada"}}]"#;
+        for (html, attachments) in [
+            (inline, "[]"),
+            (
+                r#"<attachment id="42"></attachment><p>Yes, at noon</p>"#,
+                reference,
+            ),
+        ] {
+            let record = store::MessageRecord {
+                body_html: html.into(),
+                attachments_json: attachments.into(),
+                ..Default::default()
+            };
+            assert!(teams_core::message_quote(&record).is_some());
+            let body = body_of(&record).expect("a reply can be edited");
+            assert_eq!(body.html, "Yes, at noon");
+        }
     }
 
     #[test]
