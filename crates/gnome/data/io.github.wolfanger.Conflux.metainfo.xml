@@ -44,6 +44,16 @@
     <control>keyboard</control>
     <control>touch</control>
   </supports>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Chats, shown with demo data</caption>
+      <image>https://raw.githubusercontent.com/wolfanger/conflux/main/crates/gnome/data/screenshot.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A group call, shown with demo data</caption>
+      <image>https://raw.githubusercontent.com/wolfanger/conflux/main/crates/gnome/data/screenshot-call.png</image>
+    </screenshot>
+  </screenshots>
   <releases>
     <release version="0.1.0" date="2026-12-16">
       <description>
