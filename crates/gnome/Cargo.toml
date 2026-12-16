@@ -20,6 +20,8 @@ chatsvc.workspace = true
 chrono.workspace = true
 clap.workspace = true
 env_logger = "0.11"
+# Personal sync runs its requests on lanes (backend/personal_sync.rs), as Rusty Teams.
+futures-util.workspace = true
 graph.workspace = true
 gst = { package = "gstreamer", version = "0.25" }
 # The tray icon (StatusNotifierItem over D-Bus), as Rusty Teams' on Linux (crates/app-base).

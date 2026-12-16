@@ -1,0 +1,836 @@
+//! The personal account's backend: Teams Free on `teams.live.com`. The sync is
+//! `personal_sync.rs`; this is what Rusty Teams does around it for a personal account in
+//! `crates/app-state/src/{app_state,outbox}.rs` and `crates/app/src/views/conversation/` (send,
+//! quote, edit, delete, reactions, read receipts, profile pictures, pictures in messages and
+//! presence). Every request is a page fetch in the sign-in browser's `teams.live.com` tab
+//! (ADR 0031): there is no Graph and no sync engine, and the consumer tokens stay in the page.
+//! What Teams Free offers beyond that (files, new chats, calls, meetings, the calendar, your own
+//! status) the personal path does not do yet, and the window shows nothing for it.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chatsvc::{Realtime, RealtimeConfig, RealtimeEvent};
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use session::Session;
+use store::{MessageRecord, Store};
+use teams_core::{Activity, Availability, ImageRef};
+use tokio::sync::{mpsc, watch};
+
+use super::browser_host::BrowserHost;
+use super::{Body, Command, Event, EventSender, META_DISPLAY_NAME, META_USER_ID, emit};
+
+/// The page-fetch session once it is connected.
+pub(crate) type SessionWatch = watch::Receiver<Option<Session>>;
+
+const REALTIME_RETRY: Duration = Duration::from_secs(15);
+const REALTIME_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Marks a person without a picture (Rusty Teams' `NO_PERSONAL_PICTURE`).
+const NO_PICTURE: &str = "no-picture";
+const CHAT_PICTURE_PREFIX: &str = "chat-picture:";
+
+const NOT_CONNECTED: &str = "not connected to Teams yet";
+const FILES_UNSUPPORTED: &str = "files cannot be sent from a personal account yet";
+const ONLY_CHATS: &str = "a personal account only sends chat messages";
+const REACTION_FAILED: &str = "Could not send the reaction";
+const EDIT_FAILED: &str = "Could not edit the message";
+const DELETE_FAILED: &str = "Could not delete the message";
+const RESTORE_FAILED: &str = "Could not restore the message";
+
+/// What the window reads through the personal path outside commands: pictures in messages.
+#[derive(Clone)]
+pub(crate) struct Personal {
+    session: SessionWatch,
+    images: Option<Arc<store::ImageFileCache>>,
+}
+
+impl Personal {
+    pub(crate) fn new(session: SessionWatch) -> Personal {
+        let directory =
+            crate::paths::data_dir().join(crate::account::TeamsContext::Personal.image_directory());
+        let images = store::ImageFileCache::open(&directory, IMAGE_CACHE_MAX_BYTES)
+            .inspect_err(|error| log::warn!("image folder not usable: {error}"))
+            .ok()
+            .map(Arc::new);
+        Personal { session, images }
+    }
+
+    /// The file of a picture in a message, downloaded once and then kept, as Rusty Teams'
+    /// `request_personal_images`.
+    pub(crate) async fn image_file(&self, image: &ImageRef) -> Option<std::path::PathBuf> {
+        let cache = self.images.clone()?;
+        if let Some(path) = cache.path(image.key()) {
+            return Some(path);
+        }
+        let session = self.session.borrow().clone()?;
+        let key = image.key().to_owned();
+        crate::runtime::run(async move {
+            download_image(&session, &cache, &key)
+                .await
+                .inspect_err(|error| log::debug!("personal picture not loaded: {error}"))
+                .ok()
+        })
+        .await
+        .flatten()
+    }
+}
+
+/// Follows other people's presence over the personal realtime socket (Rusty Teams'
+/// `start_personal_realtime`); a start that fails is tried again, waiting longer each time.
+pub(super) async fn presence_loop(session: Session, store: Arc<Store>, events: EventSender) {
+    let mut failed_starts = 0u32;
+    loop {
+        match Realtime::start_with(&session, RealtimeConfig::personal()).await {
+            Ok(mut realtime) => {
+                failed_starts = 0;
+                while let Some(event) = realtime.recv().await {
+                    if let RealtimeEvent::Presence(updates) = event {
+                        let rows =
+                            presence_rows(updates.into_iter().map(|update| {
+                                (update.user_id, update.availability, update.activity)
+                            }));
+                        save_presence(&store, &events, &rows);
+                    }
+                }
+                log::info!("personal realtime ended");
+            }
+            Err(error) => {
+                failed_starts = failed_starts.saturating_add(1);
+                log::info!("personal realtime did not start: {error}");
+            }
+        }
+        let wait = super::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts);
+        tokio::time::sleep(super::live_backoff::jittered(wait)).await;
+    }
+}
+
+/// The presence dots' codes for what the presence service says, mapped as on the work path.
+fn presence_rows(
+    updates: impl IntoIterator<Item = (String, String, Option<String>)>,
+) -> Vec<(String, String)> {
+    updates
+        .into_iter()
+        .map(|(user_id, availability, activity)| {
+            let presence = teams_core::Presence {
+                availability: Availability::from_service(&availability),
+                activity: activity.as_deref().and_then(Activity::from_service),
+            };
+            (
+                user_id,
+                crate::status::shown_of(&presence).code().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn save_presence(store: &Store, events: &EventSender, rows: &[(String, String)]) {
+    if rows.is_empty() {
+        return;
+    }
+    if let Err(error) = store.upsert_presences(rows, Utc::now()) {
+        log::debug!("presence not saved: {error}");
+        return;
+    }
+    emit(events, Event::PresenceChanged);
+}
+
+/// Read receipts that did not go through, retried when the chat is opened again (Rusty Teams'
+/// `pending_receipts`).
+type Receipts = Arc<Mutex<HashMap<String, String>>>;
+
+/// UI commands. `ShowSignIn` works at once; the others wait until the session is up, except
+/// what reaches other people, which fails at once, as on the work path.
+pub(super) async fn handle_commands(
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    session_rx: SessionWatch,
+    host: BrowserHost,
+    store: Arc<Store>,
+    events: EventSender,
+) {
+    let receipts = Receipts::default();
+    while let Some(command) = commands.recv().await {
+        if let Command::ShowSignIn = command {
+            host.show_sign_in();
+            continue;
+        }
+        let session = session_rx.borrow().clone();
+        let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
+        if let Some(session) = session {
+            tokio::spawn(async move {
+                run_command(&session, &store, &events, &receipts, command).await
+            });
+            continue;
+        }
+        match command {
+            Command::Send {
+                conversation_id,
+                body,
+                files,
+                ..
+            }
+            | Command::Post {
+                channel_id: conversation_id,
+                body,
+                files,
+            } => emit(
+                &events,
+                Event::SendFailed {
+                    conversation_id,
+                    body,
+                    files,
+                    error: NOT_CONNECTED.to_owned(),
+                },
+            ),
+            Command::NewChat { body, .. } => emit(
+                &events,
+                Event::NewChatFailed {
+                    body,
+                    error: NOT_CONNECTED.to_owned(),
+                },
+            ),
+            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => {
+                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")))
+            }
+            Command::Typing { .. } => {}
+            command => {
+                let mut session_rx = session_rx.clone();
+                tokio::spawn(async move {
+                    let session = match session_rx.wait_for(Option::is_some).await {
+                        Ok(session) => session.clone().expect("session is set"),
+                        Err(_) => return,
+                    };
+                    run_command(&session, &store, &events, &receipts, command).await;
+                });
+            }
+        }
+    }
+}
+
+async fn run_command(
+    session: &Session,
+    store: &Store,
+    events: &EventSender,
+    receipts: &Receipts,
+    command: Command,
+) {
+    match command {
+        Command::Open(id) => {
+            if refresh_conversation(session, store, &id).await {
+                emit(events, Event::MessagesChanged(id));
+            }
+        }
+        Command::Send {
+            conversation_id,
+            body,
+            thread_root_id,
+            quote_id,
+            files,
+        } => {
+            let sent = if !files.is_empty() {
+                Err(FILES_UNSUPPORTED.to_owned())
+            } else if thread_root_id.is_some() {
+                Err(ONLY_CHATS.to_owned())
+            } else {
+                send(session, store, &conversation_id, &body, quote_id.as_deref()).await
+            };
+            match sent {
+                Ok(()) => {
+                    emit(events, Event::MessagesChanged(conversation_id.clone()));
+                    emit(events, Event::SidebarChanged);
+                    // What the server made of it (Rusty Teams' `refresh_personal_conversation`).
+                    if refresh_conversation(session, store, &conversation_id).await {
+                        emit(events, Event::MessagesChanged(conversation_id));
+                    }
+                }
+                Err(error) => {
+                    log::warn!("message not sent: {error}");
+                    emit(
+                        events,
+                        Event::SendFailed {
+                            conversation_id,
+                            body,
+                            files,
+                            error: super::live::shorten(&error),
+                        },
+                    );
+                }
+            }
+        }
+        Command::Post {
+            channel_id,
+            body,
+            files,
+        } => emit(
+            events,
+            Event::SendFailed {
+                conversation_id: channel_id,
+                body,
+                files,
+                error: ONLY_CHATS.to_owned(),
+            },
+        ),
+        Command::NewChat { body, .. } => emit(
+            events,
+            Event::NewChatFailed {
+                body,
+                error: "a personal account cannot start new chats yet".to_owned(),
+            },
+        ),
+        Command::React {
+            conversation_id,
+            message_id,
+            reaction,
+            on,
+        } => {
+            let messages = chatsvc::personal::messages(session);
+            let done = if on {
+                chatsvc::personal::set_reaction(&messages, &conversation_id, &message_id, &reaction)
+                    .await
+            } else {
+                chatsvc::personal::unset_reaction(
+                    &messages,
+                    &conversation_id,
+                    &message_id,
+                    &reaction,
+                )
+                .await
+            };
+            match done {
+                Ok(()) => change(store, events, &conversation_id, &message_id, |record| {
+                    let me = store.meta(META_USER_ID).ok().flatten();
+                    let name = store.meta(META_DISPLAY_NAME).ok().flatten();
+                    record.reactions_json =
+                        with_my_reaction(record, &reaction, on, me.as_deref(), name);
+                }),
+                Err(error) => {
+                    log::warn!("reaction not sent: {error}");
+                    emit(events, Event::Failed(REACTION_FAILED.to_owned()));
+                }
+            }
+        }
+        Command::Edit {
+            conversation_id,
+            message_id,
+            body,
+        } => {
+            let original = stored_message(store, &conversation_id, &message_id);
+            let html = edit_html(original.as_ref(), &body.html);
+            let messages = chatsvc::personal::messages(session);
+            match chatsvc::personal::edit_html(&messages, &conversation_id, &message_id, &html)
+                .await
+            {
+                Ok(()) => change(store, events, &conversation_id, &message_id, |record| {
+                    record.body_html = html;
+                    record.edited_at = Some(Utc::now());
+                }),
+                Err(error) => {
+                    log::warn!("message not edited: {error}");
+                    emit(events, Event::Failed(EDIT_FAILED.to_owned()));
+                }
+            }
+        }
+        Command::Delete {
+            conversation_id,
+            message_id,
+            undo,
+        } => {
+            let messages = chatsvc::personal::messages(session);
+            let done = if undo {
+                chatsvc::personal::undelete_message(&messages, &conversation_id, &message_id).await
+            } else {
+                chatsvc::personal::delete_message(&messages, &conversation_id, &message_id).await
+            };
+            match done {
+                Ok(()) => change(store, events, &conversation_id, &message_id, |record| {
+                    record.deleted = !undo;
+                }),
+                Err(error) => {
+                    log::warn!("delete not done: {error}");
+                    let text = if undo { RESTORE_FAILED } else { DELETE_FAILED };
+                    emit(events, Event::Failed(text.to_owned()));
+                }
+            }
+        }
+        Command::MarkRead(id) => mark_read(session, store, events, receipts, &id).await,
+        Command::FetchAvatars(keys) => {
+            for key in keys {
+                fetch_avatar(session, store, &key).await;
+            }
+            emit(events, Event::AvatarsChanged);
+        }
+        Command::WatchPresence(user_ids) => {
+            let transport = chatsvc::personal::PersonalCookieTransport::new(session);
+            match chatsvc::personal::presences(&transport, &user_ids).await {
+                Ok(found) => {
+                    let rows = presence_rows(found.into_iter().map(|presence| {
+                        (presence.user_id, presence.availability, presence.activity)
+                    }));
+                    save_presence(store, events, &rows);
+                }
+                Err(error) => log::debug!("personal presence not read: {error}"),
+            }
+        }
+        // The window offers none of these for a personal account.
+        Command::SetAvailability(_) => emit(events, Event::StatusFailed("Status")),
+        Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
+        Command::OpenThread { .. }
+        | Command::LoadOlder(_)
+        | Command::Typing { .. }
+        | Command::MarkActivityRead(_)
+        | Command::MarkAllActivityRead
+        | Command::ShowSignIn => {}
+    }
+}
+
+fn stored_message(store: &Store, conversation_id: &str, message_id: &str) -> Option<MessageRecord> {
+    store
+        .messages_by_id(conversation_id, &[message_id.to_owned()])
+        .ok()?
+        .remove(message_id)
+}
+
+/// Changes a stored message after Teams took the change, and redraws it.
+fn change(
+    store: &Store,
+    events: &EventSender,
+    conversation_id: &str,
+    message_id: &str,
+    edit: impl FnOnce(&mut MessageRecord),
+) {
+    let Some(mut record) = stored_message(store, conversation_id, message_id) else {
+        return;
+    };
+    edit(&mut record);
+    if store.upsert_messages(std::slice::from_ref(&record)).is_ok() {
+        emit(events, Event::MessagesChanged(conversation_id.to_owned()));
+    }
+}
+
+/// The message's reactions with yours added (`on`) or taken back.
+fn with_my_reaction(
+    record: &MessageRecord,
+    reaction: &str,
+    on: bool,
+    me: Option<&str>,
+    my_name: Option<String>,
+) -> String {
+    let mut list = teams_core::reactions(record);
+    list.retain(|info| !(info.reaction_type == reaction && info.user_id.as_deref() == me));
+    if on {
+        list.push(teams_core::ReactionInfo {
+            reaction_type: reaction.to_owned(),
+            user_id: me.map(str::to_owned),
+            user_name: my_name,
+            created_at: Some(Utc::now()),
+        });
+    }
+    serde_json::to_string(&list).unwrap_or_default()
+}
+
+/// Your display name for a posted message (`imdisplayname`); "Me" until the sync read it, as
+/// Rusty Teams' `deliver_personal`.
+fn my_display_name(store: &Store) -> String {
+    let name = super::personal_sync::my_display_name(store);
+    if name.is_empty() {
+        "Me".to_owned()
+    } else {
+        name
+    }
+}
+
+/// Sends through the page-fetch session, as Rusty Teams' `deliver_personal`: a chat message or a
+/// quote reply (no files, no @mentions), stored at once so it shows without waiting for a sync.
+async fn send(
+    session: &Session,
+    store: &Store,
+    conversation_id: &str,
+    body: &Body,
+    quote_id: Option<&str>,
+) -> Result<(), String> {
+    let display_name = my_display_name(store);
+    let quoted = quote_id.and_then(|id| stored_message(store, conversation_id, id));
+    // No @mentions: the window offers none for a personal account.
+    let html = with_quote(quoted.as_ref(), &body.html);
+    let properties = message_properties(quoted.as_ref());
+    let messages = chatsvc::personal::messages(session);
+    let message_id = chatsvc::personal::post_html_message_with_properties(
+        &messages,
+        conversation_id,
+        &html,
+        &display_name,
+        &properties,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let created_at = message_id
+        .parse::<i64>()
+        .ok()
+        .and_then(DateTime::<Utc>::from_timestamp_millis)
+        .unwrap_or_else(Utc::now);
+    let me = store.meta(META_USER_ID).ok().flatten();
+    let record = MessageRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id,
+        sender_id: me.clone(),
+        sender_name: Some(display_name.clone()),
+        created_at,
+        body_html: html,
+        links_json: "[]".to_owned(),
+        ..MessageRecord::default()
+    };
+    store
+        .upsert_messages(std::slice::from_ref(&record))
+        .map_err(|error| error.to_string())?;
+    let preview = crate::format::one_line(&teams_core::readable_text(&record));
+    let _ = store.update_chat_preview(
+        conversation_id,
+        created_at,
+        &store::ChatPreview {
+            text: Some(&preview),
+            sender_id: me.as_deref(),
+            sender_name: Some(&display_name),
+            deleted: false,
+        },
+        false,
+    );
+    Ok(())
+}
+
+/// The quoted message above the text, as Rusty Teams' `with_personal_quote`.
+fn with_quote(quoted: Option<&MessageRecord>, html: &str) -> String {
+    match quoted {
+        Some(record) => {
+            let quote = teams_core::QuoteInfo {
+                message_id: record.message_id.clone(),
+                preview: teams_core::readable_text(record),
+                sender_name: record.sender_name.clone(),
+            };
+            format!("{}{html}", teams_core::quote_html(&quote))
+        }
+        None => html.to_owned(),
+    }
+}
+
+/// The properties of a posted message, as Rusty Teams' `personal_message_properties`: a quote
+/// names its message in `qtdMsgs`, as the work client does.
+fn message_properties(quoted: Option<&MessageRecord>) -> Value {
+    let quoted: Vec<Value> = quoted
+        .map(|record| {
+            let sender = record
+                .sender_id
+                .as_deref()
+                .map(chatsvc::personal::mri_for_user_id)
+                .unwrap_or_default();
+            let time = record.created_at.timestamp_millis();
+            json!({"messageId": record.message_id, "sender": sender, "time": time})
+        })
+        .into_iter()
+        .collect();
+    json!({
+        "importance": null,
+        "links": "[]",
+        "mentions": "[]",
+        "onbehalfof": null,
+        "files": "[]",
+        "qtdMsgs": Value::Array(quoted).to_string(),
+        "formatVariant": "TEAMS",
+    })
+}
+
+/// An edit keeps the message's quote and pictures, as Rusty Teams' `personal_edit_html` (#699).
+fn edit_html(original: Option<&MessageRecord>, html: &str) -> String {
+    let Some(record) = original else {
+        return html.to_owned();
+    };
+    let quote = teams_core::message_quote(record)
+        .map(|quote| teams_core::quote_html(&quote))
+        .unwrap_or_default();
+    let preserved = teams_core::edit_preserved(record);
+    format!("{quote}{html}{}", preserved.images_html)
+}
+
+/// The conversation's newest messages into the store; whether any came.
+async fn refresh_conversation(session: &Session, store: &Store, conversation_id: &str) -> bool {
+    let transport = chatsvc::personal::PersonalCookieTransport::new(session);
+    let natives = match chatsvc::personal::fetch_messages(&transport, conversation_id).await {
+        Ok(natives) => natives,
+        Err(error) => {
+            log::debug!("personal conversation not refreshed: {error}");
+            return false;
+        }
+    };
+    let records: Vec<_> = natives
+        .iter()
+        .filter_map(|native| {
+            let graph = teams_core::native::graph_message(conversation_id, native)?;
+            teams_core::message_record(conversation_id, &graph)
+        })
+        .collect();
+    !records.is_empty() && store.upsert_messages(&records).is_ok()
+}
+
+/// The chat is read here: its unread mark goes, and Teams hears it through the conversation's
+/// `consumptionhorizon` (Rusty Teams' `mark_chat_read` on the personal path). A receipt that did
+/// not go through is tried again on the next open.
+async fn mark_read(
+    session: &Session,
+    store: &Store,
+    events: &EventSender,
+    receipts: &Receipts,
+    conversation_id: &str,
+) {
+    let Some(chat) = store.chat(conversation_id).ok().flatten() else {
+        return;
+    };
+    let now = Utc::now();
+    let was_unread = chat.unread;
+    let last_message_at = chat.last_message_at.unwrap_or(now);
+    if store.mark_chat_read(conversation_id, now).is_ok() && was_unread {
+        emit(events, Event::SidebarChanged);
+    }
+    let horizon = {
+        let mut pending = receipts.lock().unwrap_or_else(|error| error.into_inner());
+        if was_unread {
+            Some(chatsvc::read_horizon::read_up_to(last_message_at, now))
+        } else {
+            pending.remove(conversation_id)
+        }
+    };
+    let Some(horizon) = horizon else {
+        return;
+    };
+    match chatsvc::personal::set_read_horizon(session, conversation_id, &horizon).await {
+        Ok(()) => {}
+        Err(error) => {
+            log::debug!("personal read receipt not sent: {error}");
+            receipts
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(conversation_id.to_owned(), horizon);
+        }
+    }
+}
+
+/// A profile picture (or a group chat's picture) into the store; a person without one is marked,
+/// so the window does not ask again (Rusty Teams' personal `request_avatars`).
+async fn fetch_avatar(session: &Session, store: &Store, key: &str) {
+    let result = match key.strip_prefix(CHAT_PICTURE_PREFIX) {
+        Some(url) => chatsvc::personal::download_image(session, url).await,
+        None => chatsvc::personal::download_avatar(session, key).await,
+    };
+    let record = match result {
+        Ok(image) if !image.bytes.is_empty() => store::AvatarRecord {
+            user_id: key.to_owned(),
+            bytes: Some(image.bytes),
+            content_type: image.content_type,
+            fetched_at: Utc::now(),
+        },
+        Ok(_)
+        | Err(chatsvc::Error::Session(session::Error::Api {
+            status: 400 | 404, ..
+        })) => store::AvatarRecord {
+            user_id: key.to_owned(),
+            bytes: None,
+            content_type: NO_PICTURE.to_owned(),
+            fetched_at: Utc::now(),
+        },
+        Err(error) => {
+            log::debug!("personal profile picture not loaded: {error}");
+            return;
+        }
+    };
+    let _ = store.upsert_avatar(&record);
+}
+
+fn public_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// Rusty Teams' `download_personal_image`: a picture sent in Teams through the page, a public one
+/// (a GIF, Teams' emoticons) over plain HTTP, kept in the picture folder.
+async fn download_image(
+    session: &Session,
+    cache: &store::ImageFileCache,
+    key: &str,
+) -> Result<std::path::PathBuf, String> {
+    let (bytes, content_type) = if chatsvc::personal::personal_image_url(key).is_some() {
+        let image = chatsvc::personal::download_image(session, key)
+            .await
+            .map_err(|error| error.to_string())?;
+        (image.bytes, image.content_type)
+    } else if let Some(external_url) = teams_core::external_image_url(key).or_else(|| {
+        key.starts_with(chatsvc::teams_cdn::EMOTICON_BASE_URL)
+            .then(|| key.to_owned())
+    }) {
+        let client = public_http_client()?;
+        let mut response = client
+            .get(&external_url)
+            .send()
+            .await
+            .map_err(|error| error.to_string())?
+            .error_for_status()
+            .map_err(|error| error.to_string())?;
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_IMAGE_BYTES as u64)
+        {
+            return Err("picture too large".to_owned());
+        }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+            if bytes.len() + chunk.len() > MAX_IMAGE_BYTES {
+                return Err("picture too large".to_owned());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        (bytes, content_type)
+    } else {
+        return Err("not a picture the personal path can load".to_owned());
+    };
+    if bytes.is_empty() {
+        return Err("empty picture".to_owned());
+    }
+    cache
+        .put(key, &bytes, image_extension(&content_type, &bytes))
+        .map_err(|error| error.to_string())
+}
+
+/// Rusty Teams' `personal_image_extension`.
+fn image_extension(content_type: &str, bytes: &[u8]) -> &'static str {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    match media_type.as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
+        _ if bytes.starts_with(b"\xFF\xD8\xFF") => "jpg",
+        _ if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => "gif",
+        _ if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" => "webp",
+        _ => "bin",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, sender: &str, html: &str) -> MessageRecord {
+        MessageRecord {
+            conversation_id: "19:chat".into(),
+            message_id: id.into(),
+            sender_id: Some(sender.into()),
+            sender_name: Some("Ana".into()),
+            created_at: DateTime::<Utc>::from_timestamp_millis(1_700_000_000_000).unwrap(),
+            body_html: html.into(),
+            ..MessageRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_quote_names_its_message_in_the_properties_as_teams_writes_them() {
+        let quoted = record("1700", "quoted.ana", "<p>Lunch?</p>");
+        let properties = message_properties(Some(&quoted));
+        let quoted: Value = serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
+        assert_eq!(quoted[0]["messageId"], "1700");
+        assert_eq!(quoted[0]["sender"], "8:live:quoted.ana");
+        assert_eq!(quoted[0]["time"], 1_700_000_000_000_i64);
+        assert_eq!(properties["mentions"], "[]");
+        assert_eq!(properties["files"], "[]");
+        assert_eq!(properties["formatVariant"], "TEAMS");
+        let plain = message_properties(None);
+        assert_eq!(plain["qtdMsgs"], "[]");
+        assert!(plain["importance"].is_null());
+    }
+
+    #[test]
+    fn a_quote_goes_above_the_text() {
+        let quoted = record("1700", "ana", "<p>Lunch?</p>");
+        let html = with_quote(Some(&quoted), "<p>Yes!</p>");
+        assert!(html.ends_with("<p>Yes!</p>"));
+        assert!(html.contains("Lunch?"));
+        assert_eq!(with_quote(None, "<p>Yes!</p>"), "<p>Yes!</p>");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_pictures_of_the_message() {
+        let original = record(
+            "1",
+            "me",
+            "<p>Look</p><p><img src=\"https://example.com/a.png\" itemtype=\"http://schema.skype.com/AMSImage\"></p>",
+        );
+        let edited = edit_html(Some(&original), "<p>Look at this</p>");
+        assert!(edited.starts_with("<p>Look at this</p>"));
+        assert!(edited.contains("<img"));
+        assert_eq!(edit_html(None, "<p>x</p>"), "<p>x</p>");
+    }
+
+    #[test]
+    fn a_reaction_is_added_once_and_taken_back() {
+        let mut message = record("1", "ana", "<p>Hi</p>");
+        message.reactions_json = with_my_reaction(&message, "like", true, Some("me"), None);
+        message.reactions_json = with_my_reaction(&message, "like", true, Some("me"), None);
+        assert_eq!(teams_core::reactions(&message).len(), 1);
+        message.reactions_json = with_my_reaction(&message, "like", false, Some("me"), None);
+        assert!(teams_core::reactions(&message).is_empty());
+    }
+
+    #[test]
+    fn presence_maps_as_on_the_work_path() {
+        let rows = presence_rows([
+            ("a".to_owned(), "Available".to_owned(), None),
+            (
+                "b".to_owned(),
+                "Away".to_owned(),
+                Some("OutOfOffice".to_owned()),
+            ),
+            ("c".to_owned(), "DoNotDisturb".to_owned(), None),
+        ]);
+        assert_eq!(
+            rows,
+            [
+                ("a".to_owned(), "Available".to_owned()),
+                ("b".to_owned(), "OutOfOffice".to_owned()),
+                ("c".to_owned(), "DoNotDisturb".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_picture_keeps_its_type() {
+        assert_eq!(image_extension("image/PNG; charset=binary", b""), "png");
+        assert_eq!(image_extension("", b"GIF89a..."), "gif");
+        assert_eq!(
+            image_extension("application/octet-stream", b"\xFF\xD8\xFF\xE0"),
+            "jpg"
+        );
+        assert_eq!(image_extension("", b"RIFF0000WEBPVP8 "), "webp");
+        assert_eq!(image_extension("", b"text"), "bin");
+    }
+}

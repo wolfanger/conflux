@@ -148,7 +148,12 @@ impl Conversation {
             uploaded: Cell::new(false),
         });
         conversation.install_actions();
-        conversation.accept_dropped_files();
+        // A personal account sends no files yet (Rusty Teams' personal send refuses them).
+        if conversation.context.backend.capabilities().files {
+            conversation.accept_dropped_files();
+        } else {
+            conversation.composer.allow_files(false);
+        }
 
         let weak = Rc::downgrade(&conversation);
         list.bind_model(Some(&conversation.model), move |object| {

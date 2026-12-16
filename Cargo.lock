@@ -1723,6 +1723,7 @@ dependencies = [
  "chrono",
  "clap",
  "env_logger",
+ "futures-util",
  "graph",
  "gstreamer",
  "gtk4",

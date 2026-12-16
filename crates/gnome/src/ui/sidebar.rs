@@ -238,6 +238,8 @@ impl Sidebar {
         chat_page.append(&chat_list);
         chat_page.append(&found_section);
 
+        // A personal account has only chats (Rusty Teams' rail hides the rest for it).
+        let capabilities = context.backend.capabilities();
         let stack = adw::ViewStack::new();
         // First, as in Teams; the app still opens on Chat.
         let activity_page = stack.add_titled_with_icon(
@@ -246,6 +248,7 @@ impl Sidebar {
             "Activity",
             "preferences-system-notifications-symbolic",
         );
+        activity_page.set_visible(capabilities.activity);
         stack.add_titled_with_icon(
             &gtk::ScrolledWindow::builder()
                 .hscrollbar_policy(gtk::PolicyType::Never)
@@ -255,15 +258,17 @@ impl Sidebar {
             "Chat",
             "chat-message-new-symbolic",
         );
-        stack.add_titled_with_icon(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .child(&team_list)
-                .build(),
-            Some("teams"),
-            "Teams",
-            "system-users-symbolic",
-        );
+        stack
+            .add_titled_with_icon(
+                &gtk::ScrolledWindow::builder()
+                    .hscrollbar_policy(gtk::PolicyType::Never)
+                    .child(&team_list)
+                    .build(),
+                Some("teams"),
+                "Teams",
+                "system-users-symbolic",
+            )
+            .set_visible(capabilities.teams_and_channels);
         let calendar_page = stack.add_titled_with_icon(
             calendar,
             Some("calendar"),
@@ -282,6 +287,8 @@ impl Sidebar {
             .margin_start(12)
             .margin_end(12)
             .margin_bottom(6)
+            // Chat alone needs no switcher.
+            .visible(capabilities.activity || capabilities.teams_and_channels)
             .build();
         let header = adw::HeaderBar::new();
         header.pack_start(status);
@@ -303,10 +310,15 @@ impl Sidebar {
                 .icon_name("document-edit-symbolic")
                 .tooltip_text("New Chat (Ctrl+N)")
                 .action_name("win.new-chat")
+                .visible(capabilities.new_chat)
                 .build(),
         );
         let entry = gtk::SearchEntry::builder()
-            .placeholder_text("Search chats and channels")
+            .placeholder_text(if capabilities.teams_and_channels {
+                "Search chats and channels"
+            } else {
+                "Search chats"
+            })
             .hexpand(true)
             .build();
         let search_bar = gtk::SearchBar::builder()

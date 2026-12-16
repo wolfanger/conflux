@@ -3,6 +3,10 @@
 //! after start, so notifications can be tried. The account is also a guest in two more
 //! organizations: Northwind Traders, with chats of its own and two unread in the switcher, and
 //! Fabrikam, which asks for a new sign-in.
+//!
+//! `--demo-personal` is the demo as a personal Microsoft account (Rusty Teams' `seed_personal`):
+//! the same people's chats with no files, bots or meetings, and no teams, organizations,
+//! activity or calendar, which the personal path does not have.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -16,6 +20,7 @@ use store::{
 use tokio::sync::mpsc;
 
 use super::{Backend, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for};
+use crate::account::TeamsContext;
 use crate::orgs::{Org, Orgs};
 
 pub const ME: &str = "demo-me";
@@ -86,9 +91,24 @@ fn folder() -> std::io::Result<Arc<tempfile::TempDir>> {
     Ok(FOLDER.get_or_init(|| Arc::new(folder)).clone())
 }
 
-pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
+pub fn start(orgs: &Orgs, context: TeamsContext) -> std::io::Result<(Backend, Events)> {
     let (events, event_receiver) = async_channel::unbounded();
-    Ok((start_org(orgs, events)?, event_receiver))
+    let backend = match context {
+        TeamsContext::Work => start_org(orgs, events)?,
+        TeamsContext::Personal => start_personal(events)?,
+    };
+    Ok((backend, event_receiver))
+}
+
+/// A personal account: one cache, no organizations, nothing that asks for a sign-in.
+fn start_personal(events: EventSender) -> std::io::Result<Backend> {
+    let path = folder()?.path().join(crate::account::PERSONAL_DATABASE);
+    let store = Store::open(&path).map_err(|error| std::io::Error::other(error.to_string()))?;
+    seed_personal(&store);
+    emit(&events, Event::Connection(Connection::Online));
+    let mut backend = run_home(Arc::new(store), events, true);
+    backend.context = TeamsContext::Personal;
+    Ok(backend)
 }
 
 /// Another organization's cache, seeded on its first visit; switching back finds it as it was.
@@ -154,21 +174,24 @@ fn run_org(store: Arc<Store>, orgs: &Orgs, events: EventSender) -> Backend {
             },
         );
     }
+    run_home(store, events, active.is_none())
+}
+
+/// The commands' task. `home`: the home org (or the personal account), where a colleague writes
+/// a little after start.
+fn run_home(store: Arc<Store>, events: EventSender, home: bool) -> Backend {
     let tasks = Tasks::default();
     let (commands, receiver) = mpsc::unbounded_channel();
-    tasks.spawn(run(
-        store.clone(),
-        receiver,
-        events.clone(),
-        active.is_none(),
-    ));
+    tasks.spawn(run(store.clone(), receiver, events.clone(), home));
     Backend {
         store,
         commands,
         demo: true,
+        context: TeamsContext::Work,
         calls: crate::calls::Calls::Demo,
         live: None,
         engine: None,
+        personal: None,
         demo_folder: folder().ok(),
         events,
         tasks,
@@ -830,10 +853,27 @@ fn seed_activity(store: &Store) {
 }
 
 pub fn seed(store: &Store) {
+    seed_chats(store, TeamsContext::Work);
+    seed_teams(store);
+}
+
+/// The demo as a personal account: its chats, and none of what the personal path lacks.
+pub fn seed_personal(store: &Store) {
+    seed_chats(store, TeamsContext::Personal);
+}
+
+/// What a personal account's demo leaves out: the Echo bot (a calling bot) and the meeting's
+/// chat; files and meeting links go from the other chats.
+fn personal_chat(id: &str) -> bool {
+    id != ECHO_CHAT && id != "demo-chat-sync"
+}
+
+fn seed_chats(store: &Store, context: TeamsContext) {
+    let personal = context == TeamsContext::Personal;
     let _ = store.set_meta(super::META_USER_ID, ME);
     let _ = store.set_meta(super::META_DISPLAY_NAME, MY_NAME);
 
-    let chats = vec![
+    let mut chats = vec![
         chat("demo-chat-priya", "oneOnOne", "", &[PRIYA], true, false),
         chat(
             SURPRISE_CHAT,
@@ -869,13 +909,16 @@ pub fn seed(store: &Store) {
             true,
         ),
     ];
+    if personal {
+        chats.retain(|chat| personal_chat(&chat.id));
+    }
     let _ = store.upsert_chats(&chats);
     // Mute state is not part of the chat upsert.
     for chat in chats.iter().filter(|chat| chat.muted) {
         let _ = store.set_chat_muted(&chat.id, true);
     }
 
-    let messages = vec![
+    let mut messages = vec![
         message(
             "demo-chat-priya",
             PRIYA,
@@ -980,17 +1023,29 @@ pub fn seed(store: &Store) {
         ),
         message("demo-chat-lunch", MEI, at(0, 11, 52), "<p>Ramen!</p>"),
     ];
-    // Before the chats' last messages, which stay their previews.
-    let recordings = recording_lines(Utc::now());
-    let _ = store.upsert_messages(&recordings);
-    for record in &recordings {
-        touch(store, record);
+    if personal {
+        // Meetings too: their join links would only open the browser.
+        messages.retain(|record| {
+            personal_chat(&record.conversation_id) && !record.body_html.contains("/meet/")
+        });
+        for record in &mut messages {
+            record.attachments_json = "[]".to_owned();
+        }
+    } else {
+        // Before the chats' last messages, which stay their previews.
+        let recordings = recording_lines(Utc::now());
+        let _ = store.upsert_messages(&recordings);
+        for record in &recordings {
+            touch(store, record);
+        }
     }
     let _ = store.upsert_messages(&messages);
     for record in &messages {
         touch(store, record);
     }
+}
 
+fn seed_teams(store: &Store) {
     let teams = vec![
         TeamRecord {
             id: "demo-team-platform".into(),
@@ -1432,6 +1487,29 @@ mod mention_tests {
         let store = Store::open(&folder.path().join("demo.db")).unwrap();
         seed(&store);
         (folder, store)
+    }
+
+    #[test]
+    fn the_personal_demo_has_chats_without_files_bots_meetings_or_teams() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("personal.db")).unwrap();
+        seed_personal(&store);
+        let ids: Vec<String> = store
+            .recent_chats(50)
+            .unwrap()
+            .into_iter()
+            .map(|chat| chat.id)
+            .collect();
+        assert!(ids.contains(&SURPRISE_CHAT.to_owned()));
+        assert!(!ids.contains(&ECHO_CHAT.to_owned()));
+        assert!(!ids.contains(&"demo-chat-sync".to_owned()));
+        assert_eq!(store.team("demo-team-platform").unwrap(), None);
+        for id in &ids {
+            for record in store.messages(id, None, 100).unwrap() {
+                assert!(teams_core::attachments(&record).is_empty(), "{id}");
+                assert!(!record.body_html.contains("/meet/"), "{id}");
+            }
+        }
     }
 
     #[test]

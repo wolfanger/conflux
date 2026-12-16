@@ -1,9 +1,10 @@
 //! The managed sign-in browser: a Chromium- or Firefox-based browser with its own profile that
 //! runs headless and only shows a window when Microsoft asks the user to sign in.
 //!
-//! Ported from `crates/app/src/linux_browser.rs` (the GPUI app), without guest orgs, personal
-//! Teams and tab parking, which the GNOME app does not offer yet. Keep the two in step when the
-//! upstream sign-in flow changes.
+//! Ported from `crates/app/src/linux_browser.rs` (the GPUI app), without guest org sign-ins and
+//! tab parking, which the GNOME app does not offer yet. A personal account's browser has its own
+//! profile, opens `teams.live.com` and skips the identity broker, as there. Keep the two in step
+//! when the upstream sign-in flow changes.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -15,6 +16,7 @@ use store::account::Account;
 use tokio::sync::{Notify, watch};
 
 use super::{Connection, Event, EventSender, META_USER_ID, emit};
+use crate::account::{AccountContext, TeamsContext};
 
 const STARTUP_WAIT: Duration = Duration::from_secs(20);
 const RELAUNCH_WAIT: Duration = Duration::from_secs(5);
@@ -31,6 +33,8 @@ pub struct BrowserHost(Arc<Host>);
 
 struct Host {
     account: Account,
+    /// Work (`teams.cloud.microsoft`) or personal (`teams.live.com`).
+    context: TeamsContext,
     events: EventSender,
     browser: OnceLock<browser::Browser>,
     /// Told when a sign-in finished: everything reconnects at once.
@@ -41,6 +45,8 @@ struct Host {
     /// sign-in asked for meanwhile is shown as that failure (Rusty Teams keeps its
     /// `BrowserSignInState::Failed` apart from the connection).
     window_failed: Mutex<Option<String>>,
+    /// The email typed at the first start, for a work account's first sign-in.
+    typed_email: Arc<TypedEmail>,
 }
 
 /// Rusty Teams' `LoginLaunch`: Microsoft's requests for a sign-in open the window once until
@@ -83,14 +89,21 @@ fn login_launch_decision(
 }
 
 impl BrowserHost {
-    pub fn new(account: Account, events: EventSender, reconnect: Arc<Notify>) -> BrowserHost {
+    pub fn new(
+        account: Account,
+        events: EventSender,
+        reconnect: Arc<Notify>,
+        context: TeamsContext,
+    ) -> BrowserHost {
         BrowserHost(Arc::new(Host {
             account,
+            context,
             events,
             browser: OnceLock::new(),
             reconnect,
             login_launch: AtomicU8::new(LoginLaunch::Idle as u8),
             window_failed: Mutex::new(None),
+            typed_email: Arc::new(TypedEmail::new(crate::account::path(), context)),
         }))
     }
 
@@ -101,6 +114,8 @@ impl BrowserHost {
             .login_launch
             .store(LoginLaunch::Idle as u8, Ordering::SeqCst);
         self.set_window_failed(None);
+        // Also a sign-in that needed no window.
+        self.0.typed_email.forget();
     }
 
     fn set_window_failed(&self, detail: Option<String>) {
@@ -212,9 +227,15 @@ impl BrowserHost {
                 return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
             }
         };
-        let config = profile_config(config);
+        let personal = self.0.context == TeamsContext::Personal;
+        let config = profile_config(config, self.0.context);
         let config = with_own_port(account, config, &candidates);
-        let browser = browser::Browser::new(config);
+        // Personal opens `teams.live.com` and has no MSAL cache to check (ADR 0031).
+        let browser = if personal {
+            browser::Browser::with_apps(config, &browser::PERSONAL_APPS)
+        } else {
+            browser::Browser::new(config)
+        };
         let endpoint = endpoint(browser.config().port);
         let meta = move |key: &str| {
             store
@@ -224,14 +245,17 @@ impl BrowserHost {
                 .filter(|value| !value.is_empty())
         };
         browser.set_login_hint({
-            let meta = meta.clone();
-            move || meta(META_EMAIL)
+            let (meta, typed_email) = (meta.clone(), self.0.typed_email.clone());
+            move || login_hint(&meta, &typed_email)
         });
         let _ = self.0.browser.set(browser.clone());
-        // Single sign-on through the Microsoft identity broker (Intune), when the machine has one.
-        tokio::spawn(browser::broker_sso(browser.clone(), move || {
-            meta(META_USER_ID)
-        }));
+        // Single sign-on through the Microsoft identity broker (Intune), when the machine has
+        // one. It holds work accounts only (ADR 0028).
+        if !personal {
+            tokio::spawn(browser::broker_sso(browser.clone(), move || {
+                meta(META_USER_ID)
+            }));
+        }
 
         let (init_done_tx, init_done_rx) = watch::channel(false);
         let headless_notify = Arc::new(Notify::new());
@@ -394,18 +418,72 @@ fn shown(connection: Connection, window_failed: Option<String>) -> Connection {
     }
 }
 
+/// A Teams tab, work or personal, that is not parked (Rusty Teams' `has_signed_in_app_tab`).
 fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
-    tabs.iter()
-        .any(|tab| tab.app == Some(browser::App::Teams) && !tab.parked)
+    tabs.iter().any(|tab| {
+        matches!(tab.app, Some(browser::App::Teams | browser::App::Personal)) && !tab.parked
+    })
 }
 
-/// This app's own profile folder (`conflux-chrome`, ...), never the GPUI app's.
-fn profile_config(config: browser::Config) -> browser::Config {
+/// This app's own profile folder (`conflux-chrome`, `conflux-chrome-personal`, ...), never the
+/// GPUI app's.
+fn profile_config(config: browser::Config, context: TeamsContext) -> browser::Config {
     let engine = match config.engine {
         browser::Engine::Chromium => "chrome",
         browser::Engine::Firefox => "firefox",
     };
-    config.with_profile_name(&crate::paths::browser_profile(engine))
+    config.with_profile_name(&crate::paths::browser_profile(engine, context))
+}
+
+/// Whose sign-in the Teams start URLs name, as Rusty Teams' `login_hint`: the account the app is
+/// signed in as; until the first sign-in the email typed at the first start, so Microsoft does
+/// not ask for it again. A cache that knows its user has signed in, perhaps as another account,
+/// so the typed email no longer names it.
+fn login_hint(meta: &impl Fn(&str) -> Option<String>, typed_email: &TypedEmail) -> Option<String> {
+    meta(META_EMAIL).or_else(|| match meta(META_USER_ID) {
+        None => typed_email.get(),
+        Some(_) => None,
+    })
+}
+
+/// The email typed at the first start, for as long as it may name a work account's sign-in
+/// (Rusty Teams' `TypedEmail`). A personal account's sign-in gets none.
+struct TypedEmail {
+    email: Mutex<Option<String>>,
+    path: Option<std::path::PathBuf>,
+}
+
+impl TypedEmail {
+    fn new(path: std::path::PathBuf, context: TeamsContext) -> TypedEmail {
+        let path = (context == TeamsContext::Work).then_some(path);
+        let email = path
+            .as_deref()
+            .and_then(|path| AccountContext::load(path).typed_email().map(str::to_owned));
+        TypedEmail {
+            email: Mutex::new(email),
+            path,
+        }
+    }
+
+    fn get(&self) -> Option<String> {
+        self.email.lock().ok().and_then(|email| email.clone())
+    }
+
+    /// Once a sign-in finished the email names nobody: also in the file, for the next start.
+    fn forget(&self) {
+        let had = self
+            .email
+            .lock()
+            .ok()
+            .and_then(|mut email| email.take())
+            .is_some();
+        if had
+            && let Some(path) = &self.path
+            && let Err(error) = AccountContext::forget_typed_email(path)
+        {
+            log::warn!("typed email not forgotten: {error}");
+        }
+    }
 }
 
 fn with_own_port(
@@ -581,6 +659,57 @@ mod tests {
         for launch in [LoginLaunch::Idle, LoginLaunch::Opening, LoginLaunch::Shown] {
             assert_eq!(LoginLaunch::from_u8(launch as u8), launch);
         }
+    }
+
+    #[test]
+    fn the_typed_email_names_a_work_sign_in_until_the_cache_knows_its_user() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(crate::account::CONTEXT_FILE);
+        AccountContext {
+            context: TeamsContext::Work,
+            account_key: "ada@contoso.example".into(),
+        }
+        .save(&path)
+        .unwrap();
+        let work = TypedEmail::new(path.clone(), TeamsContext::Work);
+        let none = |_: &str| None;
+        assert_eq!(
+            login_hint(&none, &work).as_deref(),
+            Some("ada@contoso.example")
+        );
+        let known_user = |key: &str| (key == META_USER_ID).then(|| "user-1".to_owned());
+        assert_eq!(login_hint(&known_user, &work), None);
+        let email = |key: &str| (key == META_EMAIL).then(|| "ada@contoso.example".to_owned());
+        assert_eq!(
+            login_hint(&email, &work).as_deref(),
+            Some("ada@contoso.example")
+        );
+        assert_eq!(
+            login_hint(
+                &none,
+                &TypedEmail::new(path.clone(), TeamsContext::Personal)
+            ),
+            None
+        );
+        work.forget();
+        assert_eq!(login_hint(&none, &work), None);
+        assert_eq!(AccountContext::load(&path).typed_email(), None);
+    }
+
+    #[test]
+    fn a_personal_teams_tab_counts_as_signed_in() {
+        let tab = |app| browser::Tab {
+            id: "t".into(),
+            app: Some(app),
+            host: Some("teams.live.com".into()),
+            login: false,
+            parked: false,
+            web: true,
+            secure: true,
+        };
+        assert!(has_signed_in_app_tab(&[tab(browser::App::Personal)]));
+        assert!(has_signed_in_app_tab(&[tab(browser::App::Teams)]));
+        assert!(!has_signed_in_app_tab(&[]));
     }
 
     #[test]

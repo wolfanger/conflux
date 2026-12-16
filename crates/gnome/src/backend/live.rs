@@ -1,6 +1,8 @@
 //! The real Teams backend: sign-in browser, Teams session, sync engine, realtime socket.
 //! Follows `crates/app-state/src/backend.rs` (the GPUI app's supervisor), trimmed to what the
-//! GNOME app shows today: chats, channels, messages and notifications.
+//! GNOME app shows today: chats, channels, messages and notifications. A personal account runs
+//! `personal.rs` and `personal_sync.rs` on the same sign-in browser instead, as Rusty Teams'
+//! `supervise` hands it to `supervise_personal`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +19,7 @@ use super::browser_host::BrowserHost;
 use super::{
     Backend, Body, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for,
 };
+use crate::account::TeamsContext;
 use crate::orgs::{Org, Orgs};
 
 type Engine = SyncEngine<Graph>;
@@ -77,11 +80,19 @@ impl Shared {
     }
 }
 
-/// Opens the cache of `orgs`' active organization and signs in to its tenant.
-pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
+/// Opens the cache of `orgs`' active organization and signs in to its tenant; for a personal
+/// account its own cache and Teams Free (it has no organizations).
+pub fn start(orgs: &Orgs, context: TeamsContext) -> std::io::Result<(Backend, Events)> {
     // The account selected in `paths::set_account`: its name gives the sign-in browser's ports.
     let account = store::account::process().clone();
-    let store = open_store(orgs)?;
+    let store = match context {
+        TeamsContext::Work => open_store(orgs)?,
+        TeamsContext::Personal => {
+            Store::open(&crate::paths::data_dir().join(crate::account::PERSONAL_DATABASE))
+                .map(Arc::new)
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+        }
+    };
     let (events, event_receiver) = async_channel::unbounded();
     let (process, process_receiver) = async_channel::unbounded();
     let route = Arc::new(std::sync::Mutex::new(events.clone()));
@@ -98,7 +109,7 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
     }
     let live_retry = Arc::new(Notify::new());
     let reconnect = Arc::new(Notify::new());
-    let host = BrowserHost::new(account, process.clone(), reconnect.clone());
+    let host = BrowserHost::new(account, process.clone(), reconnect.clone(), context);
     let transport = {
         let _runtime = crate::runtime::runtime().enter();
         host.start(store.clone())
@@ -107,7 +118,9 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
         crate::calls::load_mic(&store),
         crate::calls::load_device(&store, crate::calls::CAMERA_KEY),
     );
-    crate::calls::sounds::prefetch();
+    if context == TeamsContext::Work {
+        crate::calls::sounds::prefetch();
+    }
     let shared = Shared {
         host,
         transport,
@@ -117,7 +130,11 @@ pub fn start(orgs: &Orgs) -> std::io::Result<(Backend, Events)> {
         process,
         route,
     };
-    Ok((start_org(shared, store, orgs, events), event_receiver))
+    let backend = match context {
+        TeamsContext::Work => start_org(shared, store, orgs, events),
+        TeamsContext::Personal => start_personal(shared, store, events),
+    };
+    Ok((backend, event_receiver))
 }
 
 /// The same account in another organization, as Rusty Teams' restart on it: that tenant's own
@@ -177,9 +194,58 @@ fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender
         store,
         commands,
         demo: false,
+        context: TeamsContext::Work,
         calls: crate::calls::Calls::Live(shared.launcher.clone()),
         live: Some(shared),
         engine: Some(engine_rx),
+        personal: None,
+        demo_folder: None,
+        events,
+        tasks,
+    }
+}
+
+/// A personal account: the page-fetch session in the browser's `teams.live.com` tab, its sync
+/// and presence, and its commands. The call engine is never registered: the personal path has no
+/// calls yet, and the window offers none.
+fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Backend {
+    let tasks = Tasks::default();
+    let (commands, receiver) = mpsc::unbounded_channel();
+    let (session_tx, session_rx) = watch::channel(None);
+    let connected = {
+        let (store, events, tasks) = (store.clone(), events.clone(), tasks.clone());
+        move |session: Session| {
+            tasks.spawn(super::personal::presence_loop(
+                session.clone(),
+                store,
+                events,
+            ));
+            let _ = session_tx.send(Some(session));
+        }
+    };
+    tasks.spawn(super::personal_sync::supervise(
+        store.clone(),
+        shared.transport.clone(),
+        shared.host.clone(),
+        events.clone(),
+        connected,
+    ));
+    tasks.spawn(super::personal::handle_commands(
+        receiver,
+        session_rx.clone(),
+        shared.host.clone(),
+        store.clone(),
+        events.clone(),
+    ));
+    Backend {
+        store,
+        commands,
+        demo: false,
+        context: TeamsContext::Personal,
+        calls: crate::calls::Calls::Live(shared.launcher.clone()),
+        live: Some(shared),
+        engine: None,
+        personal: Some(super::personal::Personal::new(session_rx)),
         demo_folder: None,
         events,
         tasks,
@@ -190,7 +256,7 @@ pub(super) fn shorten(text: &str) -> String {
     text.chars().take(MAX_ERROR_CHARS).collect()
 }
 
-fn connection_for(error: &session::Error) -> Connection {
+pub(super) fn connection_for(error: &session::Error) -> Connection {
     let consumer = session::is_consumer_token_refused(&error.to_string());
     match error {
         _ if consumer => Connection::UnsupportedAccount,
@@ -216,6 +282,14 @@ fn retry_after(connection: &Connection) -> Duration {
     }
 }
 
+/// The work path was refused a personal Microsoft account: the account folder goes over to the
+/// personal path (Rusty Teams' `refuse_consumer_token`, which relaunches into it).
+fn follow_personal_account(events: &EventSender, connection: &Connection) {
+    if *connection == Connection::UnsupportedAccount {
+        emit(events, Event::SwitchToPersonal);
+    }
+}
+
 /// `guest`: the open guest org's tenant id; `None` is the home tenant.
 async fn supervise(
     store: Arc<Store>,
@@ -234,6 +308,9 @@ async fn supervise(
                 log::info!("Teams session not ready: {error}");
                 let connection = connection_for(&error);
                 let wait = retry_after(&connection);
+                if guest.is_none() {
+                    follow_personal_account(&events, &connection);
+                }
                 emit(&events, Event::Connection(shared.host.shown(connection)));
                 tokio::time::sleep(wait).await;
             }
@@ -637,6 +714,7 @@ async fn refresh_loop(
                 log::warn!("sidebar refresh failed: {error}");
                 let connection = connection_for_core(&error);
                 let wait = retry_after(&connection);
+                follow_personal_account(&events, &connection);
                 emit(&events, Event::Connection(host.shown(connection)));
                 tokio::time::sleep(wait).await;
             }
@@ -803,6 +881,7 @@ async fn realtime_loop(
                     host.sign_in_needed();
                 }
                 if session::is_consumer_token_refused(&error.to_string()) {
+                    follow_personal_account(&events, &Connection::UnsupportedAccount);
                     emit(&events, Event::Connection(Connection::UnsupportedAccount));
                 }
             }

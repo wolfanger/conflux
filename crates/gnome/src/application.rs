@@ -8,6 +8,7 @@ use adw::prelude::*;
 use calling::AcceptMode;
 use gtk::{gio, glib};
 
+use crate::account::{self, TeamsContext};
 use crate::backend::{self, Backend};
 use crate::badge::LauncherBadge;
 use crate::orgs::{self, Orgs};
@@ -35,6 +36,8 @@ struct State {
     tray: RefCell<Option<Rc<Tray>>>,
     /// The unread count on the dock's icon.
     badge: RefCell<Option<LauncherBadge>>,
+    /// The first start's question for the email, until it is answered.
+    first_start: RefCell<Option<adw::ApplicationWindow>>,
 }
 
 pub fn run(arguments: Arguments) -> glib::ExitCode {
@@ -60,6 +63,7 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         drafts: RefCell::default(),
         tray: RefCell::default(),
         badge: RefCell::default(),
+        first_start: RefCell::default(),
     });
 
     {
@@ -92,9 +96,11 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
     app.run_with_args(&[program])
 }
 
-fn menu(demo: bool) -> gio::Menu {
+/// The main menu. A personal account has no calls or meetings, so nothing for them shows.
+fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
     let menu = gio::Menu::new();
-    if demo {
+    let calls = context.capabilities().calls;
+    if demo && calls {
         let scenes = gio::Menu::new();
         scenes.append(
             Some("Simulate Incoming Call"),
@@ -102,9 +108,11 @@ fn menu(demo: bool) -> gio::Menu {
         );
         menu.append_section(Some("Demo"), &scenes);
     }
-    let meetings = gio::Menu::new();
-    meetings.append(Some("_Join With a Meeting ID…"), Some("win.join-by-id"));
-    menu.append_section(None, &meetings);
+    if calls {
+        let meetings = gio::Menu::new();
+        meetings.append(Some("_Join With a Meeting ID…"), Some("win.join-by-id"));
+        menu.append_section(None, &meetings);
+    }
     let main = gio::Menu::new();
     main.append(Some("_Preferences"), Some("app.preferences"));
     main.append(Some("_Keyboard Shortcuts"), Some("win.show-help-overlay"));
@@ -122,16 +130,62 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         window.window.present();
         return;
     }
-    // The demo reads and writes none of the app's folders; its orgs come as an event.
-    let orgs = if state.arguments.demo {
+    if let Some(prompt) = state.first_start.borrow().as_ref() {
+        prompt.present();
+        return;
+    }
+    // Work or personal (Rusty Teams' `AccountSession::open`): the demo by its flag, `--personal`
+    // keeps personal for this account folder, a folder that ran before knows; else ask.
+    let context = if state.arguments.demo {
+        Some(if state.arguments.demo_personal {
+            TeamsContext::Personal
+        } else {
+            TeamsContext::Work
+        })
+    } else if state.arguments.personal {
+        Some(account::adopt(TeamsContext::Personal, "").context)
+    } else {
+        account::load_or_detect().map(|found| found.context)
+    };
+    match context {
+        Some(context) => open_main(app, state, context, first),
+        None => ask_for_email(app, state),
+    }
+}
+
+/// The first start: the email tells work from personal, then the main window opens.
+fn ask_for_email(app: &adw::Application, state: &Rc<State>) {
+    let weak = Rc::downgrade(state);
+    let prompt = crate::ui::first_start::show(app, {
+        let app = app.clone();
+        move |context, email| {
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            account::adopt(context, &email);
+            let prompt = state.first_start.borrow_mut().take();
+            open_main(&app, &state, context, false);
+            if let Some(prompt) = prompt {
+                prompt.destroy();
+            }
+        }
+    });
+    prompt.present();
+    *state.first_start.borrow_mut() = Some(prompt);
+}
+
+fn open_main(app: &adw::Application, state: &Rc<State>, context: TeamsContext, first: bool) {
+    // The demo reads and writes none of the app's folders; its orgs come as an event. A personal
+    // account has no organizations.
+    let orgs = if state.arguments.demo || context == TeamsContext::Personal {
         Orgs::default()
     } else {
         Orgs::load(&orgs::path())
     };
     let started = if state.arguments.demo {
-        backend::demo::start(&orgs)
+        backend::demo::start(&orgs, context)
     } else {
-        backend::live::start(&orgs)
+        backend::live::start(&orgs, context)
     };
     let (backend, events) = match started {
         Ok(started) => started,
@@ -148,7 +202,7 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
         backend,
         orgs,
         state.settings.clone(),
-        &menu(state.arguments.demo).upcast(),
+        &menu(state.arguments.demo, context).upcast(),
     );
     if !(first && state.arguments.background) {
         window.window.present();
@@ -248,6 +302,10 @@ fn listen(state: &Rc<State>, events: backend::Events, generation: u64) {
             if state.switching.get() && matches!(event, backend::Event::Orgs(_)) {
                 continue;
             }
+            if let backend::Event::SwitchToPersonal = event {
+                switch_to_personal(&state);
+                continue;
+            }
             let window = state.window.borrow().clone();
             if let Some(window) = window {
                 let tray_changed = matches!(
@@ -336,21 +394,84 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
             switched,
             next,
             state.settings.clone(),
-            &menu(state.arguments.demo).upcast(),
+            &menu(state.arguments.demo, TeamsContext::Work).upcast(),
         );
         if let Some(drafts) = state.drafts.borrow_mut().remove(&target) {
             replacement.set_drafts(drafts);
         }
-        let (width, height) = window.window.default_size();
-        replacement.window.set_default_size(width, height);
-        if window.window.is_maximized() {
-            replacement.window.maximize();
-        }
-        replacement.window.present();
-        *state.window.borrow_mut() = Some(replacement);
-        sync_tray(&state);
-        window.window.set_hide_on_close(false);
-        window.window.destroy();
+        replace_window(&state, &window, replacement);
+        state.switching.set(false);
+        listen(&state, events, generation);
+    });
+}
+
+/// `replacement` takes the place of `window`, at its size.
+fn replace_window(state: &State, window: &Window, replacement: Rc<Window>) {
+    let (width, height) = window.window.default_size();
+    replacement.window.set_default_size(width, height);
+    if window.window.is_maximized() {
+        replacement.window.maximize();
+    }
+    replacement.window.present();
+    *state.window.borrow_mut() = Some(replacement);
+    sync_tray(state);
+    window.window.set_hide_on_close(false);
+    window.window.destroy();
+}
+
+/// Work Teams refused the account that signed in: it is a personal Microsoft account. The
+/// account folder keeps the personal path from now on and the app goes over to it, as Rusty
+/// Teams relaunches into it (`SwitchToPersonal`). The personal path has its own browser profile,
+/// so Teams Free asks for a sign-in there once.
+fn switch_to_personal(state: &Rc<State>) {
+    if state.arguments.demo || state.switching.get() || state.open_guest.borrow().is_some() {
+        return;
+    }
+    let (Some(window), Some(backend)) = (
+        state.window.borrow().clone(),
+        state.backend.borrow().clone(),
+    ) else {
+        return;
+    };
+    if backend.context == TeamsContext::Personal {
+        return;
+    }
+    log::info!("work Teams refused a personal account: switching to the personal path");
+    account::adopt(TeamsContext::Personal, "");
+    state.switching.set(true);
+    window.show_switching("your personal account");
+    let state = state.clone();
+    glib::spawn_future_local(async move {
+        let retired = backend.clone();
+        crate::runtime::run_blocking(move || retired.retire()).await;
+        let started = backend::live::start(&Orgs::default(), TeamsContext::Personal);
+        let (personal, events) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                log::error!("personal account not opened: {error}");
+                state.switching.set(false);
+                window.hide_switching();
+                window.toast(&format!("Could not open the personal account: {error}"));
+                return;
+            }
+        };
+        let generation = state.generation.get() + 1;
+        state.generation.set(generation);
+        *state.backend.borrow_mut() = Some(personal.clone());
+        let Some(app) = window.window.application() else {
+            return;
+        };
+        let Ok(app) = app.downcast::<adw::Application>() else {
+            return;
+        };
+        let replacement = Window::new(
+            &app,
+            personal,
+            Orgs::default(),
+            state.settings.clone(),
+            &menu(false, TeamsContext::Personal).upcast(),
+        );
+        replace_window(&state, &window, replacement);
         state.switching.set(false);
         listen(&state, events, generation);
     });

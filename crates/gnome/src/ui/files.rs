@@ -155,6 +155,12 @@ fn start_download(context: &Ctx, url: &str, events: async_channel::Receiver<Down
     });
 }
 
+/// Whether a click downloads the file. A personal account downloads none yet: its files open in
+/// the browser, as Loop components do.
+fn downloads(context: &Ctx, card: &FileCard) -> bool {
+    files::downloadable(card) && context.backend.capabilities().files
+}
+
 /// A click on a file: download it (`download` starts it), or show it in its folder once it is
 /// there. Loop components open in the browser.
 fn activate(
@@ -163,7 +169,7 @@ fn activate(
     card: &FileCard,
     download: impl FnOnce() -> async_channel::Receiver<DownloadEvent>,
 ) {
-    if !files::downloadable(card) {
+    if !downloads(context, card) {
         open_in_browser(widget, &card.open_url);
         return;
     }
@@ -245,7 +251,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
         .hexpand(true)
         .css_classes(["flat", "file-card-main"])
         .build();
-    if files::downloadable(card) {
+    if downloads(context, card) {
         context
             .downloads
             .watch(&card.open_url, &detail, description, &main);

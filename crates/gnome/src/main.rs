@@ -2,6 +2,7 @@
 //! (`session`, `browser`, `graph`, `chatsvc`, `store`, `teams-core`) come from Rusty Teams; this
 //! crate is the app around them.
 
+mod account;
 mod application;
 mod backend;
 mod badge;
@@ -42,6 +43,13 @@ pub struct Arguments {
     /// Run with built-in demo data. Needs no Teams account and sends nothing.
     #[arg(long)]
     pub demo: bool,
+    /// Run the demo as a personal Microsoft account: chats only, as Teams Free on teams.live.com.
+    #[arg(long)]
+    pub demo_personal: bool,
+    /// Sign in with a personal Microsoft account (Teams Free on teams.live.com) in this account's
+    /// folder. Without it the first start asks for the email and tells the two apart.
+    #[arg(long)]
+    pub personal: bool,
     /// Account name: its own cache and sign-in browser profile (lowercase letters, digits, - and _).
     #[arg(long)]
     pub account: Option<String>,
@@ -55,7 +63,8 @@ fn main() -> gtk::glib::ExitCode {
         env_logger::Env::default().default_filter_or("conflux=info,warn"),
     )
     .init();
-    let arguments = Arguments::parse();
+    let mut arguments = Arguments::parse();
+    arguments.demo |= arguments.demo_personal;
     // The demo reads and writes none of the app's folders.
     if arguments.demo {
         settings::keep_in_memory();

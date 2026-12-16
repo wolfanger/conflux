@@ -98,9 +98,10 @@ impl Window {
             .width_request(360)
             .height_request(320)
             .build();
+        let personal = context.backend.context == crate::account::TeamsContext::Personal;
         // Gives the window `win.show-help-overlay` (Ctrl+?).
         #[allow(deprecated)]
-        window.set_help_overlay(super::shortcuts::window().as_ref());
+        window.set_help_overlay(super::shortcuts::window(personal).as_ref());
         if context.backend.demo {
             window.add_css_class("devel");
         }
@@ -183,7 +184,11 @@ impl Window {
         let empty = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
             .title("No Conversation Selected")
-            .description("Pick a chat or a channel from the list")
+            .description(if context.backend.capabilities().teams_and_channels {
+                "Pick a chat or a channel from the list"
+            } else {
+                "Pick a chat from the list"
+            })
             .build();
         let content_stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
@@ -315,10 +320,11 @@ impl Window {
             switching,
         });
         // A guest org has no calendar for the account, like in Teams (Rusty Teams'
-        // `calendar_available`).
+        // `calendar_available`), nor has a personal account here.
         let guest = this.orgs.borrow().active_guest().is_some();
-        this.sidebar.set_calendar_available(!guest);
-        this.calendar.set_available(!guest);
+        let calendar = !guest && this.context.backend.capabilities().calendar;
+        this.sidebar.set_calendar_available(calendar);
+        this.calendar.set_available(calendar);
         this.refresh_orgs();
         {
             let weak = Rc::downgrade(&this);
@@ -586,6 +592,8 @@ impl Window {
             }
             Event::Ring(ring) => self.calls.on_ring(ring),
             Event::RingEnded { ring_id, kind } => self.calls.on_ring_ended(ring_id, kind),
+            // The application replaces the window for it.
+            Event::SwitchToPersonal => {}
             Event::Typing {
                 conversation_id,
                 user_id,
@@ -695,8 +703,12 @@ impl Window {
             Connection::Connecting => ("Connecting to Microsoft Teams…".to_owned(), true, false),
             Connection::Online => ("Loading your chats…".to_owned(), true, false),
             Connection::SignIn => (
-                "Sign in with your work or school account in the browser window that opened."
-                    .to_owned(),
+                if self.context.backend.context == crate::account::TeamsContext::Personal {
+                    "Sign in with your personal Microsoft account in the browser window that opened."
+                } else {
+                    "Sign in with your work or school account in the browser window that opened."
+                }
+                .to_owned(),
                 true,
                 true,
             ),
@@ -860,13 +872,14 @@ impl Window {
         self.mark_read_if_seen();
     }
 
+    /// A chat's Shared files; a personal account reads no files.
     fn enable_shared(&self) {
         if let Some(action) = self
             .window
             .lookup_action("shared")
             .and_downcast::<gio::SimpleAction>()
         {
-            action.set_enabled(true);
+            action.set_enabled(self.context.backend.capabilities().files);
         }
     }
 
@@ -936,6 +949,7 @@ impl Window {
         });
         self.window.add_action(&search);
         let new_chat = gio::SimpleAction::new("new-chat", None);
+        new_chat.set_enabled(self.context.backend.capabilities().new_chat);
         let weak = Rc::downgrade(self);
         new_chat.connect_activate(move |_, _| {
             if let Some(window) = weak.upgrade() {
@@ -1027,9 +1041,10 @@ impl Window {
         self.calls.clone()
     }
 
-    /// Chats with people (and the Echo chat) get the call button, as in Teams.
+    /// Chats with people (and the Echo chat) get the call button, as in Teams. A personal account
+    /// has no calls here.
     fn callable(&self, target: &Target) -> bool {
-        if target.channel {
+        if target.channel || !self.context.backend.capabilities().calls {
             return false;
         }
         let me = self.context.me();
@@ -1056,6 +1071,11 @@ impl Window {
                     super::files::show_shared(&window.context, &window.window, &target);
                 }
             });
+        }
+        // A personal account has no meetings or recaps here: meeting links and recordings in
+        // its messages open in the browser, as where these actions are missing.
+        if !self.context.backend.capabilities().calls {
+            return;
         }
         let join = gio::SimpleAction::new("join-meeting", None);
         let weak = Rc::downgrade(self);
@@ -1118,6 +1138,10 @@ impl Window {
     fn refresh_join(&self, target: &Target) {
         let check = self.join_check.get() + 1;
         self.join_check.set(check);
+        if !self.context.backend.capabilities().calls {
+            show_join(&self.join_button, false, false);
+            return;
+        }
         let meeting_chat = !target.channel
             && self
                 .context
@@ -1159,6 +1183,7 @@ impl Window {
         }
         let backend = &self.context.backend;
         let meeting_chat = !target.channel
+            && backend.capabilities().calls
             && backend
                 .store
                 .chat(&target.id)
@@ -1324,11 +1349,13 @@ impl Window {
 
     /// What the tray shows: your status and the chats with new messages.
     pub fn tray_state(&self) -> crate::tray::State {
-        crate::tray::State::new(
+        let mut state = crate::tray::State::new(
             &self.status.current(),
             self.sidebar.unread_chats(),
             &chrono::Local::now(),
-        )
+        );
+        state.without_status = !self.context.backend.capabilities().own_status;
+        state
     }
 
     /// The dock's count, as Rusty Teams': new Activity and chats with new messages.

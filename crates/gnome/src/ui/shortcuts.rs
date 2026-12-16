@@ -57,18 +57,34 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
     ),
 ];
 
+/// What a personal account does not have here: these keys do nothing there, so they are left out.
+const WORK_ONLY: &[&str] = &[
+    "New Chat",
+    "Audio Call",
+    "Video Call",
+    "Shared Files and Media",
+];
+const WORK_ONLY_GROUPS: &[&str] = &["Calls"];
+
 fn escape(text: &str) -> String {
     glib::markup_escape_text(text).to_string()
 }
 
-fn interface() -> String {
+fn interface(personal: bool) -> String {
     let mut groups = String::new();
     for (title, keys) in GROUPS {
+        let keys: Vec<_> = keys
+            .iter()
+            .filter(|(name, _)| !(personal && WORK_ONLY.contains(name)))
+            .collect();
+        if keys.is_empty() || (personal && WORK_ONLY_GROUPS.contains(title)) {
+            continue;
+        }
         groups.push_str(&format!(
             "<child><object class=\"GtkShortcutsGroup\"><property name=\"title\">{}</property>",
             escape(title)
         ));
-        for (name, accelerator) in *keys {
+        for (name, accelerator) in keys {
             groups.push_str(&format!(
                 "<child><object class=\"GtkShortcutsShortcut\">\
                  <property name=\"title\">{}</property>\
@@ -89,7 +105,24 @@ fn interface() -> String {
     )
 }
 
+/// `personal`: a personal account's keys, without calls and new chats.
 #[allow(deprecated)]
-pub fn window() -> Option<gtk::ShortcutsWindow> {
-    gtk::Builder::from_string(&interface()).object("shortcuts")
+pub fn window(personal: bool) -> Option<gtk::ShortcutsWindow> {
+    gtk::Builder::from_string(&interface(personal)).object("shortcuts")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_personal_account_lists_no_call_keys() {
+        let work = interface(false);
+        let personal = interface(true);
+        for name in ["Audio Call", "New Chat", "Mute or Unmute", ">Conversation<"] {
+            assert!(work.contains(name), "{name}");
+            assert!(!personal.contains(name), "{name}");
+        }
+        assert!(personal.contains("Bold") && personal.contains("Search"));
+    }
 }

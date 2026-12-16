@@ -73,10 +73,13 @@ pub(crate) fn with_dot(avatar: &adw::Avatar, dot: &gtk::Box) -> gtk::Overlay {
 
 impl StatusMenu {
     pub fn new(context: Ctx) -> Rc<StatusMenu> {
+        // A personal account sets no status here: the menu is its picture and name.
+        let own_status = context.backend.capabilities().own_status;
         let name = context.backend.my_name().unwrap_or_default();
         let me = context.me();
         let button_avatar = context.avatar(me.as_deref(), &name, 24);
         let button_dot = dot(10);
+        button_dot.set_visible(own_status);
         let button_picture = with_dot(&button_avatar, &button_dot);
         // Rusty Teams puts the sign of an org that needs a sign-in on the picture's corner.
         let sign_in_badge = gtk::Image::builder()
@@ -97,6 +100,7 @@ impl StatusMenu {
 
         let header_avatar = context.avatar(me.as_deref(), &name, 40);
         let header_dot = dot(12);
+        header_dot.set_visible(own_status);
         let header_name = gtk::Label::builder()
             .label(&name)
             .xalign(0.0)
@@ -106,6 +110,7 @@ impl StatusMenu {
         let header_state = gtk::Label::builder()
             .xalign(0.0)
             .css_classes(["caption"])
+            .visible(own_status)
             .build();
         let header_note = gtk::Label::builder()
             .xalign(0.0)
@@ -158,30 +163,32 @@ impl StatusMenu {
         item.set_attribute_value("custom", Some(&"header".to_variant()));
         top.append_item(&item);
         menu.append_section(None, &top);
-        let choices = gio::Menu::new();
-        for kind in CHOICES {
-            choices.append(
-                Some(choice_label(kind)),
-                Some(&format!("status.set::{}", kind.code())),
-            );
+        if own_status {
+            let choices = gio::Menu::new();
+            for kind in CHOICES {
+                choices.append(
+                    Some(choice_label(kind)),
+                    Some(&format!("status.set::{}", kind.code())),
+                );
+            }
+            menu.append_section(None, &choices);
+            let more = gio::Menu::new();
+            let durations = gio::Menu::new();
+            for (index, duration) in StatusDuration::ALL.iter().enumerate() {
+                let item = gio::MenuItem::new(Some(duration.label()), None);
+                item.set_action_and_target_value(
+                    Some("status.duration"),
+                    Some(&(index as u32).to_variant()),
+                );
+                durations.append_item(&item);
+            }
+            more.append_submenu(Some("Duration"), &durations);
+            more.append(Some("Reset Status"), Some("status.reset"));
+            menu.append_section(None, &more);
+            let message = gio::Menu::new();
+            message.append(Some("Set Status Message"), Some("status.message"));
+            menu.append_section(None, &message);
         }
-        menu.append_section(None, &choices);
-        let more = gio::Menu::new();
-        let durations = gio::Menu::new();
-        for (index, duration) in StatusDuration::ALL.iter().enumerate() {
-            let item = gio::MenuItem::new(Some(duration.label()), None);
-            item.set_action_and_target_value(
-                Some("status.duration"),
-                Some(&(index as u32).to_variant()),
-            );
-            durations.append_item(&item);
-        }
-        more.append_submenu(Some("Duration"), &durations);
-        more.append(Some("Reset Status"), Some("status.reset"));
-        menu.append_section(None, &more);
-        let message = gio::Menu::new();
-        message.append(Some("Set Status Message"), Some("status.message"));
-        menu.append_section(None, &message);
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
         popover.add_child(&card, "header");
         button.set_popover(Some(&popover));
@@ -351,8 +358,12 @@ impl StatusMenu {
             None => summary.label.clone(),
         };
         self.header_state.set_label(&state);
-        self.button
-            .set_tooltip_text(Some(&format!("Your status: {state}")));
+        if self.context.backend.capabilities().own_status {
+            self.button
+                .set_tooltip_text(Some(&format!("Your status: {state}")));
+        } else {
+            self.button.set_tooltip_text(Some("Account"));
+        }
         let note = status.note.as_ref().map(|note| note.text.trim().to_owned());
         self.header_note
             .set_label(note.as_deref().unwrap_or_default());

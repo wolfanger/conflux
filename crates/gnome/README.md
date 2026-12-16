@@ -13,6 +13,7 @@ The Rusty Teams GPUI app in `crates/app` is left as it is, so upstream changes m
 
 ```sh
 cargo run -p conflux -- --demo     # made-up data, no account, nothing is sent
+cargo run -p conflux -- --demo-personal   # the demo as a personal Microsoft account
 cargo run -p conflux            # your Teams account
 crates/gnome/install.sh                # release build into ~/.local, with menu entry and icon
 crates/gnome/install.sh --uninstall
@@ -28,6 +29,16 @@ its own profile (`conflux-chrome` or `-firefox`) and shows a window only when Mi
 asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 `~/.config/conflux`, so nothing is shared with an installed Rusty Teams.
 `--account work` gives a second, separate account (`conflux-work`).
+
+Personal Microsoft accounts (Teams Free on `teams.live.com`) work as in Rusty Teams (ADR 0031):
+each account folder is either work or personal, kept in `account-context.json` there. The first
+start of a new folder asks for your email and Microsoft's user realm tells the two apart (no
+answer means work); a folder that ran before (its cache, `orgs.json` or its sign-in profile)
+stays work without asking. `--personal` makes the folder personal. Work Teams refusing the
+account that signed in (a personal one) switches the folder to personal, as Rusty Teams'
+relaunch does. A personal account has its own browser profile (`conflux-chrome-personal`), cache
+(`cache-personal.sqlite3`) and pictures (`images-personal`), so a work and a personal account run
+side by side with `--account`, e.g. `conflux --account home --personal`.
 
 ## What works
 
@@ -214,9 +225,17 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   comes when a tray appears. `--demo` has none, as Rusty Teams' demo, so it does not stand in for
   a real instance
 - Adaptive layout down to 360 px, light and dark style, system accent color
+- A personal account: its chats and messages (synced every eight seconds, as Rusty Teams'
+  personal path), sending, quote replies, reactions, edit, delete and undo, read receipts,
+  pictures in messages, profile pictures and other people's presence, notifications. Teams Free
+  does more, but the personal path has none of it yet, so per `GUARDRAILS.md` its window has no
+  Activity, Teams or Calendar tab, no New Chat, no calls, meetings, Join or Recap, no status
+  (the account menu is your picture and name), no files to attach or download (they open in
+  the browser) and no @mentions; Preferences has no Devices page
 
 Not yet: Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
-Teams' calendar picker), personal Teams accounts, Flatpak; from Rusty Teams' calls,
+Teams' calendar picker), Rusty Teams' "Switch account" between work and personal in one folder
+(use `--account` folders), Flatpak; from Rusty Teams' calls,
 caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
 (and a held one), as Rusty Teams does; Teams would put it on hold.
 
@@ -236,7 +255,9 @@ channel meeting, joined from its link or the channel's Join; the call's Chat but
 post's thread, where replies go, as Rusty Teams sends them (the running meeting names its post,
 as Teams' does; a channel meeting whose link and meeting name no post has no Chat button). The account is also a guest in
 Northwind Traders (its own chats and a team, two unread in the status menu) and in Fabrikam, which
-asks for a sign-in and offers the way back.
+asks for a sign-in and offers the way back. `--demo-personal` is the demo as a personal account
+(Rusty Teams' `seed_personal`): the same people's chats without the Echo bot, the meeting chat,
+files and meeting links, and none of the hidden views.
 
 ## How it is built
 
@@ -245,7 +266,8 @@ GTK main loop                               tokio runtime (src/runtime.rs)
 ───────────────────────────────────────     ─────────────────────────────────────────
 ui/window.rs  ui/sidebar.rs                 backend/live.rs   session → SyncEngine,
 ui/conversation.rs  ui/composer.rs            realtime loop, refresh loop, commands
-    │  reads the cache directly (Store)     backend/browser_host.rs  sign-in browser
+    │  reads the cache directly (Store)     backend/personal*.rs  personal: page fetch
+    │                                       backend/browser_host.rs  sign-in browser
     │  sends Command ────────────────────►  backend/demo.rs   seeded temp cache
     ◄──────────────── Event (async-channel)
 ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crates/calling)
@@ -276,6 +298,15 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   after `crates/app-state/src/org_watch.rs`. Rusty Teams restarts the app for a switch; here
   `Backend::switch` stops the open org's loops, keeps the sign-in browser and the call engine,
   and a new window replaces the old one.
+- `account.rs` is work or personal for an account folder and what each offers, after
+  `crates/app-base/src/{account_context,capabilities}.rs`; `ui/first_start.rs` is the first
+  start's email question after `crates/app/src/views/cold_start_email.rs`. For a personal
+  account `backend/live.rs` starts `backend/personal_sync.rs` (Rusty Teams'
+  `crates/app-state/src/personal_sync.rs` as it is, with Conflux's events) and
+  `backend/personal.rs`, the rest of Rusty Teams' personal path (send and quote from
+  `outbox.rs`, edit, delete, reactions, read receipts, pictures and presence from
+  `app_state.rs`), every request a page fetch in the sign-in browser's `teams.live.com` tab.
+  Windows and menus ask `Backend::capabilities()` what to show.
 - `ui/call/model.rs` turns the engine's `CallUpdate`s into what the call window shows and is
   tested without GTK. Texts are the Teams ones the Rusty Teams call view uses.
   `ui/call/push_to_talk.rs` is Rusty Teams' push to talk

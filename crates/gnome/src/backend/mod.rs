@@ -13,6 +13,8 @@ pub use library::UploadEvent;
 pub mod live;
 mod live_backoff;
 mod org_watch;
+mod personal;
+mod personal_sync;
 mod recap;
 pub use recap::RecapFile;
 
@@ -223,6 +225,9 @@ pub enum Event {
         ring_id: u64,
         kind: calling::EndKind,
     },
+    /// The work path was refused a personal Microsoft account (`AADSTS9002332`): the account
+    /// folder goes over to the personal path, as Rusty Teams' `SwitchToPersonal` relaunch.
+    SwitchToPersonal,
 }
 
 /// A person found for New chat.
@@ -246,10 +251,14 @@ pub struct Backend {
     pub store: Arc<Store>,
     commands: mpsc::UnboundedSender<Command>,
     pub demo: bool,
+    /// Work or school Teams, or a personal account's Teams Free.
+    pub context: crate::account::TeamsContext,
     pub calls: crate::calls::Calls,
     /// What outlives a switch of organization in the live backend.
     live: Option<live::Shared>,
     engine: Option<EngineWatch>,
+    /// The personal path's session and picture folder.
+    personal: Option<personal::Personal>,
     /// The event channel, kept across switches of organization.
     events: EventSender,
     /// This organization's loops, stopped when the window switches to another.
@@ -271,6 +280,11 @@ impl Backend {
         let _ = self.commands.send(command);
     }
 
+    /// What the window offers for this account (Rusty Teams' `mode.capabilities()`).
+    pub fn capabilities(&self) -> crate::account::Capabilities {
+        self.context.capabilities()
+    }
+
     /// Stops ringing on this device and the sign-in browser, so its profile is free for the next
     /// start. Blocks briefly.
     pub fn shutdown(&self) {
@@ -285,6 +299,14 @@ impl Backend {
         if let Some(live) = &self.live {
             crate::runtime::runtime().block_on(live.stop());
         }
+    }
+
+    /// Stops this backend for good, also the sign-in browser and the call engine: another one,
+    /// for the personal path, takes its place. Blocks until the browser is gone.
+    pub fn retire(&self) {
+        self.tasks.abort_all();
+        self.events.close();
+        self.shutdown();
     }
 
     /// Opens `orgs`' active organization in place of this one: its own cache, and a new session
@@ -388,6 +410,9 @@ impl Backend {
 
     /// The file of a picture in a message, downloaded once and then kept.
     pub async fn image_file(&self, image: &teams_core::ImageRef) -> Option<std::path::PathBuf> {
+        if let Some(personal) = &self.personal {
+            return personal.image_file(image).await;
+        }
         let engine = self.engine.as_ref()?.borrow().clone()?;
         if let Some(path) = engine.image_path(image) {
             return Some(path);
@@ -425,6 +450,11 @@ impl Backend {
         conversation_id: &str,
         query: &str,
     ) -> Vec<teams_core::MentionCandidate> {
+        // A personal account's messages carry no @mentions (`"mentions": "[]"`), as Rusty
+        // Teams' personal send.
+        if self.context == crate::account::TeamsContext::Personal {
+            return Vec::new();
+        }
         if self.demo {
             return demo::mention_candidates(&self.store, conversation_id, query);
         }

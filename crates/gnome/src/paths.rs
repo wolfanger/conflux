@@ -36,7 +36,8 @@ pub fn config_dir() -> PathBuf {
     gtk::glib::user_config_dir().join(PROJECT)
 }
 
-/// Name of the sign-in browser profile folder for a browser engine (`chrome`, `firefox`).
-pub fn browser_profile(engine: &str) -> String {
-    format!("{}-{engine}", scope())
+/// Name of the sign-in browser profile folder for a browser engine (`chrome`, `firefox`); a
+/// personal account's ends in `-personal`, as Rusty Teams' `rusty-teams-chrome-personal`.
+pub fn browser_profile(engine: &str, context: crate::account::TeamsContext) -> String {
+    format!("{}-{engine}{}", scope(), context.profile_suffix())
 }

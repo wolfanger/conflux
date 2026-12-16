@@ -51,6 +51,8 @@ pub struct State {
     pub forced: Option<ForcedKind>,
     /// Chats with new messages, muted ones left out.
     pub unread: usize,
+    /// A personal account sets no status here: the menu has no status submenu.
+    pub without_status: bool,
 }
 
 impl State {
@@ -71,6 +73,7 @@ impl State {
             title,
             forced: status.forced.map(|forced| forced.kind),
             unread,
+            without_status: false,
         }
     }
 }
@@ -136,14 +139,16 @@ fn entry(label: &str, command: Command) -> MenuItem<Item> {
 
 /// Rusty Teams' menu, in GNOME's capitalization.
 fn menu(state: &State) -> Vec<MenuItem<Item>> {
-    vec![
-        entry("Open", Command::Open),
-        MenuItem::Separator,
-        status_menu(state),
+    let mut entries = vec![entry("Open", Command::Open), MenuItem::Separator];
+    if !state.without_status {
+        entries.push(status_menu(state));
+    }
+    entries.extend([
         entry("Notifications", Command::Notifications),
         MenuItem::Separator,
         entry("Quit", Command::Quit),
-    ]
+    ]);
+    entries
 }
 
 /// Titled with your status: the choices with the one you set checked, Duration (for a status
@@ -419,6 +424,18 @@ mod tests {
     }
 
     #[test]
+    fn a_personal_account_has_no_status_in_the_menu() {
+        let state = State {
+            title: "Available".to_owned(),
+            without_status: true,
+            ..State::default()
+        };
+        let entries = menu(&state);
+        let labels: Vec<&str> = entries.iter().map(label).collect();
+        assert_eq!(labels, ["Open", "-", "Notifications", "-", "Quit"]);
+    }
+
+    #[test]
     fn the_status_you_set_is_checked_and_can_last() {
         let busy = State {
             forced: Some(ForcedKind::Busy),
@@ -486,6 +503,7 @@ mod tests {
                 title: "Busy · until 17:30".to_owned(),
                 forced: Some(ForcedKind::Busy),
                 unread: 2,
+                without_status: false,
             }
         );
         let unknown = State::new(

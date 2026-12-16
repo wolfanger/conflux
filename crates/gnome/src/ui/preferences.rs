@@ -45,9 +45,13 @@ pub fn show(
         .title("Preferences")
         .search_enabled(true)
         .build();
+    // A personal account has no channels and no calls here: nothing for them shows.
+    let capabilities = context.backend.capabilities();
     dialog.add(&general_page(&context, &settings, Rc::new(on_change)));
-    dialog.add(&notifications_page(&settings));
-    dialog.add(&devices_page(&context, &calls));
+    dialog.add(&notifications_page(&settings, capabilities.calls));
+    if capabilities.calls {
+        dialog.add(&devices_page(&context, &calls));
+    }
     if let Some(page) = page {
         dialog.set_visible_page_name(page);
     }
@@ -76,8 +80,10 @@ fn general_page(
         "On Close, Keep the Application Running",
         Some(if crate::tray::available() {
             "Closing the window hides it to the tray"
-        } else {
+        } else if context.backend.capabilities().calls {
             "Closing the window keeps chats and calls coming in"
+        } else {
+            "Closing the window keeps chats coming in"
         }),
         current.run_in_background,
     );
@@ -144,6 +150,7 @@ fn general_page(
         .title("Chats and Channels")
         .build();
     chats.add(&post_order);
+    chats.set_visible(context.backend.capabilities().teams_and_channels);
     page.add(&chats);
 
     if !context.backend.demo {
@@ -162,10 +169,14 @@ fn general_page(
     page
 }
 
-fn notifications_page(settings: &Rc<RefCell<Settings>>) -> adw::PreferencesPage {
+fn notifications_page(settings: &Rc<RefCell<Settings>>, calls: bool) -> adw::PreferencesPage {
     let notifications = switch_row(
         "Desktop Notifications",
-        Some("New chat messages and @mentions in channels. Incoming calls always ring."),
+        Some(if calls {
+            "New chat messages and @mentions in channels. Incoming calls always ring."
+        } else {
+            "New chat messages."
+        }),
         settings.borrow().notifications,
     );
     let settings = settings.clone();
