@@ -124,6 +124,23 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Video: the Video call button (Alt+Shift+V), camera on and off (Ctrl+Shift+O) with the camera
   picked on the camera button's arrow, video in the people's tiles, your own video in the corner,
   and Audio or Video to answer a video call (Ctrl+Shift+S / Ctrl+Shift+A)
+- Camera backgrounds and effects, as in Rusty Teams: the camera button's arrow has Effects
+  (Mirror My Video, on by default and only in your own view; Auto Framing; Adjust Brightness;
+  Soft Focus) and Background (None, Blur, Choose Background…); Ctrl+Shift+P turns Blur on or
+  off in a call. Choose Background…, the pre-join screen's picture button and Preferences ›
+  Devices › Background open a grid of thumbnails: None, Blur, Microsoft's default pictures and
+  up to six of your own (Add Image…, a JPG or PNG from the file chooser). Microsoft's pictures
+  are downloaded at run time into `~/.local/share/conflux/call-backgrounds` (nothing of
+  Microsoft's ships with the app); until a chosen one is there the camera stays covered.
+  Preferences › Devices also has the effect switches, Soft Focus Strength (Low, Medium, High) and
+  a camera test, which runs only while the page is shown and says when the call holds the
+  camera. The choice is saved per account under Rusty Teams' keys and applies from the start of
+  every call, on the pre-join preview and in the camera test. The effects work on the camera's
+  frames only while some are on, and stop with the camera; framing, brightness,
+  soft focus and the background go to the others too, the mirror only to your own view
+- A shared whiteboard in a meeting: the stage says "Name is sharing a whiteboard" with Open in
+  Browser (a shared screen comes first); More › Whiteboard opens the shared board, or asks
+  Teams for one and opens it in the browser
 - Screen sharing (Ctrl+Shift+E): on Wayland through the system's screen picker (Share entire
   screen, Share a window...), on X11 from a list. A banner shows what you share, with Stop
   sharing. Someone else's shared screen takes the stage, the people move to a strip below it.
@@ -193,8 +210,10 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   with the DTLS-SRTP cipher and the media path (direct to the other person, or via Microsoft's
   media server). While the network is poor or bad a banner says "Your network is unstable.
   Turning off incoming video may help." with Turn Off Incoming Video and Close; while incoming
-  video is off the More menu has Turn On Incoming Video. Rusty Teams' second banner (an
-  overloaded computer, Turn off effects) is left out: there are no video effects here
+  video is off the More menu has Turn On Incoming Video. While a background is on and the
+  engine says the computer holds the video back, Rusty Teams' second banner says "Your computer
+  is overloaded. Turning off video effects may help." with Turn Off Effects (background, framing,
+  brightness and soft focus off; the mirror stays) and Close
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -226,7 +245,8 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   Meet now. Meetings remind 5 minutes ahead and at the start with a notification that joins.
   The calendar is cached for the next start
 - Settings laid out like Teams': General, Notifications, Devices (speaker, microphone, test
-  call, audio processing, camera). Device and microphone choices are shared with the call menus and saved
+  call, audio processing, camera, background, effects and a camera test). Device, microphone and
+  camera effect choices are shared with the call menus and saved
   per account, in the Rusty Teams format
 - Runs in the background after the window is closed; auto-start on login
 - A tray icon, as Rusty Teams' on Linux, where the desktop has a tray (KDE Plasma; GNOME with the
@@ -260,7 +280,16 @@ for a few seconds. In a demo meeting the second person shares a screen from 10 t
 word until the sentence is final. You organize the demo meetings, so Record and Transcribe starts
 a recording or transcription (after three seconds of "Starting…") and stops it, and the header
 follows. Every demo call measures a made-up network that is poor from 10 to 30 seconds in (every
-two minutes), so the amber bars and the unstable network banner show from about 16 to 40 seconds. The Weekly sync chat's Recap has its last three meetings, a week apart, each with its
+two minutes), so the amber bars and the unstable network banner show from about 16 to 40 seconds;
+with your camera on the computer is made up to be overloaded from 40 to 70 seconds in, so the
+overloaded-computer banner shows from about 45 seconds while a background is on. The demo's
+camera is a test pattern: the pre-join preview, the camera test and your video in a demo call
+run it through the real effects (segmentation, blur, picture, framing, brightness, soft focus,
+mirror), but the person model finds no person in it, so Blur and pictures cover most of the
+pattern rather than a person's surroundings. Its twelve background pictures are made-up
+gradients written to the temporary folder (`conflux-demo-backgrounds`). In a demo meeting the
+first person shares a whiteboard (example.com) from 5 to 60 seconds in, under the screen share,
+and More › Whiteboard opens a made-up example.com board. The Weekly sync chat's Recap has its last three meetings, a week apart, each with its
 "Recording is ready" line in the chat: the oldest
 recorded only its sound and the older two expire within the week; a download writes a short note
 and Delete takes one out for the session. In Platform Team › General the "Sprint review" post is a running
@@ -338,7 +367,10 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   is call health after `crates/app/src/views/call_health.rs` and
   `crates/app-call-model/src/health.rs`: the banner's rules and the texts (tested), and the
   header button with its popover and the banner; the level itself comes from the engine
-  (`calling::health`).
+  (`calling::health`). `calls/effects.rs` holds the camera background and effect rules without
+  GTK (the saved values, your pictures, Microsoft's library and its downloads, the demo's
+  pictures, putting a choice on a preview's `BlurSettings`; tested); `ui/call/backgrounds.rs` is
+  the shared choice in `CallUi`, the picker and Add Image….
 - `recap.rs` holds the Recap's rules without GTK (labels, expiry, the transcript search, file
   names, the listing cache, the demo's recordings) after `crates/app-base/src/{recap,demo_recap}.rs`;
   `backend/recap.rs` reads and deletes through `chatsvc::Recap` and saves the files, and

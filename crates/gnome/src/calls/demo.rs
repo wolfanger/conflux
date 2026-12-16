@@ -7,10 +7,13 @@
 //! or screen is opened.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use calling::blur::BlurSettings;
+use calling::effects::EffectsThread;
 use calling::health::QualityTracker;
-use calling::video_frame::{VideoKey, bgra_from_i420};
+use calling::video_frame::{VideoKey, VideoPicture, bgra_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
     AudioDevice, CallCommand, CallControl, CallHandle, CallHealth, CallState, CallUpdate,
@@ -19,6 +22,7 @@ use calling::{
     RecordingKind, RosterEntry, ShareKind, ShareSource, StopScope, TransportDetails, call_channel,
 };
 
+use super::effects::BackgroundApplier;
 use super::{CallInfo, CallKind, Person};
 
 pub const OWN_MRI: &str = "8:orgid:demo-me";
@@ -34,6 +38,9 @@ const HEALTH_EVERY_TICKS: u32 = 2 * TICKS_PER_SECOND;
 /// the header's bars and the unstable network banner can be seen.
 const POOR_NETWORK_SECONDS: (u32, u32) = (10, 30);
 const NETWORK_CYCLE_SECONDS: u32 = 120;
+/// While your camera is on, the computer holds the video back from 40 to 70 seconds into every
+/// cycle: the overloaded-computer banner shows when a background is on.
+const BUSY_CPU_SECONDS: (u32, u32) = (40, 70);
 /// Ticks one person keeps talking before the next one (or a pause) follows.
 const TURN_TICKS: u32 = 28;
 /// In a group call the second person starts sharing a screen after this many ticks.
@@ -41,6 +48,12 @@ const SHARE_AFTER_TICKS: u32 = 60;
 /// In meetings the second person shares from 10 to 45 seconds in, as in Rusty Teams' demo
 /// (`SHARE_START`, `SHARE_END`), so zooming, popping out and the share ending can be tried.
 const MEETING_SHARE_TICKS: (u32, u32) = (100, 450);
+/// In a demo meeting the first person shares a whiteboard from 5 to 60 seconds in; the screen
+/// share takes the stage while it runs.
+const WHITEBOARD_TICKS: (u32, u32) = (50, 600);
+const DEMO_WHITEBOARD_URL: &str = "https://example.com/whiteboard/weekly-sync";
+/// What More › Whiteboard opens when nobody shares one.
+const NEW_WHITEBOARD_URL: &str = "https://example.com/whiteboard/new";
 const SCREEN_EVERY_TICKS: u32 = 3;
 /// Spreads the test patterns of different people apart.
 const PHASE: u32 = 97;
@@ -332,14 +345,48 @@ struct Video {
     incoming: bool,
     wanted: HashSet<String>,
     sharer: Option<String>,
+    /// Your background and effects (`SetBackground`, `SetCameraEffects`), on the test pattern
+    /// as the engine runs them on the camera: on a thread of their own, only while some are on
+    /// and the camera is.
+    blur: Arc<BlurSettings>,
+    applier: BackgroundApplier,
+    effects: Option<EffectsThread>,
 }
 
-fn publish_video(control: &CallControl, info: &CallInfo, video: &Video, tick: u32) {
+/// Your own picture as the self view shows it: mirrored when "Mirror my video" is on.
+fn self_view(mut picture: VideoPicture, blur: &BlurSettings) -> VideoPicture {
+    if blur.effects().mirror {
+        picture.flip_horizontally();
+    }
+    picture
+}
+
+fn publish_video(control: &CallControl, info: &CallInfo, video: &mut Video, tick: u32) {
+    if !video.camera || !video.blur.active() {
+        video.effects = None;
+    }
     if video.camera {
         let frame = pattern_frame(PatternKind::Camera, tick * 3);
-        control
-            .video
-            .publish(VideoKey::LocalCamera, bgra_from_i420(frame));
+        if video.blur.active() {
+            if video.effects.is_none() {
+                let (hub, blur) = (control.video.clone(), video.blur.clone());
+                video.effects = EffectsThread::spawn(video.blur.clone(), move |frame| {
+                    hub.publish(
+                        VideoKey::LocalCamera,
+                        self_view(bgra_from_i420(frame), &blur),
+                    );
+                })
+                .ok();
+            }
+            if let Some(effects) = &video.effects {
+                effects.submit(frame);
+            }
+        } else {
+            control.video.publish(
+                VideoKey::LocalCamera,
+                self_view(bgra_from_i420(frame), &video.blur),
+            );
+        }
     }
     for (index, person) in info.people.iter().enumerate() {
         if video.incoming && has_video(info, index) && video.wanted.contains(&person.mri) {
@@ -383,13 +430,18 @@ fn demo_health_sample(second: u32, camera: bool, incoming: bool) -> HealthSample
             limitation: Limitation::Bandwidth,
         }
     } else {
+        let busy = camera && (BUSY_CPU_SECONDS.0..BUSY_CPU_SECONDS.1).contains(&within);
         HealthSample {
             loss_percent: 0.3 + 0.3 * wobble(1.3, 0.5),
             round_trip_ms: 46. + 8. * wobble(0.9, 1.7),
             jitter_ms: 6. + 2. * wobble(1.1, 0.9),
             sent_kbps: sent,
             received_kbps: received,
-            limitation: Limitation::None,
+            limitation: if busy {
+                Limitation::Cpu
+            } else {
+                Limitation::None
+            },
         }
     }
 }
@@ -431,6 +483,9 @@ async fn run(mut control: CallControl, info: CallInfo) {
         incoming: true,
         wanted: HashSet::new(),
         sharer: None,
+        blur: Arc::default(),
+        applier: BackgroundApplier::default(),
+        effects: None,
     };
     control.send(CallUpdate::ListenOnly(false));
     control.send(CallUpdate::Devices(lists.clone()));
@@ -533,6 +588,13 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     }
                     control.send(CallUpdate::Camera(video.camera));
                 }
+                Some(CallCommand::OpenWhiteboard { .. }) if info.kind == CallKind::Meeting => {
+                    control.send(CallUpdate::WhiteboardUrl(NEW_WHITEBOARD_URL.to_owned()));
+                }
+                Some(CallCommand::SetBackground(choice)) => {
+                    video.applier.apply(&video.blur, choice);
+                }
+                Some(CallCommand::SetCameraEffects(effects)) => video.blur.set_effects(effects),
                 Some(CallCommand::SetVideoWants(wants)) => {
                     video.wanted = wants.into_iter().map(|want| want.mri).collect();
                 }
@@ -707,6 +769,21 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     let sharer = video.sharer.as_deref();
                     control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
+                if info.kind == CallKind::Meeting
+                    && let Some(person) = info.people.first()
+                {
+                    if tick == WHITEBOARD_TICKS.0 {
+                        control.send(CallUpdate::Whiteboard(Some(calling::ContentShare {
+                            session_id: "demo-whiteboard".to_owned(),
+                            presenter: Some(person.mri.clone()),
+                            subject: "Whiteboard".to_owned(),
+                            url: Some(DEMO_WHITEBOARD_URL.to_owned()),
+                            whiteboard: true,
+                        })));
+                    } else if tick == WHITEBOARD_TICKS.1 {
+                        control.send(CallUpdate::Whiteboard(None));
+                    }
+                }
                 if Some(tick) == share_until && video.sharer.is_some() {
                     video.sharer = None;
                     control.send(CallUpdate::ScreenShare(None));
@@ -741,7 +818,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     let sharer = video.sharer.as_deref();
                     control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
-                publish_video(&control, &info, &video, tick);
+                publish_video(&control, &info, &mut video, tick);
             }
         }
     }

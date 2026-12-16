@@ -1,6 +1,7 @@
 //! Calls in the UI: placing a call from a chat, the call window, incoming rings with their
 //! notification and ringtone, and the saved microphone and speaker. One call at a time.
 
+mod backgrounds;
 mod captions;
 mod health;
 mod join;
@@ -75,12 +76,16 @@ pub struct CallUi {
     home_tenant: RefCell<Option<String>>,
     /// The org's recording policy, read once per session.
     recording_policy: Cell<Option<teams_core::RecordingPolicy>>,
+    /// The camera's background and effects, shared by the call, the pre-join screen and
+    /// Preferences (`backgrounds.rs`).
+    look: RefCell<backgrounds::Look>,
+    look_revision: Cell<u64>,
+    look_watchers: RefCell<Vec<Box<dyn Fn() -> bool>>>,
 }
 
 impl CallUi {
     pub fn new(app: &adw::Application, context: Ctx) -> Rc<CallUi> {
         Rc::new(CallUi {
-            context,
             app: app.clone(),
             current: RefCell::default(),
             held: RefCell::default(),
@@ -92,6 +97,13 @@ impl CallUi {
             leftover: RefCell::default(),
             home_tenant: RefCell::default(),
             recording_policy: Cell::default(),
+            look: RefCell::new(backgrounds::Look::load(
+                &context.backend.store,
+                context.backend.demo,
+            )),
+            look_revision: Cell::default(),
+            look_watchers: RefCell::default(),
+            context,
         })
     }
 
@@ -335,6 +347,15 @@ impl CallUi {
                 .commands
                 .send(calling::CallCommand::SetMicSettings(mic));
         }
+        // The saved background and effects, from the start (Rusty Teams' `start_call`); the
+        // engine keeps the camera covered until the background is ready.
+        let _ = handle.commands.send(calling::CallCommand::SetBackground(
+            self.background_choice(),
+        ));
+        let _ = handle
+            .commands
+            .send(calling::CallCommand::SetCameraEffects(self.look().effects));
+        self.refresh_backgrounds();
         // You organize the meeting you join when its link names you its organizer, as Rusty
         // Teams' `join_resolved_meeting`.
         let join_organizer = info

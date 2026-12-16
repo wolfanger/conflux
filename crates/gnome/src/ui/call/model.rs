@@ -180,6 +180,8 @@ pub enum Changed {
     Consent,
     /// A new network measurement came, or incoming video went on or off.
     Health,
+    /// The whiteboard Teams opened for you (More › Whiteboard), to open in the browser.
+    WhiteboardUrl(String),
     Ended(EndReason),
 }
 
@@ -264,6 +266,8 @@ pub struct CallModel {
     pub recording_policy: RecordingPolicy,
     /// The engine's last network measurement and the unstable network banner.
     pub health: HealthState,
+    /// A whiteboard someone shares with the meeting.
+    pub whiteboard: Option<calling::ContentShare>,
 }
 
 impl CallModel {
@@ -314,6 +318,7 @@ impl CallModel {
             own_tenant: None,
             recording_policy: RecordingPolicy::default(),
             health: HealthState::default(),
+            whiteboard: None,
         }
     }
 
@@ -501,6 +506,11 @@ impl CallModel {
                 self.health.incoming_video = enabled;
                 Changed::Health
             }
+            CallUpdate::Whiteboard(share) => {
+                self.whiteboard = share;
+                Changed::Share
+            }
+            CallUpdate::WhiteboardUrl(url) => Changed::WhiteboardUrl(url),
             _ => Changed::Nothing,
         }
     }
@@ -784,6 +794,39 @@ impl CallModel {
         self.sharer.is_some()
     }
 
+    /// "Name is sharing a whiteboard", as Rusty Teams' `whiteboard_label`: on the stage while
+    /// no screen is shared there (a shared screen comes first).
+    pub fn whiteboard_label(&self) -> Option<String> {
+        if self.content_on_stage() {
+            return None;
+        }
+        let share = self.whiteboard.as_ref()?;
+        let name = share
+            .presenter
+            .as_deref()
+            .and_then(|presenter| self.tiles().into_iter().find(|tile| tile.mri == presenter))
+            .map(|tile| tile.name)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Someone".to_owned());
+        Some(format!("{name} is sharing a whiteboard"))
+    }
+
+    /// Open in Browser shows when the shared whiteboard has a link.
+    pub fn whiteboard_url(&self) -> Option<&str> {
+        self.whiteboard.as_ref()?.url.as_deref()
+    }
+
+    /// More › Whiteboard: in a meeting you are in, not in its lobby (Rusty Teams'
+    /// `can_open_whiteboard`).
+    pub fn can_open_whiteboard(&self) -> bool {
+        self.info.kind == CallKind::Meeting
+            && matches!(
+                self.state,
+                CallState::Connected { .. } | CallState::Reconnecting { .. }
+            )
+            && !self.lobby
+    }
+
     /// The videos to receive: everyone with a camera on, large while the gallery is small and
     /// nothing is shared, small otherwise.
     pub fn video_wants(&self) -> Vec<VideoWant> {
@@ -1026,6 +1069,74 @@ mod tests {
         model.apply(CallUpdate::Lobby(false));
         assert_eq!(model.status(Instant::now()), "00:00");
         assert!(model.media_ready());
+    }
+
+    fn board(presenter: Option<&str>, url: Option<&str>) -> CallUpdate {
+        CallUpdate::Whiteboard(Some(calling::ContentShare {
+            session_id: "board".to_owned(),
+            presenter: presenter.map(str::to_owned),
+            subject: "Whiteboard".to_owned(),
+            url: url.map(str::to_owned),
+            whiteboard: true,
+        }))
+    }
+
+    #[test]
+    fn a_shared_whiteboard_names_its_presenter_and_yields_to_a_shared_screen() {
+        let mut model = direct();
+        assert_eq!(model.whiteboard_label(), None);
+        assert_eq!(
+            model.apply(board(Some("8:orgid:ana"), Some("https://example.com/b"))),
+            Changed::Share
+        );
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Ana is sharing a whiteboard")
+        );
+        assert_eq!(model.whiteboard_url(), Some("https://example.com/b"));
+        model.sharer = Some("8:orgid:ana".to_owned());
+        assert_eq!(
+            model.whiteboard_label(),
+            None,
+            "the shared screen comes first"
+        );
+        model.sharer = None;
+        model.apply(board(Some("8:orgid:unknown"), None));
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Someone is sharing a whiteboard")
+        );
+        assert_eq!(
+            model.whiteboard_url(),
+            None,
+            "no Open in Browser without a link"
+        );
+        model.apply(CallUpdate::Whiteboard(None));
+        assert_eq!(model.whiteboard_label(), None);
+        assert_eq!(
+            model.apply(CallUpdate::WhiteboardUrl(
+                "https://example.com/new".to_owned()
+            )),
+            Changed::WhiteboardUrl("https://example.com/new".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_whiteboard_menu_is_for_a_meeting_you_are_in() {
+        let mut model = direct();
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(!model.can_open_whiteboard(), "not in a 1:1 call");
+        model.info.kind = CallKind::Meeting;
+        assert!(model.can_open_whiteboard());
+        model.apply(CallUpdate::Lobby(true));
+        assert!(!model.can_open_whiteboard(), "not from the lobby");
+        model.apply(CallUpdate::Lobby(false));
+        model.apply(CallUpdate::State(CallState::Ended {
+            reason: EndReason::LocalHangup,
+        }));
+        assert!(!model.can_open_whiteboard(), "not once it ended");
     }
 
     #[test]

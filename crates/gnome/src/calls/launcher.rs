@@ -169,6 +169,35 @@ impl Launcher {
             .map_err(|error| error.to_string())
     }
 
+    /// Microsoft's background pictures: the catalog and the first thumbnails, into the cache
+    /// (Rusty Teams' `refresh_backgrounds`).
+    pub async fn refresh_backgrounds(
+        &self,
+        cache: &calling::BackgroundCache,
+        thumbnails: usize,
+    ) -> Option<Vec<calling::DefaultBackground>> {
+        let session = wait_until_ready(self.engine.subscribe(), READY_WAIT)
+            .await?
+            .session();
+        let catalog = cache.refresh_catalog(&session).await.ok()?;
+        for image in catalog.iter().take(thumbnails) {
+            let _ = cache.ensure_thumbnail(&session, image).await;
+        }
+        Some(catalog)
+    }
+
+    /// One of Microsoft's background pictures, downloaded into the cache once.
+    pub async fn download_background(
+        &self,
+        cache: &calling::BackgroundCache,
+        image: &calling::DefaultBackground,
+    ) -> Option<std::path::PathBuf> {
+        let session = wait_until_ready(self.engine.subscribe(), READY_WAIT)
+            .await?
+            .session();
+        cache.ensure_image(&session, image).await.ok()
+    }
+
     /// The running meeting of a meeting chat, if there is one.
     pub async fn live_meeting(&self, thread_id: &str) -> Option<calling::meeting::LiveMeeting> {
         let session = self.engine()?.session();
@@ -247,6 +276,9 @@ async fn start_engine(
         .clone();
     let config = EngineConfig {
         ringable: true,
+        // The app sends the saved background at every call start (Rusty Teams does the same),
+        // so the camera stays covered until a chosen background is ready.
+        wait_for_background: true,
         ..EngineConfig::default()
     };
     CallEngine::start(session, poll_session, config).await

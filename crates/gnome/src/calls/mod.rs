@@ -4,6 +4,7 @@
 //! [`calling::CallHandle`]: commands in, updates out.
 
 pub mod demo;
+pub mod effects;
 pub mod launcher;
 pub mod meeting;
 pub mod sounds;
@@ -444,6 +445,38 @@ impl Calls {
             .unwrap_or_default(),
             Calls::Demo => demo::devices(),
         }
+    }
+
+    /// Microsoft's background pictures; the demo has its own made-up ones.
+    pub async fn refresh_backgrounds(
+        &self,
+        cache: calling::BackgroundCache,
+    ) -> Option<Vec<calling::DefaultBackground>> {
+        let Calls::Live(launcher) = self else {
+            return None;
+        };
+        let launcher = launcher.clone();
+        crate::runtime::run(async move {
+            launcher
+                .refresh_backgrounds(&cache, effects::SHOWN_IMAGES)
+                .await
+        })
+        .await
+        .flatten()
+    }
+
+    pub async fn download_background(
+        &self,
+        cache: calling::BackgroundCache,
+        image: calling::DefaultBackground,
+    ) -> Option<std::path::PathBuf> {
+        let Calls::Live(launcher) = self else {
+            return None;
+        };
+        let launcher = launcher.clone();
+        crate::runtime::run(async move { launcher.download_background(&cache, &image).await })
+            .await
+            .flatten()
     }
 }
 

@@ -12,6 +12,7 @@ use super::Ctx;
 use super::call::CallUi;
 use super::device_row::DeviceRow;
 use crate::backend::Command;
+use crate::calls::effects;
 use crate::settings::{self, ChannelPostOrder, Settings};
 
 const MUSIC_MODE_NOTE: &str = "Off while music mode is on";
@@ -206,6 +207,93 @@ fn notifications_page(
     page
 }
 
+/// Settings › Devices' camera rows in Rusty Teams (`crates/app/src/settings/devices.rs`):
+/// Background, then Mirror my video, Auto framing, Adjust brightness and Soft focus, with the
+/// soft focus strength while it is on.
+fn effect_rows(calls: &Rc<CallUi>) -> Vec<gtk::Widget> {
+    let background = adw::ActionRow::builder()
+        .title("Background")
+        .activatable(true)
+        .build();
+    background.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let name = {
+        let calls = Rc::downgrade(calls);
+        move || {
+            calls.upgrade().map(|calls| {
+                let look = calls.look();
+                look.library.name(&look.pick)
+            })
+        }
+    };
+    background.set_subtitle(&name().unwrap_or_default());
+    {
+        let calls = calls.clone();
+        background.connect_activated(move |row| calls.show_backgrounds(row));
+    }
+    {
+        let row = background.downgrade();
+        calls.watch_look(move || {
+            let (Some(row), Some(text)) = (row.upgrade(), name()) else {
+                return false;
+            };
+            row.set_subtitle(&text);
+            true
+        });
+    }
+    let effects = calls.look().effects;
+    let mirror = switch_row(
+        "Mirror My Video",
+        Some("Only in your own view; others see you as you are"),
+        effects.mirror,
+    );
+    let framing = switch_row("Auto Framing", None, effects.auto_framing);
+    let brightness = switch_row("Adjust Brightness", None, effects.adjust_brightness);
+    let soft_focus = switch_row("Soft Focus", None, effects.soft_focus);
+    let levels = gtk::StringList::new(&effects::SOFT_FOCUS_LEVELS.map(|(label, _)| label));
+    let strength = adw::ComboRow::builder()
+        .title("Soft Focus Strength")
+        .model(&levels)
+        .selected(effects::soft_focus_level(effects.soft_focus_strength) as u32)
+        .visible(effects.soft_focus)
+        .build();
+    let save = {
+        let calls = calls.clone();
+        let (mirror, framing, brightness, soft_focus, strength) = (
+            mirror.clone(),
+            framing.clone(),
+            brightness.clone(),
+            soft_focus.clone(),
+            strength.clone(),
+        );
+        Rc::new(move || {
+            strength.set_visible(soft_focus.is_active());
+            let level = effects::SOFT_FOCUS_LEVELS
+                .get(strength.selected() as usize)
+                .map_or(calling::effects::SOFT_FOCUS_DEFAULT, |(_, level)| *level);
+            calls.set_effects(calling::CameraEffects {
+                mirror: mirror.is_active(),
+                auto_framing: framing.is_active(),
+                adjust_brightness: brightness.is_active(),
+                soft_focus: soft_focus.is_active(),
+                soft_focus_strength: level,
+            });
+        })
+    };
+    for row in [&mirror, &framing, &brightness, &soft_focus] {
+        let save = save.clone();
+        row.connect_active_notify(move |_| save());
+    }
+    strength.connect_selected_notify(move |_| save());
+    vec![
+        background.upcast(),
+        mirror.upcast(),
+        framing.upcast(),
+        brightness.upcast(),
+        soft_focus.upcast(),
+        strength.upcast(),
+    ]
+}
+
 fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     let speaker = {
         let calls = calls.clone();
@@ -282,9 +370,13 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         .title("Devices")
         .icon_name("audio-headphones-symbolic")
         .build();
+    let test = Rc::new(calls.camera_test());
     let camera = {
-        let calls = calls.clone();
-        DeviceRow::new("Camera", move |choice| calls.set_camera(choice))
+        let (calls, test) = (calls.clone(), test.clone());
+        DeviceRow::new("Camera", move |choice| {
+            calls.set_camera(choice);
+            test.restart();
+        })
     };
     camera.fill(
         calling::camera::camera_entries(&[]),
@@ -292,6 +384,10 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     );
     let video = adw::PreferencesGroup::builder().title("Video").build();
     video.add(&camera.row);
+    for row in effect_rows(calls) {
+        video.add(&row);
+    }
+    video.add(&test.widget);
 
     page.add(&audio);
     page.add(&processing);

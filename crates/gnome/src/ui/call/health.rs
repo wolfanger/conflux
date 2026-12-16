@@ -5,8 +5,8 @@
 //! unstable. The engine sends a measurement every two seconds and decides the level itself
 //! (`calling::health::QualityTracker`: poor after five seconds of 5 % loss, 400 ms round trip or
 //! 30 ms jitter, bad after five seconds of 10 % loss or 500 ms, one step better after ten good
-//! seconds). Rusty's second banner, for an overloaded computer, offers to turn off video effects,
-//! which this app does not have, so it is left out.
+//! seconds). Rusty's second banner says the computer is overloaded and offers to turn off video
+//! effects, while a background is on (`calls::effects::effects_on`).
 
 use adw::prelude::*;
 use calling::{CallHealth, HealthSample, MediaPath, NetworkLevel};
@@ -18,19 +18,29 @@ const QUALITY: &str = "Quality";
 const SECURED: &str = "Secured by Teams encryption";
 const NETWORK_BANNER: &str = "Your network is unstable. Turning off incoming video may help.";
 const TURN_OFF_INCOMING: &str = "Turn Off Incoming Video";
+const CPU_BANNER: &str = "Your computer is overloaded. Turning off video effects may help.";
+const TURN_OFF_EFFECTS: &str = "Turn Off Effects";
 pub const TURN_ON_INCOMING: &str = "Turn On Incoming Video";
 const CLOSE: &str = "Close";
 /// The heights of the three signal bars, in pixels, as in Rusty Teams.
 const BAR_HEIGHTS: [i32; 3] = [6, 10, 14];
 const POPOVER_WIDTH: i32 = 320;
 
-/// The last measurement and the banner's state, as Rusty Teams' `HealthState`.
+/// Rusty Teams' two banners: an unstable network, an overloaded computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealthBanner {
+    Network,
+    Cpu,
+}
+
+/// The last measurement and the banners' state, as Rusty Teams' `HealthState`.
 #[derive(Debug, Clone)]
 pub struct HealthState {
     pub latest: Option<CallHealth>,
     /// You see the others' video: turned off from the banner, on again from the More menu.
     pub incoming_video: bool,
     banner_closed: bool,
+    cpu_closed: bool,
 }
 
 impl Default for HealthState {
@@ -39,6 +49,7 @@ impl Default for HealthState {
             latest: None,
             incoming_video: true,
             banner_closed: false,
+            cpu_closed: false,
         }
     }
 }
@@ -48,6 +59,9 @@ impl HealthState {
     pub fn apply(&mut self, health: CallHealth) {
         if health.level == NetworkLevel::Good {
             self.banner_closed = false;
+        }
+        if !health.cpu_limited {
+            self.cpu_closed = false;
         }
         self.latest = Some(health);
     }
@@ -59,13 +73,24 @@ impl HealthState {
     }
 
     /// "Your network is unstable": while the network is poor or bad, incoming video is on and
-    /// you did not close the banner.
-    pub fn banner(&self) -> bool {
-        self.level() != NetworkLevel::Good && self.incoming_video && !self.banner_closed
+    /// you did not close the banner. Else "Your computer is overloaded" while the engine says
+    /// the computer holds the video back and effects are on; each banner closes on its own.
+    pub fn banner(&self, effects_on: bool) -> Option<HealthBanner> {
+        let health = self.latest.as_ref()?;
+        if health.level != NetworkLevel::Good && self.incoming_video && !self.banner_closed {
+            Some(HealthBanner::Network)
+        } else if health.cpu_limited && effects_on && !self.cpu_closed {
+            Some(HealthBanner::Cpu)
+        } else {
+            None
+        }
     }
 
-    pub fn close_banner(&mut self) {
-        self.banner_closed = true;
+    pub fn close_banner(&mut self, banner: HealthBanner) {
+        match banner {
+            HealthBanner::Network => self.banner_closed = true,
+            HealthBanner::Cpu => self.cpu_closed = true,
+        }
     }
 }
 
@@ -138,6 +163,8 @@ pub struct HealthView {
     values: Vec<gtk::Label>,
     encryption: adw::ActionRow,
     pub banner: gtk::Box,
+    banner_text: gtk::Label,
+    banner_action: gtk::Button,
 }
 
 fn value_row(group: &adw::PreferencesGroup, title: &str) -> gtk::Label {
@@ -218,22 +245,20 @@ impl HealthView {
             .visible(false)
             .css_classes(["call-health-banner"])
             .build();
-        banner.append(
-            &gtk::Label::builder()
-                .label(NETWORK_BANNER)
-                .wrap(true)
-                .xalign(0.0)
-                .hexpand(true)
-                .build(),
-        );
-        banner.append(
-            &gtk::Button::builder()
-                .label(TURN_OFF_INCOMING)
-                .valign(gtk::Align::Center)
-                .action_name("call.incoming-video")
-                .action_target(&false.to_variant())
-                .build(),
-        );
+        let banner_text = gtk::Label::builder()
+            .label(NETWORK_BANNER)
+            .wrap(true)
+            .xalign(0.0)
+            .hexpand(true)
+            .build();
+        banner.append(&banner_text);
+        let banner_action = gtk::Button::builder()
+            .label(TURN_OFF_INCOMING)
+            .valign(gtk::Align::Center)
+            .action_name("call.incoming-video")
+            .action_target(&false.to_variant())
+            .build();
+        banner.append(&banner_action);
         banner.append(
             &gtk::Button::builder()
                 .icon_name("window-close-symbolic")
@@ -251,12 +276,32 @@ impl HealthView {
             values,
             encryption,
             banner,
+            banner_text,
+            banner_action,
         }
     }
 
     /// Shows the latest measurement: the button appears with the first one, as in Rusty Teams.
-    pub fn refresh(&self, state: &HealthState, peer_name: &str) {
-        self.banner.set_visible(state.banner());
+    pub fn refresh(&self, state: &HealthState, effects_on: bool, peer_name: &str) {
+        let banner = state.banner(effects_on);
+        self.banner.set_visible(banner.is_some());
+        if let Some(banner) = banner {
+            let cpu = banner == HealthBanner::Cpu;
+            self.banner_text
+                .set_label(if cpu { CPU_BANNER } else { NETWORK_BANNER });
+            self.banner_action.set_label(if cpu {
+                TURN_OFF_EFFECTS
+            } else {
+                TURN_OFF_INCOMING
+            });
+            if cpu {
+                self.banner_action
+                    .set_detailed_action_name("call.turn-off-effects");
+            } else {
+                self.banner_action
+                    .set_detailed_action_name("call.incoming-video(false)");
+            }
+        }
         let Some(health) = &state.latest else {
             self.button.set_visible(false);
             return;
@@ -317,24 +362,60 @@ mod tests {
 
     #[test]
     fn banner_shows_while_the_network_is_poor_and_comes_back_after_good() {
+        let network = Some(HealthBanner::Network);
         let mut state = HealthState::default();
-        assert!(!state.banner());
+        assert_eq!(state.banner(false), None);
         state.apply(health(NetworkLevel::Good, "", MediaPath::Direct));
-        assert!(!state.banner());
+        assert_eq!(state.banner(false), None);
         state.apply(health(NetworkLevel::Poor, "", MediaPath::Direct));
-        assert!(state.banner());
-        state.close_banner();
-        assert!(!state.banner());
+        assert_eq!(state.banner(false), network);
+        state.close_banner(HealthBanner::Network);
+        assert_eq!(state.banner(false), None);
         state.apply(health(NetworkLevel::Bad, "", MediaPath::Direct));
-        assert!(
-            !state.banner(),
+        assert_eq!(
+            state.banner(false),
+            None,
             "a closed banner stays closed while it is bad"
         );
         state.apply(health(NetworkLevel::Good, "", MediaPath::Direct));
         state.apply(health(NetworkLevel::Poor, "", MediaPath::Direct));
-        assert!(state.banner());
+        assert_eq!(state.banner(false), network);
         state.incoming_video = false;
-        assert!(!state.banner(), "no banner once incoming video is off");
+        assert_eq!(
+            state.banner(false),
+            None,
+            "no banner once incoming video is off"
+        );
+    }
+
+    #[test]
+    fn the_cpu_banner_needs_effects_to_turn_off_and_has_its_own_close() {
+        let busy = CallHealth {
+            cpu_limited: true,
+            ..health(NetworkLevel::Good, "", MediaPath::Direct)
+        };
+        let mut state = HealthState::default();
+        state.apply(busy.clone());
+        assert_eq!(state.banner(false), None, "nothing to turn off");
+        assert_eq!(state.banner(true), Some(HealthBanner::Cpu));
+        state.close_banner(HealthBanner::Cpu);
+        assert_eq!(state.banner(true), None);
+        state.apply(health(NetworkLevel::Good, "", MediaPath::Direct));
+        state.apply(busy.clone());
+        assert_eq!(
+            state.banner(true),
+            Some(HealthBanner::Cpu),
+            "back after a calm spell"
+        );
+        state.apply(CallHealth {
+            level: NetworkLevel::Poor,
+            ..busy
+        });
+        assert_eq!(
+            state.banner(true),
+            Some(HealthBanner::Network),
+            "the network banner comes first"
+        );
     }
 
     #[test]

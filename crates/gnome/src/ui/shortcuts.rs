@@ -43,6 +43,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("Mute or Unmute", "<Control><Shift>m"),
             ("Hold to Talk While Muted", "<Control>space"),
             ("Camera On or Off", "<Control><Shift>o"),
+            ("Background Blur On or Off", "<Control><Shift>p"),
             ("Share Screen", "<Control><Shift>e"),
             ("Raise or Lower Hand", "<Control><Shift>k"),
             ("Live Captions On or Off", "<Alt><Shift>c"),

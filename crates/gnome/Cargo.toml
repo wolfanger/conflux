@@ -24,6 +24,8 @@ env_logger = "0.11"
 futures-util.workspace = true
 graph.workspace = true
 gst = { package = "gstreamer", version = "0.25" }
+# Camera backgrounds: the demo paints its pictures as Rusty Teams' demo does.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # The tray icon (StatusNotifierItem over D-Bus), as Rusty Teams' on Linux (crates/app-base).
 ksni = "0.3"
 log = "0.4"

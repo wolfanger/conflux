@@ -735,12 +735,16 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     ]);
     // Teams' call shortcuts work in every window: the main one, the call and the ring.
     type CallKey = fn(&Rc<CallUi>);
-    let call_keys: [(&str, &[&str], CallKey); 12] = [
+    let call_keys: [(&str, &[&str], CallKey); 13] = [
         ("call-mute", &["<Control><Shift>m"], |calls| {
             calls.toggle_mute()
         }),
         ("call-camera", &["<Control><Shift>o"], |calls| {
             calls.toggle_camera()
+        }),
+        // Rusty Teams' "Toggle background blur", in a call.
+        ("call-blur", &["<Control><Shift>p"], |calls| {
+            calls.toggle_blur()
         }),
         ("call-share", &["<Control><Shift>e"], |calls| {
             calls.toggle_share()

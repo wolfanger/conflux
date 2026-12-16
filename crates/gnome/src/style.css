@@ -531,3 +531,16 @@ button.reaction.mine {
   border-radius: 999px;
   color: white;
 }
+
+/* The chosen camera background in the picker (ui/call/backgrounds.rs). */
+.background-tile.chosen {
+  outline: 3px solid var(--accent-bg-color);
+  outline-offset: 2px;
+}
+
+.background-chosen {
+  color: var(--accent-fg-color);
+  background-color: var(--accent-bg-color);
+  border-radius: 999px;
+  padding: 2px;
+}

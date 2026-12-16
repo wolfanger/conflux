@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adw::prelude::*;
+use calling::blur::BlurSettings;
+use calling::effects::EffectsThread;
 use calling::video_frame::{VideoKey, VideoPicture, bgra_from_i420, picture_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{CallUpdate, DeviceChoice, MeetingTarget, VideoHub};
@@ -16,12 +18,15 @@ use gtk::glib;
 
 use super::CallUi;
 use super::window::{sized, texture};
+use crate::calls::effects::BackgroundApplier;
 use crate::calls::meeting::{self, Join, JoinOptions};
 use crate::ui::device_row::DeviceRow;
 
 const CHOOSE_AV: &str = "Choose your video and audio settings, then join";
 const CAMERA_OFF: &str = "Your camera is off";
 const STARTING_CAMERA: &str = "Starting camera…";
+/// Rusty Teams' `settings.devices.camera_in_use`.
+const CAMERA_IN_USE: &str = "Camera is in use by the call";
 const JOIN_BY_ID: &str = "Join with a meeting ID";
 const PREVIEW_WIDTH: u32 = 640;
 const PREVIEW_SIZE: (i32, i32) = (400, 225);
@@ -31,8 +36,9 @@ const PREVIEW_TICK: Duration = Duration::from_millis(33);
 /// The demo paints a test pattern at this many ticks per frame instead of opening a camera.
 const DEMO_FRAME_TICKS: u32 = 3;
 
-/// The camera before joining, as in Rusty Teams' `CameraPreview`: the capture thread hands
-/// pictures to a hub, the window paints the newest one.
+/// The camera before joining and in Preferences, as in Rusty Teams' `CameraPreview`: the
+/// capture thread runs the chosen background and effects and hands pictures to a hub, the window
+/// paints the newest one, mirrored when "Mirror my video" is on.
 struct CameraPreview {
     hub: Arc<VideoHub>,
     _updates: tokio::sync::mpsc::UnboundedReceiver<CallUpdate>,
@@ -40,6 +46,12 @@ struct CameraPreview {
     failure: Arc<Mutex<Option<String>>>,
     demo: bool,
     tick: Cell<u32>,
+    blur: Arc<BlurSettings>,
+    applier: BackgroundApplier,
+    /// The look's revision put on `blur` last.
+    applied: Cell<Option<u64>>,
+    /// The demo's test pattern goes through the effects only while some are on.
+    demo_effects: RefCell<Option<EffectsThread>>,
 }
 
 impl CameraPreview {
@@ -52,7 +64,22 @@ impl CameraPreview {
             failure: Arc::default(),
             demo,
             tick: Cell::new(0),
+            blur: Arc::default(),
+            applier: BackgroundApplier::default(),
+            applied: Cell::default(),
+            demo_effects: RefCell::default(),
         }
+    }
+
+    /// Puts the saved background and effects on the camera when they changed.
+    fn sync(&self, calls: &Rc<CallUi>) {
+        let revision = calls.look_revision();
+        if self.applied.get() == Some(revision) {
+            return;
+        }
+        self.applied.set(Some(revision));
+        self.blur.set_effects(calls.look().effects);
+        self.applier.apply(&self.blur, calls.background_choice());
     }
 
     fn start(&self, choice: &DeviceChoice) {
@@ -62,15 +89,18 @@ impl CameraPreview {
             return;
         }
         let _runtime = crate::runtime::runtime().enter();
-        let (hub, failure) = (self.hub.clone(), self.failure.clone());
+        let (hub, failure, mirror) = (self.hub.clone(), self.failure.clone(), self.blur.clone());
         let started = calling::camera::start_camera(
             choice,
             calling::VideoQuality::Auto,
-            Arc::new(calling::blur::BlurSettings::default()),
+            self.blur.clone(),
             calling::camera::CameraCaptureStats::new(),
             |_| {},
             move |buffer| {
-                if let Some(picture) = picture_from_i420(buffer, PREVIEW_WIDTH) {
+                if let Some(mut picture) = picture_from_i420(buffer, PREVIEW_WIDTH) {
+                    if mirror.effects().mirror {
+                        picture.flip_horizontally();
+                    }
                     hub.publish(VideoKey::LocalCamera, picture);
                 }
             },
@@ -85,6 +115,7 @@ impl CameraPreview {
 
     /// Lets the camera go; closing it can take a moment, so not on the UI thread.
     fn stop(&self) {
+        self.demo_effects.borrow_mut().take();
         if let Some(capture) = self.capture.borrow_mut().take() {
             std::thread::spawn(move || drop(capture));
         }
@@ -94,9 +125,33 @@ impl CameraPreview {
         if self.demo {
             let tick = self.tick.get() + 1;
             self.tick.set(tick);
-            return tick
-                .is_multiple_of(DEMO_FRAME_TICKS)
-                .then(|| Arc::new(bgra_from_i420(pattern_frame(PatternKind::Camera, tick))));
+            if !self.blur.active() {
+                self.demo_effects.borrow_mut().take();
+                return tick.is_multiple_of(DEMO_FRAME_TICKS).then(|| {
+                    let mut picture = bgra_from_i420(pattern_frame(PatternKind::Camera, tick));
+                    if self.blur.effects().mirror {
+                        picture.flip_horizontally();
+                    }
+                    Arc::new(picture)
+                });
+            }
+            if tick.is_multiple_of(DEMO_FRAME_TICKS) {
+                let mut effects = self.demo_effects.borrow_mut();
+                if effects.is_none() {
+                    let (hub, mirror) = (self.hub.clone(), self.blur.clone());
+                    *effects = EffectsThread::spawn(self.blur.clone(), move |frame| {
+                        let mut picture = bgra_from_i420(frame);
+                        if mirror.effects().mirror {
+                            picture.flip_horizontally();
+                        }
+                        hub.publish(VideoKey::LocalCamera, picture);
+                    })
+                    .ok();
+                }
+                if let Some(effects) = effects.as_ref() {
+                    effects.submit(pattern_frame(PatternKind::Camera, tick));
+                }
+            }
         }
         self.hub
             .drain()
@@ -361,6 +416,21 @@ impl CallUi {
             .build();
         toggles.append(&camera);
         toggles.append(&mic);
+        // Rusty Teams' pre-join background menu: here the picker of the call's camera menu.
+        let background = gtk::Button::builder()
+            .icon_name("image-x-generic-symbolic")
+            .tooltip_text("Background")
+            .css_classes(["circular"])
+            .build();
+        {
+            let calls = Rc::downgrade(self);
+            background.connect_clicked(move |button| {
+                if let Some(calls) = calls.upgrade() {
+                    calls.show_backgrounds(button);
+                }
+            });
+        }
+        toggles.append(&background);
 
         let calls = self.clone();
         let camera_row = {
@@ -523,16 +593,20 @@ impl CallUi {
 
         // Paints the newest camera picture.
         let painter = {
-            let (preview, options, stage, picture, failed) = (
+            let (preview, options, stage, picture, failed, calls) = (
                 preview.clone(),
                 options.clone(),
                 stage.clone(),
                 picture.clone(),
                 failed.clone(),
+                Rc::downgrade(self),
             );
             glib::timeout_add_local(PREVIEW_TICK, move || {
                 if !options.get().camera_on {
                     return glib::ControlFlow::Continue;
+                }
+                if let Some(calls) = calls.upgrade() {
+                    preview.sync(&calls);
                 }
                 if let Some(detail) = preview.failure() {
                     failed.set_label(&format!("Camera could not start: {detail}"));
@@ -577,5 +651,115 @@ impl CallUi {
         }
         window.present();
         join.grab_focus();
+    }
+}
+
+/// Preferences › Devices' camera test, as Rusty Teams' Settings preview: the camera with its
+/// background and effects while the page is shown, nothing while it is hidden or a call holds
+/// the camera.
+pub struct CameraTest {
+    pub widget: gtk::Widget,
+    restart: Rc<dyn Fn()>,
+}
+
+impl CameraTest {
+    /// Another camera was picked.
+    pub fn restart(&self) {
+        (self.restart)();
+    }
+}
+
+impl CallUi {
+    pub fn camera_test(self: &Rc<Self>) -> CameraTest {
+        let preview = Rc::new(CameraPreview::new(self.context.backend.demo));
+        let picture = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .build();
+        let status = gtk::Label::builder()
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .css_classes(["dim-label"])
+            .build();
+        let stage = gtk::Stack::builder()
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["card"])
+            .build();
+        stage.add_named(&picture, Some("video"));
+        stage.add_named(&status, Some("status"));
+        stage.update_property(&[gtk::accessible::Property::Label("Camera preview")]);
+        let painter: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+        let stop = {
+            let (preview, painter) = (preview.clone(), painter.clone());
+            move || {
+                preview.stop();
+                if let Some(source) = painter.borrow_mut().take() {
+                    source.remove();
+                }
+            }
+        };
+        let start: Rc<dyn Fn()> = {
+            let (calls, stage, status, stop) = (
+                Rc::downgrade(self),
+                stage.clone(),
+                status.clone(),
+                stop.clone(),
+            );
+            Rc::new(move || {
+                stop();
+                let Some(this) = calls.upgrade() else {
+                    return;
+                };
+                stage.set_visible_child_name("status");
+                if this.in_call() {
+                    status.set_label(CAMERA_IN_USE);
+                    return;
+                }
+                status.set_label(STARTING_CAMERA);
+                preview.applied.set(None);
+                preview.start(&this.camera());
+                let (calls, preview, stage, status, picture) = (
+                    calls.clone(),
+                    preview.clone(),
+                    stage.clone(),
+                    status.clone(),
+                    picture.clone(),
+                );
+                let source = glib::timeout_add_local(PREVIEW_TICK, move || {
+                    if let Some(calls) = calls.upgrade() {
+                        preview.sync(&calls);
+                    }
+                    if let Some(detail) = preview.failure() {
+                        status.set_label(&format!("Camera could not start: {detail}"));
+                        stage.set_visible_child_name("status");
+                    } else if let Some(texture) = preview.latest().and_then(texture) {
+                        picture.set_paintable(Some(&texture));
+                        stage.set_visible_child_name("video");
+                    }
+                    glib::ControlFlow::Continue
+                });
+                *painter.borrow_mut() = Some(source);
+            })
+        };
+        {
+            let start = start.clone();
+            stage.connect_map(move |_| start());
+        }
+        stage.connect_unmap(move |_| stop());
+        stage.set_size_request(PREVIEW_NARROW.0, PREVIEW_NARROW.1);
+        stage.set_halign(gtk::Align::Center);
+        stage.set_margin_top(12);
+        let widget = stage.clone();
+        let restart = {
+            let (stage, start) = (stage.clone(), start.clone());
+            Rc::new(move || {
+                if stage.is_mapped() {
+                    start();
+                }
+            })
+        };
+        CameraTest {
+            widget: widget.upcast(),
+            restart,
+        }
     }
 }

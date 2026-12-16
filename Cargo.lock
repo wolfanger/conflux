@@ -1727,6 +1727,7 @@ dependencies = [
  "graph",
  "gstreamer",
  "gtk4",
+ "image",
  "ksni",
  "libadwaita",
  "log",

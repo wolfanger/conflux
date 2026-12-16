@@ -27,6 +27,7 @@ use super::recording::{self, Blocked, RecordAction, RecordMenu};
 use super::share_stage::{ShareStage, ZoomStep};
 use super::share_view;
 use crate::backend::Command;
+use crate::calls::effects;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
 use crate::ui::conversation::Conversation;
@@ -35,6 +36,15 @@ use crate::ui::{Ctx, Target};
 /// A reaction floats this long, as in Teams.
 const REACTION_SECONDS: u32 = 3;
 const LEVEL_CHILD: &str = "level";
+/// Rusty Teams' `calls.model.whiteboard`.
+const WHITEBOARD: &str = "Whiteboard";
+/// The camera menu's Effects, in Rusty Teams' order and words (`calls.chrome.*`).
+const EFFECT_ITEMS: [(&str, &str); 4] = [
+    ("Mirror My Video", "effect-mirror"),
+    ("Auto Framing", "effect-framing"),
+    ("Adjust Brightness", "effect-brightness"),
+    ("Soft Focus", "effect-soft-focus"),
+];
 /// A channel's newest messages searched for its meeting's post.
 /// How often the caption band looks again while its lines fade.
 const CAPTION_TICK: Duration = Duration::from_millis(100);
@@ -180,6 +190,8 @@ struct MoreMenu {
     record: RecordMenu,
     /// Incoming video is off: Turn on incoming video, as Rusty Teams' `incoming_video_item`.
     incoming_off: bool,
+    /// Whiteboard, in a meeting you are in.
+    whiteboard: bool,
 }
 
 /// A reason row under an entry of the More menu's first page, beside entries with a check box
@@ -285,6 +297,9 @@ pub struct CallWindow {
     stack: gtk::Stack,
     people: gtk::FlowBox,
     scroller: gtk::ScrolledWindow,
+    whiteboard_page: gtk::Box,
+    whiteboard_label: gtk::Label,
+    whiteboard_open: gtk::Button,
     tiles: RefCell<Vec<(Tile, TileWidgets)>>,
     tiles_content: Cell<bool>,
     video: Arc<VideoHub>,
@@ -437,6 +452,38 @@ impl CallWindow {
             .orientation(gtk::Orientation::Vertical)
             .build();
         stage.append(&share_stage.slot);
+        // A shared whiteboard opens in the browser: the stage says who shares it, as Rusty
+        // Teams' `whiteboard_stage`.
+        let whiteboard_open = gtk::Button::builder()
+            .label("Open in Browser")
+            .action_name("call.whiteboard")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .build();
+        let whiteboard_label = gtk::Label::builder()
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .css_classes(["title-3"])
+            .build();
+        let whiteboard_page = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .vexpand(true)
+            .valign(gtk::Align::Center)
+            .margin_top(12)
+            .margin_bottom(12)
+            .visible(false)
+            .build();
+        whiteboard_page.append(
+            &gtk::Image::builder()
+                .icon_name("document-edit-symbolic")
+                .pixel_size(48)
+                .css_classes(["dim-label"])
+                .build(),
+        );
+        whiteboard_page.append(&whiteboard_label);
+        whiteboard_page.append(&whiteboard_open);
+        stage.append(&whiteboard_page);
         // "Mute Everyone" above the people, for organizers.
         let mute_everyone = gtk::Button::builder()
             .label("Mute Everyone")
@@ -894,6 +941,9 @@ impl CallWindow {
             stack,
             people,
             scroller,
+            whiteboard_page,
+            whiteboard_label,
+            whiteboard_open,
             tiles: RefCell::default(),
             tiles_content: Cell::new(false),
             video,
@@ -1231,11 +1281,15 @@ impl CallWindow {
         let weak = Rc::downgrade(self);
         close_banner.connect_activate(move |_, _| {
             if let Some(this) = weak.upgrade() {
-                this.model.borrow_mut().health.close_banner();
+                let shown = this.model.borrow().health.banner(this.effects_on());
+                if let Some(banner) = shown {
+                    this.model.borrow_mut().health.close_banner(banner);
+                }
                 this.refresh_health();
             }
         });
         self.actions.add_action(&close_banner);
+        self.add_effect_actions();
         let admit = gio::SimpleAction::new("admit", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         admit.connect_activate(move |_, parameter| {
@@ -1550,6 +1604,127 @@ impl CallWindow {
         }
     }
 
+    /// A background is on: the overloaded-computer banner can offer to turn effects off.
+    fn effects_on(&self) -> bool {
+        self.calls
+            .upgrade()
+            .is_some_and(|calls| effects::effects_on(&calls.look().pick))
+    }
+
+    /// The camera menu's Effects and Background, and the overloaded-computer banner's button.
+    fn add_effect_actions(self: &Rc<Self>) {
+        type Flip = fn(&mut calling::CameraEffects);
+        let flips: [(&str, Flip); 4] = [
+            ("effect-mirror", |effects| effects.mirror = !effects.mirror),
+            ("effect-framing", |effects| {
+                effects.auto_framing = !effects.auto_framing
+            }),
+            ("effect-brightness", |effects| {
+                effects.adjust_brightness = !effects.adjust_brightness
+            }),
+            ("effect-soft-focus", |effects| {
+                effects.soft_focus = !effects.soft_focus
+            }),
+        ];
+        for (name, flip) in flips {
+            let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                let Some(calls) = weak.upgrade().and_then(|this| this.calls.upgrade()) else {
+                    return;
+                };
+                let mut changed = calls.look().effects;
+                flip(&mut changed);
+                calls.set_effects(changed);
+            });
+            self.actions.add_action(&action);
+        }
+        let background = gio::SimpleAction::new_stateful(
+            "background",
+            Some(glib::VariantTy::STRING),
+            &"none".to_variant(),
+        );
+        let weak = Rc::downgrade(self);
+        background.connect_activate(move |_, parameter| {
+            let Some(calls) = weak.upgrade().and_then(|this| this.calls.upgrade()) else {
+                return;
+            };
+            let pick = match parameter.and_then(|value| value.get::<String>()).as_deref() {
+                Some("blur") => effects::BackgroundPick::Blur,
+                _ => effects::BackgroundPick::None,
+            };
+            calls.set_background(pick);
+        });
+        self.actions.add_action(&background);
+        let choose = gio::SimpleAction::new("choose-background", None);
+        let weak = Rc::downgrade(self);
+        choose.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade()
+                && let Some(calls) = this.calls.upgrade()
+            {
+                calls.show_backgrounds(&this.window);
+            }
+        });
+        self.actions.add_action(&choose);
+        // More › Whiteboard and the stage's Open in Browser: the shared board, or Teams opens
+        // one for the meeting (`WhiteboardUrl`), as Rusty Teams' `open_call_whiteboard`.
+        let whiteboard = gio::SimpleAction::new("whiteboard", None);
+        let weak = Rc::downgrade(self);
+        whiteboard.connect_activate(move |_, _| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let model = this.model.borrow();
+            if let Some(url) = model.whiteboard_url() {
+                crate::ui::files::open_in_browser(&this.window, url);
+            } else if model.can_open_whiteboard() {
+                let title = model.info.title.clone();
+                drop(model);
+                this.send(CallCommand::OpenWhiteboard { title });
+            }
+        });
+        self.actions.add_action(&whiteboard);
+        let turn_off = gio::SimpleAction::new("turn-off-effects", None);
+        let weak = Rc::downgrade(self);
+        turn_off.connect_activate(move |_, _| {
+            if let Some(calls) = weak.upgrade().and_then(|this| this.calls.upgrade()) {
+                calls.turn_off_effects();
+            }
+        });
+        self.actions.add_action(&turn_off);
+        self.refresh_effects();
+    }
+
+    /// The camera menu shows the saved effects and background; the banner follows the background.
+    pub fn refresh_effects(&self) {
+        let Some(calls) = self.calls.upgrade() else {
+            return;
+        };
+        let (look, pick) = {
+            let look = calls.look();
+            (look.effects, look.pick.clone())
+        };
+        for (name, on) in [
+            ("effect-mirror", look.mirror),
+            ("effect-framing", look.auto_framing),
+            ("effect-brightness", look.adjust_brightness),
+            ("effect-soft-focus", look.soft_focus),
+        ] {
+            if let Some(action) = self.action(name) {
+                action.set_state(&on.to_variant());
+            }
+        }
+        let key = match pick {
+            effects::BackgroundPick::None => "none",
+            effects::BackgroundPick::Blur => "blur",
+            _ => "image",
+        };
+        if let Some(action) = self.action("background") {
+            action.set_state(&key.to_variant());
+        }
+        self.refresh_health();
+    }
+
     fn action(&self, name: &str) -> Option<gio::SimpleAction> {
         self.actions
             .lookup_action(name)
@@ -1649,6 +1824,7 @@ impl CallWindow {
             }
             Changed::Consent => self.refresh_consent(),
             Changed::Health => self.refresh_health(),
+            Changed::WhiteboardUrl(url) => crate::ui::files::open_in_browser(&self.window, &url),
             Changed::Hand => self.refresh_hand(),
             Changed::Chat => self.refresh_chat(),
             Changed::Reaction { name, emoji } => self.float(&name, &emoji),
@@ -2297,7 +2473,7 @@ impl CallWindow {
         let peer = model
             .peer()
             .map_or_else(|| model.info.title.clone(), |tile| tile.name);
-        self.health.refresh(&model.health, &peer);
+        self.health.refresh(&model.health, self.effects_on(), &peer);
         drop(model);
         self.refresh_more();
     }
@@ -2314,6 +2490,7 @@ impl CallWindow {
             captions_on: model.captions.on(),
             record: recording::record_menu(&model),
             incoming_off: !model.health.incoming_video,
+            whiteboard: model.can_open_whiteboard(),
         };
         let live = model.can_caption();
         drop(model);
@@ -2360,6 +2537,9 @@ impl CallWindow {
                 }
                 section.append_submenu(Some("Spoken Language"), &languages);
                 section.append(Some("Show Transcript"), Some("call.transcript"));
+                if shown.whiteboard {
+                    section.append(Some(WHITEBOARD), Some("call.whiteboard"));
+                }
             }
             CallKind::Group => append_record(&section, &shown.record, &mut reasons),
             CallKind::Test => {}
@@ -2775,7 +2955,17 @@ impl CallWindow {
         } else {
             self.share_stage.show(None);
         }
+        let board = model.whiteboard_label();
+        self.whiteboard_page.set_visible(board.is_some());
+        if let Some(label) = &board {
+            self.whiteboard_label.set_label(label);
+        }
+        self.whiteboard_open
+            .set_visible(model.whiteboard_url().is_some());
+        drop(model);
+        self.refresh_more();
         self.refresh_pop_out();
+        let content = content || board.is_some();
         self.scroller.set_vexpand(!content);
         self.scroller.set_propagate_natural_height(content);
     }
@@ -2919,6 +3109,17 @@ impl CallWindow {
         }
         let camera_menu = gio::Menu::new();
         camera_menu.append_section(Some("Camera"), &cameras);
+        // Rusty Teams' camera menu: Effects, then Background.
+        let effects = gio::Menu::new();
+        for (label, name) in EFFECT_ITEMS {
+            effects.append(Some(label), Some(&format!("call.{name}")));
+        }
+        camera_menu.append_section(Some("Effects"), &effects);
+        let background = gio::Menu::new();
+        background.append(Some(effects::NONE), Some("call.background::none"));
+        background.append(Some(effects::BLUR), Some("call.background::blur"));
+        background.append(Some("Choose Background…"), Some("call.choose-background"));
+        camera_menu.append_section(Some("Background"), &background);
 
         let share_menu = gio::Menu::new();
         let sources = gio::Menu::new();
