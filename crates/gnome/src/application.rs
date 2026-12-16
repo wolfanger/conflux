@@ -632,7 +632,10 @@ fn show_about(state: &State) {
         .build();
     about.add_credit_section(
         Some("Based on"),
-        &["Rusty Teams by Daniel Däschle and contributors https://github.com/danieldaeschle/rusty-teams"],
+        &[&format!(
+            "{} by Daniel Däschle and contributors https://github.com/danieldaeschle/rusty-teams",
+            crate::BASED_ON
+        )],
     );
     about.present(parent(state).as_ref());
 }

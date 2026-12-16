@@ -42,4 +42,11 @@
     <control>keyboard</control>
     <control>touch</control>
   </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-16">
+      <description>
+        <p>The first Conflux release, based on Rusty Teams 0.10.0.</p>
+      </description>
+    </release>
+  </releases>
 </component>

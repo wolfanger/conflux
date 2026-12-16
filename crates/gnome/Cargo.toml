@@ -2,7 +2,7 @@
 name = "conflux"
 description = "Conflux: an unofficial Microsoft Teams client for GNOME (GTK 4 + libadwaita)"
 edition.workspace = true
-version.workspace = true
+version = "0.1.0"
 license.workspace = true
 publish.workspace = true
 

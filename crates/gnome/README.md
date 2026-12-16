@@ -290,6 +290,10 @@ git merge upstream/main       # backend fixes; conflicts stay in README.md and A
 cargo test -p conflux
 ```
 
+Conflux has its own version (`version` in `Cargo.toml`, a `<release>` in the metainfo for each
+one), separate from Rusty Teams' workspace version. After merging an upstream release, update
+`BASED_ON` in `src/main.rs`; the About dialog shows it.
+
 The application id is `io.github.wolfanger.Conflux`: `APP_ID` in `src/main.rs`, the file names
 in `data/`, and `install.sh`. Until 2026-12-15 the app was Teams RS (`io.github.teamsrsgnome.TeamsRs`,
 program and folders `teams-rs-gnome`). On its first start under the new name, Conflux moves the

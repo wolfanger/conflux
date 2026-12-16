@@ -27,6 +27,9 @@ pub const APP_ID: &str = "io.github.wolfanger.Conflux";
 pub const APP_NAME: &str = "Conflux";
 /// The project name: binary, folders and the sign-in browser profile use it.
 pub const PROJECT: &str = "conflux";
+/// The Rusty Teams release whose backend Conflux is built on. Conflux has its own version
+/// (crates/gnome/Cargo.toml); update this when merging a new upstream release.
+pub const BASED_ON: &str = "Rusty Teams 0.10.0";
 
 #[derive(Parser, Debug, Clone)]
 #[command(
