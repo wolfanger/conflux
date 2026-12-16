@@ -50,6 +50,7 @@ impl Library {
         toolbar.add_top_bar(&view.search.bar);
         toolbar.set_content(Some(&view.content));
         toolbar.add_bottom_bar(&view.actions);
+        view.search.capture_keys(&toolbar);
         let page = adw::NavigationPage::builder()
             .title(&entry.name)
             .child(&toolbar)
@@ -114,8 +115,8 @@ struct FolderView {
     failed: adw::StatusPage,
     list: adw::PreferencesPage,
     group: RefCell<Option<adw::PreferencesGroup>>,
-    /// The folder's entries as listed, each with what a search finds it by.
-    entries: RefCell<Vec<(DriveEntry, String)>>,
+    /// The folder's rows as listed, each with what a search finds it by.
+    rows: RefCell<Vec<(adw::ActionRow, String)>>,
     search: Search,
     /// Counts loads, so an older answer does not overwrite a newer one.
     generation: Cell<u64>,
@@ -224,7 +225,7 @@ impl FolderView {
             failed,
             list,
             group: RefCell::default(),
-            entries: RefCell::default(),
+            rows: RefCell::default(),
             search,
             generation: Cell::new(0),
             listed_at: Cell::new(None),
@@ -242,10 +243,8 @@ impl FolderView {
         }
         let weak = Rc::downgrade(&view);
         view.search.entry.connect_search_changed(move |_| {
-            if let Some(view) = weak.upgrade()
-                && let Some(library) = view.library.upgrade()
-            {
-                view.render(&library.context);
+            if let Some(view) = weak.upgrade() {
+                view.render();
             }
         });
         let weak = Rc::downgrade(&view);
@@ -343,6 +342,9 @@ impl FolderView {
     }
 
     fn show(self: &Rc<Self>, context: &Ctx, entries: Vec<DriveEntry>) {
+        if let Some(group) = self.group.take() {
+            self.list.remove(&group);
+        }
         // Graph may leave a child's drive out of its parent reference: it is the folder's.
         let drive_id = self
             .folder
@@ -355,45 +357,43 @@ impl FolderView {
                 entry.drive_id.clone_from(&drive_id);
             }
         }
-        *self.entries.borrow_mut() = entries
-            .into_iter()
+        // Each row is made once; the search only shows or hides rows.
+        let group = adw::PreferencesGroup::new();
+        let now = chrono::Local::now();
+        let rows = entries
+            .iter()
             .map(|entry| {
-                let text = files::entry_search_text(&entry);
-                (entry, text)
+                let row = self.row(context, entry, now);
+                group.add(&row);
+                (row, files::entry_search_text(entry))
             })
             .collect();
+        *self.rows.borrow_mut() = rows;
+        self.list.add(&group);
+        *self.group.borrow_mut() = Some(group);
         self.stack.set_visible_child_name("items");
-        self.render(context);
+        self.render();
     }
 
-    /// The listed entries the search finds, as rows.
-    fn render(self: &Rc<Self>, context: &Ctx) {
+    /// Shows the rows the search finds.
+    fn render(&self) {
         if !self.listed() {
             return;
         }
-        if let Some(group) = self.group.take() {
-            self.list.remove(&group);
-        }
-        let entries = self.entries.borrow();
-        if entries.is_empty() {
+        let rows = self.rows.borrow();
+        if rows.is_empty() {
             self.stack.set_visible_child_name("empty");
             return;
         }
         let query = self.search.query();
-        let group = adw::PreferencesGroup::new();
-        let now = chrono::Local::now();
         let mut found = false;
-        for (entry, _) in entries.iter().filter(|(_, text)| query.finds(text)) {
-            group.add(&self.row(context, entry, now));
-            found = true;
+        for (row, text) in rows.iter() {
+            let visible = query.finds(text);
+            row.set_visible(visible);
+            found |= visible;
         }
-        if !found {
-            self.stack.set_visible_child_name("no-results");
-            return;
-        }
-        self.list.add(&group);
-        *self.group.borrow_mut() = Some(group);
-        self.stack.set_visible_child_name("items");
+        self.stack
+            .set_visible_child_name(if found { "items" } else { "no-results" });
     }
 
     fn row(
@@ -673,12 +673,18 @@ pub fn show(context: &Ctx, parent: &impl IsA<gtk::Widget>, target: &super::Targe
     toolbar.add_top_bar(&root.search.bar);
     toolbar.set_content(Some(&pages));
     toolbar.add_bottom_bar(&root.actions);
+    root.search.capture_keys(&toolbar);
     {
-        let (toolbar, root) = (toolbar.clone(), Rc::downgrade(&root));
+        // The switch is inside the toolbar: it holds it and the pages weakly.
+        let (toolbar, pages, root) = (toolbar.downgrade(), pages.downgrade(), Rc::downgrade(&root));
         scope.connect_active_name_notify(move |scope| {
             let library = scope.active_name().as_deref() != Some("messages");
-            pages.set_visible_child_name(if library { "library" } else { "messages" });
-            toolbar.set_reveal_bottom_bars(library);
+            if let Some(pages) = pages.upgrade() {
+                pages.set_visible_child_name(if library { "library" } else { "messages" });
+            }
+            if let Some(toolbar) = toolbar.upgrade() {
+                toolbar.set_reveal_bottom_bars(library);
+            }
             if let Some(root) = root.upgrade() {
                 root.search.set_placeholder(if library {
                     SEARCH_FOLDER

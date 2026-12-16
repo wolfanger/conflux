@@ -218,15 +218,30 @@ fn link_menu(
     download: Option<Box<dyn Fn()>>,
 ) -> gtk::MenuButton {
     let actions = gio::SimpleActionGroup::new();
+    // The widget owns these actions: they hold it weakly, or it would never be freed.
     let browser = gio::SimpleAction::new("open-in-browser", None);
     {
-        let (url, widget) = (url.to_owned(), widget.clone().upcast::<gtk::Widget>());
-        browser.connect_activate(move |_, _| open_in_browser(&widget, &url));
+        let (url, widget) = (
+            url.to_owned(),
+            widget.upcast_ref::<gtk::Widget>().downgrade(),
+        );
+        browser.connect_activate(move |_, _| {
+            if let Some(widget) = widget.upgrade() {
+                open_in_browser(&widget, &url);
+            }
+        });
     }
     let copy = gio::SimpleAction::new("copy-link", None);
     {
-        let (url, widget) = (url.to_owned(), widget.clone().upcast::<gtk::Widget>());
-        copy.connect_activate(move |_, _| widget.clipboard().set_text(&url));
+        let (url, widget) = (
+            url.to_owned(),
+            widget.upcast_ref::<gtk::Widget>().downgrade(),
+        );
+        copy.connect_activate(move |_, _| {
+            if let Some(widget) = widget.upgrade() {
+                widget.clipboard().set_text(&url);
+            }
+        });
     }
     actions.add_action(&browser);
     actions.add_action(&copy);
@@ -427,13 +442,16 @@ pub(super) const SHARED_SCAN: usize = 5000;
 const EMPTY_SHARED: &str = "No files or links shared here yet.";
 pub(super) const SHARED_WIDTH: i32 = 520;
 pub(super) const SHARED_HEIGHT: i32 = 580;
-/// The search's own texts: Teams' Shared tab has no keyword search yet.
+/// The search's own texts: Microsoft's support pages describe searching the Shared tab, but its
+/// strings are not in the sources Conflux follows (its keyword search was announced as coming,
+/// MC800850 and MC1025217).
 pub(super) const SEARCH_SHARED: &str = "Search files and links";
 const NO_RESULTS: &str = "No Results Found";
 const NO_RESULTS_HINT: &str = "Try a different search";
 
 /// A list's search, the GNOME way: the header bar's button (Ctrl+F) shows the bar and its entry;
-/// Escape hides it and clears what was typed.
+/// Escape hides it and clears what was typed. With `capture_keys`, typing anywhere in the page
+/// searches, and Escape from the list closes the search before the dialog.
 pub(super) struct Search {
     pub button: gtk::ToggleButton,
     pub bar: gtk::SearchBar,
@@ -477,6 +495,22 @@ impl Search {
 
     pub fn query(&self) -> files::Query {
         files::Query::new(&self.entry.text())
+    }
+
+    /// Text typed in `page` goes to the search, which opens for it; Escape there closes an
+    /// open search.
+    pub fn capture_keys(&self, page: &impl IsA<gtk::Widget>) {
+        self.bar.set_key_capture_widget(Some(page));
+        let keys = gtk::EventControllerKey::new();
+        let bar = self.bar.downgrade();
+        keys.connect_key_pressed(move |_, key, _, _| match bar.upgrade() {
+            Some(bar) if key == gdk::Key::Escape && bar.is_search_mode() => {
+                bar.set_search_mode(false);
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        });
+        page.add_controller(keys);
     }
 
     /// Down in the entry moves into `list` while it is shown: to its first row.
@@ -544,6 +578,7 @@ pub fn show_shared(context: &Ctx, parent: &impl IsA<gtk::Widget>, target: &super
     toolbar.add_top_bar(&search.bar);
     toolbar.add_top_bar(&filter);
     toolbar.set_content(Some(&stack));
+    search.capture_keys(&toolbar);
     let dialog = adw::Dialog::builder()
         .title(format!("Shared in {}", target.title))
         .content_width(SHARED_WIDTH)
@@ -569,15 +604,6 @@ pub(super) fn shared_in_messages(
             log::warn!("messages not read from the cache: {error}");
             Vec::new()
         });
-    let items: std::rc::Rc<Vec<(files::SharedItem, String)>> = std::rc::Rc::new(
-        files::shared_items(&records)
-            .into_iter()
-            .map(|item| {
-                let text = item.search_text();
-                (item, text)
-            })
-            .collect(),
-    );
     let channel = target.channel;
 
     let filter = adw::ToggleGroup::builder()
@@ -600,64 +626,70 @@ pub(super) fn shared_in_messages(
     stack.add_named(&empty, Some("empty"));
     stack.add_named(&no_results(), Some("no-results"));
 
-    let groups: std::rc::Rc<RefCell<Vec<adw::PreferencesGroup>>> = std::rc::Rc::default();
-    let fill = {
-        let (context, items, page, stack, groups) = (
-            context.clone(),
-            items.clone(),
-            page.clone(),
-            stack.clone(),
-            groups.clone(),
-        );
-        move |filter: files::Filter, query: &files::Query| {
-            for group in groups.borrow_mut().drain(..) {
-                page.remove(&group);
-            }
-            let today = chrono::Local::now().date_naive();
-            let now = chrono::Local::now();
-            let mut current: Option<(&str, adw::PreferencesGroup)> = None;
-            let shown = items
-                .iter()
-                .filter(|(item, text)| item.matches(filter) && query.finds(text))
-                .map(|(item, _)| item);
-            for item in shown {
-                let label = files::group_label(item.created_at, today);
-                if current.as_ref().is_none_or(|(shown, _)| *shown != label) {
-                    let group = adw::PreferencesGroup::builder().title(label).build();
-                    page.add(&group);
-                    groups.borrow_mut().push(group.clone());
-                    current = Some((label, group));
-                }
-                if let Some((_, group)) = &current {
-                    group.add(&shared_row(&context, item, channel, now));
-                }
-            }
-            stack.set_visible_child_name(match (groups.borrow().is_empty(), query.is_empty()) {
-                (false, _) => "items",
-                (true, true) => "empty",
-                (true, false) => "no-results",
-            });
+    // Each row is made once, in its group; the switch and the search only show or hide rows.
+    type Rows = Vec<(adw::ActionRow, files::SharedItem, String)>;
+    let mut groups: Vec<(&str, adw::PreferencesGroup, Rows)> = Vec::new();
+    let now = chrono::Local::now();
+    for item in files::shared_items(&records) {
+        let label = files::group_label(item.created_at, now.date_naive());
+        if groups.last().is_none_or(|(shown, _, _)| *shown != label) {
+            let group = adw::PreferencesGroup::builder().title(label).build();
+            page.add(&group);
+            groups.push((label, group, Vec::new()));
         }
-    };
+        let row = shared_row(context, &item, channel, now);
+        let text = item.search_text();
+        if let Some((_, group, rows)) = groups.last_mut() {
+            group.add(&row);
+            rows.push((row, item, text));
+        }
+    }
+    stack.set_visible_child_name(if groups.is_empty() { "empty" } else { "items" });
+
+    // Only while the list is shown: a channel's "In Library" types into the same search.
     let refill = {
-        let (filter, entry) = (filter.downgrade(), entry.downgrade());
+        let (filter, entry, stack) = (filter.downgrade(), entry.downgrade(), stack.downgrade());
         move || {
-            let (Some(filter), Some(entry)) = (filter.upgrade(), entry.upgrade()) else {
+            let (Some(filter), Some(entry), Some(stack)) =
+                (filter.upgrade(), entry.upgrade(), stack.upgrade())
+            else {
                 return;
             };
+            if !stack.is_mapped() {
+                return;
+            }
             let shown = match filter.active_name().as_deref() {
                 Some("files") => files::Filter::Files,
                 Some("links") => files::Filter::Links,
                 _ => files::Filter::All,
             };
-            fill(shown, &files::Query::new(&entry.text()));
+            let query = files::Query::new(&entry.text());
+            let mut found = false;
+            for (_, group, rows) in &groups {
+                let mut in_group = false;
+                for (row, item, text) in rows {
+                    let visible = item.matches(shown) && query.finds(text);
+                    row.set_visible(visible);
+                    in_group |= visible;
+                }
+                group.set_visible(in_group);
+                found |= in_group;
+            }
+            stack.set_visible_child_name(match (found, query.is_empty()) {
+                (true, _) => "items",
+                (false, true) => "empty",
+                (false, false) => "no-results",
+            });
         }
     };
-    refill();
     let refill = std::rc::Rc::new(refill);
     {
         let refill = refill.clone();
         filter.connect_active_name_notify(move |_| refill());
+    }
+    {
+        let refill = refill.clone();
+        stack.connect_map(move |_| refill());
     }
     entry.connect_search_changed(move |_| refill());
     (filter, stack)

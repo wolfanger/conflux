@@ -59,14 +59,17 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   Office documents on https); others, such as files or shares, are refused with a toast
 - Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,
   in "This week" and "Earlier", downloading like the cards. Its search (the header's search
-  button or Ctrl+F; Escape closes and clears it) narrows the list as you type, together with
+  button, Ctrl+F, or just typing in the dialog) narrows the list as you type, together with
   All, Files and Links: by the file's name, the link's address and preview title, who shared it,
-  the post and the message's text, without regard to case or accents, every word typed. Down
-  moves from the search into the list. Teams documents search in the Shared tab ("Search for
-  messages and more in Microsoft Teams" on support.microsoft.com); its keyword search there was
-  announced as coming (MC800850, MC1025217). What is searched is what the dialog lists: the
-  newest 5000 messages in the cache. Older messages Conflux has not loaded yet (scroll back in
-  the conversation to load them) are neither listed nor searched
+  the post and the message's whole text, without regard to case or accents (Latin, Greek and
+  Cyrillic; other scripts' marks count), every word typed. Down moves from the search into the
+  list; typing there goes on in the search. Escape closes and clears the search, also from the
+  list; the next Escape closes the dialog. Microsoft's support page "Search for messages and
+  more in Microsoft Teams" says the Shared tab can be searched; the message center announced
+  its keyword search as coming (MC800850, MC1025217), and its texts are not known here, so
+  Conflux's are its own. What is searched is what the dialog lists: the newest 5000 messages
+  in the cache. Older messages Conflux has not loaded yet (scroll back in the conversation to
+  load them) are neither listed nor searched
 - A channel's files, its SharePoint library (Teams' Files tab), in the same dialog: "In Library"
   (the default) next to "In Messages". Folders first, then files, with when, by whom and the size
   or item count; a folder opens as a page of its own with a back button. A file downloads like a

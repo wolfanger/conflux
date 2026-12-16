@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use gtk::glib::Unichar;
 use store::MessageRecord;
 use teams_core::{DriveEntry, FileCard, FileKind, LibraryFile};
 
@@ -183,14 +182,27 @@ impl SharedItem {
     }
 }
 
-/// Text as a search compares it: without case and accents, so "resume" finds "Résumé" and
-/// "strasse" finds "Straße".
+/// Text as a search compares it: without case and accents, so "resume" finds "Résumé", "lodz"
+/// finds "Łódź" and "strasse" finds "Straße". Only the accents of the Latin, Greek and Cyrillic
+/// letters go (Combining Diacritical Marks); other scripts' marks, such as Hindi vowel signs,
+/// stay.
 pub fn fold(text: &str) -> String {
     let decomposed = gtk::glib::normalize(text, gtk::glib::NormalizeMode::All);
-    gtk::glib::casefold(decomposed)
-        .chars()
-        .filter(|character| !character.is_mark())
-        .collect()
+    let mut folded = String::new();
+    for character in gtk::glib::casefold(decomposed).chars() {
+        match character {
+            '\u{300}'..='\u{36f}' => {}
+            'ø' => folded.push('o'),
+            'ł' => folded.push('l'),
+            'đ' => folded.push('d'),
+            'ı' => folded.push('i'),
+            'æ' => folded.push_str("ae"),
+            'œ' => folded.push_str("oe"),
+            'ß' => folded.push_str("ss"),
+            _ => folded.push(character),
+        }
+    }
+    gtk::glib::normalize(folded, gtk::glib::NormalizeMode::DefaultCompose).into()
 }
 
 /// What a search looks through, folded once: one field per line, so no word spans two.
@@ -269,7 +281,7 @@ pub fn shared_items(records: &[MessageRecord]) -> Vec<SharedItem> {
         };
         let label = post_label(root);
         let author = record.sender_name.clone().unwrap_or_default();
-        let message_text = teams_core::preview_text(&record.body_html).unwrap_or_default();
+        let message_text = teams_core::readable_text(record);
         let preview = teams_core::link_preview(record);
         items.extend(contents.into_iter().map(|content| {
             let link_title = match &content {
@@ -644,6 +656,25 @@ mod tests {
     }
 
     #[test]
+    fn letters_without_a_combining_accent_fold_too() {
+        assert_eq!(fold("Łódź"), "lodz");
+        assert_eq!(fold("Søren Ærø"), "soren aero");
+        assert_eq!(fold("Đorđe Œuvre Işık"), "dorde oeuvre isik");
+        assert!(Query::new("lodz").finds(&search_text(["Łódź-Plan.pdf"])));
+    }
+
+    #[test]
+    fn other_scripts_keep_their_marks() {
+        // Hindi vowel signs and Japanese voicing marks are part of the letter.
+        assert_eq!(fold("हिन्दी"), "हिन्दी");
+        assert_eq!(fold("ガイド"), "ガイド");
+        let hindi = search_text(["हिन्दी-योजना.docx"]);
+        assert!(Query::new("हिन्दी").finds(&hindi));
+        assert!(!Query::new("हन्द").finds(&hindi));
+        assert!(!Query::new("カイ").finds(&search_text(["ガイド.pdf"])));
+    }
+
+    #[test]
     fn every_word_of_a_search_must_be_found_in_any_field() {
         let text = search_text(["Rollout-Plan.pdf", "Mei Lin"]);
         assert!(Query::new("plan mei").finds(&text));
@@ -681,7 +712,13 @@ mod tests {
             "[]",
         );
         linked.links_json = preview.links_json();
-        let mut planned = record("1", 1, "<p>Budget for the Q4 launch</p>", PLAN_PDF);
+        let long = "word ".repeat(60);
+        let mut planned = record(
+            "1",
+            1,
+            &format!("<p>Budget for the Q4 launch. {long}Signed off by finance.</p>"),
+            PLAN_PDF,
+        );
         planned.sender_name = Some("Tomás Díaz".to_owned());
         let items = shared_items(&[planned, linked]);
         let [link, file] = &items[..] else {
@@ -698,6 +735,8 @@ mod tests {
         assert!(finds(file, "tomas"));
         assert!(finds(file, "DIAZ plan"));
         assert!(finds(file, "budget launch"));
+        // Words after the first 200 characters count as well.
+        assert!(finds(file, "finance"));
         assert!(!finds(file, "github"));
         // The file's own address is not searched: every library link holds the same words.
         assert!(!finds(file, "example.com"));
