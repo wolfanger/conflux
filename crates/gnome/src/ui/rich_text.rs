@@ -204,13 +204,64 @@ pub fn html_of(mut lines: Vec<DraftLine>) -> String {
     Draft::from_lines(&lines).to_html()
 }
 
+/// A mention as the box holds it: its text, its person, its line and the character of that
+/// line's content its "@" is.
+pub struct MentionRun {
+    pub text: String,
+    pub input: MentionInput,
+    pub line: usize,
+    pub column: usize,
+}
+
 /// The people the mention runs name, in their order: Teams matches them in order. A run that
 /// no longer spells its person's "@Name" (edited inside) is plain text.
-pub fn mentions_of(runs: &[(String, MentionInput)]) -> Vec<MentionInput> {
+///
+/// While editing (`edited` holds the box's lines), each mention is tied to its own "@Name", so a
+/// name also written as plain text cannot take its place, as Rusty Teams' composer does
+/// (`MentionInput::at_offset`, #754).
+pub fn mentions_of(runs: &[MentionRun], edited: Option<&[DraftLine]>) -> Vec<MentionInput> {
+    let draft = edited.map(Draft::from_lines);
     runs.iter()
-        .filter(|(text, input)| text.strip_prefix('@') == Some(input.text.as_str()))
-        .map(|(_, input)| input.clone())
+        .filter(|run| run.text.strip_prefix('@') == Some(run.input.text.as_str()))
+        .filter_map(|run| {
+            let Some(draft) = &draft else {
+                return Some(run.input.clone());
+            };
+            let content = draft.content_range(run.line);
+            let at = draft.text()[content.clone()]
+                .char_indices()
+                .nth(run.column)
+                .map_or(content.end, |(at, _)| content.start + at);
+            run.input.clone().at_offset(draft, at)
+        })
         .collect()
+}
+
+/// Where each mention goes in `lines`: its line and the characters of that line's content it
+/// takes. A mention from an edit ([`body_of`]) finds its own "@Name" even after the same name in
+/// plain text; any other takes the first "@Name" after the mention before (Rusty Teams #754).
+pub fn place_mentions<'a>(
+    lines: &[DraftLine],
+    mentions: &'a [MentionInput],
+) -> Vec<(usize, Range<usize>, &'a MentionInput)> {
+    let draft = Draft::from_lines(lines);
+    let mut cursor = 0;
+    let mut placed = Vec::new();
+    for input in mentions {
+        let Some(range) = input.draft_range(&draft, cursor) else {
+            continue;
+        };
+        cursor = range.end;
+        let Some((line, content)) = (0..lines.len())
+            .map(|line| (line, draft.content_range(line)))
+            .find(|(_, content)| content.start <= range.start && range.end <= content.end)
+        else {
+            continue;
+        };
+        let chars = |byte: usize| draft.text()[content.start..byte].chars().count();
+        placed.push((line, chars(range.start)..chars(range.end), input));
+    }
+    placed
 }
 
 /// The lines the box shows for a body's HTML.
@@ -266,11 +317,12 @@ pub fn body_of(record: &store::MessageRecord) -> Option<Body> {
     {
         return None;
     }
-    let draft = Draft::from_spans(&spans).trimmed();
+    // Each mention keeps which "@Name" it is (Rusty Teams #754).
+    let (draft, mentions) =
+        Draft::from_spans_with_user_mentions(&spans, &teams_core::mentions(record));
     if !supported(&draft) {
         return None;
     }
-    let mentions = teams_core::user_mention_inputs(record);
     Some(Body {
         html: draft.to_html(),
         mentions,
@@ -487,16 +539,25 @@ pub fn read(
     buffer: &gtk::TextBuffer,
     links: &HashMap<String, String>,
     mentions: &HashMap<String, MentionInput>,
+    editing: bool,
 ) -> Body {
-    let mut lines = Vec::new();
-    let mut mention_runs: Vec<(String, MentionInput)> = Vec::new();
-    // The mention being read: its tag, its text, and the formats of its first character.
-    let mut run: Option<(String, String, Vec<Format>)> = None;
-    let mut flush = |run: &mut Option<(String, String, Vec<Format>)>| {
-        if let Some((tag, text, _)) = run.take()
+    let mut lines: Vec<DraftLine> = Vec::new();
+    // The list marker's characters on each line.
+    let mut markers = Vec::new();
+    let mut mention_runs: Vec<MentionRun> = Vec::new();
+    // The mention being read: its tag, its text, the formats of its first character, and the
+    // character of the line it starts at.
+    let mut run: Option<(String, String, Vec<Format>, usize)> = None;
+    let mut flush = |run: &mut Option<(String, String, Vec<Format>, usize)>, line: usize| {
+        if let Some((tag, text, _, column)) = run.take()
             && let Some(input) = mentions.get(&tag)
         {
-            mention_runs.push((text, input.clone()));
+            mention_runs.push(MentionRun {
+                text,
+                input: input.clone(),
+                line,
+                column,
+            });
         }
     };
     for index in 0..buffer.line_count() {
@@ -514,14 +575,15 @@ pub fn read(
                     .and_then(|name| links.get(name.as_str()).cloned())
             });
             let mention = mention_at(&iter);
-            if run.as_ref().map(|(tag, _, _)| tag) != mention.as_ref() {
-                flush(&mut run);
-                run = mention.map(|tag| (tag, String::new(), formats_at(&iter)));
+            if run.as_ref().map(|(tag, ..)| tag) != mention.as_ref() {
+                flush(&mut run, lines.len());
+                let column = text.chars().count();
+                run = mention.map(|tag| (tag, String::new(), formats_at(&iter), column));
             }
             // A mention is sent as plain "@Name" in one format (Teams matches the text), so it
             // takes the formats of its first character and no link.
             let style = match run.as_mut() {
-                Some((_, text, formats)) => {
+                Some((_, text, formats, _)) => {
                     text.push(character);
                     Style {
                         formats: formats.clone(),
@@ -539,12 +601,19 @@ pub fn read(
                 break;
             }
         }
-        flush(&mut run);
-        lines.push(draft_line(&text, &styles, quote));
+        flush(&mut run, lines.len());
+        let line = draft_line(&text, &styles, quote);
+        markers.push(text.chars().count() - line.content.chars().count());
+        lines.push(line);
     }
+    // Columns count from the line's content, after a list marker.
+    for run in &mut mention_runs {
+        run.column = run.column.saturating_sub(markers[run.line]);
+    }
+    let mentions = mentions_of(&mention_runs, editing.then_some(lines.as_slice()));
     Body {
         html: html_of(lines),
-        mentions: mentions_of(&mention_runs),
+        mentions,
     }
 }
 
@@ -558,6 +627,8 @@ pub fn write(
     buffer.set_text("");
     let lines = lines_of_html(&body.html);
     let mut quoted = Vec::new();
+    // Where each line's content starts in the box, after its list marker.
+    let mut starts = Vec::with_capacity(lines.len());
     for (index, line) in lines.iter().enumerate() {
         if index > 0 {
             buffer.insert(&mut buffer.end_iter(), "\n");
@@ -574,6 +645,7 @@ pub fn write(
         }
         buffer.insert(&mut buffer.end_iter(), &marker);
         let start = buffer.end_iter().offset();
+        starts.push(start);
         buffer.insert(&mut buffer.end_iter(), &line.content);
         let offset = |byte: usize| start + line.content[..byte].chars().count() as i32;
         for mark in &line.marks {
@@ -591,22 +663,10 @@ pub fn write(
     for index in quoted {
         tag_line(buffer, QUOTE, index as i32);
     }
-    let mut from = buffer.start_iter();
-    for input in &body.mentions {
-        let spelled = format!("@{}", input.text);
-        let Some((start, end)) =
-            from.forward_search(&spelled, gtk::TextSearchFlags::TEXT_ONLY, None)
-        else {
-            continue;
-        };
-        let (start, end) = (start.offset(), end.offset());
+    for (line, range, input) in place_mentions(&lines, &body.mentions) {
+        let at = |column: usize| buffer.iter_at_offset(starts[line] + column as i32);
         let tag = mention_tag(buffer, mentions, input);
-        buffer.apply_tag(
-            &tag,
-            &buffer.iter_at_offset(start),
-            &buffer.iter_at_offset(end),
-        );
-        from = buffer.iter_at_offset(end);
+        buffer.apply_tag(&tag, &at(range.start), &at(range.end));
     }
 }
 
@@ -718,11 +778,103 @@ mod tests {
     #[test]
     fn mentions_follow_the_runs_that_still_spell_a_name() {
         let ana = MentionInput::user("demo-ana", "Ana Costa");
-        let runs = vec![
-            ("@Ana Costa".to_owned(), ana.clone()),
-            ("@Ana Cos".to_owned(), ana.clone()),
-        ];
-        assert_eq!(mentions_of(&runs), vec![ana]);
+        let run = |text: &str, column| MentionRun {
+            text: text.to_owned(),
+            input: ana.clone(),
+            line: 0,
+            column,
+        };
+        let runs = vec![run("@Ana Costa", 0), run("@Ana Cos", 14)];
+        assert_eq!(mentions_of(&runs, None), vec![ana]);
+    }
+
+    fn own_message(html: &str, mentions: &str) -> store::MessageRecord {
+        store::MessageRecord {
+            body_html: html.into(),
+            mentions_json: mentions.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Rusty Teams #754: "@Ada" typed as plain text before the real mentions does not take
+    /// their place, in the box and in what is sent.
+    #[test]
+    fn an_edit_keeps_each_mention_on_its_own_name() {
+        let record = own_message(
+            r#"<p>@Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at></p>"#,
+            r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+                {"user_id":"U2","name":"Bo","id":1,"target_id":"U2"}]"#,
+        );
+        let body = body_of(&record).expect("editable");
+        let lines = lines_of_html(&body.html);
+        let placed: Vec<_> = place_mentions(&lines, &body.mentions)
+            .into_iter()
+            .map(|(line, range, input)| (line, range, input.text.clone()))
+            .collect();
+        // "@Ada asked @Ada and @Bo asked @Bo": the second of each.
+        assert_eq!(
+            placed,
+            vec![(0, 11..15, "Ada".to_owned()), (0, 30..33, "Bo".to_owned())]
+        );
+
+        // The box saves what it holds: "@Ada " typed in front shifts everything.
+        let mut line = lines[0].clone();
+        line.content.insert_str(0, "@Ada ");
+        let run = |input: &MentionInput, column| MentionRun {
+            text: format!("@{}", input.text),
+            input: input.clone(),
+            line: 0,
+            column,
+        };
+        let runs = [run(&body.mentions[0], 16), run(&body.mentions[1], 35)];
+        let saved = mentions_of(&runs, Some(std::slice::from_ref(&line)));
+        let html = html_of(vec![line]);
+        let (sent, placed) = teams_core::apply_mentions(&html, &saved);
+        assert_eq!(
+            sent,
+            r#"@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+    }
+
+    /// A mention taken out while editing leaves the same name in plain text alone.
+    #[test]
+    fn a_mention_taken_out_leaves_the_plain_name_alone() {
+        let record = own_message(
+            r#"<p>@Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at></p>"#,
+            r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+                {"user_id":"U2","name":"Bo","id":1,"target_id":"U2"}]"#,
+        );
+        let body = body_of(&record).expect("editable");
+        let mut line = lines_of_html(&body.html)[0].clone();
+        line.content.truncate(line.content.len() - " @Bo".len());
+        let runs = [MentionRun {
+            text: "@Ada".to_owned(),
+            input: body.mentions[0].clone(),
+            line: 0,
+            column: 11,
+        }];
+        let saved = mentions_of(&runs, Some(std::slice::from_ref(&line)));
+        let (sent, placed) = teams_core::apply_mentions(&html_of(vec![line]), &saved);
+        assert_eq!(sent, r#"@Ada asked <at id="0">Ada</at> and @Bo asked"#);
+        assert_eq!(placed.len(), 1);
+    }
+
+    /// A mention in a list item is placed after the item's marker.
+    #[test]
+    fn mentions_in_list_items_are_placed_in_the_item() {
+        let record = own_message(
+            r#"<ul><li>ask <at id="0">Ada</at></li><li>@Ada again <at id="1">Ada</at></li></ul>"#,
+            r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+                {"user_id":"U1","name":"Ada","id":1,"target_id":"U1"}]"#,
+        );
+        let body = body_of(&record).expect("editable");
+        let lines = lines_of_html(&body.html);
+        let placed: Vec<_> = place_mentions(&lines, &body.mentions)
+            .into_iter()
+            .map(|(line, range, _)| (line, range))
+            .collect();
+        assert_eq!(placed, vec![(0, 4..8), (1, 11..15)]);
     }
 
     #[test]

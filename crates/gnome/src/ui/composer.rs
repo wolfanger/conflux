@@ -677,6 +677,7 @@ impl Composer {
             &self.view.buffer(),
             &self.links.borrow(),
             &self.mentions.borrow(),
+            matches!(*self.mode.borrow(), Mode::Edit { .. }),
         )
     }
 
