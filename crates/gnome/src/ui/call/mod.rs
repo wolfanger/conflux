@@ -2,6 +2,7 @@
 //! notification and ringtone, and the saved microphone and speaker. One call at a time.
 
 mod captions;
+mod health;
 mod join;
 pub mod model;
 pub mod push_to_talk;

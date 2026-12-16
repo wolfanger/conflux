@@ -1,0 +1,380 @@
+//! Call health, as Rusty Teams shows it (`crates/app/src/views/call_health.rs`, rules and texts
+//! from `crates/app-call-model/src/health.rs`, strings `calls.health.*` and `calls.model.*` in
+//! `crates/app-base/locales/en.yml`): signal bars and a shield in the call's header once the
+//! engine measured the network, a popover with the figures, and a banner while the network is
+//! unstable. The engine sends a measurement every two seconds and decides the level itself
+//! (`calling::health::QualityTracker`: poor after five seconds of 5 % loss, 400 ms round trip or
+//! 30 ms jitter, bad after five seconds of 10 % loss or 500 ms, one step better after ten good
+//! seconds). Rusty's second banner, for an overloaded computer, offers to turn off video effects,
+//! which this app does not have, so it is left out.
+
+use adw::prelude::*;
+use calling::{CallHealth, HealthSample, MediaPath, NetworkLevel};
+
+pub const TITLE: &str = "Call health";
+const NETWORK: &str = "Network";
+const ENCRYPTION: &str = "Encryption";
+const QUALITY: &str = "Quality";
+const SECURED: &str = "Secured by Teams encryption";
+const NETWORK_BANNER: &str = "Your network is unstable. Turning off incoming video may help.";
+const TURN_OFF_INCOMING: &str = "Turn Off Incoming Video";
+pub const TURN_ON_INCOMING: &str = "Turn On Incoming Video";
+const CLOSE: &str = "Close";
+/// The heights of the three signal bars, in pixels, as in Rusty Teams.
+const BAR_HEIGHTS: [i32; 3] = [6, 10, 14];
+const POPOVER_WIDTH: i32 = 320;
+
+/// The last measurement and the banner's state, as Rusty Teams' `HealthState`.
+#[derive(Debug, Clone)]
+pub struct HealthState {
+    pub latest: Option<CallHealth>,
+    /// You see the others' video: turned off from the banner, on again from the More menu.
+    pub incoming_video: bool,
+    banner_closed: bool,
+}
+
+impl Default for HealthState {
+    fn default() -> Self {
+        HealthState {
+            latest: None,
+            incoming_video: true,
+            banner_closed: false,
+        }
+    }
+}
+
+impl HealthState {
+    /// A closed banner comes back once the network was good again and turns bad another time.
+    pub fn apply(&mut self, health: CallHealth) {
+        if health.level == NetworkLevel::Good {
+            self.banner_closed = false;
+        }
+        self.latest = Some(health);
+    }
+
+    pub fn level(&self) -> NetworkLevel {
+        self.latest
+            .as_ref()
+            .map_or(NetworkLevel::Good, |health| health.level)
+    }
+
+    /// "Your network is unstable": while the network is poor or bad, incoming video is on and
+    /// you did not close the banner.
+    pub fn banner(&self) -> bool {
+        self.level() != NetworkLevel::Good && self.incoming_video && !self.banner_closed
+    }
+
+    pub fn close_banner(&mut self) {
+        self.banner_closed = true;
+    }
+}
+
+pub fn level_text(level: NetworkLevel) -> &'static str {
+    match level {
+        NetworkLevel::Good => "Good",
+        NetworkLevel::Poor => "Poor",
+        NetworkLevel::Bad => "Bad",
+    }
+}
+
+fn rate_text(kilobits_per_second: f64) -> String {
+    if kilobits_per_second >= 1000. {
+        format!("{:.1} Mbps", kilobits_per_second / 1000.)
+    } else {
+        format!("{kilobits_per_second:.0} kbps")
+    }
+}
+
+/// The network figures under Quality, in Rusty Teams' order.
+pub fn network_rows(sample: &HealthSample) -> [(&'static str, String); 5] {
+    [
+        ("Packet loss", format!("{:.1}%", sample.loss_percent)),
+        ("Round trip", format!("{:.0} ms", sample.round_trip_ms)),
+        ("Jitter", format!("{:.0} ms", sample.jitter_ms)),
+        ("Sent", rate_text(sample.sent_kbps)),
+        ("Received", rate_text(sample.received_kbps)),
+    ]
+}
+
+pub fn transport_text(health: &CallHealth) -> String {
+    match health.transport.srtp_cipher.as_str() {
+        "" => "Transport: DTLS-SRTP".to_owned(),
+        cipher => format!("Transport: DTLS-SRTP ({cipher})"),
+    }
+}
+
+/// Whether the media goes straight to the other person or through Teams' media server; nothing
+/// while the engine does not know yet.
+pub fn media_text(health: &CallHealth, peer_name: &str) -> Option<String> {
+    match health.path {
+        MediaPath::Direct => Some(format!("Media: direct to {peer_name}")),
+        MediaPath::Mixer => Some("Media: via Microsoft media server".to_owned()),
+        MediaPath::Pending => None,
+    }
+}
+
+fn level_class(level: NetworkLevel) -> &'static str {
+    match level {
+        NetworkLevel::Good => "good",
+        NetworkLevel::Poor => "poor",
+        NetworkLevel::Bad => "bad",
+    }
+}
+
+fn lit_bars(level: NetworkLevel) -> usize {
+    match level {
+        NetworkLevel::Good => BAR_HEIGHTS.len(),
+        NetworkLevel::Poor => 2,
+        NetworkLevel::Bad => 1,
+    }
+}
+
+/// The header button with its popover, and the banner under the header.
+pub struct HealthView {
+    pub button: gtk::MenuButton,
+    bars: gtk::Box,
+    bar_widgets: Vec<gtk::Box>,
+    quality: gtk::Label,
+    values: Vec<gtk::Label>,
+    encryption: adw::ActionRow,
+    pub banner: gtk::Box,
+}
+
+fn value_row(group: &adw::PreferencesGroup, title: &str) -> gtk::Label {
+    let value = gtk::Label::builder()
+        .css_classes(["numeric"])
+        .selectable(true)
+        .build();
+    let row = adw::ActionRow::builder().title(title).build();
+    row.add_suffix(&value);
+    group.add(&row);
+    value
+}
+
+impl HealthView {
+    pub fn new() -> HealthView {
+        let bars = gtk::Box::builder()
+            .spacing(2)
+            .valign(gtk::Align::Center)
+            .css_classes(["health-bars"])
+            .build();
+        let bar_widgets: Vec<gtk::Box> = BAR_HEIGHTS
+            .iter()
+            .map(|height| {
+                let bar = gtk::Box::builder()
+                    .height_request(*height)
+                    .valign(gtk::Align::End)
+                    .build();
+                bars.append(&bar);
+                bar
+            })
+            .collect();
+        let content = gtk::Box::builder().spacing(8).build();
+        content.append(&bars);
+        content.append(&gtk::Image::from_icon_name("security-high-symbolic"));
+
+        let network = adw::PreferencesGroup::builder().title(NETWORK).build();
+        let quality = value_row(&network, QUALITY);
+        let values = network_rows(&HealthSample::default())
+            .iter()
+            .map(|(title, _)| value_row(&network, title))
+            .collect();
+        let security = adw::PreferencesGroup::builder().title(ENCRYPTION).build();
+        let encryption = adw::ActionRow::builder()
+            .title(SECURED)
+            .subtitle_lines(0)
+            .subtitle_selectable(true)
+            .build();
+        encryption.add_prefix(&gtk::Image::from_icon_name("security-high-symbolic"));
+        security.add(&encryption);
+        let body = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(18)
+            .width_request(POPOVER_WIDTH)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        body.append(
+            &gtk::Label::builder()
+                .label(TITLE)
+                .xalign(0.0)
+                .css_classes(["title-4"])
+                .build(),
+        );
+        body.append(&network);
+        body.append(&security);
+        let popover = gtk::Popover::builder().child(&body).build();
+        let button = gtk::MenuButton::builder()
+            .child(&content)
+            .popover(&popover)
+            .tooltip_text(TITLE)
+            .visible(false)
+            .build();
+
+        let banner = gtk::Box::builder()
+            .spacing(12)
+            .visible(false)
+            .css_classes(["call-health-banner"])
+            .build();
+        banner.append(
+            &gtk::Label::builder()
+                .label(NETWORK_BANNER)
+                .wrap(true)
+                .xalign(0.0)
+                .hexpand(true)
+                .build(),
+        );
+        banner.append(
+            &gtk::Button::builder()
+                .label(TURN_OFF_INCOMING)
+                .valign(gtk::Align::Center)
+                .action_name("call.incoming-video")
+                .action_target(&false.to_variant())
+                .build(),
+        );
+        banner.append(
+            &gtk::Button::builder()
+                .icon_name("window-close-symbolic")
+                .tooltip_text(CLOSE)
+                .valign(gtk::Align::Center)
+                .action_name("call.close-health-banner")
+                .css_classes(["flat", "circular"])
+                .build(),
+        );
+        HealthView {
+            button,
+            bars,
+            bar_widgets,
+            quality,
+            values,
+            encryption,
+            banner,
+        }
+    }
+
+    /// Shows the latest measurement: the button appears with the first one, as in Rusty Teams.
+    pub fn refresh(&self, state: &HealthState, peer_name: &str) {
+        self.banner.set_visible(state.banner());
+        let Some(health) = &state.latest else {
+            self.button.set_visible(false);
+            return;
+        };
+        self.button.set_visible(true);
+        let level = state.level();
+        self.bars
+            .set_css_classes(&["health-bars", level_class(level)]);
+        for (index, bar) in self.bar_widgets.iter().enumerate() {
+            bar.set_css_classes(if index < lit_bars(level) {
+                &[]
+            } else {
+                &["off"]
+            });
+        }
+        self.button
+            .update_property(&[gtk::accessible::Property::Label(&format!(
+                "{TITLE}: {}",
+                level_text(level)
+            ))]);
+        self.quality.set_label(level_text(level));
+        for (label, (_, value)) in self.values.iter().zip(network_rows(&health.sample)) {
+            label.set_label(&value);
+        }
+        let lines: Vec<String> = [Some(transport_text(health)), media_text(health, peer_name)]
+            .into_iter()
+            .flatten()
+            .collect();
+        self.encryption.set_subtitle(&lines.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use calling::TransportDetails;
+
+    use super::*;
+
+    fn health(level: NetworkLevel, cipher: &str, path: MediaPath) -> CallHealth {
+        CallHealth {
+            level,
+            cpu_limited: false,
+            sample: HealthSample {
+                loss_percent: 7.24,
+                round_trip_ms: 310.4,
+                jitter_ms: 38.,
+                sent_kbps: 420.,
+                received_kbps: 1180.,
+                ..HealthSample::default()
+            },
+            transport: TransportDetails {
+                srtp_cipher: cipher.into(),
+                ..TransportDetails::default()
+            },
+            path,
+        }
+    }
+
+    #[test]
+    fn banner_shows_while_the_network_is_poor_and_comes_back_after_good() {
+        let mut state = HealthState::default();
+        assert!(!state.banner());
+        state.apply(health(NetworkLevel::Good, "", MediaPath::Direct));
+        assert!(!state.banner());
+        state.apply(health(NetworkLevel::Poor, "", MediaPath::Direct));
+        assert!(state.banner());
+        state.close_banner();
+        assert!(!state.banner());
+        state.apply(health(NetworkLevel::Bad, "", MediaPath::Direct));
+        assert!(
+            !state.banner(),
+            "a closed banner stays closed while it is bad"
+        );
+        state.apply(health(NetworkLevel::Good, "", MediaPath::Direct));
+        state.apply(health(NetworkLevel::Poor, "", MediaPath::Direct));
+        assert!(state.banner());
+        state.incoming_video = false;
+        assert!(!state.banner(), "no banner once incoming video is off");
+    }
+
+    #[test]
+    fn figures_are_written_as_rusty_teams_writes_them() {
+        let rows = network_rows(&health(NetworkLevel::Poor, "", MediaPath::Direct).sample);
+        let values: Vec<&str> = rows.iter().map(|(_, value)| value.as_str()).collect();
+        assert_eq!(values, ["7.2%", "310 ms", "38 ms", "420 kbps", "1.2 Mbps"]);
+        assert_eq!(rows[0].0, "Packet loss");
+        assert_eq!(rate_text(999.4), "999 kbps");
+        assert_eq!(rate_text(1000.), "1.0 Mbps");
+    }
+
+    #[test]
+    fn transport_and_media_lines() {
+        let direct = health(NetworkLevel::Good, "AEAD_AES_128_GCM", MediaPath::Direct);
+        assert_eq!(
+            transport_text(&direct),
+            "Transport: DTLS-SRTP (AEAD_AES_128_GCM)"
+        );
+        assert_eq!(
+            media_text(&direct, "Megan Bowen").as_deref(),
+            Some("Media: direct to Megan Bowen")
+        );
+        let mixer = health(NetworkLevel::Good, "", MediaPath::Mixer);
+        assert_eq!(transport_text(&mixer), "Transport: DTLS-SRTP");
+        assert_eq!(
+            media_text(&mixer, "").as_deref(),
+            Some("Media: via Microsoft media server")
+        );
+        assert_eq!(
+            media_text(&health(NetworkLevel::Good, "", MediaPath::Pending), ""),
+            None
+        );
+    }
+
+    #[test]
+    fn fewer_bars_light_up_as_the_network_gets_worse() {
+        assert_eq!(lit_bars(NetworkLevel::Good), 3);
+        assert_eq!(lit_bars(NetworkLevel::Poor), 2);
+        assert_eq!(lit_bars(NetworkLevel::Bad), 1);
+        assert_eq!(level_text(NetworkLevel::Poor), "Poor");
+    }
+}

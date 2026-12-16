@@ -184,6 +184,17 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   Rusty Teams' View Recap, which opens the Recap at that meeting; where the Recap does not list it
   (or in the chat beside a call), the recording opens in the browser, as Rusty Teams does.
   Clicked while the chat's recordings are still being listed, it waits for the list
+- Call health, as in Rusty Teams: once the engine measured the network (every two seconds),
+  signal bars and a shield show in the call's header; three grey bars on a good network, two
+  amber on a poor one, one red on a bad one (the engine's rules: poor after five seconds of 5 %
+  loss, 400 ms round trip or 30 ms jitter, bad after five seconds of 10 % loss or 500 ms, one
+  step better after ten good seconds). Clicking them opens Call health: Quality, Packet loss,
+  Round trip, Jitter, Sent and Received, and under Encryption "Secured by Teams encryption"
+  with the DTLS-SRTP cipher and the media path (direct to the other person, or via Microsoft's
+  media server). While the network is poor or bad a banner says "Your network is unstable.
+  Turning off incoming video may help." with Turn Off Incoming Video and Close; while incoming
+  video is off the More menu has Turn On Incoming Video. Rusty Teams' second banner (an
+  overloaded computer, Turn off effects) is left out: there are no video effects here
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -248,7 +259,8 @@ for a few seconds. In a demo meeting the second person shares a screen from 10 t
 6 seconds on. Live captions in a demo meeting show what the person talking says, word by
 word until the sentence is final. You organize the demo meetings, so Record and Transcribe starts
 a recording or transcription (after three seconds of "Starting…") and stops it, and the header
-follows. The Weekly sync chat's Recap has its last three meetings, a week apart, each with its
+follows. Every demo call measures a made-up network that is poor from 10 to 30 seconds in (every
+two minutes), so the amber bars and the unstable network banner show from about 16 to 40 seconds. The Weekly sync chat's Recap has its last three meetings, a week apart, each with its
 "Recording is ready" line in the chat: the oldest
 recorded only its sound and the older two expire within the week; a download writes a short note
 and Delete takes one out for the session. In Platform Team › General the "Sprint review" post is a running
@@ -322,7 +334,11 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   after `crates/app-call-model/src/share_view.rs`; `ui/call/share_stage.rs` draws it after
   `crates/app/src/views/{call_stage,call_pop_out}.rs`: the screen is an overlay child of a
   clipping `GtkOverlay` placed by `get-child-position`, so a zoom changes no size, and the
-  pop-out window takes the same widget while the stage shows Bring Back.
+  pop-out window takes the same widget while the stage shows Bring Back. `ui/call/health.rs`
+  is call health after `crates/app/src/views/call_health.rs` and
+  `crates/app-call-model/src/health.rs`: the banner's rules and the texts (tested), and the
+  header button with its popover and the banner; the level itself comes from the engine
+  (`calling::health`).
 - `recap.rs` holds the Recap's rules without GTK (labels, expiry, the transcript search, file
   names, the listing cache, the demo's recordings) after `crates/app-base/src/{recap,demo_recap}.rs`;
   `backend/recap.rs` reads and deletes through `chatsvc::Recap` and saves the files, and

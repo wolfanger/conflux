@@ -1,20 +1,22 @@
 //! Scripted calls for `--demo`: they ring, connect, show made-up audio levels, test-pattern
 //! video and someone talking, and answer mute, camera, sharing, hold, transfer, device switches,
 //! live captions (what the person talking says, word by word), starting and stopping a recording
-//! or transcription, and hangup like the engine does. The "Weekly sync" chat has a running meeting; a meeting
+//! or transcription, turning incoming video off and on, and hangup like the engine does. Every
+//! two seconds they measure a made-up network that turns poor for a while. The "Weekly sync" chat has a running meeting; a meeting
 //! joined by its ID waits in the lobby first. Nothing leaves the machine; no microphone, camera
 //! or screen is opened.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use calling::health::QualityTracker;
 use calling::video_frame::{VideoKey, bgra_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
-    AudioDevice, CallCommand, CallControl, CallHandle, CallState, CallUpdate, CameraDevice,
-    CaptionEntry, CaptionState, DeviceChoice, DeviceLists, EndReason, HoldState, MeetingRole,
-    MuteCommand, Progress, PublishedState, Reaction, RecordingKind, RosterEntry, ShareKind,
-    ShareSource, StopScope, call_channel,
+    AudioDevice, CallCommand, CallControl, CallHandle, CallHealth, CallState, CallUpdate,
+    CameraDevice, CaptionEntry, CaptionState, DeviceChoice, DeviceLists, EndReason, HealthSample,
+    HoldState, Limitation, MediaPath, MeetingRole, MuteCommand, Progress, PublishedState, Reaction,
+    RecordingKind, RosterEntry, ShareKind, ShareSource, StopScope, TransportDetails, call_channel,
 };
 
 use super::{CallInfo, CallKind, Person};
@@ -24,6 +26,14 @@ const RING_START: Duration = Duration::from_millis(900);
 const ANSWER_DELAY: Duration = Duration::from_millis(3200);
 const CONNECT_DELAY: Duration = Duration::from_millis(1200);
 const TICK: Duration = Duration::from_millis(100);
+const TICKS_PER_SECOND: u32 = 10;
+/// A network measurement every this many ticks: the engine's two seconds
+/// (`calling::diagnostics::STATS_SAMPLE_SECONDS`).
+const HEALTH_EVERY_TICKS: u32 = 2 * TICKS_PER_SECOND;
+/// The made-up network is poor from the first to the second of these seconds in every cycle, so
+/// the header's bars and the unstable network banner can be seen.
+const POOR_NETWORK_SECONDS: (u32, u32) = (10, 30);
+const NETWORK_CYCLE_SECONDS: u32 = 120;
 /// Ticks one person keeps talking before the next one (or a pause) follows.
 const TURN_TICKS: u32 = 28;
 /// In a group call the second person starts sharing a screen after this many ticks.
@@ -318,6 +328,8 @@ fn speech(tick: u32, seed: f32) -> f32 {
 
 struct Video {
     camera: bool,
+    /// You see the others' video (`CallCommand::SetIncomingVideo`).
+    incoming: bool,
     wanted: HashSet<String>,
     sharer: Option<String>,
 }
@@ -330,7 +342,7 @@ fn publish_video(control: &CallControl, info: &CallInfo, video: &Video, tick: u3
             .publish(VideoKey::LocalCamera, bgra_from_i420(frame));
     }
     for (index, person) in info.people.iter().enumerate() {
-        if has_video(info, index) && video.wanted.contains(&person.mri) {
+        if video.incoming && has_video(info, index) && video.wanted.contains(&person.mri) {
             let frame = pattern_frame(PatternKind::Camera, tick * 3 + (index as u32 + 1) * PHASE);
             control
                 .video
@@ -342,6 +354,63 @@ fn publish_video(control: &CallControl, info: &CallInfo, video: &Video, tick: u3
         control
             .video
             .publish(VideoKey::Screen, bgra_from_i420(frame));
+    }
+}
+
+/// Made-up network figures `second`s into the call, wobbling a little: poor for a while in every
+/// cycle (Rusty Teams' demo figures for a poor network), your camera and the others' video
+/// costing bandwidth.
+fn demo_health_sample(second: u32, camera: bool, incoming: bool) -> HealthSample {
+    let wobble = |speed: f64, seed: f64| (f64::from(second) * speed + seed).sin();
+    let sent = if camera {
+        1450. + 150. * wobble(0.7, 0.3)
+    } else {
+        38. + 4. * wobble(0.9, 0.1)
+    };
+    let received = if incoming {
+        2100. + 300. * wobble(0.5, 1.1)
+    } else {
+        45. + 5. * wobble(0.8, 2.)
+    };
+    let within = second % NETWORK_CYCLE_SECONDS;
+    if (POOR_NETWORK_SECONDS.0..POOR_NETWORK_SECONDS.1).contains(&within) {
+        HealthSample {
+            loss_percent: 7.2 + 1.2 * wobble(1.3, 0.5),
+            round_trip_ms: 340. + 30. * wobble(0.9, 1.7),
+            jitter_ms: 38. + 4. * wobble(1.1, 0.9),
+            sent_kbps: sent * 0.6,
+            received_kbps: received * 0.55,
+            limitation: Limitation::Bandwidth,
+        }
+    } else {
+        HealthSample {
+            loss_percent: 0.3 + 0.3 * wobble(1.3, 0.5),
+            round_trip_ms: 46. + 8. * wobble(0.9, 1.7),
+            jitter_ms: 6. + 2. * wobble(1.1, 0.9),
+            sent_kbps: sent,
+            received_kbps: received,
+            limitation: Limitation::None,
+        }
+    }
+}
+
+/// A measurement as the engine sends it: the level from the engine's own rules.
+fn demo_health(tracker: &mut QualityTracker, info: &CallInfo, sample: HealthSample) -> CallHealth {
+    let quality = tracker.observe(Instant::now(), &sample);
+    CallHealth {
+        level: quality.level,
+        cpu_limited: quality.cpu_limited,
+        sample,
+        transport: TransportDetails {
+            dtls_state: "Connected".to_owned(),
+            srtp_cipher: "AEAD_AES_128_GCM".to_owned(),
+            ..TransportDetails::default()
+        },
+        path: if info.kind == CallKind::Direct {
+            MediaPath::Direct
+        } else {
+            MediaPath::Mixer
+        },
     }
 }
 
@@ -359,6 +428,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let mut muted = info.kind == CallKind::Meeting;
     let mut video = Video {
         camera: info.video,
+        incoming: true,
         wanted: HashSet::new(),
         sharer: None,
     };
@@ -418,6 +488,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
     };
     let mut ticker = tokio::time::interval(TICK);
     let mut tick = 0u32;
+    let mut network = QualityTracker::default();
     let mut speaking: Option<String> = None;
     let mut held = false;
     let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
@@ -570,10 +641,26 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     end(&control, EndReason::Remote(calling::EndKind::Forwarded));
                     return;
                 }
+                Some(CallCommand::SetIncomingVideo(enabled)) => {
+                    video.incoming = enabled;
+                    if !enabled {
+                        for person in &info.people {
+                            let key = VideoKey::Person(person.mri.clone());
+                            control.video.forget(&key);
+                            control.send(CallUpdate::VideoStopped(key));
+                        }
+                    }
+                    control.send(CallUpdate::IncomingVideo(enabled));
+                }
                 Some(_) => {}
             },
             _ = ticker.tick() => {
                 tick += 1;
+                if tick.is_multiple_of(HEALTH_EVERY_TICKS) {
+                    let sample =
+                        demo_health_sample(tick / TICKS_PER_SECOND, video.camera, video.incoming);
+                    control.send(CallUpdate::Health(demo_health(&mut network, &info, sample)));
+                }
                 // A recording starts with its transcription, as Teams does; "Start Transcription
                 // Only" leaves the recording off.
                 if let Some((at, kind)) = recording_start
@@ -664,6 +751,29 @@ async fn run(mut control: CallControl, info: CallInfo) {
 mod tests {
     use super::*;
     use crate::calls::Person;
+
+    /// The made-up network turns poor by the engine's own rules a few seconds into its poor
+    /// phase, and good again ten seconds after it, so the banner shows and goes in a demo call.
+    #[test]
+    fn demo_network_turns_poor_and_recovers() {
+        let start = Instant::now();
+        let mut tracker = QualityTracker::default();
+        let levels: Vec<(u32, calling::NetworkLevel)> = (0..=60)
+            .step_by(2)
+            .map(|second| {
+                let sample = demo_health_sample(second, true, true);
+                let at = start + Duration::from_secs(u64::from(second));
+                (second, tracker.observe(at, &sample).level)
+            })
+            .collect();
+        let level_at = |second| levels.iter().find(|(at, _)| *at == second).unwrap().1;
+        assert_eq!(level_at(8), calling::NetworkLevel::Good);
+        assert_eq!(level_at(20), calling::NetworkLevel::Poor);
+        assert_eq!(level_at(30), calling::NetworkLevel::Poor);
+        assert_eq!(level_at(44), calling::NetworkLevel::Good);
+        let good = demo_health_sample(4, false, false);
+        assert!(good.loss_percent >= 0. && good.sent_kbps < 100. && good.received_kbps < 100.);
+    }
 
     fn info(kind: CallKind) -> CallInfo {
         CallInfo {

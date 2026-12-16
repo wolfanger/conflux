@@ -351,6 +351,36 @@ popover .presence-dot.offline {
   background-color: color-mix(in srgb, var(--accent-bg-color) 12%, transparent);
 }
 
+/* Call health in the call's header: three signal bars, fewer and amber or red on a poor or bad
+   network, as in Rusty Teams. */
+.health-bars > box {
+  min-width: 3px;
+  border-radius: 1px;
+  background-color: currentColor;
+}
+
+.health-bars > box.off {
+  opacity: 0.3;
+}
+
+.health-bars.good {
+  opacity: 0.7;
+}
+
+.health-bars.poor {
+  color: var(--warning-color);
+}
+
+.health-bars.bad {
+  color: var(--error-color);
+}
+
+/* "Your network is unstable": amber, as in Rusty Teams. */
+.call-health-banner {
+  padding: 6px 12px;
+  background-color: color-mix(in srgb, var(--warning-bg-color) 30%, transparent);
+}
+
 /* The consult call's bar: the first call waits on hold. */
 .consult-bar {
   padding: 6px 12px;

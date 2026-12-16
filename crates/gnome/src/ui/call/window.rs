@@ -20,6 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::CallUi;
 use super::captions;
+use super::health::{self, HealthView};
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use super::push_to_talk::{self, PushToTalk};
 use super::recording::{self, Blocked, RecordAction, RecordMenu};
@@ -177,6 +178,8 @@ struct MoreMenu {
     held: bool,
     captions_on: bool,
     record: RecordMenu,
+    /// Incoming video is off: Turn on incoming video, as Rusty Teams' `incoming_video_item`.
+    incoming_off: bool,
 }
 
 /// A reason row under an entry of the More menu's first page, beside entries with a check box
@@ -291,6 +294,8 @@ pub struct CallWindow {
     share_stage: Rc<ShareStage>,
     pop_out: gtk::Button,
     share_banner: adw::Banner,
+    /// Call health: the header's signal bars with their popover, and the unstable network banner.
+    health: HealthView,
     camera: adw::SplitButton,
     camera_popover: gtk::PopoverMenu,
     mic: adw::SplitButton,
@@ -402,6 +407,8 @@ impl CallWindow {
                 .build(),
         );
         recording.append(&recording_label);
+        let health = HealthView::new();
+        header.pack_start(&health.button);
         header.pack_start(&recording);
         let people = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -728,6 +735,7 @@ impl CallWindow {
         let call_view = adw::ToolbarView::new();
         call_view.add_top_bar(&header);
         call_view.add_top_bar(&share_banner);
+        call_view.add_top_bar(&health.banner);
         call_view.add_top_bar(&consult_bar);
         call_view.add_top_bar(&lobby_bar);
         call_view.set_content(Some(&stage_stack));
@@ -894,6 +902,7 @@ impl CallWindow {
             share_stage,
             pop_out,
             share_banner,
+            health,
             camera,
             camera_popover,
             mic,
@@ -1209,6 +1218,24 @@ impl CallWindow {
     }
 
     fn add_actions(self: &Rc<Self>) {
+        // Turn incoming video off (the unstable network banner) or on again (the More menu).
+        let incoming = gio::SimpleAction::new("incoming-video", Some(glib::VariantTy::BOOLEAN));
+        let weak = Rc::downgrade(self);
+        incoming.connect_activate(move |_, parameter| {
+            if let (Some(this), Some(enabled)) = (weak.upgrade(), parameter.and_then(|v| v.get())) {
+                this.send(CallCommand::SetIncomingVideo(enabled));
+            }
+        });
+        self.actions.add_action(&incoming);
+        let close_banner = gio::SimpleAction::new("close-health-banner", None);
+        let weak = Rc::downgrade(self);
+        close_banner.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.model.borrow_mut().health.close_banner();
+                this.refresh_health();
+            }
+        });
+        self.actions.add_action(&close_banner);
         let admit = gio::SimpleAction::new("admit", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         admit.connect_activate(move |_, parameter| {
@@ -1621,6 +1648,7 @@ impl CallWindow {
                 self.refresh_more();
             }
             Changed::Consent => self.refresh_consent(),
+            Changed::Health => self.refresh_health(),
             Changed::Hand => self.refresh_hand(),
             Changed::Chat => self.refresh_chat(),
             Changed::Reaction { name, emoji } => self.float(&name, &emoji),
@@ -2261,6 +2289,19 @@ impl CallWindow {
         self.refresh_push_to_talk();
     }
 
+    /// The header's call health and the unstable network banner, after a measurement; the More
+    /// menu offers Turn on incoming video while it is off.
+    fn refresh_health(&self) {
+        let model = self.model.borrow();
+        // Rusty Teams names the other person of a 1:1 call ("Media: direct to …").
+        let peer = model
+            .peer()
+            .map_or_else(|| model.info.title.clone(), |tile| tile.name);
+        self.health.refresh(&model.health, &peer);
+        drop(model);
+        self.refresh_more();
+    }
+
     /// The More menu, as Rusty Teams' (`more_menu` in `call_organizer.rs`): Hold, Record and
     /// Transcribe and Transfer in a 1:1 call; Record and Transcribe, live captions, their spoken
     /// language and the transcript in a meeting; Record and Transcribe in a group call. Built
@@ -2272,6 +2313,7 @@ impl CallWindow {
             held: model.hold == HoldState::Local,
             captions_on: model.captions.on(),
             record: recording::record_menu(&model),
+            incoming_off: !model.health.incoming_video,
         };
         let live = model.can_caption();
         drop(model);
@@ -2285,8 +2327,8 @@ impl CallWindow {
         }
         self.more.set_visible(match shown.kind {
             CallKind::Direct | CallKind::Meeting => true,
-            CallKind::Group => shown.record != RecordMenu::Hidden,
-            CallKind::Test => false,
+            CallKind::Group => shown.record != RecordMenu::Hidden || shown.incoming_off,
+            CallKind::Test => shown.incoming_off,
         });
         let section = gio::Menu::new();
         let mut reasons = Vec::new();
@@ -2321,6 +2363,11 @@ impl CallWindow {
             }
             CallKind::Group => append_record(&section, &shown.record, &mut reasons),
             CallKind::Test => {}
+        }
+        if shown.incoming_off {
+            let item = gio::MenuItem::new(Some(health::TURN_ON_INCOMING), None);
+            item.set_action_and_target_value(Some("call.incoming-video"), Some(&true.to_variant()));
+            section.append_item(&item);
         }
         let menu = gio::Menu::new();
         menu.append_section(None, &section);

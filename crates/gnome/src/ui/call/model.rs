@@ -12,6 +12,7 @@ use calling::{
 use teams_core::RecordingPolicy;
 
 use super::captions::Captions;
+use super::health::HealthState;
 use crate::calls::{CallInfo, CallKind};
 
 pub const CALLING: &str = "Calling…";
@@ -177,6 +178,8 @@ pub enum Changed {
     Recording,
     /// Whether you must accept the recording notice first changed.
     Consent,
+    /// A new network measurement came, or incoming video went on or off.
+    Health,
     Ended(EndReason),
 }
 
@@ -259,6 +262,8 @@ pub struct CallModel {
     pub meeting_tenant: Option<String>,
     pub own_tenant: Option<String>,
     pub recording_policy: RecordingPolicy,
+    /// The engine's last network measurement and the unstable network banner.
+    pub health: HealthState,
 }
 
 impl CallModel {
@@ -308,6 +313,7 @@ impl CallModel {
             meeting_tenant: None,
             own_tenant: None,
             recording_policy: RecordingPolicy::default(),
+            health: HealthState::default(),
         }
     }
 
@@ -486,6 +492,14 @@ impl CallModel {
             CallUpdate::MeetingTenant(tenant) => {
                 self.meeting_tenant = Some(tenant);
                 Changed::Recording
+            }
+            CallUpdate::Health(health) => {
+                self.health.apply(health);
+                Changed::Health
+            }
+            CallUpdate::IncomingVideo(enabled) => {
+                self.health.incoming_video = enabled;
+                Changed::Health
             }
             _ => Changed::Nothing,
         }
