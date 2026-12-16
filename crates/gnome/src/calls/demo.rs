@@ -39,6 +39,9 @@ const RUNNING_MEETING: &str = "demo-chat-sync";
 const MEETING_THREAD: &str = "19:meeting_demo@thread.v2";
 /// Platform Team › General, where the "Sprint review" meeting runs in a post's thread.
 const CHANNEL_MEETING: &str = "19:demo-platform-general@thread.tacv2";
+/// The channel meeting's post (Platform Team › General, "Sprint review"): Teams names it in
+/// the running meeting (`MeetingTarget::message_id`), so the call's chat is its thread.
+pub const CHANNEL_MEETING_POST: &str = "17650000000000001";
 /// How long a meeting joined by its ID keeps you in the lobby.
 const LOBBY_WAIT: Duration = Duration::from_millis(4500);
 /// In meetings and group calls someone reacts after this, and the next person raises their hand.
@@ -129,6 +132,7 @@ fn share_sources() -> Vec<ShareSource> {
 pub fn running_meeting(thread_id: &str) -> Option<calling::MeetingTarget> {
     matches!(thread_id, RUNNING_MEETING | CHANNEL_MEETING).then(|| calling::MeetingTarget {
         thread_id: thread_id.to_owned(),
+        message_id: (thread_id == CHANNEL_MEETING).then(|| CHANNEL_MEETING_POST.to_owned()),
         ..meeting_target(None)
     })
 }

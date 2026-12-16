@@ -6,7 +6,7 @@
 //! upstream sign-in flow changes.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -35,9 +35,47 @@ struct Host {
     browser: OnceLock<browser::Browser>,
     /// Told when a sign-in finished: everything reconnects at once.
     reconnect: Arc<Notify>,
-    /// The sign-in window did not open, even after a second start: Microsoft's next request
-    /// for a sign-in leaves the hidden browser running; the banner's Sign In tries again.
-    window_failed: AtomicBool,
+    /// A [`LoginLaunch`]: whether the sign-in window was opened since the app was last online.
+    login_launch: AtomicU8,
+}
+
+/// Rusty Teams' `LoginLaunch`: Microsoft's requests for a sign-in open the window once until
+/// the app is online again, so a window the user closed (or one that did not open) is not
+/// opened again and again; the banner's Sign In opens it anyway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum LoginLaunch {
+    Idle = 0,
+    Opening = 1,
+    Shown = 2,
+}
+
+impl LoginLaunch {
+    fn from_u8(value: u8) -> LoginLaunch {
+        match value {
+            1 => LoginLaunch::Opening,
+            2 => LoginLaunch::Shown,
+            _ => LoginLaunch::Idle,
+        }
+    }
+}
+
+/// `Some(Opening)`: open the window. `force` is the banner's button, which may open it again
+/// after the user closed it (Rusty Teams' `login_launch_decision`).
+fn login_launch_decision(
+    current: LoginLaunch,
+    visible: bool,
+    busy: bool,
+    force: bool,
+) -> Option<LoginLaunch> {
+    if visible || busy {
+        return None;
+    }
+    match current {
+        LoginLaunch::Opening => None,
+        LoginLaunch::Shown if !force => None,
+        LoginLaunch::Idle | LoginLaunch::Shown => Some(LoginLaunch::Opening),
+    }
 }
 
 impl BrowserHost {
@@ -47,8 +85,51 @@ impl BrowserHost {
             events,
             browser: OnceLock::new(),
             reconnect,
-            window_failed: AtomicBool::new(false),
+            login_launch: AtomicU8::new(LoginLaunch::Idle as u8),
         }))
+    }
+
+    /// The app is online (also after a sign-in that needed no window): Microsoft's next request
+    /// for a sign-in opens the window again.
+    pub fn note_online(&self) {
+        self.0
+            .login_launch
+            .store(LoginLaunch::Idle as u8, Ordering::SeqCst);
+    }
+
+    /// Opens the sign-in window unless it shows, is opening, or (unless `force`) was opened
+    /// since the app was last online. Only one caller wins the compare-and-swap, so the banner
+    /// and the watchdog cannot both open it.
+    async fn request_sign_in_window(&self, browser: &browser::Browser, force: bool) {
+        let current = LoginLaunch::from_u8(self.0.login_launch.load(Ordering::SeqCst));
+        let decision = login_launch_decision(
+            current,
+            browser.is_visible_managed(),
+            browser.is_busy(),
+            force,
+        );
+        let Some(next) = decision else {
+            return;
+        };
+        if self
+            .0
+            .login_launch
+            .compare_exchange(
+                current as u8,
+                next as u8,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return;
+        }
+        self.open_sign_in_window(browser).await;
+        // Also when it failed: each request would otherwise stop the hidden browser just
+        // brought back and fail again. The banner's button still tries again.
+        self.0
+            .login_launch
+            .store(LoginLaunch::Shown as u8, Ordering::SeqCst);
     }
 
     /// Opens the sign-in window, as Rusty Teams' `open_login_window` (97e1a70c): a browser
@@ -57,13 +138,11 @@ impl BrowserHost {
     async fn open_sign_in_window(&self, browser: &browser::Browser) {
         self.sign_in(Connection::SignIn);
         let Err(first) = browser.login_window().await else {
-            self.0.window_failed.store(false, Ordering::SeqCst);
             return;
         };
         log::warn!("sign-in window did not open ({first}), trying again");
         let _ = browser.stop_or_kill().await;
         let Err(second) = browser.login_window().await else {
-            self.0.window_failed.store(false, Ordering::SeqCst);
             return;
         };
         log::error!("sign-in window did not open again ({second}), back to the hidden browser");
@@ -71,8 +150,7 @@ impl BrowserHost {
         if let Err(error) = browser.headless().await {
             log::error!("hidden browser did not start: {error}");
         }
-        self.0.window_failed.store(true, Ordering::SeqCst);
-        self.sign_in(Connection::NoBrowser(second.to_string()));
+        self.sign_in(Connection::SignInFailed(second.to_string()));
     }
 
     fn sign_in(&self, connection: Connection) {
@@ -121,7 +199,8 @@ impl BrowserHost {
         tokio::spawn(async move {
             let first_run = !Path::new(&supervisor_browser.config().profile).exists();
             if first_run {
-                host.open_sign_in_window(&supervisor_browser).await;
+                host.request_sign_in_window(&supervisor_browser, false)
+                    .await;
             } else if let Err(error) = supervisor_browser.ensure_running().await {
                 log::warn!("browser launch failed: {error}");
                 host.sign_in(Connection::NoBrowser(error.to_string()));
@@ -140,16 +219,12 @@ impl BrowserHost {
             while let Some(event) = watchdog.events.recv().await {
                 match event {
                     browser::BrowserEvent::LoginRequired => {
-                        if supervisor_browser.is_visible_managed() {
-                            host.sign_in(Connection::SignIn);
-                            continue;
-                        }
-                        // Opening it again would stop the hidden browser just brought back.
-                        if host.0.window_failed.load(Ordering::SeqCst) {
-                            continue;
-                        }
-                        log::info!("Teams sign-in required: opening the browser window");
-                        host.open_sign_in_window(&supervisor_browser).await;
+                        // Shown, closed by the user or failed since the app was last online:
+                        // the banner's Sign In stays the way to the window.
+                        host.sign_in(Connection::SignIn);
+                        log::info!("Teams sign-in required");
+                        host.request_sign_in_window(&supervisor_browser, false)
+                            .await;
                     }
                     browser::BrowserEvent::Hung => log::warn!("browser hung, restarting"),
                     browser::BrowserEvent::Died => {
@@ -179,16 +254,24 @@ impl BrowserHost {
         })
     }
 
-    /// Brings up the sign-in window on request (the banner's button).
+    /// Brings up the sign-in window on request (the banner's button), also after the user
+    /// closed it or it did not open.
     pub fn show_sign_in(&self) {
+        self.spawn_sign_in_window(true);
+    }
+
+    /// Microsoft refused to renew the session: the sign-in window opens, once until the app is
+    /// online again (Rusty Teams' `LoginRequired` request).
+    pub fn sign_in_needed(&self) {
+        self.spawn_sign_in_window(false);
+    }
+
+    fn spawn_sign_in_window(&self, force: bool) {
         let Some(browser) = self.0.browser.get().cloned() else {
             return;
         };
-        if browser.is_visible_managed() || browser.is_busy() {
-            return;
-        }
         let host = self.clone();
-        tokio::spawn(async move { host.open_sign_in_window(&browser).await });
+        tokio::spawn(async move { host.request_sign_in_window(&browser, force).await });
     }
 
     /// Closes the sign-in pages of these guest orgs left in the browser, as Rusty Teams'
@@ -242,11 +325,14 @@ impl BrowserHost {
             }
             stable = 0;
             log::info!("Teams sign-in finished: moving the browser to the background");
+            self.note_online();
             self.sign_in(Connection::Connecting);
             match browser.headless().await {
                 Ok(()) => {
                     headless_notify.notify_waiters();
-                    self.0.reconnect.notify_waiters();
+                    // A permit, not only waiters: an org's reconnect loop that starts after
+                    // this (first start, a switch) still reconnects once.
+                    self.0.reconnect.notify_one();
                 }
                 Err(error) => {
                     log::error!("browser did not switch to headless: {error}");
@@ -408,5 +494,41 @@ impl session::Transport for Transport {
 
     fn hold(&self, app: session::App, held: bool) {
         self.inner.hold(app, held)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn microsoft_opens_the_sign_in_window_once_and_the_banner_again() {
+        assert_eq!(
+            login_launch_decision(LoginLaunch::Idle, false, false, false),
+            Some(LoginLaunch::Opening)
+        );
+        assert_eq!(
+            login_launch_decision(LoginLaunch::Opening, false, false, true),
+            None
+        );
+        assert_eq!(
+            login_launch_decision(LoginLaunch::Shown, true, false, true),
+            None
+        );
+        assert_eq!(
+            login_launch_decision(LoginLaunch::Shown, false, false, false),
+            None
+        );
+        assert_eq!(
+            login_launch_decision(LoginLaunch::Shown, false, false, true),
+            Some(LoginLaunch::Opening)
+        );
+        assert_eq!(
+            login_launch_decision(LoginLaunch::Idle, false, true, true),
+            None
+        );
+        for launch in [LoginLaunch::Idle, LoginLaunch::Opening, LoginLaunch::Shown] {
+            assert_eq!(LoginLaunch::from_u8(launch as u8), launch);
+        }
     }
 }

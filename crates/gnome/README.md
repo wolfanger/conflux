@@ -78,11 +78,16 @@ asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
   the message in that chat
 - Live updates over the Teams realtime socket, read state synced to Teams. As in Rusty Teams,
   a live start that fails waits longer each time (up to 5 minutes, with jitter, from the start
-  again after the computer wakes or the network comes back); while live updates arrive the chat
-  list is read every 3 minutes and everything every 10 (else every 2), and a drop or message
-  loss reads everything again. Chats listed without their last line get it after a sync
-- Sign-in, as in Rusty Teams: if the sign-in window does not open, the browser is restarted
-  once, then signed in without a window; a finished sign-in ends the token waits of every
+  again after the computer wakes, the network comes back or a sign-in finishes); while live
+  updates arrive the chat list is read every 3 minutes and everything every 10 (else every 2).
+  The first connect reads the chat list again when the first read began before it, a reconnect
+  or message loss reads everything. Chats listed without their last line get it after a sync.
+  When Microsoft refuses to renew the session for live updates, the app asks for a sign-in even
+  while chats still load
+- Sign-in, as in Rusty Teams: Microsoft's request for a sign-in opens the browser window once
+  until the app is online again, so a window you closed stays closed and the banner's Sign In
+  opens it. If the window does not open, the browser is restarted once, then the hidden browser
+  comes back and the banner offers Try Again. A finished sign-in ends the token waits of every
   session (also the calls') and live updates and a sync start again at once
 - Desktop notifications for chats and channel @mentions; clicking one opens the conversation,
   also one the lists do not show yet
@@ -228,8 +233,8 @@ follows. The Weekly sync chat's Recap has its last three meetings, a week apart,
 recorded only its sound and the older two expire within the week; a download writes a short note
 and Delete takes one out for the session. In Platform Team › General the "Sprint review" post is a running
 channel meeting, joined from its link or the channel's Join; the call's Chat button opens that
-post's thread, where replies go, as Rusty Teams sends them (a channel meeting without its post
-has no Chat button). The account is also a guest in
+post's thread, where replies go, as Rusty Teams sends them (the running meeting names its post,
+as Teams' does; a channel meeting whose link and meeting name no post has no Chat button). The account is also a guest in
 Northwind Traders (its own chats and a team, two unread in the status menu) and in Fabrikam, which
 asks for a sign-in and offers the way back.
 

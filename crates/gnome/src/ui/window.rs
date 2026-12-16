@@ -67,7 +67,14 @@ struct RecapState {
     shown: Vec<chatsvc::Occurrence>,
     /// The open chat's recordings are being listed: `shown` is not known yet.
     loading: bool,
+    /// A recording's View Recap clicked while they were (its message id and link): acted on
+    /// once the listing ends, or in the browser after [`RECAP_LIST_WAIT`].
+    pending: Option<(String, String)>,
 }
+
+/// How long a View Recap clicked during the listing waits for it before the recording opens in
+/// the browser.
+const RECAP_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub fn notification_id(conversation_id: &str) -> String {
     format!("conversation-{conversation_id}")
@@ -444,7 +451,7 @@ impl Window {
             let connection = window.connection.borrow().clone();
             if matches!(
                 connection,
-                Connection::SignIn | Connection::UnsupportedAccount
+                Connection::SignIn | Connection::UnsupportedAccount | Connection::SignInFailed(_)
             ) {
                 window.context.backend.send(Command::ShowSignIn);
             } else {
@@ -701,6 +708,11 @@ impl Window {
                 false,
                 false,
             ),
+            Connection::SignInFailed(detail) => (
+                format!("The browser window for the Teams sign-in did not open.\n\n{detail}"),
+                false,
+                true,
+            ),
             Connection::UnsupportedAccount => (
                 "Personal Microsoft accounts are not supported. Sign in with a work or school account."
                     .to_owned(),
@@ -809,6 +821,7 @@ impl Window {
             ),
             Connection::Offline(_) => ("Offline. Showing saved messages", None),
             Connection::NoBrowser(_) => ("No browser for the Teams sign-in was found", None),
+            Connection::SignInFailed(_) => ("The sign-in window did not open", Some("Try Again")),
         };
         // As Rusty Teams' banner: sign-in stays reachable; a guest org that cannot connect
         // also offers the way home, here where the banner has no other button.
@@ -1142,6 +1155,7 @@ impl Window {
             let mut recap = self.recap.borrow_mut();
             recap.shown.clear();
             recap.loading = false;
+            recap.pending = None;
         }
         let backend = &self.context.backend;
         let meeting_chat = !target.channel
@@ -1176,23 +1190,31 @@ impl Window {
         state.borrow_mut().loading = true;
         glib::spawn_future_local(async move {
             let listed = backend.recap_occurrences(&id).await;
-            let mut state = state.borrow_mut();
-            if recap_check.get() == check {
-                state.loading = false;
-            }
-            let occurrences = match listed {
-                Ok(occurrences) => occurrences,
-                Err(error) => {
-                    log::debug!("recordings not listed: {error}");
-                    return;
+            let current = recap_check.get() == check;
+            let pending = {
+                let mut state = state.borrow_mut();
+                match listed {
+                    Ok(occurrences) => {
+                        if let Some(key) = key {
+                            state.listed.insert(id, (key, occurrences.clone()));
+                        }
+                        if current {
+                            button.set_visible(!occurrences.is_empty());
+                            state.shown = occurrences;
+                        }
+                    }
+                    Err(error) => log::debug!("recordings not listed: {error}"),
+                }
+                if current {
+                    state.loading = false;
+                    state.pending.take()
+                } else {
+                    None
                 }
             };
-            if let Some(key) = key {
-                state.listed.insert(id, (key, occurrences.clone()));
-            }
-            if recap_check.get() == check {
-                button.set_visible(!occurrences.is_empty());
-                state.shown = occurrences;
+            // A View Recap clicked meanwhile: now it is known where it goes.
+            if let Some(pending) = pending {
+                let _ = button.activate_action("win.recap-recording", Some(&pending.to_variant()));
             }
         });
     }
@@ -1202,25 +1224,16 @@ impl Window {
     /// Clicked while the chat's recordings are still being listed, it waits for the list, so it
     /// does not open the browser where a moment later it would open the Recap.
     fn open_recording(self: &Rc<Self>, message_id: &str, url: &str) {
-        if self.recap.borrow().loading {
-            let (weak, check) = (Rc::downgrade(self), self.recap_check.get());
-            let (message_id, url) = (message_id.to_owned(), url.to_owned());
-            glib::spawn_future_local(async move {
-                loop {
-                    glib::timeout_future(std::time::Duration::from_millis(100)).await;
-                    let Some(window) = weak.upgrade() else {
-                        return;
-                    };
-                    if window.recap_check.get() != check {
-                        return;
-                    }
-                    if !window.recap.borrow().loading {
-                        window.open_recording(&message_id, &url);
-                        return;
-                    }
+        {
+            let mut recap = self.recap.borrow_mut();
+            if recap.loading {
+                // One click waits: a later one takes its place.
+                let pending = (message_id.to_owned(), url.to_owned());
+                if recap.pending.replace(pending).is_none() {
+                    self.give_up_on_recap_list();
                 }
-            });
-            return;
+                return;
+            }
         }
         let index = crate::recap::occurrence_of(&self.recap.borrow().shown, message_id);
         match (index, self.conversation.target()) {
@@ -1228,6 +1241,23 @@ impl Window {
             _ if !url.is_empty() => super::files::open_in_browser(&self.window, url),
             _ => {}
         }
+    }
+
+    /// A listing that does not end leaves the waiting click to the browser.
+    fn give_up_on_recap_list(self: &Rc<Self>) {
+        let (weak, check) = (Rc::downgrade(self), self.recap_check.get());
+        glib::timeout_add_local_once(RECAP_LIST_WAIT, move || {
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            if window.recap_check.get() != check {
+                return;
+            }
+            let pending = window.recap.borrow_mut().pending.take();
+            if let Some((_, url)) = pending.filter(|(_, url)| !url.is_empty()) {
+                super::files::open_in_browser(&window.window, &url);
+            }
+        });
     }
 
     /// The Recap with the meeting at `selected` picked.

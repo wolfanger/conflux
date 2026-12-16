@@ -35,7 +35,6 @@ use crate::ui::{Ctx, Target};
 const REACTION_SECONDS: u32 = 3;
 const LEVEL_CHILD: &str = "level";
 /// A channel's newest messages searched for its meeting's post.
-const MEETING_POST_SCAN: usize = 200;
 /// How often the caption band looks again while its lines fade.
 const CAPTION_TICK: Duration = Duration::from_millis(100);
 /// The caption band is at most this wide, as in Rusty Teams.
@@ -1565,6 +1564,8 @@ impl CallWindow {
                 self.refresh_share();
                 self.refresh_hold();
                 self.refresh_consult();
+                // Whether the others hear you also depends on the hold.
+                self.refresh_mute();
             }
             Changed::People => {
                 self.refresh_people();
@@ -1732,8 +1733,9 @@ impl CallWindow {
 
     /// The chat beside the call. In a channel it is the reply thread of the meeting's post, where
     /// Rusty Teams sends it (fae4db5c): the post the join link or Teams' meeting names (the
-    /// meeting's `message_id`), else the newest meeting post in the channel. A channel meeting
-    /// without one has no chat, as in Rusty Teams: a message there would be a new post.
+    /// meeting's `message_id`). A channel meeting without one has no chat, as Rusty Teams'
+    /// `CallChatTarget::resolve`: a message there would be a new post, or a reply under another
+    /// meeting's post.
     fn chat_target(&self) -> Option<Target> {
         let (id, title, named) = {
             let model = self.model.borrow();
@@ -1749,12 +1751,7 @@ impl CallWindow {
         };
         let channel = self.is_channel(&id);
         let thread_root = if channel {
-            let named = named.filter(|root| !root.trim().is_empty() && root != "0");
-            Some(named.or_else(|| {
-                let store = &self.context.backend.store;
-                let messages = store.messages(&id, None, MEETING_POST_SCAN).ok()?;
-                crate::calls::meeting::meeting_post(&messages)
-            })?)
+            Some(named.filter(|root| !root.trim().is_empty() && root != "0")?)
         } else {
             None
         };

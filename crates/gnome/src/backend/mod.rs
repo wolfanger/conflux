@@ -150,6 +150,9 @@ pub enum Connection {
     Online,
     Offline(String),
     NoBrowser(String),
+    /// The sign-in window did not open, even after the browser was started again: the banner's
+    /// Sign In tries again.
+    SignInFailed(String),
     /// Work Teams refused a personal Microsoft account.
     UnsupportedAccount,
 }

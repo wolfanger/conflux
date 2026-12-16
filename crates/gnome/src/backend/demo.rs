@@ -1094,6 +1094,7 @@ pub fn seed(store: &Store) {
     // A channel meeting: its post carries the join link naming the post, and the meeting's
     // chat is the post's replies.
     let mut meeting = message(general, JONAS, at(0, 9, 30), "");
+    meeting.message_id = crate::calls::demo::CHANNEL_MEETING_POST.to_owned();
     meeting.subject = Some("Sprint review".into());
     meeting.body_html = format!(
         "<p>Sprint review is on now. <a href=\"https://teams.microsoft.com/l/meetup-join/19%3ademo-platform-general%40thread.tacv2/{}?context=%7b%22Tid%22%3a%22demo-tenant%22%2c%22Oid%22%3a%22demo-jonas%22%7d\">Join the meeting</a></p>",

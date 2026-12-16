@@ -3,10 +3,10 @@
 //! screen.
 
 use calling::{CallCommand, MeetingTarget, MuteCommand};
-use store::{ChatRecord, MessageRecord, Store};
+use store::{ChatRecord, Store};
 use teams_core::{
     MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    meeting_link_in_html, parse_meeting_link,
+    parse_meeting_link,
 };
 
 use super::{CallInfo, CallKind};
@@ -64,20 +64,6 @@ pub fn thread_root(link: &str) -> Option<String> {
         MeetingLink::Thread(meeting) => meeting.message_id.filter(|id| id != "0"),
         MeetingLink::Code(_) => None,
     }
-}
-
-/// A channel meeting joined without its link (the channel's Join): its post is the newest of the
-/// channel's messages (oldest first) whose join link names that post itself.
-pub fn meeting_post(messages: &[MessageRecord]) -> Option<String> {
-    messages
-        .iter()
-        .rev()
-        .find(|message| {
-            meeting_link_in_html(&message.body_html)
-                .and_then(|link| thread_root(&link))
-                .is_some_and(|root| root == message.message_id)
-        })
-        .map(|post| post.message_id.clone())
 }
 
 /// "Join with a meeting ID": the ID field also takes a whole invitation link.
@@ -195,14 +181,6 @@ mod tests {
         )
     }
 
-    fn post(id: &str, html: &str) -> MessageRecord {
-        MessageRecord {
-            message_id: id.to_owned(),
-            body_html: html.to_owned(),
-            ..MessageRecord::default()
-        }
-    }
-
     #[test]
     fn a_channel_meeting_link_names_the_post_its_chat_replies_to() {
         assert_eq!(thread_root(&channel_link("1700")).as_deref(), Some("1700"));
@@ -211,20 +189,6 @@ mod tests {
             thread_root("https://teams.microsoft.com/meet/312456789012"),
             None
         );
-    }
-
-    #[test]
-    fn the_meeting_post_is_the_newest_one_linking_to_itself() {
-        let link = |id| format!("<p><a href=\"{}\">Join</a></p>", channel_link(id));
-        let messages = [
-            post("1", &link("1")),
-            post("2", &link("2")),
-            // A reply passing the first meeting's link on is not a meeting post.
-            post("3", &link("1")),
-            post("4", "<p>Thanks</p>"),
-        ];
-        assert_eq!(meeting_post(&messages).as_deref(), Some("2"));
-        assert_eq!(meeting_post(&messages[2..]), None);
     }
 
     #[test]

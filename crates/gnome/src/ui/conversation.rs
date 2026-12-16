@@ -39,7 +39,8 @@ pub struct Conversation {
     post_order: Cell<ChannelPostOrder>,
     /// The box, the upload and the typing line, above the posts or below the messages.
     typing_clamp: adw::Clamp,
-    /// Distance from the bottom to restore after older messages were added above.
+    /// Distance from the bottom to restore after older messages were added above (rows that keep
+    /// their place where the newest come first: `keep_in_view`).
     anchor: Rc<Cell<Option<f64>>>,
     target: RefCell<Option<Target>>,
     limit: Cell<usize>,
@@ -447,18 +448,79 @@ impl Conversation {
         };
         let adjustment = self.scroller.vadjustment();
         let from_bottom = adjustment.upper() - adjustment.value();
+        // Newest on top, rows change anywhere (a post with a new reply moves up, older posts
+        // come in below): the rows in view stay where they are on screen.
+        let in_view = if self.newest_on_top() && !self.stick.get() {
+            self.rows_in_view()
+        } else {
+            Vec::new()
+        };
         let focus = self.take_list_focus();
         let (prefix, suffix) = splice_diff(&self.model, &mut self.rows.borrow_mut(), rows);
         self.restore_list_focus(focus);
-        // Rows added above the reading position (older messages, or posts with new activity on
-        // top): keep what the user reads in place. Changes further down leave the top where it
-        // is anyway.
-        if !self.stick.get() && suffix > 0 && prefix <= 1 {
+        if !in_view.is_empty() {
+            self.keep_in_view(in_view);
+        } else if !self.stick.get() && suffix > 0 && prefix <= 1 {
+            // Rows added above the reading position (older messages): keep what the user reads
+            // in place. Changes further down leave the top where it is anyway.
             self.anchor.set(Some(from_bottom));
             let anchor = self.anchor.clone();
             glib::timeout_add_local_once(ANCHOR_WINDOW, move || anchor.set(None));
         }
         read
+    }
+
+    /// The rows on screen, each with how far its top is below the view's top.
+    fn rows_in_view(&self) -> Vec<(gtk::ListBoxRow, f32)> {
+        let zero = gtk::graphene::Point::zero();
+        let place = |widget: &gtk::Widget| {
+            widget
+                .compute_point(&self.scroller, &zero)
+                .map(|point| point.y())
+        };
+        let (Some(list_top), height) = (place(self.list.upcast_ref()), self.scroller.height())
+        else {
+            return Vec::new();
+        };
+        let Some(first) = self.list.row_at_y((-list_top).max(0.0) as i32) else {
+            return Vec::new();
+        };
+        (first.index()..)
+            .map_while(|index| self.list.row_at_index(index))
+            .map_while(|row| {
+                let top = place(row.upcast_ref())?;
+                (top < height as f32).then_some((row, top))
+            })
+            .collect()
+    }
+
+    /// After the next layout, scrolls so the first of these rows still listed is where it was.
+    /// A row whose post changed is a new row; the next one holds the place then. Not when the
+    /// view was scrolled meanwhile (a found message shown, the user).
+    fn keep_in_view(&self, rows: Vec<(gtk::ListBoxRow, f32)>) {
+        let scroller = self.scroller.clone();
+        let value = scroller.vadjustment().value();
+        let laid_out = Cell::new(false);
+        // The first tick comes before the layout of the changed list, the second after it.
+        self.list.add_tick_callback(move |_, _| {
+            if !laid_out.replace(true) {
+                return glib::ControlFlow::Continue;
+            }
+            if scroller.vadjustment().value() != value {
+                return glib::ControlFlow::Break;
+            }
+            let zero = gtk::graphene::Point::zero();
+            let moved = rows.iter().find_map(|(row, before)| {
+                row.parent()?;
+                let now = row.compute_point(&scroller, &zero)?.y();
+                Some(f64::from(now - before))
+            });
+            if let Some(moved) = moved.filter(|moved| moved.abs() >= 1.0) {
+                let adjustment = scroller.vadjustment();
+                adjustment.set_value(adjustment.value() + moved);
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     /// Takes the keyboard focus out of the messages before rows change: when a focused row goes,

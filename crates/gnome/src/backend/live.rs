@@ -287,6 +287,10 @@ async fn supervise(
     let network_back = Arc::new(Notify::new());
     // Live updates arrive: the chat list and folders are read less often.
     let live = Arc::new(AtomicBool::new(false));
+    // Microsoft refused the session's renewal at a live start: a sync that works is not online.
+    let live_refused = Arc::new(AtomicBool::new(false));
+    // The first chat list read began: a first live connect after it may have missed pushes.
+    let first_read_started = Arc::new(AtomicBool::new(false));
     tasks.spawn(reconnect_loop(
         shared.reconnect.clone(),
         [home.clone(), session.clone()],
@@ -300,10 +304,27 @@ async fn supervise(
         events.clone(),
         nudge,
         shared.live_retry.clone(),
-        network_back.clone(),
-        live.clone(),
+        shared.host.clone(),
+        LiveFlags {
+            live: live.clone(),
+            refused: live_refused.clone(),
+            first_read_started: first_read_started.clone(),
+            network_back: network_back.clone(),
+        },
     ));
-    refresh_loop(engine, events, nudges, network_back, live).await;
+    refresh_loop(
+        engine,
+        events,
+        nudges,
+        shared.host.clone(),
+        LiveFlags {
+            live,
+            refused: live_refused,
+            first_read_started,
+            network_back,
+        },
+    )
+    .await;
 }
 
 /// A finished sign-in reconnects at once, as Rusty Teams' `reconnect_loop` (97e1a70c): token
@@ -523,15 +544,32 @@ impl SyncClock {
     }
 }
 
-/// `network_back`: a read that works after failing wakes a live start waiting out its backoff.
-/// `live`: live updates arrive, so reads are rarer.
+/// What the sync loop and the live loop share about live updates.
+struct LiveFlags {
+    /// Live updates arrive, so reads are rarer.
+    live: Arc<AtomicBool>,
+    /// Microsoft refused the session's renewal at the last live start.
+    refused: Arc<AtomicBool>,
+    /// The first chat list read began.
+    first_read_started: Arc<AtomicBool>,
+    /// A read that works after failing: the network is back, and a live start waiting out its
+    /// backoff starts now.
+    network_back: Arc<Notify>,
+}
+
 async fn refresh_loop(
     engine: Arc<Engine>,
     events: EventSender,
     mut nudges: mpsc::UnboundedReceiver<Resync>,
-    network_back: Arc<Notify>,
-    live: Arc<AtomicBool>,
+    host: BrowserHost,
+    flags: LiveFlags,
 ) {
+    let LiveFlags {
+        live,
+        refused: live_refused,
+        first_read_started,
+        network_back,
+    } = flags;
     let mut sync_failing = false;
     let mut clock = SyncClock::default();
     let mut interval = tokio::time::interval(SYNC_TICK);
@@ -556,12 +594,18 @@ async fn refresh_loop(
             }
         };
         let started = Instant::now();
+        // Before the read: a live connect from here on may come after the chat list snapshot.
+        first_read_started.store(true, Ordering::SeqCst);
         match engine.refresh_sidebar().await {
             Ok(_) => {
                 if std::mem::take(&mut sync_failing) {
                     network_back.notify_waiters();
                 }
-                emit(&events, Event::Connection(Connection::Online));
+                let connection = connection_after_sync(live_refused.load(Ordering::SeqCst));
+                if connection == Connection::Online {
+                    host.note_online();
+                }
+                emit(&events, Event::Connection(connection));
                 emit(&events, Event::SidebarChanged);
                 // Listed chats get their line without being opened (Rusty Teams' 7242543c);
                 // stops once this org's window is gone.
@@ -600,9 +644,16 @@ async fn realtime_loop(
     events: EventSender,
     nudge: mpsc::UnboundedSender<Resync>,
     live_retry: Arc<Notify>,
-    network_back: Arc<Notify>,
-    live: Arc<AtomicBool>,
+    host: BrowserHost,
+    flags: LiveFlags,
 ) {
+    let LiveFlags {
+        live,
+        refused: live_refused,
+        first_read_started,
+        network_back,
+    } = flags;
+    let mut gap = LiveGap::default();
     // Failed starts back off, as Rusty Teams' since 85bd0e43.
     let mut failed_starts = 0u32;
     loop {
@@ -621,9 +672,10 @@ async fn realtime_loop(
                 log::info!("live updates connected");
                 let started = tokio::time::Instant::now();
                 let mut proven = false;
-                // Each start reads everything again; inside it, pushes missed since a drop.
-                let _ = nudge.send(Resync::Full);
-                let mut gap = false;
+                // Signed in again: sync now, so the app shows itself online without waiting.
+                if live_refused.swap(false, Ordering::SeqCst) {
+                    let _ = nudge.send(Resync::Full);
+                }
                 // The feed is read once connected, then again on each push to it.
                 let activity = engine.clone();
                 tokio::spawn(async move { activity.refresh_activity().await });
@@ -639,7 +691,8 @@ async fn realtime_loop(
                                 live_after(status.kind, live.load(Ordering::SeqCst)),
                                 Ordering::SeqCst,
                             );
-                            if let Some(resync) = resync_after(status.kind, &mut gap) {
+                            let read_started = first_read_started.load(Ordering::SeqCst);
+                            if let Some(resync) = gap.resync_after(status.kind, read_started) {
                                 let _ = nudge.send(resync);
                             }
                         }
@@ -703,6 +756,7 @@ async fn realtime_loop(
                     }
                 }
                 live.store(false, Ordering::SeqCst);
+                gap.lost();
                 // A start that drops before it worked counts as a failed one, or it would loop
                 // at the base wait.
                 if start_worked(proven, started.elapsed()) {
@@ -717,11 +771,23 @@ async fn realtime_loop(
             }
             Err(error) => {
                 live.store(false, Ordering::SeqCst);
-                failed_starts = failures_after_error(failed_starts, awaits_sign_in(&error));
+                gap.lost();
+                // Waiting for a sign-in backs off too: a finished one wakes this at once
+                // (`reconnect_loop`), as the network coming back does (`network_back`).
+                failed_starts = failed_starts.saturating_add(1);
                 log::warn!(
                     "live updates did not start (try {failed_starts}, next in {} s): {error}",
                     realtime_retry(failed_starts).as_secs()
                 );
+                // Microsoft refused the session's renewal: retrying cannot heal it, a sign-in
+                // can, so the app asks for one, as Rusty Teams does (#297). A guest org's
+                // refusal shows in its sync. Any other failure clears the mark.
+                let refused = session.tenant().is_none() && live_start_refused(&error);
+                live_refused.store(refused, Ordering::SeqCst);
+                if refused {
+                    emit(&events, Event::Connection(Connection::SignIn));
+                    host.sign_in_needed();
+                }
                 if session::is_consumer_token_refused(&error.to_string()) {
                     emit(&events, Event::Connection(Connection::UnsupportedAccount));
                 }
@@ -752,17 +818,56 @@ fn live_after(kind: StatusKind, live: bool) -> bool {
     }
 }
 
-/// The read a status inside one live start asks for (Rusty Teams' `LiveGap`, cc22327d): all of
-/// it after a connect that follows a drop (`gap`), or after a message loss. The start itself
-/// already read everything, so its first connect asks for nothing.
-fn resync_after(kind: StatusKind, gap: &mut bool) -> Option<Resync> {
-    match kind {
-        StatusKind::Connected => std::mem::take(gap).then_some(Resync::Full),
-        StatusKind::MessageLoss => Some(Resync::Full),
-        StatusKind::Disconnected | StatusKind::Error => {
-            *gap = true;
-            None
+/// Whether pushes may have been missed since live updates last worked (Rusty Teams' `LiveGap`,
+/// cc22327d).
+#[derive(Debug, Default)]
+struct LiveGap {
+    open: bool,
+    connected: bool,
+}
+
+impl LiveGap {
+    fn lost(&mut self) {
+        self.open = true;
+    }
+
+    /// The resync this status asks for: a full one after a connect that follows a loss, or a
+    /// message loss. The first connect reads the chat list again when the first read started
+    /// before it: that read may have taken its snapshot before the socket subscribed.
+    fn resync_after(&mut self, kind: StatusKind, read_started: bool) -> Option<Resync> {
+        match kind {
+            StatusKind::Connected => {
+                let first = !std::mem::replace(&mut self.connected, true);
+                if std::mem::take(&mut self.open) {
+                    Some(Resync::Full)
+                } else if first && read_started {
+                    Some(Resync::Chats)
+                } else {
+                    None
+                }
+            }
+            StatusKind::MessageLoss => Some(Resync::Full),
+            StatusKind::Disconnected | StatusKind::Error => {
+                self.lost();
+                None
+            }
         }
+    }
+}
+
+/// Microsoft refused to renew the session at a live start (Rusty Teams' `live_start_refused`).
+fn live_start_refused(error: &chatsvc::Error) -> bool {
+    matches!(error, chatsvc::Error::Session(inner) if inner.refresh_refused())
+}
+
+/// What a sync that worked says about the connection: online, unless live updates were refused
+/// (Rusty Teams' `connection_after_sync`). Chats can still load on access tokens that have not
+/// expired yet, and calling that online would hide the sign-in the session needs.
+fn connection_after_sync(live_refused: bool) -> Connection {
+    if live_refused {
+        Connection::SignIn
+    } else {
+        Connection::Online
     }
 }
 
@@ -776,24 +881,6 @@ fn proves_live(event: &RealtimeEvent) -> bool {
 
 fn start_worked(proven: bool, up_for: Duration) -> bool {
     proven || up_for >= REALTIME_PROVEN_AFTER
-}
-
-/// The session was refused, or its tab shows the sign-in page after that: a finished sign-in
-/// brings live updates back (`reconnect_loop`), so the wait stays short.
-fn awaits_sign_in(error: &chatsvc::Error) -> bool {
-    matches!(
-        error,
-        chatsvc::Error::Session(inner)
-            if inner.refresh_refused() || matches!(inner, session::Error::LoginRequired(_))
-    )
-}
-
-fn failures_after_error(failed_starts: u32, awaits_sign_in: bool) -> u32 {
-    if awaits_sign_in {
-        1
-    } else {
-        failed_starts.saturating_add(1)
-    }
 }
 
 /// The wait before the next start; after a start that worked and then ended, the base wait.
@@ -1327,22 +1414,29 @@ mod tests {
     }
 
     #[test]
-    fn a_drop_or_message_loss_inside_a_start_reads_everything_again() {
-        let mut gap = false;
-        assert_eq!(resync_after(StatusKind::Connected, &mut gap), None);
-        assert_eq!(resync_after(StatusKind::Disconnected, &mut gap), None);
+    fn a_reconnect_or_message_loss_resyncs_but_the_first_connect_does_not() {
+        let mut gap = LiveGap::default();
+        assert_eq!(gap.resync_after(StatusKind::Connected, false), None);
+        assert_eq!(gap.resync_after(StatusKind::Connected, true), None);
+        assert_eq!(gap.resync_after(StatusKind::Disconnected, true), None);
         assert_eq!(
-            resync_after(StatusKind::Connected, &mut gap),
+            gap.resync_after(StatusKind::Connected, true),
             Some(Resync::Full)
         );
-        assert_eq!(resync_after(StatusKind::Connected, &mut gap), None);
+        assert_eq!(gap.resync_after(StatusKind::Connected, true), None);
         assert_eq!(
-            resync_after(StatusKind::MessageLoss, &mut gap),
+            gap.resync_after(StatusKind::MessageLoss, true),
             Some(Resync::Full)
         );
-        assert_eq!(resync_after(StatusKind::Error, &mut gap), None);
+        assert_eq!(gap.resync_after(StatusKind::Error, true), None);
         assert_eq!(
-            resync_after(StatusKind::Connected, &mut gap),
+            gap.resync_after(StatusKind::Connected, true),
+            Some(Resync::Full)
+        );
+        // A start that failed or dropped leaves a gap for the next start's connect.
+        gap.lost();
+        assert_eq!(
+            gap.resync_after(StatusKind::Connected, true),
             Some(Resync::Full)
         );
         assert!(!live_after(StatusKind::Error, true));
@@ -1379,21 +1473,15 @@ mod tests {
     }
 
     #[test]
-    fn a_start_that_awaits_a_sign_in_keeps_the_base_wait() {
-        let failed = |error| awaits_sign_in(&chatsvc::Error::Session(error));
-        assert!(failed(session::Error::LoginRequired("x".into())));
-        assert!(failed(session::Error::NoFreshToken {
+    fn a_refused_live_start_asks_for_a_sign_in_even_when_chats_load() {
+        let refused = |error| live_start_refused(&chatsvc::Error::Session(error));
+        assert!(refused(session::Error::NoFreshToken {
             scope: "s".into(),
             detail: "invalid_grant".into(),
         }));
-        assert!(!failed(session::Error::NoAppTab));
-        let mut failed_starts = 0;
-        for _ in 0..4 {
-            failed_starts = failures_after_error(failed_starts, true);
-        }
-        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY);
-        failed_starts = failures_after_error(failed_starts, false);
-        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY * 2);
+        assert!(!refused(session::Error::NoAppTab));
+        assert_eq!(connection_after_sync(true), Connection::SignIn);
+        assert_eq!(connection_after_sync(false), Connection::Online);
     }
 
     #[test]
