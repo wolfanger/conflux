@@ -64,9 +64,13 @@ fn main() -> gtk::glib::ExitCode {
     // before clap (which would refuse the flag) or any app setup, as in Rusty Teams.
     #[cfg(target_os = "linux")]
     {
-        let mut raw = std::env::args().skip(1);
-        if raw.next().as_deref() == Some(calling::vaapi_probe::PROBE_FLAG) {
-            calling::vaapi_probe::run_child(raw.next().as_deref());
+        // `args_os`: an argument that is not UTF-8 reaches clap, which reports it, instead of
+        // panicking here.
+        let mut raw = std::env::args_os().skip(1);
+        if raw.next().as_deref() == Some(std::ffi::OsStr::new(calling::vaapi_probe::PROBE_FLAG)) {
+            calling::vaapi_probe::run_child(
+                raw.next().as_deref().and_then(std::ffi::OsStr::to_str),
+            );
         }
     }
     env_logger::Builder::from_env(
