@@ -237,7 +237,8 @@ impl BrowserHost {
             Err(error) => {
                 log::warn!("no supported browser found: {error}");
                 self.sign_in(Connection::NoBrowser(error.to_string()));
-                return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
+                // No transport rather than the default port: another program may listen there.
+                return Arc::new(browser::PipeTransport::without_browser());
             }
         };
         let personal = self.0.context == TeamsContext::Personal;
@@ -504,11 +505,17 @@ impl TypedEmail {
     }
 }
 
+/// The account's own port for a browser that listens on one (Firefox, `TEAMS_DEBUG_PORT`). A
+/// Chromium browser on the debugging pipe has no port to probe, and a port a developer asked for
+/// stays theirs (Rusty Teams' `with_own_port`).
 fn with_own_port(
     account: &Account,
     config: browser::Config,
     candidates: &[u16],
 ) -> browser::Config {
+    if !config.listens_on_port() || config.debug_port_requested() {
+        return config;
+    }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
@@ -728,6 +735,36 @@ mod tests {
         assert!(has_signed_in_app_tab(&[tab(browser::App::Personal)]));
         assert!(has_signed_in_app_tab(&[tab(browser::App::Teams)]));
         assert!(!has_signed_in_app_tab(&[]));
+    }
+
+    #[test]
+    fn only_a_browser_on_a_port_gets_the_accounts_port() {
+        let to_local = |path: &str| path.to_owned();
+        let inputs = browser::ConfigInputs {
+            windows_variables: Default::default(),
+            linux_data_dir: Some("/home/u/.local/share".into()),
+            home_dir: None,
+            to_local: &to_local,
+        };
+        let chromium =
+            browser::Config::resolve(browser::Platform::Linux, browser::DEFAULT_PORT, &inputs)
+                .unwrap();
+        let account = Account::named("client").unwrap();
+        let candidates = account.port_candidates(browser::DEFAULT_PORT);
+        assert!(!candidates.contains(&browser::DEFAULT_PORT));
+        // Chromium talks over its pipe: no port is probed or given out.
+        assert!(chromium.uses_pipe());
+        let piped = with_own_port(&account, chromium.clone(), &candidates);
+        assert_eq!(piped.port, browser::DEFAULT_PORT);
+        assert!(piped.uses_pipe());
+        // Firefox speaks WebDriver BiDi only over a port, so it still gets the account's.
+        let mut firefox = chromium.clone();
+        firefox.engine = browser::Engine::Firefox;
+        assert!(firefox.listens_on_port() && !firefox.debug_port_requested());
+        // TEAMS_DEBUG_PORT: the developer's port stays, and Chromium listens on it.
+        let requested = with_own_port(&account, chromium.with_debug_port(9333), &candidates);
+        assert_eq!(requested.port, 9333);
+        assert!(requested.listens_on_port());
     }
 
     #[test]
