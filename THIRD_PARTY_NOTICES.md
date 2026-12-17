@@ -17,7 +17,7 @@ its crates (`crates/`, `vendor/`, `site/`, `docs/`, `packaging/`); its copyright
 - The icons in `crates/gnome/data/icons` (app icon, symbolic and unread-symbolic icons, chat and
   send icons) were drawn for Conflux by its author (wolfanger) and are under the project's MIT
   licence.
-- `crates/gnome/data/screenshot*.png` show the app's `--demo` data: made-up people and messages,
+- `crates/gnome/data/screenshots/*.png` show the app's `--demo` data: made-up people and messages,
   no real account.
 - The emoji picker is GTK's own (`GtkEmojiChooser`); Conflux bundles no emoji data or fonts.
 

@@ -8,7 +8,7 @@
 
 *Many voices. One workspace.*
 
-<img src="crates/gnome/data/screenshot.png" alt="Conflux with demo data" width="900">
+<img src="crates/gnome/data/screenshots/chat.png" alt="A group chat in Conflux with a file, reactions and the formatting bar open" width="900">
 
 </div>
 
@@ -27,6 +27,21 @@ crates/gnome/install.sh           # install to ~/.local with a menu entry
 
 The app is in [`crates/gnome`](crates/gnome); its README lists what works, how it is built and
 how sign-in works. [Building](#building) lists what to install first.
+
+## Screenshots
+
+All screenshots show the made-up `--demo` data.
+
+<table>
+  <tr>
+    <td align="center"><img src="crates/gnome/data/screenshots/chat-dark.png" alt="A chat in the dark style with a quoted reply and reactions" width="420"><br>Replies, reactions and the dark style</td>
+    <td align="center"><img src="crates/gnome/data/screenshots/call.png" alt="A meeting with six people, live captions, a raised hand and a reaction" width="420"><br>Meetings with captions, raised hands and reactions</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="crates/gnome/data/screenshots/calendar.png" alt="The calendar's work week with today's meetings and a Join button" width="420"><br>The calendar, with Join for the next meeting</td>
+    <td align="center"><img src="crates/gnome/data/screenshots/channel.png" alt="A team channel with an important post and threaded replies" width="420"><br>Team channels with posts and replies</td>
+  </tr>
+</table>
 
 ## Building
 
