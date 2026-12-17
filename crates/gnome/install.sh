@@ -45,6 +45,13 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   exit 0
 fi
 
+# GTK 4.18 and libadwaita 1.7 are the oldest the app builds against (crates/gnome/Cargo.toml).
+if ! pkg-config --atleast-version=4.18 gtk4 || ! pkg-config --atleast-version=1.7 libadwaita-1; then
+  echo "Building Conflux needs pkg-config and the development files of GTK 4.18 and libadwaita 1.7 or newer." >&2
+  echo "The packages for your distribution: https://github.com/wolfanger/conflux#building" >&2
+  exit 1
+fi
+
 # The workspace links with mold; fall back to lld when mold is missing.
 if ! command -v mold >/dev/null && [[ -z "${RUSTFLAGS:-}" ]]; then
   if command -v ld.lld >/dev/null; then

@@ -19,10 +19,10 @@ crates/gnome/install.sh                # release build into ~/.local, with menu 
 crates/gnome/install.sh --uninstall
 ```
 
-The workspace links with `mold`. Without it, build with `RUSTFLAGS="-C link-arg=-fuse-ld=lld"`
-(`install.sh` does this for you). Besides GTK 4 and libadwaita the build needs the GStreamer
-development files (`gstreamer` on Arch, `libgstreamer1.0-dev` on Debian and Ubuntu); call tones
-in MP3 need GStreamer's MP3 decoder (`gst-plugins-good` or `gst-libav`) at run time.
+What to install first (per distribution, with the oldest GTK, libadwaita, Rust and clang), the
+optional extras and what the app needs at run time are in the root README's
+[Building](../../README.md#building) section. The workspace links with `mold`; without it, build
+with `RUSTFLAGS="-C link-arg=-fuse-ld=lld"` (`install.sh` does this for you).
 
 Sign-in works like Rusty Teams on Linux: a Chromium- or Firefox-based browser runs headless with
 its own profile (`conflux-chrome` or `-firefox`) and shows a window only when Microsoft
