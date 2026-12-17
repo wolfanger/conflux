@@ -115,6 +115,19 @@ fn reaction_name(key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// An emoji as drawn: symbols older than the emoji blocks, such as ❤ (U+2764), are drawn as
+/// plain text unless the emoji variation sign follows them, which `reaction_emoji` leaves out
+/// so reactions count together. Put it back after a lone such symbol, so it shows in colour.
+pub fn shown_emoji(emoji: &str) -> String {
+    let mut chars = emoji.chars();
+    match (chars.next(), chars.next()) {
+        (Some(only), None) if only < '\u{1F000}' && !only.is_ascii() => {
+            format!("{only}\u{FE0F}")
+        }
+        _ => emoji.to_owned(),
+    }
+}
+
 /// The emoji of a Teams reaction id: the old names, else the id is the emoji. Skin tones and
 /// the emoji variation sign are left out, so they count together as in Teams.
 pub fn reaction_emoji(key: &str) -> String {
@@ -420,7 +433,11 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
     for reaction in &item.reactions {
         let pill = gtk::Button::builder()
             .focus_on_click(false)
-            .label(format!("{} {}", reaction.emoji, reaction.count))
+            .label(format!(
+                "{} {}",
+                shown_emoji(&reaction.emoji),
+                reaction.count
+            ))
             .tooltip_text(if reaction.mine {
                 "Remove your reaction"
             } else {
@@ -459,7 +476,7 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
     for (key, emoji) in quick_reactions() {
         bar.append(
             &gtk::Button::builder()
-                .label(emoji)
+                .label(shown_emoji(&emoji))
                 .focus_on_click(false)
                 .tooltip_text(reaction_name(key))
                 .action_name("msg.react")
@@ -1289,5 +1306,10 @@ mod tests {
         let toned = chatsvc::reaction_key("\u{1F44D}\u{1F3FD}").expect("a toned like");
         assert_eq!(reaction_emoji(&toned), "\u{1F44D}");
         assert_eq!(reaction_emoji("like"), "\u{1F44D}");
+        // ❤ is drawn in colour only with the variation sign; emoji from the emoji blocks and
+        // sequences are drawn as they are.
+        assert_eq!(shown_emoji(&reaction_emoji("heart")), "\u{2764}\u{FE0F}");
+        assert_eq!(shown_emoji("\u{1F44D}"), "\u{1F44D}");
+        assert_eq!(shown_emoji("\u{2764}\u{FE0F}"), "\u{2764}\u{FE0F}");
     }
 }
