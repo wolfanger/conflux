@@ -581,6 +581,23 @@ mod tests {
         end: (u32, u32),
         repeat: Repeat,
     ) -> MeetingDraft {
+        draft_at(
+            FixedOffset::west_opt(7 * 3600).unwrap(),
+            date,
+            start,
+            end,
+            repeat,
+        )
+    }
+
+    /// Picked on a computer whose clock is `offset` from UTC.
+    fn draft_at(
+        offset: FixedOffset,
+        date: NaiveDate,
+        start: (u32, u32),
+        end: (u32, u32),
+        repeat: Repeat,
+    ) -> MeetingDraft {
         let time = |(hour, minute)| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
         calendar::draft_from_form(
             calendar::FormValues {
@@ -593,7 +610,7 @@ mod tests {
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
             },
-            &FixedOffset::west_opt(7 * 3600).unwrap(),
+            &offset,
         )
         .unwrap()
     }
@@ -653,6 +670,44 @@ mod tests {
             body["recurrence"]["pattern"]["daysOfWeek"],
             json!(["tuesday", "wednesday", "thursday", "friday", "saturday"])
         );
+    }
+
+    #[test]
+    fn a_weekday_meeting_keeps_the_picked_weekdays_when_the_mailbox_date_is_behind() {
+        // Monday 01:00 on a computer in Berlin summer time (UTC+2) is Sunday 16:00 in Pacific
+        // daylight time.
+        let draft = draft_at(
+            FixedOffset::east_opt(2 * 3600).unwrap(),
+            day(12),
+            (1, 0),
+            (1, 30),
+            Repeat::Weekdays,
+        );
+        let event = new_event(draft, Some("Pacific Standard Time".into()), Vec::new());
+        assert_eq!(event.day_shift, -1);
+        let body = chatsvc::new_event_body(&event);
+        assert_eq!(body["start"]["dateTime"], "2026-10-11T16:00:00");
+        assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-11");
+        // Monday to Friday in Berlin are Sunday to Thursday in Pacific time.
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            json!(["sunday", "monday", "tuesday", "wednesday", "thursday"])
+        );
+    }
+
+    #[test]
+    fn the_week_between_the_european_and_the_us_clock_change_is_eight_hours_apart() {
+        // Europe left summer time on 25 October 2026, the US leaves it on 1 November: on
+        // Wednesday 28 October, 11:00 in Pacific daylight time (UTC-7) is 19:00 in Berlin
+        // (UTC+1), not 20:00 as the week before.
+        let event = berlin(pacific_draft(day(28), (11, 0), (11, 30), Repeat::Weekly));
+        assert_eq!(
+            event.start,
+            Utc.with_ymd_and_hms(2026, 10, 28, 18, 0, 0).unwrap()
+        );
+        assert_eq!(event.local_start.to_string(), "2026-10-28 19:00:00");
+        assert_eq!(event.local_end.to_string(), "2026-10-28 19:30:00");
+        assert_eq!(event.day_shift, 0);
     }
 
     #[test]
