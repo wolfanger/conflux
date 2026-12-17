@@ -60,10 +60,23 @@ pub struct Arguments {
 }
 
 fn main() -> gtk::glib::ExitCode {
+    // Hidden helper mode: VA-API probes one GPU render node in this child process and exits,
+    // before clap (which would refuse the flag) or any app setup, as in Rusty Teams.
+    #[cfg(target_os = "linux")]
+    {
+        let mut raw = std::env::args().skip(1);
+        if raw.next().as_deref() == Some(calling::vaapi_probe::PROBE_FLAG) {
+            calling::vaapi_probe::run_child(raw.next().as_deref());
+        }
+    }
     env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("conflux=info,warn"),
     )
     .init();
+    // Calls probe each VA-API render node in such a child first: a driver that crashes there
+    // leaves video to the software codecs instead of taking the app down.
+    #[cfg(target_os = "linux")]
+    calling::vaapi_probe::install_subprocess_probe();
     let mut arguments = Arguments::parse();
     arguments.demo |= arguments.demo_personal;
     // The demo reads and writes none of the app's folders.
