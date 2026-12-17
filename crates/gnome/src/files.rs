@@ -124,6 +124,68 @@ pub fn downloadable(card: &FileCard) -> bool {
     card.kind != FileKind::Loop
 }
 
+/// Whether Office for the web opens the file: the Word, Excel, OneNote and PowerPoint types with a
+/// view mode in Microsoft's "Office for the web service description" (Supported file types), and
+/// the Visio drawings Visio for the web views. Excel templates (.xlt, .xltx) and PowerPoint
+/// add-ins have no view mode there, so they stay plain files.
+pub fn is_office_document(name: &str) -> bool {
+    // Word, Excel, OneNote, PowerPoint, Visio.
+    const EXTENSIONS: [&str; 25] = [
+        "docx", "doc", "docm", "dotm", "dotx", "odt", "xlsx", "xlsb", "xls", "xlsm", "ods", "one",
+        "pptx", "ppsx", "ppt", "pps", "pot", "potx", "pptm", "potm", "ppsm", "odp", "vsdx", "vsd",
+        "vsdm",
+    ];
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        EXTENSIONS
+            .iter()
+            .any(|office| office.eq_ignore_ascii_case(extension))
+    })
+}
+
+/// What Open in Browser opens for the file `name` at `url`. An Office document in SharePoint or
+/// OneDrive for work or school opens in Office for the web, as Teams' "Open in browser" does: its
+/// file link (a chat attachment's) gets SharePoint's `web=1`, which opens it in the browser
+/// where the plain link downloads it. SharePoint's own pages (`/_layouts/`, such as the
+/// `Doc.aspx` link Graph gives a library file), sharing links (`/:w:/…`), version links
+/// (`/_vti_history/`, which `web=1` breaks) and links with `web=1` stay as they are, as do other
+/// files and hosts. The result still goes through `open_link::openable_url`.
+pub fn browser_url(name: &str, url: &str) -> String {
+    office_web_url(name, url).unwrap_or_else(|| url.to_owned())
+}
+
+fn office_web_url(name: &str, url: &str) -> Option<String> {
+    if !is_office_document(name) {
+        return None;
+    }
+    let mut parsed = url::Url::parse(url.trim()).ok()?;
+    let sharepoint = parsed.scheme() == "https"
+        && parsed
+            .host_str()
+            .is_some_and(|host| host.ends_with(".sharepoint.com"));
+    let path = parsed.path().to_ascii_lowercase();
+    let sharing_link = path.split('/').nth(1).is_some_and(|segment| {
+        segment.len() > 2 && segment.starts_with(':') && segment.ends_with(':')
+    });
+    if !sharepoint || sharing_link || path.contains("/_layouts/") || path.contains("/_vti_history/")
+    {
+        return None;
+    }
+    let mut query: Vec<&str> = Vec::new();
+    for pair in parsed.query().unwrap_or_default().split('&') {
+        let key = pair.split_once('=').map_or(pair, |(key, _)| key);
+        if pair.eq_ignore_ascii_case("web=1") {
+            return None;
+        }
+        if !pair.is_empty() && !key.eq_ignore_ascii_case("web") {
+            query.push(pair);
+        }
+    }
+    query.push("web=1");
+    let query = query.join("&");
+    parsed.set_query(Some(&query));
+    Some(parsed.into())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     All,
@@ -582,6 +644,148 @@ mod tests {
         );
         assert!(downloadable(&card(FileKind::Word, None)));
         assert!(!downloadable(&card(FileKind::Loop, None)));
+    }
+
+    #[test]
+    fn office_documents_are_the_types_office_for_the_web_opens() {
+        for name in [
+            "Plan.docx",
+            "old.DOC",
+            "macro.docm",
+            "letter.dotx",
+            "notes.odt",
+            "Budget.xlsx",
+            "big.xlsb",
+            "legacy.xls",
+            "tool.xlsm",
+            "Section.one",
+            "Deck.pptx",
+            "show.ppsx",
+            "theme.potx",
+            "Flow.vsdx",
+            "old.vsd",
+        ] {
+            assert!(is_office_document(name), "{name}");
+        }
+        for name in [
+            "Rollout-Plan.pdf",
+            "data.csv",
+            "template.xltx",
+            "addin.ppam",
+            "shot.png",
+            "docx",
+            "Plan.docx.zip",
+            "",
+        ] {
+            assert!(!is_office_document(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn office_files_on_sharepoint_open_in_office_for_the_web() {
+        let chat = "https://contoso-my.sharepoint.com/personal/ann_contoso_com/Documents/Microsoft Teams Chat Files/Plan.docx";
+        assert_eq!(
+            browser_url("Plan.docx", chat),
+            "https://contoso-my.sharepoint.com/personal/ann_contoso_com/Documents/Microsoft%20Teams%20Chat%20Files/Plan.docx?web=1"
+        );
+        assert_eq!(
+            browser_url(
+                "Präsentation.pptx",
+                "https://contoso.sharepoint.com/sites/Dev/Shared%20Documents/General/Pr%C3%A4sentation.pptx"
+            ),
+            "https://contoso.sharepoint.com/sites/Dev/Shared%20Documents/General/Pr%C3%A4sentation.pptx?web=1"
+        );
+        assert_eq!(
+            browser_url(
+                "Präsentation.pptx",
+                "https://contoso.sharepoint.com/s/Präsentation.pptx"
+            ),
+            "https://contoso.sharepoint.com/s/Pr%C3%A4sentation.pptx?web=1"
+        );
+    }
+
+    #[test]
+    fn web_1_keeps_the_other_query_parameters_and_comes_once() {
+        let base = "https://contoso.sharepoint.com/sites/Dev/Shared%20Documents/a.xlsx";
+        assert_eq!(
+            browser_url("a.xlsx", &format!("{base}?csf=1&e=a%26b")),
+            format!("{base}?csf=1&e=a%26b&web=1")
+        );
+        for already in [format!("{base}?web=1"), format!("{base}?csf=1&WEB=1")] {
+            assert_eq!(browser_url("a.xlsx", &already), already);
+        }
+        assert_eq!(
+            browser_url("a.xlsx", &format!("{base}?web=0&csf=1")),
+            format!("{base}?csf=1&web=1")
+        );
+        assert_eq!(
+            browser_url("a.xlsx", &format!("{base}?#Sheet2")),
+            format!("{base}?web=1#Sheet2")
+        );
+    }
+
+    #[test]
+    fn office_web_links_and_other_files_and_hosts_keep_their_link() {
+        for (name, url) in [
+            (
+                "Budget.xlsx",
+                "https://contoso.sharepoint.com/sites/Dev/_layouts/15/Doc.aspx?sourcedoc=%7B1D2C%7D&file=Budget.xlsx&action=default&mobileredirect=true",
+            ),
+            (
+                "Plan.docx",
+                "https://contoso.sharepoint.com/:w:/s/Dev/EaBcDeF?e=x1y2",
+            ),
+            (
+                "Plan.docx",
+                "https://contoso.sharepoint.com/sites/Dev/_vti_history/512/Shared%20Documents/Plan.docx",
+            ),
+            (
+                "Rollout-Plan.pdf",
+                "https://contoso.sharepoint.com/sites/Dev/Shared%20Documents/Rollout-Plan.pdf",
+            ),
+            (
+                "Release-Checklist-Q4.xlsx",
+                "https://example.com/files/Release-Checklist-Q4.xlsx",
+            ),
+            ("Plan.docx", "https://onedrive.live.com/?cid=1&id=1%21105"),
+            ("Plan.docx", "https://1drv.ms/w/s!AbCdEf"),
+            (
+                "Plan.docx",
+                "https://contoso.sharepoint.com.example.net/a/Plan.docx",
+            ),
+            (
+                "Plan.docx",
+                "https://evil.example?x.sharepoint.com/Plan.docx",
+            ),
+            (
+                "Plan.docx",
+                "http://contoso.sharepoint.com/sites/Dev/Plan.docx",
+            ),
+            ("Plan.docx", "not a link"),
+        ] {
+            assert_eq!(browser_url(name, url), url, "{url}");
+        }
+    }
+
+    #[test]
+    fn the_browser_link_still_goes_through_the_link_check() {
+        let opened = browser_url(
+            "Plan.docx",
+            "https://contoso.sharepoint.com/sites/Dev/Shared%20Documents/Plan.docx",
+        );
+        assert_eq!(
+            crate::open_link::openable_url(&opened).as_deref(),
+            Some(opened.as_str())
+        );
+        for refused in [
+            "file:///C:/Users/a/Plan.docx",
+            "\\\\203.0.113.5\\s\\Plan.docx",
+            "smb://contoso.sharepoint.com/s/Plan.docx",
+        ] {
+            let url = browser_url("Plan.docx", refused);
+            assert_eq!(url, refused);
+            assert_eq!(crate::open_link::openable_url(&url), None, "{url}");
+        }
     }
 
     #[test]

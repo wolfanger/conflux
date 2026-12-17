@@ -1,8 +1,9 @@
 //! Files and pictures in messages, after Rusty Teams (`crates/app/src/views/attachments.rs`,
 //! `crates/app-base/src/downloads.rs`): a file card downloads into the Downloads folder, shows
-//! its progress, then "Show in folder"; its menu has "Open in Browser" and "Copy Link". Pictures
-//! show in the message and open in the image viewer. Files of a channel's library download the
-//! same way (`library_file_row`).
+//! its progress, then "Show in folder"; its menu has "Open in Browser" and "Copy Link". An Office
+//! document opens in Office for the web instead (`files::browser_url`), with "Download" in its
+//! menu. Pictures show in the message and open in the image viewer. Files of a channel's library
+//! download the same way (`library_file_row`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -39,6 +40,8 @@ struct Watch {
     /// What the label says before any download.
     idle: String,
     tip: glib::WeakRef<gtk::Widget>,
+    /// A click opens the file in the browser rather than downloading it (`activate`).
+    opens: bool,
 }
 
 impl Watch {
@@ -47,12 +50,16 @@ impl Watch {
             return;
         };
         let (text, tooltip) = match state {
+            None if self.opens => (self.idle.clone(), "Open in Browser".to_owned()),
             None => (self.idle.clone(), "Download".to_owned()),
             Some(State::Saving(percent)) => (format!("Saving {percent} %"), "Saving".to_owned()),
             Some(State::Saved(path)) => (
                 "Show in folder".to_owned(),
                 format!("Show in folder: {}", path.display()),
             ),
+            Some(State::Failed(reason)) if self.opens => {
+                ("Save failed".to_owned(), format!("Save failed: {reason}"))
+            }
             Some(State::Failed(reason)) => (
                 "Save failed".to_owned(),
                 format!("Save failed: {reason}. Click to retry"),
@@ -93,14 +100,22 @@ impl Downloads {
         self.states.borrow().get(url).cloned()
     }
 
-    fn watch(&self, url: &str, label: &gtk::Label, idle: String, tip: &impl IsA<gtk::Widget>) {
+    /// `card` is the file whose download `label` shows.
+    fn watch(
+        &self,
+        card: &FileCard,
+        label: &gtk::Label,
+        idle: String,
+        tip: &impl IsA<gtk::Widget>,
+    ) {
         let watch = Watch {
-            url: url.to_owned(),
+            url: card.open_url.clone(),
             label: label.downgrade(),
             idle,
             tip: tip.upcast_ref::<gtk::Widget>().downgrade(),
+            opens: files::is_office_document(&card.name),
         };
-        watch.show(self.state(url).as_ref());
+        watch.show(self.state(&card.open_url).as_ref());
         let mut watches = self.watches.borrow_mut();
         watches.retain(|watch| watch.label.upgrade().is_some());
         watches.push(watch);
@@ -191,8 +206,15 @@ fn downloads(context: &Ctx, card: &FileCard) -> bool {
     files::downloadable(card) && context.backend.capabilities().files
 }
 
+/// What a file's Open in Browser opens: an Office document in Office for the web.
+fn browser_url(card: &FileCard) -> String {
+    files::browser_url(&card.name, &card.open_url)
+}
+
 /// A click on a file: download it (`download` starts it), or show it in its folder once it is
-/// there. Loop components open in the browser.
+/// there. Loop components open in the browser, and so do Office documents (in Office for the
+/// web): Teams opens those in its own Office viewer, which Conflux does not have; Download is in
+/// their menu.
 fn activate(
     context: &Ctx,
     widget: &impl IsA<gtk::Widget>,
@@ -200,21 +222,38 @@ fn activate(
     download: impl FnOnce() -> async_channel::Receiver<DownloadEvent>,
 ) {
     if !downloads(context, card) {
-        open_in_browser(widget, &card.open_url);
+        open_in_browser(widget, &browser_url(card));
         return;
     }
     match context.downloads.state(&card.open_url) {
         Some(State::Saving(_)) => {}
         Some(State::Saved(path)) if path.exists() => show_in_folder(widget, &path),
+        _ if files::is_office_document(&card.name) => open_in_browser(widget, &browser_url(card)),
         _ => start_download(context, &card.open_url, download()),
     }
 }
 
-/// "Open in Browser" and "Copy Link" for a file or link, as actions in the "item" group, with
-/// "Download" between them when given.
+/// Download in the menu of a message's file when a click opens it in the browser instead.
+fn menu_download(context: &Ctx, card: &FileCard) -> Option<Box<dyn Fn()>> {
+    (downloads(context, card) && files::is_office_document(&card.name)).then(|| {
+        let (context, card) = (context.clone(), card.clone());
+        Box::new(move || {
+            if !matches!(
+                context.downloads.state(&card.open_url),
+                Some(State::Saving(_))
+            ) {
+                start_download(&context, &card.open_url, context.backend.download(&card));
+            }
+        }) as Box<dyn Fn()>
+    })
+}
+
+/// "Open in Browser" (`open`) and "Copy Link" (`link`) for a file or link, as actions in the
+/// "item" group, with "Download" between them when given.
 fn link_menu(
     widget: &impl IsA<gtk::Widget>,
-    url: &str,
+    open: &str,
+    link: &str,
     download: Option<Box<dyn Fn()>>,
 ) -> gtk::MenuButton {
     let actions = gio::SimpleActionGroup::new();
@@ -222,7 +261,7 @@ fn link_menu(
     let browser = gio::SimpleAction::new("open-in-browser", None);
     {
         let (url, widget) = (
-            url.to_owned(),
+            open.to_owned(),
             widget.upcast_ref::<gtk::Widget>().downgrade(),
         );
         browser.connect_activate(move |_, _| {
@@ -234,7 +273,7 @@ fn link_menu(
     let copy = gio::SimpleAction::new("copy-link", None);
     {
         let (url, widget) = (
-            url.to_owned(),
+            link.to_owned(),
             widget.upcast_ref::<gtk::Widget>().downgrade(),
         );
         copy.connect_activate(move |_, _| {
@@ -297,9 +336,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
         .css_classes(["flat", "file-card-main"])
         .build();
     if downloads(context, card) {
-        context
-            .downloads
-            .watch(&card.open_url, &detail, description, &main);
+        context.downloads.watch(card, &detail, description, &main);
     } else {
         main.set_tooltip_text(Some("Open in Browser"));
     }
@@ -315,7 +352,12 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
         .width_request(FILE_CARD_WIDTH)
         .css_classes(["card", "file-card"])
         .build();
-    let more = link_menu(&card_box, &card.open_url, None);
+    let more = link_menu(
+        &card_box,
+        &browser_url(card),
+        &card.open_url,
+        menu_download(context, card),
+    );
     card_box.append(&main);
     card_box.append(&more);
     card_box.upcast()
@@ -716,9 +758,9 @@ pub(super) fn shared_row(
         .subtitle_lines(1)
         .activatable(true)
         .build();
-    let (icon, url) = match &item.content {
-        files::Content::File(card) => (files::icon_name(card.kind), card.open_url.as_str()),
-        files::Content::Link(url) => ("insert-link-symbolic", url.as_str()),
+    let icon = match &item.content {
+        files::Content::File(card) => files::icon_name(card.kind),
+        files::Content::Link(_) => "insert-link-symbolic",
     };
     row.add_prefix(&gtk::Image::from_icon_name(icon));
     let when = gtk::Label::builder()
@@ -734,24 +776,29 @@ pub(super) fn shared_row(
                     .visible(false)
                     .build();
                 row.add_suffix(&state);
-                context
-                    .downloads
-                    .watch(&card.open_url, &state, String::new(), &row);
+                context.downloads.watch(card, &state, String::new(), &row);
             } else {
                 row.set_tooltip_text(Some("Open in Browser"));
             }
+            let menu = link_menu(
+                &row,
+                &browser_url(card),
+                &card.open_url,
+                menu_download(context, card),
+            );
             let (context, card) = (context.clone(), card.clone());
             row.connect_activated(move |row| {
                 activate(&context, row, &card, || context.backend.download(&card))
             });
+            row.add_suffix(&menu);
         }
         files::Content::Link(url) => {
             row.set_tooltip_text(Some("Open in Browser"));
+            row.add_suffix(&link_menu(&row, url, url, None));
             let url = url.clone();
             row.connect_activated(move |row| open_in_browser(row, &url));
         }
     }
-    row.add_suffix(&link_menu(&row, url, None));
     row
 }
 
@@ -784,9 +831,7 @@ pub(super) fn library_file_row(
             .visible(false)
             .build();
         row.add_suffix(&state);
-        context
-            .downloads
-            .watch(&card.open_url, &state, String::new(), row);
+        context.downloads.watch(&card, &state, String::new(), row);
     } else {
         row.set_tooltip_text(Some("Open in Browser"));
     }
@@ -813,5 +858,10 @@ pub(super) fn library_file_row(
             }
         }) as Box<dyn Fn()>
     });
-    row.add_suffix(&link_menu(row, &card.open_url, download));
+    row.add_suffix(&link_menu(
+        row,
+        &browser_url(&card),
+        &card.open_url,
+        download,
+    ));
 }

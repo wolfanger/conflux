@@ -54,7 +54,13 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   links, lists, code, quotes, tables as text), reactions, edited and importance labels
 - Pictures in messages (click opens the image viewer) and file cards: a click downloads into
   Downloads with progress, the next click shows it in its folder; Open in browser and Copy link.
-  Loop components open in the browser. Links from Teams data (messages, files, recordings, a
+  Loop components open in the browser. Office documents (Word, Excel, PowerPoint, OneNote, Visio)
+  open in Office for the web, here and in the Shared dialog and a channel's library: a click
+  and Open in Browser open them there (Teams opens them in its own Office viewer, which Conflux
+  does not have), Download is in their menu. A file link on SharePoint or OneDrive for work or
+  school gets SharePoint's `web=1`, as its plain link may just download the file; the library's
+  `Doc.aspx` link and sharing links open as they are, and Copy Link copies the plain link.
+  Personal accounts' files keep their link. Links from Teams data (messages, files, recordings, a
   call's whiteboard) open only as Rusty Teams' `openable_url` allows (web, mail, phone, Teams,
   Office documents on https); others, such as files or shares, are refused with a toast
 - Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,
