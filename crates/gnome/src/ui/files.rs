@@ -398,28 +398,172 @@ fn shown_size(image: &ImageRef) -> (i32, i32) {
     )
 }
 
-/// The demo's pictures: a test pattern written once to the temp folder.
+/// The demo's pictures: a made-up whiteboard, drawn once into the temp folder.
 fn demo_picture(image: &ImageRef) -> Option<PathBuf> {
     let directory = std::env::temp_dir().join(format!("{}-demo-images", crate::paths::scope()));
     std::fs::create_dir_all(&directory).ok()?;
-    let path = directory.join(format!("{}.png", files::safe_file_name(&image.id)));
+    let path = directory.join(format!(
+        "whiteboard-{}.png",
+        files::safe_file_name(&image.id)
+    ));
     if path.exists() {
         return Some(path);
     }
-    let seed = image.url.bytes().map(u32::from).sum::<u32>();
-    let frame =
-        calling::video_pattern::pattern_frame(calling::video_pattern::PatternKind::Screen, seed);
-    let picture = calling::video_frame::bgra_from_i420(frame);
-    let bytes = glib::Bytes::from_owned(picture.bgra);
+    let (width, height) = (1280, 720);
+    let mut surface =
+        gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, width, height).ok()?;
+    {
+        let cr = gtk::cairo::Context::new(&surface).ok()?;
+        draw_whiteboard(&cr, f64::from(width), f64::from(height)).ok()?;
+    }
+    surface.flush();
+    let stride = surface.stride() as usize;
+    let bytes = glib::Bytes::from(&*surface.data().ok()?);
     let texture = gdk::MemoryTexture::new(
-        picture.width as i32,
-        picture.height as i32,
-        gdk::MemoryFormat::B8g8r8a8,
+        width,
+        height,
+        gdk::MemoryFormat::B8g8r8a8Premultiplied,
         &bytes,
-        picture.width as usize * 4,
+        stride,
     );
     texture.save_to_png(&path).ok()?;
     Some(path)
+}
+
+type Rgb = (f64, f64, f64);
+
+fn hex(rgb: u32) -> Rgb {
+    let channel = |shift: u32| f64::from((rgb >> shift) & 0xff) / 255.;
+    (channel(16), channel(8), channel(0))
+}
+
+/// A whiteboard after a planning session: sticky notes joined by marker arrows.
+fn draw_whiteboard(
+    cr: &gtk::cairo::Context,
+    width: f64,
+    height: f64,
+) -> Result<(), gtk::cairo::Error> {
+    use gtk::cairo::{FontSlant, FontWeight, LineCap};
+    let ink = hex(0x24324a);
+    let marker = hex(0x3b6fd4);
+    // Frame, board and a faint dot grid.
+    cr.set_source_rgb(0.79, 0.81, 0.84);
+    cr.paint()?;
+    cr.set_source_rgb(0.992, 0.992, 0.988);
+    cr.rectangle(14., 14., width - 28., height - 28.);
+    cr.fill()?;
+    cr.set_source_rgb(0.89, 0.9, 0.92);
+    for x in (40..width as i32 - 20).step_by(40) {
+        for y in (40..height as i32 - 20).step_by(40) {
+            cr.arc(f64::from(x), f64::from(y), 1.6, 0., std::f64::consts::TAU);
+            cr.fill()?;
+        }
+    }
+    // Title, underlined in marker.
+    cr.select_font_face("Sans", FontSlant::Normal, FontWeight::Bold);
+    cr.set_font_size(50.);
+    cr.set_source_rgb(ink.0, ink.1, ink.2);
+    cr.move_to(70., 112.);
+    cr.show_text("Release 1.4 plan")?;
+    cr.set_line_cap(LineCap::Round);
+    cr.set_line_width(6.);
+    cr.set_source_rgb(marker.0, marker.1, marker.2);
+    cr.move_to(72., 132.);
+    cr.curve_to(180., 126., 300., 136., 470., 127.);
+    cr.stroke()?;
+
+    let notes: [(&str, f64, f64, f64, f64, u32, f64); 5] = [
+        ("Tests", 100., 230., 220., 160., 0xa8d8ff, -2.5),
+        ("QA on Wed", 520., 215., 220., 160., 0xffe680, 2.),
+        ("Ship 1.4", 930., 240., 240., 180., 0xb8efb0, -1.5),
+        ("Docs", 180., 470., 220., 160., 0xffb8cc, 3.),
+        ("Changelog", 540., 480., 220., 160., 0xffcf99, -2.),
+    ];
+    for (text, x, y, w, h, color, degrees) in notes {
+        sticky_note(cr, text, (x, y, w, h), hex(color), degrees)?;
+    }
+    let arrows = [
+        [(335., 300.), (390., 255.), (445., 255.), (505., 290.)],
+        [(755., 290.), (800., 265.), (835., 280.), (868., 305.)],
+        [(415., 555.), (450., 590.), (490., 590.), (525., 560.)],
+        [(775., 545.), (850., 540.), (920., 510.), (962., 470.)],
+    ];
+    for points in arrows {
+        arrow(cr, points, marker)?;
+    }
+    // A red ring around the goal, as drawn by hand: a little open where the pen started.
+    cr.save()?;
+    cr.translate(1050., 330.);
+    cr.scale(1.33, 1.);
+    cr.arc(0., 0., 128., 0.35, std::f64::consts::TAU + 0.15);
+    cr.restore()?;
+    cr.set_source_rgb(0.88, 0.28, 0.31);
+    cr.set_line_width(4.);
+    cr.stroke()?;
+    // A tick for the done tests.
+    cr.set_source_rgb(0.18, 0.62, 0.33);
+    cr.set_line_width(7.);
+    cr.move_to(118., 205.);
+    cr.line_to(138., 225.);
+    cr.line_to(176., 180.);
+    cr.stroke()?;
+    Ok(())
+}
+
+fn sticky_note(
+    cr: &gtk::cairo::Context,
+    text: &str,
+    (x, y, w, h): (f64, f64, f64, f64),
+    (r, g, b): Rgb,
+    degrees: f64,
+) -> Result<(), gtk::cairo::Error> {
+    cr.save()?;
+    cr.translate(x + w / 2., y + h / 2.);
+    cr.rotate(degrees.to_radians());
+    cr.set_source_rgba(0., 0., 0., 0.1);
+    cr.rectangle(-w / 2. + 5., -h / 2. + 8., w, h);
+    cr.fill()?;
+    cr.set_source_rgb(r, g, b);
+    cr.rectangle(-w / 2., -h / 2., w, h);
+    cr.fill()?;
+    cr.set_source_rgba(0., 0., 0., 0.05);
+    cr.rectangle(-w / 2., -h / 2., w, h * 0.18);
+    cr.fill()?;
+    cr.select_font_face(
+        "Sans",
+        gtk::cairo::FontSlant::Normal,
+        gtk::cairo::FontWeight::Bold,
+    );
+    cr.set_font_size(if w > 230. { 42. } else { 34. });
+    let extents = cr.text_extents(text)?;
+    cr.set_source_rgb(0.17, 0.2, 0.27);
+    cr.move_to(
+        -extents.width() / 2. - extents.x_bearing(),
+        -extents.height() / 2. - extents.y_bearing() + h * 0.06,
+    );
+    cr.show_text(text)?;
+    cr.restore()
+}
+
+/// A marker arrow along a curve, with its head at the last point.
+fn arrow(
+    cr: &gtk::cairo::Context,
+    points: [(f64, f64); 4],
+    (r, g, b): Rgb,
+) -> Result<(), gtk::cairo::Error> {
+    let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = points;
+    cr.set_source_rgb(r, g, b);
+    cr.set_line_width(6.);
+    cr.move_to(x0, y0);
+    cr.curve_to(x1, y1, x2, y2, x3, y3);
+    cr.stroke()?;
+    let angle = (y3 - y2).atan2(x3 - x2);
+    for side in [-1., 1.] {
+        let head = angle + side * 2.6;
+        cr.move_to(x3, y3);
+        cr.line_to(x3 + 22. * head.cos(), y3 + 22. * head.sin());
+    }
+    cr.stroke()
 }
 
 fn open_picture(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
