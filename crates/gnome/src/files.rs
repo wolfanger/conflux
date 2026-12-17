@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
+use percent_encoding::percent_decode_str;
 use store::MessageRecord;
 use teams_core::{DriveEntry, FileCard, FileKind, LibraryFile};
 
@@ -142,18 +143,30 @@ pub fn is_office_document(name: &str) -> bool {
     })
 }
 
-/// What Open in Browser opens for the file `name` at `url`. An Office document in SharePoint or
-/// OneDrive for work or school opens in Office for the web, as Teams' "Open in browser" does: its
-/// file link (a chat attachment's) gets SharePoint's `web=1`, which opens it in the browser
-/// where the plain link downloads it. SharePoint's own pages (`/_layouts/`, such as the
-/// `Doc.aspx` link Graph gives a library file), sharing links (`/:w:/…`), version links
-/// (`/_vti_history/`, which `web=1` breaks) and links with `web=1` stay as they are, as do other
-/// files and hosts. The result still goes through `open_link::openable_url`.
+/// What Open in Browser opens for the file `name` at `url`: its Office for the web link
+/// (`office_web_url`), else its link.
 pub fn browser_url(name: &str, url: &str) -> String {
     office_web_url(name, url).unwrap_or_else(|| url.to_owned())
 }
 
-fn office_web_url(name: &str, url: &str) -> Option<String> {
+/// The link that opens the Office document `name` at `url` in Office for the web, as Teams' "Open
+/// in browser" does, when it is in SharePoint or OneDrive for work or school. Its Office for the
+/// web page (`Doc.aspx`, the driveItem webUrl of a library file: "For supported Office file types,
+/// webUrl points to a URL that opens the document in Office for the web", Microsoft Learn "Open
+/// Office files from your app"; its `action=default` lets Office choose the mode), a sharing link
+/// (`/:w:/…`) and a link with `web=1` open as they are. A file link (a message's attachment) gets
+/// SharePoint's `web=1`, as the plain link may just download it; its path is encoded again, as a
+/// message may carry it unencoded ("Chat Files/50% plan.pptx"). `None` for other files and hosts,
+/// version links (`/_vti_history/`, which `web=1` breaks) and a link whose last part is not an
+/// Office file, such as an unencoded name with `#` or `?` that the link's syntax cuts short.
+pub fn office_web_url(name: &str, url: &str) -> Option<String> {
+    const OFFICE_PAGES: [&str; 5] = [
+        "/_layouts/15/doc.aspx",
+        "/_layouts/15/doc2.aspx",
+        "/_layouts/15/wopiframe.aspx",
+        "/_layouts/15/wopiframe2.aspx",
+        "/_layouts/15/xlviewer.aspx",
+    ];
     if !is_office_document(name) {
         return None;
     }
@@ -162,11 +175,22 @@ fn office_web_url(name: &str, url: &str) -> Option<String> {
         && parsed
             .host_str()
             .is_some_and(|host| host.ends_with(".sharepoint.com"));
+    if !sharepoint {
+        return None;
+    }
     let path = parsed.path().to_ascii_lowercase();
     let sharing_link = path.split('/').nth(1).is_some_and(|segment| {
         segment.len() > 2 && segment.starts_with(':') && segment.ends_with(':')
     });
-    if !sharepoint || sharing_link || path.contains("/_layouts/") || path.contains("/_vti_history/")
+    if sharing_link || OFFICE_PAGES.iter().any(|page| path.ends_with(page)) {
+        return Some(url.to_owned());
+    }
+    let segments: Vec<String> = parsed
+        .path_segments()?
+        .map(|segment| percent_decode_str(segment).decode_utf8_lossy().into_owned())
+        .collect();
+    if path.contains("/_vti_history/")
+        || !segments.last().is_some_and(|file| is_office_document(file))
     {
         return None;
     }
@@ -174,7 +198,7 @@ fn office_web_url(name: &str, url: &str) -> Option<String> {
     for pair in parsed.query().unwrap_or_default().split('&') {
         let key = pair.split_once('=').map_or(pair, |(key, _)| key);
         if pair.eq_ignore_ascii_case("web=1") {
-            return None;
+            return Some(url.to_owned());
         }
         if !pair.is_empty() && !key.eq_ignore_ascii_case("web") {
             query.push(pair);
@@ -182,6 +206,7 @@ fn office_web_url(name: &str, url: &str) -> Option<String> {
     }
     query.push("web=1");
     let query = query.join("&");
+    parsed.path_segments_mut().ok()?.clear().extend(&segments);
     parsed.set_query(Some(&query));
     Some(parsed.into())
 }
@@ -725,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn office_web_links_and_other_files_and_hosts_keep_their_link() {
+    fn office_web_pages_and_sharing_links_open_as_they_are() {
         for (name, url) in [
             (
                 "Budget.xlsx",
@@ -735,9 +760,21 @@ mod tests {
                 "Plan.docx",
                 "https://contoso.sharepoint.com/:w:/s/Dev/EaBcDeF?e=x1y2",
             ),
+        ] {
+            assert_eq!(office_web_url(name, url).as_deref(), Some(url));
+        }
+    }
+
+    #[test]
+    fn other_files_and_hosts_keep_their_link() {
+        for (name, url) in [
             (
                 "Plan.docx",
                 "https://contoso.sharepoint.com/sites/Dev/_vti_history/512/Shared%20Documents/Plan.docx",
+            ),
+            (
+                "Plan.docx",
+                "https://contoso.sharepoint.com/sites/Dev/_layouts/15/download.aspx?UniqueId=1",
             ),
             (
                 "Rollout-Plan.pdf",
@@ -763,7 +800,36 @@ mod tests {
             ),
             ("Plan.docx", "not a link"),
         ] {
+            assert_eq!(office_web_url(name, url), None, "{url}");
             assert_eq!(browser_url(name, url), url, "{url}");
+        }
+    }
+
+    #[test]
+    fn link_characters_in_a_name_are_encoded_or_left_to_the_download() {
+        let chat = "https://contoso-my.sharepoint.com/personal/ann_contoso_com/Documents/Microsoft Teams Chat Files";
+        let web = "https://contoso-my.sharepoint.com/personal/ann_contoso_com/Documents/Microsoft%20Teams%20Chat%20Files";
+        assert_eq!(
+            office_web_url("50% plan.pptx", &format!("{chat}/50% plan.pptx")),
+            Some(format!("{web}/50%25%20plan.pptx?web=1"))
+        );
+        assert_eq!(
+            office_web_url("Résumé 2027.docx", &format!("{chat}/Résumé 2027.docx")),
+            Some(format!("{web}/R%C3%A9sum%C3%A9%202027.docx?web=1"))
+        );
+        assert_eq!(
+            office_web_url("C# notes.docx", &format!("{web}/C%23%20notes.docx")),
+            Some(format!("{web}/C%23%20notes.docx?web=1"))
+        );
+        assert_eq!(
+            office_web_url("Q&A?.xlsx", &format!("{web}/Q%26A%3F.xlsx")),
+            Some(format!("{web}/Q&A%3F.xlsx?web=1"))
+        );
+        // Unencoded, `#` and `?` cut the name short: the click downloads it, as before.
+        for name in ["C# notes.docx", "Q&A?.xlsx"] {
+            let url = format!("{chat}/{name}");
+            assert_eq!(office_web_url(name, &url), None, "{url}");
+            assert_eq!(browser_url(name, &url), url);
         }
     }
 

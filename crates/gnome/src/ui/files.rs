@@ -52,14 +52,19 @@ impl Watch {
         let (text, tooltip) = match state {
             None if self.opens => (self.idle.clone(), "Open in Browser".to_owned()),
             None => (self.idle.clone(), "Download".to_owned()),
+            Some(State::Saving(percent)) if self.opens => (
+                format!("Saving {percent} %"),
+                format!("Open in Browser (saving {percent} %)"),
+            ),
             Some(State::Saving(percent)) => (format!("Saving {percent} %"), "Saving".to_owned()),
             Some(State::Saved(path)) => (
                 "Show in folder".to_owned(),
                 format!("Show in folder: {}", path.display()),
             ),
-            Some(State::Failed(reason)) if self.opens => {
-                ("Save failed".to_owned(), format!("Save failed: {reason}"))
-            }
+            Some(State::Failed(reason)) if self.opens => (
+                "Save failed".to_owned(),
+                format!("Open in Browser (save failed: {reason})"),
+            ),
             Some(State::Failed(reason)) => (
                 "Save failed".to_owned(),
                 format!("Save failed: {reason}. Click to retry"),
@@ -113,7 +118,7 @@ impl Downloads {
             label: label.downgrade(),
             idle,
             tip: tip.upcast_ref::<gtk::Widget>().downgrade(),
-            opens: files::is_office_document(&card.name),
+            opens: office_url(card).is_some(),
         };
         watch.show(self.state(&card.open_url).as_ref());
         let mut watches = self.watches.borrow_mut();
@@ -206,15 +211,20 @@ fn downloads(context: &Ctx, card: &FileCard) -> bool {
     files::downloadable(card) && context.backend.capabilities().files
 }
 
+/// The Office for the web link of an Office document (`files::office_web_url`).
+fn office_url(card: &FileCard) -> Option<String> {
+    files::office_web_url(&card.name, &card.open_url)
+}
+
 /// What a file's Open in Browser opens: an Office document in Office for the web.
 fn browser_url(card: &FileCard) -> String {
     files::browser_url(&card.name, &card.open_url)
 }
 
 /// A click on a file: download it (`download` starts it), or show it in its folder once it is
-/// there. Loop components open in the browser, and so do Office documents (in Office for the
-/// web): Teams opens those in its own Office viewer, which Conflux does not have; Download is in
-/// their menu.
+/// there. Loop components open in the browser, and so do Office documents with an Office for the
+/// web link, also while one downloads from the menu: Teams opens those in its own Office viewer,
+/// which Conflux does not have.
 fn activate(
     context: &Ctx,
     widget: &impl IsA<gtk::Widget>,
@@ -225,26 +235,34 @@ fn activate(
         open_in_browser(widget, &browser_url(card));
         return;
     }
-    match context.downloads.state(&card.open_url) {
-        Some(State::Saving(_)) => {}
-        Some(State::Saved(path)) if path.exists() => show_in_folder(widget, &path),
-        _ if files::is_office_document(&card.name) => open_in_browser(widget, &browser_url(card)),
-        _ => start_download(context, &card.open_url, download()),
+    let office = office_url(card);
+    match (context.downloads.state(&card.open_url), office) {
+        (Some(State::Saved(path)), _) if path.exists() => show_in_folder(widget, &path),
+        (_, Some(url)) => open_in_browser(widget, &url),
+        (Some(State::Saving(_)), None) => {}
+        (_, None) => start_download(context, &card.open_url, download()),
     }
+}
+
+/// A menu's Download: `download` starts it unless the file at `url` is being saved already.
+fn download_item(
+    context: &Ctx,
+    url: &str,
+    download: impl Fn() -> async_channel::Receiver<DownloadEvent> + 'static,
+) -> Box<dyn Fn()> {
+    let (context, url) = (context.clone(), url.to_owned());
+    Box::new(move || {
+        if !matches!(context.downloads.state(&url), Some(State::Saving(_))) {
+            start_download(&context, &url, download());
+        }
+    })
 }
 
 /// Download in the menu of a message's file when a click opens it in the browser instead.
 fn menu_download(context: &Ctx, card: &FileCard) -> Option<Box<dyn Fn()>> {
-    (downloads(context, card) && files::is_office_document(&card.name)).then(|| {
-        let (context, card) = (context.clone(), card.clone());
-        Box::new(move || {
-            if !matches!(
-                context.downloads.state(&card.open_url),
-                Some(State::Saving(_))
-            ) {
-                start_download(&context, &card.open_url, context.backend.download(&card));
-            }
-        }) as Box<dyn Fn()>
+    (downloads(context, card) && office_url(card).is_some()).then(|| {
+        let (backend, file) = (context.backend.clone(), card.clone());
+        download_item(context, &card.open_url, move || backend.download(&file))
     })
 }
 
@@ -846,17 +864,11 @@ pub(super) fn library_file_row(
         });
     }
     let download = downloadable.then(|| {
-        let (context, entry) = (context.clone(), entry.clone());
-        Box::new(move || {
-            if !matches!(
-                context.downloads.state(&entry.web_url),
-                Some(State::Saving(_))
-            ) {
-                let at = retry_at(&context, &entry, listed_at);
-                let events = context.backend.download_library(&entry, at);
-                start_download(&context, &entry.web_url, events);
-            }
-        }) as Box<dyn Fn()>
+        let (inner, file) = (context.clone(), entry.clone());
+        download_item(context, &entry.web_url, move || {
+            let at = retry_at(&inner, &file, listed_at);
+            inner.backend.download_library(&file, at)
+        })
     });
     row.add_suffix(&link_menu(
         row,

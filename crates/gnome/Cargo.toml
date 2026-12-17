@@ -41,6 +41,8 @@ tempfile.workspace = true
 tokio.workspace = true
 # Which links from Teams data may open, as Rusty Teams' `openable_url` (open_link.rs).
 url.workspace = true
+# Office files' links are read and encoded again for Office for the web (files.rs).
+percent-encoding.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
