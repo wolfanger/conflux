@@ -16,6 +16,7 @@ use teams_core::{CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::browser_host::BrowserHost;
+use super::renewal_wait::RenewalWait;
 use super::{
     Backend, Body, Command, Connection, Event, EventSender, Events, REACTION_FAILED, Tasks, emit,
     incoming_for, teams_reaction,
@@ -269,9 +270,24 @@ pub(super) fn connection_for(error: &session::Error) -> Connection {
     }
 }
 
-fn connection_for_core(error: &teams_core::Error) -> Connection {
+/// Like [`connection_for`], but an expired Teams session waits for Teams to renew it, and a
+/// real refusal by Microsoft (e.g. MFA, `invalid_grant`) ends any such wait at once (Rusty
+/// Teams' `session_error_state`).
+fn session_connection(error: &session::Error, renewal: &RenewalWait) -> Connection {
+    if error.teams_session_expired() {
+        return renewal.expired();
+    }
+    if error.refresh_refused() || matches!(error, session::Error::LoginRequired(_)) {
+        renewal.abort();
+    }
+    connection_for(error)
+}
+
+fn connection_for_core(error: &teams_core::Error, renewal: &RenewalWait) -> Connection {
     match error {
-        teams_core::Error::Graph(graph::Error::Session(inner)) => connection_for(inner),
+        teams_core::Error::Graph(graph::Error::Session(inner)) => {
+            session_connection(inner, renewal)
+        }
         other => Connection::Offline(shorten(&other.to_string())),
     }
 }
@@ -302,12 +318,17 @@ async fn supervise(
     tasks: Tasks,
 ) {
     emit(&events, Event::Connection(Connection::Connecting));
+    // Shared by the sync and live loops: an expired session gets time to renew itself.
+    let renewal = Arc::new(RenewalWait::default());
     let home = loop {
         match Session::with_transport(shared.transport.clone(), SessionConfig::for_app()).await {
-            Ok(session) => break session,
+            Ok(session) => {
+                renewal.renewed();
+                break session;
+            }
             Err(error) => {
                 log::info!("Teams session not ready: {error}");
-                let connection = connection_for(&error);
+                let connection = session_connection(&error, &renewal);
                 let wait = retry_after(&connection);
                 if guest.is_none() {
                     follow_personal_account(&events, &connection);
@@ -399,6 +420,7 @@ async fn supervise(
             refused: live_refused.clone(),
             first_read_started: first_read_started.clone(),
             network_back: network_back.clone(),
+            renewal: renewal.clone(),
         },
     ));
     refresh_loop(
@@ -411,6 +433,7 @@ async fn supervise(
             refused: live_refused,
             first_read_started,
             network_back,
+            renewal,
         },
     )
     .await;
@@ -647,6 +670,8 @@ struct LiveFlags {
     /// A read that works after failing: the network is back, and a live start waiting out its
     /// backoff starts now.
     network_back: Arc<Notify>,
+    /// How long an expired session still waits for Teams to renew it.
+    renewal: Arc<RenewalWait>,
 }
 
 async fn refresh_loop(
@@ -661,6 +686,7 @@ async fn refresh_loop(
         refused: live_refused,
         first_read_started,
         network_back,
+        renewal,
     } = flags;
     let mut sync_failing = false;
     let mut clock = SyncClock::default();
@@ -696,6 +722,7 @@ async fn refresh_loop(
                 let connection = connection_after_sync(
                     live_refused.load(Ordering::SeqCst),
                     host.awaits_sign_in().await,
+                    &renewal,
                 );
                 if connection == Connection::Online {
                     host.note_online();
@@ -724,7 +751,7 @@ async fn refresh_loop(
                 clock.record(resync, started, false, false);
                 sync_failing = true;
                 log::warn!("sidebar refresh failed: {error}");
-                let connection = connection_for_core(&error);
+                let connection = connection_for_core(&error, &renewal);
                 let wait = retry_after(&connection);
                 follow_personal_account(&events, &connection);
                 emit(&events, Event::Connection(host.shown(connection)));
@@ -748,6 +775,7 @@ async fn realtime_loop(
         refused: live_refused,
         first_read_started,
         network_back,
+        renewal,
     } = flags;
     let mut gap = LiveGap::default();
     // Failed starts back off, as Rusty Teams' since 85bd0e43.
@@ -768,6 +796,8 @@ async fn realtime_loop(
         match start {
             Ok(mut realtime) => {
                 log::info!("live updates connected");
+                // A live connection needs a fresh chat token: the session works.
+                renewal.renewed();
                 awaiting_sign_in = false;
                 let started = tokio::time::Instant::now();
                 let mut proven = false;
@@ -881,16 +911,24 @@ async fn realtime_loop(
                     realtime_wait(failed_starts, awaiting_sign_in).as_secs()
                 );
                 // Microsoft refused the session's renewal: retrying cannot heal it, a sign-in
-                // can, so the app asks for one, as Rusty Teams does (#297). A guest org's
-                // refusal shows in its sync. Any other failure clears the mark, and a sync
-                // shows the app online again without waiting for its turn.
+                // can, so the app asks for one, as Rusty Teams does (#297). An expired Teams
+                // session first waits for Teams to renew it. A guest org's refusal shows in its
+                // sync. Any other failure clears the mark, and a sync shows the app online again
+                // without waiting for its turn.
                 let refused = session.tenant().is_none() && live_start_refused(&error);
                 if live_refused.swap(refused, Ordering::SeqCst) && !refused {
                     let _ = nudge.send(Resync::Full);
                 }
                 if refused {
-                    emit(&events, Event::Connection(host.shown(Connection::SignIn)));
-                    host.sign_in_needed();
+                    let connection = match &error {
+                        chatsvc::Error::Session(inner) => session_connection(inner, &renewal),
+                        _ => Connection::SignIn,
+                    };
+                    let ask = connection == Connection::SignIn;
+                    emit(&events, Event::Connection(host.shown(connection)));
+                    if ask {
+                        host.sign_in_needed();
+                    }
                 }
                 if session::is_consumer_token_refused(&error.to_string()) {
                     follow_personal_account(&events, &Connection::UnsupportedAccount);
@@ -968,10 +1006,17 @@ fn live_start_refused(error: &chatsvc::Error) -> bool {
 /// What a sync that worked says about the connection: online, unless live updates were refused
 /// (Rusty Teams' `connection_after_sync`) or the browser waits for a sign-in. Chats can still
 /// load on access tokens that have not expired yet, and calling that online would hide the
-/// sign-in the session needs (and open a window the user closed again).
-fn connection_after_sync(live_refused: bool, browser_awaits_sign_in: bool) -> Connection {
-    if live_refused || browser_awaits_sign_in {
+/// sign-in the session needs (and open a window the user closed again). Refused live updates
+/// of an expired session keep `Connecting` while Teams may still renew it.
+fn connection_after_sync(
+    live_refused: bool,
+    browser_awaits_sign_in: bool,
+    renewal: &RenewalWait,
+) -> Connection {
+    if browser_awaits_sign_in {
         Connection::SignIn
+    } else if live_refused {
+        renewal.refused()
     } else {
         Connection::Online
     }
@@ -1630,9 +1675,55 @@ mod tests {
             detail: "invalid_grant".into(),
         }));
         assert!(!refused(session::Error::NoAppTab));
-        assert_eq!(connection_after_sync(true, false), Connection::SignIn);
-        assert_eq!(connection_after_sync(false, true), Connection::SignIn);
-        assert_eq!(connection_after_sync(false, false), Connection::Online);
+        let renewal = RenewalWait::default();
+        assert_eq!(
+            connection_after_sync(true, false, &renewal),
+            Connection::SignIn
+        );
+        assert_eq!(
+            connection_after_sync(false, true, &renewal),
+            Connection::SignIn
+        );
+        assert_eq!(
+            connection_after_sync(false, false, &renewal),
+            Connection::Online
+        );
+    }
+
+    #[test]
+    fn an_expired_teams_session_waits_but_a_refusal_asks_to_sign_in() {
+        let renewal = RenewalWait::default();
+        let error = |detail: &str| session::Error::NoFreshToken {
+            scope: "s".into(),
+            detail: detail.into(),
+        };
+        let mfa = error(" (token refresh failed in teams: invalid_grant: AADSTS50076: MFA)");
+        assert_eq!(session_connection(&mfa, &renewal), Connection::SignIn);
+        let expired = error(
+            " (token refresh failed in teams: interaction_required: Teams web asks to sign in again)",
+        );
+        assert_eq!(
+            session_connection(&expired, &renewal),
+            Connection::Connecting
+        );
+        let core = teams_core::Error::Graph(graph::Error::Session(expired));
+        assert_eq!(connection_for_core(&core, &renewal), Connection::Connecting);
+        // Live updates refused while the session expired: the sync keeps waiting too, unless
+        // the browser itself shows the sign-in.
+        assert_eq!(
+            connection_after_sync(true, false, &renewal),
+            Connection::Connecting
+        );
+        assert_eq!(
+            connection_after_sync(true, true, &renewal),
+            Connection::SignIn
+        );
+        // A refusal by Microsoft ends the wait.
+        assert_eq!(session_connection(&mfa, &renewal), Connection::SignIn);
+        assert_eq!(
+            connection_after_sync(true, false, &renewal),
+            Connection::SignIn
+        );
     }
 
     #[test]

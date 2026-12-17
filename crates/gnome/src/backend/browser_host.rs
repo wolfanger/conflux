@@ -27,6 +27,7 @@ const HIDE_STABLE_CHECKS: u32 = 4;
 // Chromium: MSAL key budget + CDP close + profile release; Firefox quits about 2 s after close.
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
 const META_EMAIL: &str = "me_email";
+const META_UPN: &str = "me_upn";
 
 #[derive(Clone)]
 pub struct BrowserHost(Arc<Host>);
@@ -455,14 +456,17 @@ fn profile_config(config: browser::Config, context: TeamsContext) -> browser::Co
 }
 
 /// Whose sign-in the Teams start URLs name, as Rusty Teams' `login_hint`: the account the app is
-/// signed in as; until the first sign-in the email typed at the first start, so Microsoft does
-/// not ask for it again. A cache that knows its user has signed in, perhaps as another account,
-/// so the typed email no longer names it.
+/// signed in as, by its user principal name, which Microsoft's sign-in matches and which can
+/// differ from the mail address; until the first sign-in the email typed at the first start, so
+/// Microsoft does not ask for it again. A cache that knows its user has signed in, perhaps as
+/// another account, so the typed email no longer names it.
 fn login_hint(meta: &impl Fn(&str) -> Option<String>, typed_email: &TypedEmail) -> Option<String> {
-    meta(META_EMAIL).or_else(|| match meta(META_USER_ID) {
-        None => typed_email.get(),
-        Some(_) => None,
-    })
+    meta(META_UPN)
+        .or_else(|| meta(META_EMAIL))
+        .or_else(|| match meta(META_USER_ID) {
+            None => typed_email.get(),
+            Some(_) => None,
+        })
 }
 
 /// The email typed at the first start, for as long as it may name a work account's sign-in
@@ -708,6 +712,16 @@ mod tests {
         assert_eq!(
             login_hint(&email, &work).as_deref(),
             Some("ada@contoso.example")
+        );
+        // The UPN is what Microsoft's sign-in matches, also when the mail address differs.
+        let upn = |key: &str| match key {
+            META_EMAIL => Some("ada.lovelace@contoso.example".to_owned()),
+            META_UPN => Some("alovelace@contoso.example".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            login_hint(&upn, &work).as_deref(),
+            Some("alovelace@contoso.example")
         );
         assert_eq!(
             login_hint(

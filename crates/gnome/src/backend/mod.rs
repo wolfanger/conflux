@@ -17,6 +17,7 @@ mod personal;
 mod personal_sync;
 mod recap;
 pub use recap::RecapFile;
+mod renewal_wait;
 
 use std::collections::HashMap;
 use std::sync::Arc;
