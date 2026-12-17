@@ -173,23 +173,7 @@ impl Backend {
                 },
                 Err(_) => None,
             };
-            // The clock times are this computer's: the mailbox zone may label them only when
-            // it is the same zone, else Teams would invite everyone for the wrong hour.
-            let time_zone_name = time_zone_name
-                .filter(|name| same_zone(name, draft.start) && same_zone(name, draft.end));
-            let event = chatsvc::NewEvent {
-                subject: draft.subject,
-                start: draft.start,
-                end: draft.end,
-                local_start: draft.local_start,
-                local_end: draft.local_end,
-                time_zone_name,
-                day_shift: 0,
-                attendees,
-                repeat: draft.repeat,
-                details: draft.details,
-                show_as: draft.show_as,
-            };
+            let event = new_event(draft, time_zone_name, attendees);
             Calendar::new(graph.session())
                 .create_event(&event)
                 .await
@@ -538,9 +522,169 @@ fn demo_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
     events
 }
 
+/// The event for a New meeting, its times as wall-clock times in the mailbox's zone, as Rusty
+/// Teams' `draft_from_form` (112b8117). Teams reads them in that zone, so times picked on a
+/// computer in another zone are moved into it first, or everyone is invited for the wrong hour
+/// and a repeating meeting repeats on the wrong days. `day_shift`: how many days the mailbox
+/// date is ahead of the picked one, so Monday to Friday stays the picked weekdays. A zone that
+/// neither table knows is left out: the times then go in UTC, which keeps the moment.
+fn new_event(
+    draft: MeetingDraft,
+    time_zone_name: Option<String>,
+    attendees: Vec<chatsvc::Attendee>,
+) -> chatsvc::NewEvent {
+    let in_zone = |name: &str, moment: DateTime<Utc>| {
+        teams_core::local_time(name, moment)
+            .map(|local| local.naive_local())
+            // IANA names and Windows zones the table does not list.
+            .or_else(|| {
+                chatsvc::ical::resolve_tzid(name)
+                    .map(|zone| moment.with_timezone(&zone).naive_local())
+            })
+    };
+    let zoned = time_zone_name.and_then(|name| {
+        let start = in_zone(&name, draft.start)?;
+        let end = in_zone(&name, draft.end)?;
+        Some((name, start, end))
+    });
+    let (time_zone_name, local_start, local_end) = match zoned {
+        Some((name, start, end)) => (Some(name), start, end),
+        None => (None, draft.local_start, draft.local_end),
+    };
+    chatsvc::NewEvent {
+        subject: draft.subject,
+        start: draft.start,
+        end: draft.end,
+        day_shift: (local_start.date() - draft.local_start.date()).num_days(),
+        local_start,
+        local_end,
+        time_zone_name,
+        attendees,
+        repeat: draft.repeat,
+        details: draft.details,
+        show_as: draft.show_as,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use chatsvc::Repeat;
+    use chrono::{FixedOffset, NaiveTime, TimeZone};
+    use serde_json::json;
+
     use super::*;
+
+    /// Picked on a computer in Pacific daylight time (UTC-7).
+    fn pacific_draft(
+        date: NaiveDate,
+        start: (u32, u32),
+        end: (u32, u32),
+        repeat: Repeat,
+    ) -> MeetingDraft {
+        let time = |(hour, minute)| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        calendar::draft_from_form(
+            calendar::FormValues {
+                subject: "Planning".into(),
+                date,
+                start: time(start),
+                end: time(end),
+                repeat,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &FixedOffset::west_opt(7 * 3600).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn day(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 10, day).unwrap()
+    }
+
+    fn berlin(draft: MeetingDraft) -> chatsvc::NewEvent {
+        new_event(draft, Some("W. Europe Standard Time".into()), Vec::new())
+    }
+
+    #[test]
+    fn a_computer_in_another_zone_than_the_mailbox_keeps_the_picked_moment() {
+        let event = berlin(pacific_draft(day(14), (11, 0), (11, 30), Repeat::Never));
+        assert_eq!(
+            event.start,
+            Utc.with_ymd_and_hms(2026, 10, 14, 18, 0, 0).unwrap()
+        );
+        // 18:00 UTC is 20:00 in Berlin summer time, the wall-clock time sent with that zone.
+        assert_eq!(event.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(event.local_end.to_string(), "2026-10-14 20:30:00");
+        assert_eq!(event.day_shift, 0);
+        assert_eq!(
+            event.time_zone_name.as_deref(),
+            Some("W. Europe Standard Time")
+        );
+    }
+
+    #[test]
+    fn a_weekly_meeting_from_another_zone_repeats_on_the_mailbox_day() {
+        let body = chatsvc::new_event_body(&berlin(pacific_draft(
+            day(14),
+            (20, 0),
+            (20, 30),
+            Repeat::Weekly,
+        )));
+        // Wednesday 20:00 in Pacific time is Thursday 05:00 in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-15T05:00:00");
+        assert_eq!(body["start"]["timeZone"], "W. Europe Standard Time");
+        assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-15");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            json!(["thursday"])
+        );
+    }
+
+    #[test]
+    fn a_weekday_meeting_keeps_the_picked_weekdays_when_the_mailbox_date_is_ahead() {
+        let event = berlin(pacific_draft(day(16), (20, 0), (20, 15), Repeat::Weekdays));
+        assert_eq!(event.day_shift, 1);
+        let body = chatsvc::new_event_body(&event);
+        // Friday 20:00 in Pacific time is Saturday 05:00 in Berlin: Monday to Friday there
+        // are Tuesday to Saturday in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-17T05:00:00");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            json!(["tuesday", "wednesday", "thursday", "friday", "saturday"])
+        );
+    }
+
+    #[test]
+    fn an_iana_mailbox_zone_is_converted_too() {
+        let draft = pacific_draft(day(14), (11, 0), (11, 30), Repeat::Weekly);
+        let event = new_event(draft, Some("Europe/Berlin".into()), Vec::new());
+        assert_eq!(event.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(event.day_shift, 0);
+    }
+
+    #[test]
+    fn the_mailbox_zone_of_the_computer_keeps_the_picked_times() {
+        let draft = pacific_draft(day(14), (11, 0), (11, 30), Repeat::Weekly);
+        // Pacific Standard Time is UTC-7 in October, as the computer.
+        let event = new_event(draft, Some("Pacific Standard Time".into()), Vec::new());
+        assert_eq!(event.local_start.to_string(), "2026-10-14 11:00:00");
+        assert_eq!(event.local_end.to_string(), "2026-10-14 11:30:00");
+        assert_eq!(event.day_shift, 0);
+    }
+
+    #[test]
+    fn an_unknown_mailbox_zone_goes_out_in_utc() {
+        let draft = pacific_draft(day(14), (11, 0), (11, 30), Repeat::Never);
+        let event = new_event(draft, Some("Somewhere Standard Time".into()), Vec::new());
+        assert_eq!(event.time_zone_name, None);
+        assert_eq!(event.local_start.to_string(), "2026-10-14 11:00:00");
+        assert_eq!(event.day_shift, 0);
+        assert_eq!(
+            chatsvc::new_event_body(&event)["start"],
+            json!({"dateTime": "2026-10-14T18:00:00", "timeZone": "UTC"})
+        );
+    }
 
     #[test]
     fn the_demo_fills_every_week_of_a_range() {
@@ -556,14 +700,4 @@ mod tests {
         assert!(events.iter().any(|event| event.subject == "Weekly sync"));
         assert!(events.windows(2).all(|pair| pair[0].start <= pair[1].start));
     }
-}
-
-/// Whether a Windows or IANA zone name has this computer's offset at that moment.
-fn same_zone(name: &str, moment: DateTime<Utc>) -> bool {
-    use chrono::{Offset, TimeZone};
-    let Some(zone) = chatsvc::ical::resolve_tzid(name) else {
-        return false;
-    };
-    let utc = moment.naive_utc();
-    zone.offset_from_utc_datetime(&utc).fix() == chrono::Local.offset_from_utc_datetime(&utc).fix()
 }
