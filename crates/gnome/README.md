@@ -107,9 +107,13 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Sending, drafts per conversation (formatting kept), failed sends come back
 - On a hovered message: Teams' default reactions (👍 ❤ 😆 😮), More reactions (any emoji, with
   skin tones, from GTK's emoji picker) and More options (also right-click):
-  Reply, Copy text, and on your own messages Edit and Delete. Reply quotes the message in a chat
-  and answers in the thread in a channel. Delete leaves "This message has been deleted." with
-  Undo. A click on a reaction under a message adds yours or takes it back
+  Reply, Forward, Copy text, and on your own messages Edit and Delete. Reply quotes the message in
+  a chat and answers in the thread in a channel. Delete leaves "This message has been deleted."
+  with Undo. A click on a reaction under a message adds yours or takes it back
+- Forward (work accounts), as in Rusty Teams: a dialog shows the message and finds any chat or
+  channel as you type (arrows and Enter pick); "To:" holds the choice until cleared, a message
+  can go along, and "Forwarded to …" with Open follows. Teams' refusal stays in the dialog. In
+  the demo the forward lands in the chosen demo chat
 - "Name is typing..." under the messages, and Teams hears when you type (every 20 seconds at most)
 - Read receipts in chats, as in Rusty Teams: beside each message you sent a small check
   ("Sent") until someone read up to it, then an eye: "Seen" in a 1:1 chat, "Seen by" the names

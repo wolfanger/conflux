@@ -127,6 +127,60 @@ fn team_items(data: &SidebarData) -> Vec<TeamItem> {
         .collect()
 }
 
+/// A chat or channel to pick (Forward), named as the lists name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub target: Target,
+    /// What a search matches: the title; "Team / Channel" for a channel.
+    pub label: String,
+    /// Rusty Teams' switcher line: "Chat", "Group chat, 4 participants" or the team's name.
+    pub kind: String,
+    /// The other person of a 1:1 chat, whose picture it shows.
+    pub avatar_user: Option<String>,
+    pub meeting: bool,
+}
+
+/// The chats as the list orders them (newest first), then the channels of the teams shown, as
+/// Rusty Teams' `candidates_from`.
+pub fn places(data: &SidebarData, me: Option<&str>) -> Vec<Place> {
+    let chats = data.chats.iter().map(|chat| {
+        let item = chat_item(chat, me);
+        Place {
+            label: item.title.clone(),
+            kind: if chat.kind.eq_ignore_ascii_case("oneOnOne") {
+                "Chat".to_owned()
+            } else {
+                format!("Group chat, {} participants", chat.members.len())
+            },
+            avatar_user: item.avatar_user,
+            meeting: item.meeting,
+            target: Target {
+                id: item.id,
+                title: item.title,
+                subtitle: item.subtitle,
+                channel: false,
+                thread_root: None,
+            },
+        }
+    });
+    let channels = team_items(data).into_iter().flat_map(|team| {
+        team.channels.into_iter().map(move |channel| Place {
+            label: format!("{} / {}", team.name, channel.name),
+            kind: team.name.clone(),
+            avatar_user: None,
+            meeting: false,
+            target: Target {
+                id: channel.id,
+                title: channel.name,
+                subtitle: team.name.clone(),
+                channel: true,
+                thread_root: None,
+            },
+        })
+    });
+    chats.chain(channels).collect()
+}
+
 fn matches(query: &str, text: &str) -> bool {
     query.is_empty() || text.to_lowercase().contains(query)
 }

@@ -6,6 +6,7 @@ mod conversation;
 mod device_row;
 pub mod files;
 pub mod first_start;
+mod forward;
 mod library;
 pub mod new_chat;
 mod preferences;

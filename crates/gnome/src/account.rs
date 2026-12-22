@@ -77,6 +77,8 @@ pub struct Capabilities {
     pub files: bool,
     /// Starting a new chat (it needs the work path's sync engine in Rusty Teams too).
     pub new_chat: bool,
+    /// Forwarding messages: the work path's chat service call (`forward_messages`).
+    pub forward: bool,
 }
 
 impl Capabilities {
@@ -91,6 +93,7 @@ impl Capabilities {
             activity: work,
             files: work,
             new_chat: work,
+            forward: work,
         }
     }
 }

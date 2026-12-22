@@ -1314,6 +1314,9 @@ async fn handle_commands(
             Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => {
                 emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")))
             }
+            Command::Forward { done, .. } => {
+                let _ = done.try_send(Err(NOT_CONNECTED.to_owned()));
+            }
             Command::Typing { .. } => {}
             command => {
                 let (mut engine_rx, events) = (engine_rx.clone(), events.clone());
@@ -1511,6 +1514,29 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 let text = if undo { RESTORE_FAILED } else { DELETE_FAILED };
                 emit(events, Event::Failed(text.to_owned()));
             }
+        }
+        Command::Forward {
+            source_conversation_id,
+            target_conversation_id,
+            message_ids,
+            comment,
+            done,
+        } => {
+            // teams-core reads the target again, which announces the forward there.
+            let outcome = engine
+                .forward_messages(
+                    &source_conversation_id,
+                    &target_conversation_id,
+                    &message_ids,
+                    &comment,
+                )
+                .await
+                .map(|_| ())
+                .map_err(|error| {
+                    log::warn!("message not forwarded: {error}");
+                    shorten(&error.to_string())
+                });
+            let _ = done.try_send(outcome);
         }
         Command::Typing {
             conversation_id,

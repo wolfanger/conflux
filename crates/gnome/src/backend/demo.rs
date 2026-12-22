@@ -444,6 +444,40 @@ async fn run(
                 let first = message(&id, (ME, MY_NAME), Utc::now(), &body.shown_html());
                 store_own(&store, &events, first);
             }
+            // As the chat service does: one new message of yours in the target, the originals
+            // oldest first, the comment as teams-core makes it from Markdown.
+            Command::Forward {
+                source_conversation_id,
+                target_conversation_id,
+                message_ids,
+                comment,
+                done,
+            } => {
+                let mut originals: Vec<MessageRecord> = store
+                    .messages_by_id(&source_conversation_id, &message_ids)
+                    .map(|found| found.into_values().collect())
+                    .unwrap_or_default();
+                originals.sort_by_key(|record| record.created_at);
+                let outcome = if originals.is_empty() {
+                    Err("the message is gone".to_owned())
+                } else {
+                    let comment_html = if comment.trim().is_empty() {
+                        String::new()
+                    } else {
+                        teams_core::markdown_to_html(&comment)
+                    };
+                    let record = forwarded(
+                        &target_conversation_id,
+                        ME_PAIR,
+                        Utc::now(),
+                        &comment_html,
+                        &originals,
+                    );
+                    store_own(&store, &events, record);
+                    Ok(())
+                };
+                let _ = done.try_send(outcome);
+            }
             Command::SetReadReceipts { on, saved } => {
                 let mut document = teams_core::stored_chat_settings(&store);
                 document.apply(teams_core::ChatSettingChange::ReadReceipts(on));
@@ -1662,6 +1696,67 @@ mod mention_tests {
             lunch.last_message_preview.as_deref(),
             Some(teams_core::FORWARD_PREVIEW)
         );
+    }
+
+    #[tokio::test]
+    async fn a_demo_forward_lands_in_the_target_with_the_originals_oldest_first() {
+        let (_folder, store) = seeded();
+        let store = Arc::new(store);
+        let (commands, receiver) = mpsc::unbounded_channel();
+        let (events, _heard) = async_channel::unbounded();
+        let running = tokio::spawn(run(store.clone(), receiver, events, false));
+        let mut ids: Vec<String> = store
+            .messages("demo-chat-priya", None, 50)
+            .unwrap()
+            .iter()
+            .filter(|record| record.sender_id.as_deref() == Some(PRIYA.0))
+            .map(|record| record.message_id.clone())
+            .take(2)
+            .collect();
+        ids.reverse();
+        let (done, reply) = async_channel::bounded(1);
+        commands
+            .send(Command::Forward {
+                source_conversation_id: "demo-chat-priya".to_owned(),
+                target_conversation_id: "demo-chat-lunch".to_owned(),
+                message_ids: ids.clone(),
+                comment: "Look at **this**".to_owned(),
+                done,
+            })
+            .unwrap();
+        assert_eq!(reply.recv().await.unwrap(), Ok(()));
+        let newest = store
+            .messages("demo-chat-lunch", None, 50)
+            .unwrap()
+            .into_iter()
+            .max_by_key(|record| record.created_at)
+            .unwrap();
+        assert_eq!(newest.sender_id.as_deref(), Some(ME));
+        assert!(
+            newest.body_html.contains("<b>this</b>"),
+            "{}",
+            newest.body_html
+        );
+        let originals: Vec<String> = teams_core::forwards(&newest)
+            .into_iter()
+            .map(|forward| forward.message_id)
+            .collect();
+        ids.sort();
+        assert_eq!(originals, ids);
+        // A message that is gone says so.
+        let (done, reply) = async_channel::bounded(1);
+        commands
+            .send(Command::Forward {
+                source_conversation_id: "demo-chat-priya".to_owned(),
+                target_conversation_id: "demo-chat-lunch".to_owned(),
+                message_ids: vec!["missing".to_owned()],
+                comment: String::new(),
+                done,
+            })
+            .unwrap();
+        assert!(reply.recv().await.unwrap().is_err());
+        drop(commands);
+        running.await.unwrap();
     }
 
     #[test]

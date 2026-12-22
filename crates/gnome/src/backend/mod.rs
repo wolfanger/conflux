@@ -115,6 +115,16 @@ pub enum Command {
         message_id: String,
         undo: bool,
     },
+    /// Forwards 1 to 5 messages of a conversation, oldest first, to a chat or channel with an
+    /// optional comment (Markdown), as Rusty Teams' Forward. `done` hears whether it went, or why
+    /// not; the target's new message comes as `MessagesChanged`.
+    Forward {
+        source_conversation_id: String,
+        target_conversation_id: String,
+        message_ids: Vec<String>,
+        comment: String,
+        done: async_channel::Sender<Result<(), String>>,
+    },
     /// You are typing (sent at most every 20 seconds, as Rusty Teams does).
     Typing {
         conversation_id: String,

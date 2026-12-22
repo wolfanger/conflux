@@ -820,7 +820,8 @@ impl Conversation {
     }
 
     /// The message actions of the rows: `msg.react((id, reaction))`, `msg.reply(id)`,
-    /// `msg.copy(id)`, `msg.edit(id)`, `msg.delete(id)`, `msg.undo-delete(id)`.
+    /// `msg.forward(id)`, `msg.copy(id)`, `msg.edit(id)`, `msg.delete(id)`,
+    /// `msg.undo-delete(id)`.
     fn install_actions(self: &Rc<Self>) {
         let group = gio::SimpleActionGroup::new();
         let add = |name: &str, kind: &glib::VariantTy, run: fn(&Conversation, &glib::Variant)| {
@@ -843,6 +844,11 @@ impl Conversation {
         add("reply", id, |this, parameter| {
             if let Some(id) = parameter.get::<String>() {
                 this.reply(&id);
+            }
+        });
+        add("forward", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.forward(&[id]);
             }
         });
         add("copy", id, |this, parameter| {
@@ -941,6 +947,48 @@ impl Conversation {
             self.composer
                 .set_reply(record.message_id.clone(), &author, &preview);
         }
+    }
+
+    /// Forward: the dialog for these messages; once they went, a toast with Open, as Rusty Teams'
+    /// "Forwarded to" notice.
+    fn forward(&self, message_ids: &[String]) {
+        let Some(target) = self.target.borrow().clone() else {
+            return;
+        };
+        let records = self
+            .context
+            .backend
+            .store
+            .messages_by_id(&target.id, message_ids)
+            .map(|found| found.into_values().collect())
+            .unwrap_or_default();
+        let Some(source) = super::forward::source(&target.id, records, chrono::Local::now()) else {
+            return;
+        };
+        let widget = self.widget.downgrade();
+        let dialog = super::forward::show(&self.widget, &self.context, source, move |place| {
+            let overlay = widget
+                .upgrade()
+                .and_then(|widget| widget.ancestor(adw::ToastOverlay::static_type()))
+                .and_downcast::<adw::ToastOverlay>();
+            if let Some(overlay) = overlay {
+                overlay.add_toast(
+                    adw::Toast::builder()
+                        .title(super::forward::sent_to(&place.title))
+                        .button_label("Open")
+                        .action_name("app.open-conversation")
+                        .action_target(&place.id.to_variant())
+                        .build(),
+                );
+            }
+        });
+        // The menu that opened it is gone: back to the message box.
+        let composer = Rc::downgrade(&self.composer);
+        dialog.connect_closed(move |_| {
+            if let Some(composer) = composer.upgrade() {
+                composer.focus();
+            }
+        });
     }
 
     fn delete(&self, message_id: Option<String>, undo: bool) {

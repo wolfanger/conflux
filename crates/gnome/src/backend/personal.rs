@@ -36,6 +36,7 @@ const CHAT_PICTURE_PREFIX: &str = "chat-picture:";
 const NOT_CONNECTED: &str = "not connected to Teams yet";
 const FILES_UNSUPPORTED: &str = "files cannot be sent from a personal account yet";
 const ONLY_CHATS: &str = "a personal account only sends chat messages";
+const FORWARD_UNAVAILABLE: &str = "a personal account cannot forward messages yet";
 const REACTION_FAILED: &str = "Could not send the reaction";
 const EDIT_FAILED: &str = "Could not edit the message";
 const DELETE_FAILED: &str = "Could not delete the message";
@@ -209,6 +210,9 @@ pub(super) async fn handle_commands(
             ),
             Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => {
                 emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")))
+            }
+            Command::Forward { done, .. } => {
+                let _ = done.try_send(Err(FORWARD_UNAVAILABLE.to_owned()));
             }
             Command::Typing { .. } => {}
             command => {
@@ -399,6 +403,10 @@ async fn run_command(
             }
         }
         // The window offers none of these for a personal account.
+        // The window offers no Forward here (`Capabilities::forward`).
+        Command::Forward { done, .. } => {
+            let _ = done.try_send(Err(FORWARD_UNAVAILABLE.to_owned()));
+        }
         Command::SetAvailability(_) => emit(events, Event::StatusFailed("Status")),
         Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
         Command::OpenThread { .. }

@@ -632,7 +632,7 @@ const BAR_GAP: i32 = 6;
 
 /// Teams' bar on a hovered message: the quick reactions and More options. Right-click opens
 /// the same menu.
-fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
+fn hover_bar(context: &Ctx, item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
     let bar = gtk::Box::builder()
         .spacing(2)
         .valign(gtk::Align::Start)
@@ -664,6 +664,10 @@ fn hover_bar(item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
         menu.append_item(&entry);
     };
     add("Reply", "msg.reply");
+    // After Reply, as in Teams and Rusty Teams' message menu; deleted messages have no menu.
+    if context.backend.capabilities().forward {
+        add(super::forward::ACTION, "msg.forward");
+    }
     add("Copy Text", "msg.copy");
     if item.own {
         if item.editable {
@@ -926,7 +930,7 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
     // The bar floats instead of taking room: beside the message where there is space, over its
     // top corner where there is not, so a narrow list (the chat beside a call) keeps its width.
     let line = gtk::Overlay::builder().child(&row).build();
-    let bar = hover_bar(item, &line);
+    let bar = hover_bar(context, item, &line);
     line.add_overlay(&bar);
     let (placed_row, own) = (row.downgrade(), item.own);
     line.connect_get_child_position(move |line, bar| {
@@ -1050,7 +1054,7 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Ove
     // The bar floats over the top corner instead of taking room, as on chat messages, so a
     // narrow list (a channel meeting's thread beside the call) keeps its width.
     let line = gtk::Overlay::builder().child(&row).build();
-    let bar = hover_bar(item, &line);
+    let bar = hover_bar(context, item, &line);
     bar.set_halign(gtk::Align::End);
     line.add_overlay(&bar);
     line

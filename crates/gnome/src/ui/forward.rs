@@ -1,0 +1,779 @@
+//! Forward, as in Teams and Rusty Teams' `forward_dialog.rs`: pick a chat or channel, add a
+//! message if you like, and the message (or up to five, oldest first) goes there as a forward.
+//! Texts are Rusty Teams' `forward.*` locale strings.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use adw::prelude::*;
+use chrono::{DateTime, Local};
+use gtk::{gdk, glib, pango};
+use store::MessageRecord;
+
+use super::sidebar::Place;
+use super::{Ctx, Target};
+use crate::backend::Command;
+use crate::format;
+
+/// Chats and channels the search lists at most.
+const MAX_RESULTS: usize = 8;
+/// Lines of a message in the preview; several messages get fewer each.
+const PREVIEW_LINES: i32 = 4;
+const MULTI_PREVIEW_LINES: i32 = 2;
+
+pub const TITLE: &str = "Forward this message";
+pub const SUBTITLE: &str = "You can forward to any chat or channel.";
+const SEARCH_PLACEHOLDER: &str = "Search chats and channels";
+const MESSAGE_PLACEHOLDER: &str = "Add a message (optional)";
+pub const ACTION: &str = "Forward";
+/// A message without text: a picture or a file.
+const ATTACHMENT: &str = "Attachment";
+const NOTHING_FOUND: &str = "No chats or channels found";
+
+/// "Forwarded to Release planning".
+pub fn sent_to(title: &str) -> String {
+    format!("Forwarded to {title}")
+}
+
+/// "To: Release planning", the chosen chat or channel.
+pub fn to(title: &str) -> String {
+    format!("To: {title}")
+}
+
+/// What is forwarded: 1 to 5 messages of one conversation, oldest first (Rusty Teams'
+/// `ForwardSource`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub conversation_id: String,
+    pub messages: Vec<Item>,
+}
+
+/// One message in the preview, as Rusty Teams' `ForwardItem`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub message_id: String,
+    pub author: String,
+    pub time: String,
+    pub text: String,
+}
+
+impl Source {
+    pub fn message_ids(&self) -> Vec<String> {
+        self.messages
+            .iter()
+            .map(|item| item.message_id.clone())
+            .collect()
+    }
+}
+
+/// The messages to forward from the cached records, as Rusty Teams' `request_forward_messages`:
+/// deleted ones left out, oldest first, at most 5. `None` when nothing is left.
+pub fn source(
+    conversation_id: &str,
+    mut records: Vec<MessageRecord>,
+    now: DateTime<Local>,
+) -> Option<Source> {
+    records.retain(|record| !record.deleted);
+    if records.is_empty() {
+        return None;
+    }
+    records.sort_by_key(|record| record.created_at);
+    records.truncate(chatsvc::MAX_FORWARD_MESSAGES);
+    Some(Source {
+        conversation_id: conversation_id.to_owned(),
+        messages: records
+            .iter()
+            .map(|record| Item {
+                message_id: record.message_id.clone(),
+                author: record
+                    .sender_name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| "Unknown".to_owned()),
+                time: format::list_time(record.created_at, now),
+                text: message_text(record),
+            })
+            .collect(),
+    })
+}
+
+/// Rusty Teams' `message_text`: the message's own text without its reply quote, then the text of
+/// what it forwards.
+fn message_text(record: &MessageRecord) -> String {
+    let own = teams_core::readable_text(record);
+    (!own.is_empty())
+        .then_some(own)
+        .into_iter()
+        .chain(teams_core::forwarded_texts(record))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn preview_lines(message_count: usize) -> i32 {
+    if message_count > 1 {
+        MULTI_PREVIEW_LINES
+    } else {
+        PREVIEW_LINES
+    }
+}
+
+/// Forward is offered once a chat or channel is chosen, and not while one is on its way.
+pub fn can_forward(chosen: bool, sending: bool) -> bool {
+    chosen && !sending
+}
+
+/// Rusty Teams' `fuzzy::rank` (`crates/ui/base/src/fuzzy.rs`): without a query the places keep
+/// their order; with one, those holding its letters in order, best first.
+pub fn rank(query: &str, places: &[Place], limit: usize) -> Vec<Place> {
+    if query.trim().is_empty() {
+        return places.iter().take(limit).cloned().collect();
+    }
+    let mut scored: Vec<(i64, usize, usize)> = places
+        .iter()
+        .enumerate()
+        .filter_map(|(index, place)| {
+            score(query, &place.label).map(|score| (score, place.label.chars().count(), index))
+        })
+        .collect();
+    scored.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then(left.1.cmp(&right.1))
+            .then(left.2.cmp(&right.2))
+    });
+    scored
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, index)| places[index].clone())
+        .collect()
+}
+
+fn score(query: &str, candidate: &str) -> Option<i64> {
+    let query: Vec<char> = query
+        .to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if query.is_empty() {
+        return Some(0);
+    }
+    let lowered: Vec<char> = candidate.to_lowercase().chars().collect();
+    let plain = score_in(&query, &lowered, false);
+    let word_starts = score_in(&query, &lowered, true);
+    plain.max(word_starts)
+}
+
+fn is_word_start(candidate: &[char], index: usize) -> bool {
+    index == 0 || !candidate[index - 1].is_alphanumeric()
+}
+
+/// Each letter found after the one before; letters next to each other and at word starts count
+/// more, gaps less.
+fn score_in(query: &[char], candidate: &[char], prefer_word_starts: bool) -> Option<i64> {
+    let mut score = 0i64;
+    let mut position = 0usize;
+    let mut previous: Option<usize> = None;
+    for &wanted in query {
+        let mut occurrences =
+            (position..candidate.len()).filter(|&index| candidate[index] == wanted);
+        let found = if prefer_word_starts {
+            (position..candidate.len())
+                .find(|&index| candidate[index] == wanted && is_word_start(candidate, index))
+                .or_else(|| occurrences.next())?
+        } else {
+            occurrences.next()?
+        };
+        score += 10;
+        if previous.is_some_and(|previous| previous + 1 == found) {
+            score += 15;
+        }
+        if is_word_start(candidate, found) {
+            score += 20;
+        } else {
+            score -= (found - previous.map_or(0, |previous| previous + 1)) as i64;
+        }
+        previous = Some(found);
+        position = found + 1;
+    }
+    Some(score)
+}
+
+type Sent = Box<dyn Fn(&Target)>;
+
+struct Dialog {
+    dialog: adw::Dialog,
+    context: Ctx,
+    source: Source,
+    places: Vec<Place>,
+    /// The places listed under the search, in their order.
+    shown: RefCell<Vec<Place>>,
+    target: RefCell<Option<Place>>,
+    sending: Cell<bool>,
+    search: gtk::SearchEntry,
+    results: gtk::ListBox,
+    nothing_found: gtk::Label,
+    picker: gtk::Box,
+    chosen_list: gtk::ListBox,
+    comment: adw::EntryRow,
+    forward: gtk::Button,
+    error: adw::Banner,
+    sent: Sent,
+}
+
+/// Opens the dialog over `parent`; `sent` hears where the messages went once they did.
+pub fn show(
+    parent: &impl IsA<gtk::Widget>,
+    context: &Ctx,
+    source: Source,
+    sent: impl Fn(&Target) + 'static,
+) -> adw::Dialog {
+    let data = context.backend.store.sidebar().unwrap_or_default();
+    let places = super::sidebar::places(&data, context.me().as_deref());
+    let dialog = adw::Dialog::builder()
+        .title(TITLE)
+        .content_width(500)
+        .content_height(640)
+        .build();
+    let cancel = gtk::Button::builder().label("Cancel").build();
+    let forward = gtk::Button::builder()
+        .label(ACTION)
+        .css_classes(["suggested-action"])
+        .sensitive(false)
+        .build();
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .title_widget(&adw::WindowTitle::new(TITLE, SUBTITLE))
+        .build();
+    header.pack_start(&cancel);
+    header.pack_end(&forward);
+    let error = adw::Banner::new("");
+
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text(SEARCH_PLACEHOLDER)
+        .search_delay(0)
+        .build();
+    search.update_property(&[gtk::accessible::Property::Label(SEARCH_PLACEHOLDER)]);
+    let results = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::Single)
+        .css_classes(["boxed-list"])
+        .build();
+    results.update_property(&[gtk::accessible::Property::Label("Chats and channels")]);
+    let nothing_found = gtk::Label::builder()
+        .label(NOTHING_FOUND)
+        .css_classes(["dim-label"])
+        .margin_top(6)
+        .visible(false)
+        .build();
+    let picker = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .build();
+    picker.append(&search);
+    picker.append(&results);
+    picker.append(&nothing_found);
+    let chosen_list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .visible(false)
+        .build();
+
+    let preview = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    preview.update_property(&[gtk::accessible::Property::Label(
+        if source.messages.len() > 1 {
+            "Messages to forward"
+        } else {
+            "Message to forward"
+        },
+    )]);
+    let lines = preview_lines(source.messages.len());
+    for item in &source.messages {
+        preview.append(&preview_card(item, lines));
+    }
+    let comment = adw::EntryRow::builder().title(MESSAGE_PLACEHOLDER).build();
+    let comment_list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    comment_list.append(&comment);
+
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(18)
+        .margin_top(12)
+        .margin_bottom(18)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    // The message first: the list of places below it can be long until one is chosen.
+    content.append(&preview);
+    content.append(&picker);
+    content.append(&chosen_list);
+    content.append(&comment_list);
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vexpand(true)
+        .child(
+            &adw::Clamp::builder()
+                .maximum_size(560)
+                .child(&content)
+                .build(),
+        )
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.add_top_bar(&error);
+    view.set_content(Some(&scroller));
+    dialog.set_child(Some(&view));
+
+    let this = Rc::new(Dialog {
+        dialog: dialog.clone(),
+        context: context.clone(),
+        source,
+        places,
+        shown: RefCell::default(),
+        target: RefCell::default(),
+        sending: Cell::new(false),
+        search: search.clone(),
+        results,
+        nothing_found,
+        picker,
+        chosen_list,
+        comment,
+        forward,
+        error,
+        sent: Box::new(sent),
+    });
+    this.connect(&cancel);
+    this.list("");
+    // The handlers hold it weakly: it lives while the dialog is open.
+    let open = RefCell::new(Some(this));
+    dialog.connect_closed(move |_| {
+        open.borrow_mut().take();
+    });
+    dialog.present(Some(parent));
+    search.grab_focus();
+    dialog
+}
+
+/// A message to forward, a few lines of it, as Rusty Teams' `preview_quote`.
+fn preview_card(item: &Item, lines: i32) -> gtk::Box {
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .css_classes(["forward-card"])
+        .build();
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    header.append(
+        &gtk::Label::builder()
+            .label(&item.author)
+            .ellipsize(pango::EllipsizeMode::End)
+            .xalign(0.0)
+            .css_classes(["caption-heading"])
+            .build(),
+    );
+    header.append(
+        &gtk::Label::builder()
+            .label(&item.time)
+            .css_classes(["caption", "dim-label"])
+            .build(),
+    );
+    card.append(&header);
+    let text = match item.text.trim() {
+        "" => ATTACHMENT,
+        text => text,
+    };
+    card.append(
+        &gtk::Label::builder()
+            .label(text)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .lines(lines)
+            .ellipsize(pango::EllipsizeMode::End)
+            .xalign(0.0)
+            .build(),
+    );
+    card
+}
+
+impl Dialog {
+    fn connect(self: &Rc<Self>, cancel: &gtk::Button) {
+        let dialog = self.dialog.downgrade();
+        cancel.connect_clicked(move |_| {
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.search.connect_search_changed(move |entry| {
+            if let Some(this) = weak.upgrade() {
+                this.list(&entry.text());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.search.connect_activate(move |_| {
+            if let Some(this) = weak.upgrade() {
+                let index = this.results.selected_row().map_or(0, |row| row.index());
+                this.choose(index);
+            }
+        });
+        // Up and Down move through the list while typing goes on in the search.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let step = match key {
+                gdk::Key::Down | gdk::Key::KP_Down => 1,
+                gdk::Key::Up | gdk::Key::KP_Up => -1,
+                _ => return glib::Propagation::Proceed,
+            };
+            if let Some(this) = weak.upgrade() {
+                this.highlight(step);
+            }
+            glib::Propagation::Stop
+        });
+        self.search.add_controller(keys);
+        let weak = Rc::downgrade(self);
+        self.results.connect_row_activated(move |_, row| {
+            if let Some(this) = weak.upgrade() {
+                this.choose(row.index());
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.comment.connect_entry_activated(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.send();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.forward.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.send();
+            }
+        });
+    }
+
+    /// The places matching `query`, the first one highlighted for Enter.
+    fn list(&self, query: &str) {
+        let found = rank(query, &self.places, MAX_RESULTS);
+        while let Some(child) = self.results.first_child() {
+            self.results.remove(&child);
+        }
+        for place in &found {
+            let row = adw::ActionRow::builder()
+                .title(&place.target.title)
+                .subtitle(&place.kind)
+                .use_markup(false)
+                .title_lines(1)
+                .subtitle_lines(1)
+                .activatable(true)
+                .build();
+            row.add_prefix(&self.avatar(place, 32));
+            self.results.append(&row);
+        }
+        self.results.set_visible(!found.is_empty());
+        self.nothing_found.set_visible(found.is_empty());
+        if let Some(first) = self.results.row_at_index(0) {
+            self.results.select_row(Some(&first));
+        }
+        *self.shown.borrow_mut() = found;
+    }
+
+    /// Moves the highlighted row up or down, keeping it in sight.
+    fn highlight(&self, step: i32) {
+        let count = self.shown.borrow().len() as i32;
+        if count == 0 {
+            return;
+        }
+        let current = self.results.selected_row().map_or(-1, |row| row.index());
+        let next = (current + step).clamp(0, count - 1);
+        if let Some(row) = self.results.row_at_index(next) {
+            self.results.select_row(Some(&row));
+            if let Some(viewport) = self
+                .results
+                .ancestor(gtk::Viewport::static_type())
+                .and_downcast::<gtk::Viewport>()
+            {
+                viewport.scroll_to(&row, None);
+            }
+        }
+    }
+
+    /// A chat's picture as in the list, the calendar for a meeting chat, the team's initials for
+    /// a channel.
+    fn avatar(&self, place: &Place, size: i32) -> adw::Avatar {
+        if place.target.channel {
+            return adw::Avatar::new(size, Some(&place.kind), true);
+        }
+        if place.meeting {
+            let avatar = adw::Avatar::new(size, Some(&place.target.title), false);
+            avatar.set_icon_name(Some("x-office-calendar-symbolic"));
+            return avatar;
+        }
+        self.context
+            .avatar(place.avatar_user.as_deref(), &place.target.title, size)
+    }
+
+    /// The place in the list at `index` becomes the target: "To: …" in place of the search, and
+    /// the message box takes the focus.
+    fn choose(self: &Rc<Self>, index: i32) {
+        let place = usize::try_from(index)
+            .ok()
+            .and_then(|index| self.shown.borrow().get(index).cloned());
+        let Some(place) = place else {
+            return;
+        };
+        let row = adw::ActionRow::builder()
+            .title(to(&place.target.title))
+            .subtitle(&place.kind)
+            .use_markup(false)
+            .title_lines(1)
+            .subtitle_lines(1)
+            .build();
+        row.add_prefix(&self.avatar(&place, 32));
+        let clear = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(format!("Remove {}", place.target.title))
+            .valign(gtk::Align::Center)
+            .css_classes(["flat", "circular"])
+            .build();
+        let weak = Rc::downgrade(self);
+        clear.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.clear();
+            }
+        });
+        row.add_suffix(&clear);
+        while let Some(child) = self.chosen_list.first_child() {
+            self.chosen_list.remove(&child);
+        }
+        self.chosen_list.append(&row);
+        *self.target.borrow_mut() = Some(place);
+        self.error.set_revealed(false);
+        self.picker.set_visible(false);
+        self.chosen_list.set_visible(true);
+        self.update_forward();
+        self.comment.grab_focus();
+    }
+
+    /// Back to the search for another chat or channel; not while forwarding.
+    fn clear(&self) {
+        if self.sending.get() {
+            return;
+        }
+        self.target.borrow_mut().take();
+        self.error.set_revealed(false);
+        self.chosen_list.set_visible(false);
+        self.picker.set_visible(true);
+        self.update_forward();
+        self.search.grab_focus();
+    }
+
+    fn update_forward(&self) {
+        self.forward.set_sensitive(can_forward(
+            self.target.borrow().is_some(),
+            self.sending.get(),
+        ));
+    }
+
+    fn send(self: &Rc<Self>) {
+        let Some(place) = self.target.borrow().clone() else {
+            return;
+        };
+        if self.sending.get() {
+            return;
+        }
+        self.sending.set(true);
+        self.update_forward();
+        self.error.set_revealed(false);
+        self.forward.set_child(Some(&adw::Spinner::new()));
+        self.forward
+            .update_property(&[gtk::accessible::Property::Label(ACTION)]);
+        // The answer is always shown: the dialog stays until it came.
+        self.dialog.set_can_close(false);
+        let (done, reply) = async_channel::bounded(1);
+        self.context.backend.send(Command::Forward {
+            source_conversation_id: self.source.conversation_id.clone(),
+            target_conversation_id: place.target.id.clone(),
+            message_ids: self.source.message_ids(),
+            comment: self.comment.text().trim().to_owned(),
+            done,
+        });
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let outcome = reply
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err("cancelled".to_owned()));
+            this.sending.set(false);
+            this.dialog.set_can_close(true);
+            this.forward.set_label(ACTION);
+            this.update_forward();
+            match outcome {
+                Ok(()) => {
+                    this.dialog.close();
+                    (this.sent)(&place.target);
+                }
+                Err(reason) => {
+                    this.error.set_title(&format!("Not forwarded: {reason}"));
+                    this.error.set_revealed(true);
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, TimeZone, Utc};
+
+    fn place(label: &str) -> Place {
+        Place {
+            target: Target {
+                id: format!("id-{label}"),
+                title: label.to_owned(),
+                subtitle: String::new(),
+                channel: false,
+                thread_root: None,
+            },
+            label: label.to_owned(),
+            kind: "Chat".to_owned(),
+            avatar_user: None,
+            meeting: false,
+        }
+    }
+
+    fn titles(found: &[Place]) -> Vec<&str> {
+        found
+            .iter()
+            .map(|place| place.target.title.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_query_keeps_the_recent_order_and_caps_the_list() {
+        let many: Vec<Place> = (0..12)
+            .map(|number| place(&format!("Chat {number:02}")))
+            .collect();
+        let found = rank("", &many, MAX_RESULTS);
+        assert_eq!(found.len(), MAX_RESULTS);
+        assert_eq!(titles(&found)[0], "Chat 00");
+        assert_eq!(titles(&found)[7], "Chat 07");
+        assert_eq!(rank("  ", &many, 3).len(), 3);
+    }
+
+    #[test]
+    fn a_query_keeps_matching_places_best_first() {
+        let places = [place("Release"), place("Mara"), place("Atlas")];
+        assert_eq!(titles(&rank("rel", &places, 8)), ["Release"]);
+        assert!(rank("zzz", &places, 8).is_empty());
+        // Initials beat letters inside a word, and case does not count.
+        let people = [
+            place("QA cw review"),
+            place("Ada Lovelace, Christoph Wiechert"),
+            place("Christoph Wiechert"),
+        ];
+        assert_eq!(
+            titles(&rank("CW", &people, 3)),
+            [
+                "Christoph Wiechert",
+                "Ada Lovelace, Christoph Wiechert",
+                "QA cw review"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_channel_is_found_by_its_team_too() {
+        let mut general = place("General");
+        general.label = "Platform Team / General".to_owned();
+        let places = [place("Lunch crew"), general];
+        assert_eq!(titles(&rank("platform", &places, 8)), ["General"]);
+    }
+
+    #[test]
+    fn forwarding_needs_a_target_and_no_forward_on_its_way() {
+        assert!(!can_forward(false, false));
+        assert!(can_forward(true, false));
+        assert!(!can_forward(true, true));
+    }
+
+    #[test]
+    fn several_messages_get_shorter_previews() {
+        assert_eq!(preview_lines(1), PREVIEW_LINES);
+        assert_eq!(preview_lines(5), MULTI_PREVIEW_LINES);
+    }
+
+    fn record(id: &str, minutes: i64, html: &str) -> MessageRecord {
+        MessageRecord {
+            conversation_id: "chat".into(),
+            message_id: id.into(),
+            sender_id: Some("ann".into()),
+            sender_name: Some("Ann Lee".into()),
+            created_at: Utc.with_ymd_and_hms(2026, 12, 14, 9, 0, 0).unwrap()
+                + Duration::minutes(minutes),
+            body_html: html.into(),
+            attachments_json: "[]".into(),
+            reactions_json: "[]".into(),
+            mentions_json: "[]".into(),
+            links_json: "[]".into(),
+            ..MessageRecord::default()
+        }
+    }
+
+    #[test]
+    fn the_source_holds_up_to_five_messages_oldest_first_without_deleted_ones() {
+        let now = Local.with_ymd_and_hms(2026, 12, 14, 18, 0, 0).unwrap();
+        let mut deleted = record("gone", 0, "<p>gone</p>");
+        deleted.deleted = true;
+        let mut records = vec![deleted.clone()];
+        records.extend(
+            (1..=6)
+                .rev()
+                .map(|n| record(&format!("m{n}"), n, "<p>hi</p>")),
+        );
+        let source = source("chat", records, now).unwrap();
+        assert_eq!(source.conversation_id, "chat");
+        assert_eq!(source.message_ids(), ["m1", "m2", "m3", "m4", "m5"]);
+        let first = &source.messages[0];
+        assert_eq!(
+            (first.author.as_str(), first.text.as_str()),
+            ("Ann Lee", "hi")
+        );
+        assert_eq!(
+            first.time,
+            format::list_time(record("m1", 1, "").created_at, now)
+        );
+        // Nothing left to forward.
+        assert_eq!(super::source("chat", vec![deleted], now), None);
+    }
+
+    #[test]
+    fn a_forward_is_previewed_by_its_comment_and_original() {
+        let mut forward = record("f", 0, r#"<p>FYI</p><attachment id="9"></attachment>"#);
+        forward.attachments_json = serde_json::json!([{
+            "content_type": "forwardedMessageReference",
+            "id": "9",
+            "content": serde_json::json!({
+                "originalMessageId": "9",
+                "originalMessageContent": "<p>original words</p>",
+            })
+            .to_string(),
+        }])
+        .to_string();
+        let now = Local.with_ymd_and_hms(2026, 12, 14, 18, 0, 0).unwrap();
+        let source = source("chat", vec![forward], now).unwrap();
+        assert_eq!(source.messages[0].text, "FYI\noriginal words");
+    }
+
+    #[test]
+    fn the_texts_are_rusty_teams_words() {
+        assert_eq!(sent_to("Release planning"), "Forwarded to Release planning");
+        assert_eq!(to("Release planning"), "To: Release planning");
+    }
+}
