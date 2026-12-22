@@ -10,6 +10,7 @@ use chrono::{DateTime, Local};
 use gtk::{gdk, glib, pango};
 use store::MessageRecord;
 
+use super::rows::{MessageItem, Row};
 use super::sidebar::Place;
 use super::{Ctx, Target};
 use crate::backend::Command;
@@ -29,6 +30,25 @@ pub const ACTION: &str = "Forward";
 /// A message without text: a picture or a file.
 const ATTACHMENT: &str = "Attachment";
 const NOTHING_FOUND: &str = "No chats or channels found";
+
+/// The message menu in a chat: Forward opens these two, as Rusty Teams' `state.forward.*`.
+pub const THIS_MESSAGE: &str = "This message";
+pub const MULTIPLE_MESSAGES: &str = "Multiple messages";
+pub const SELECT_MESSAGE: &str = "Select message";
+pub const NEXT: &str = "Next";
+/// Messages and pictures one forward takes at most, as Rusty Teams' `FORWARD_SELECTION_LIMIT`
+/// and `FORWARD_IMAGE_LIMIT`; the chat service takes no more messages either.
+const SELECTION_LIMIT: usize = chatsvc::MAX_FORWARD_MESSAGES;
+const IMAGE_LIMIT: usize = 5;
+const LIMIT_REASON: &str = "You can only forward up to 5 messages at a time.";
+const IMAGE_LIMIT_REASON: &str = "Messages with more than 5 images can't be forwarded.";
+/// A deleted message or a call's line.
+pub const DEFAULT_REASON: &str = "This message can't be forwarded.";
+
+/// "2 selected", under the messages while choosing them.
+pub fn selected(count: usize) -> String {
+    format!("{count} selected")
+}
 
 /// "Forwarded to Release planning".
 pub fn sent_to(title: &str) -> String {
@@ -64,6 +84,101 @@ impl Source {
             .map(|item| item.message_id.clone())
             .collect()
     }
+}
+
+/// The messages checked for one forward, as Rusty Teams' `ForwardSelection`: the one whose menu
+/// started it first, then as checked; at most 5.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    message_ids: Vec<String>,
+}
+
+impl Selection {
+    pub fn starting_with(message_id: &str) -> Self {
+        Selection {
+            message_ids: vec![message_id.to_owned()],
+        }
+    }
+
+    pub fn contains(&self, message_id: &str) -> bool {
+        self.message_ids
+            .iter()
+            .any(|selected| selected == message_id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.message_ids.len()
+    }
+
+    fn is_full(&self) -> bool {
+        self.message_ids.len() >= SELECTION_LIMIT
+    }
+
+    /// Takes a checked message out or a new one in; false when the limit refuses it.
+    pub fn toggle(&mut self, message_id: &str) -> bool {
+        if let Some(position) = self
+            .message_ids
+            .iter()
+            .position(|selected| selected == message_id)
+        {
+            self.message_ids.remove(position);
+            return true;
+        }
+        if self.is_full() {
+            return false;
+        }
+        self.message_ids.push(message_id.to_owned());
+        true
+    }
+
+    /// The checked messages among `rows` (a chat's, oldest first), in that order.
+    pub fn ordered_ids(&self, rows: &[Row]) -> Vec<String> {
+        messages(rows)
+            .filter(|item| self.contains(&item.id))
+            .map(|item| item.id.clone())
+            .collect()
+    }
+
+    /// The pictures in the checked messages.
+    pub fn image_count(&self, rows: &[Row]) -> usize {
+        messages(rows)
+            .filter(|item| self.contains(&item.id))
+            .map(|item| item.images.len())
+            .sum()
+    }
+}
+
+fn messages(rows: &[Row]) -> impl Iterator<Item = &MessageItem> {
+    rows.iter().filter_map(|row| match row {
+        Row::Message(item) => Some(item),
+        _ => None,
+    })
+}
+
+/// Why a message cannot be checked now, in Rusty Teams' words (`block_reason`); `None` when it
+/// can. `None` for `item` is a call's line, never forwarded. Conflux lists no unsent or
+/// scheduled messages, so their reasons do not come up.
+pub fn block_reason(
+    item: Option<&MessageItem>,
+    selection: &Selection,
+    selected_images: usize,
+) -> Option<&'static str> {
+    let Some(item) = item else {
+        return Some(DEFAULT_REASON);
+    };
+    if selection.contains(&item.id) {
+        return None;
+    }
+    if item.deleted {
+        return Some(DEFAULT_REASON);
+    }
+    if !item.images.is_empty() && selected_images + item.images.len() > IMAGE_LIMIT {
+        return Some(IMAGE_LIMIT_REASON);
+    }
+    if selection.is_full() {
+        return Some(LIMIT_REASON);
+    }
+    None
 }
 
 /// The messages to forward from the cached records, as Rusty Teams' `request_forward_messages`:
@@ -383,10 +498,7 @@ fn preview_card(item: &Item, lines: i32) -> gtk::Box {
             .build(),
     );
     card.append(&header);
-    let text = match item.text.trim() {
-        "" => ATTACHMENT,
-        text => text,
-    };
+    let (text, lines) = preview_text(&item.text, lines);
     card.append(
         &gtk::Label::builder()
             .label(text)
@@ -398,6 +510,23 @@ fn preview_card(item: &Item, lines: i32) -> gtk::Box {
             .build(),
     );
     card
+}
+
+/// The text for a preview of `lines` lines, and how many lines each of its paragraphs may wrap
+/// to: Pango limits the lines of each paragraph, not of the whole text. At most `lines`
+/// paragraphs stay, the last with an ellipsis when more followed, and they share the lines.
+fn preview_text(text: &str, lines: i32) -> (String, i32) {
+    let text = text.trim();
+    if text.is_empty() {
+        return (ATTACHMENT.to_owned(), lines);
+    }
+    let paragraphs: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let kept = paragraphs.len().min(lines.max(1) as usize);
+    let mut shown = paragraphs[..kept].join("\n");
+    if kept < paragraphs.len() {
+        shown.push('…');
+    }
+    (shown, lines - kept as i32 + 1)
 }
 
 impl Dialog {
@@ -772,7 +901,100 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_keeps_a_few_paragraphs_and_a_picture_says_attachment() {
+        assert_eq!(
+            preview_text("one long line", 4),
+            ("one long line".into(), 4)
+        );
+        assert_eq!(preview_text("a\nb\r\nc", 4), ("a\nb\nc".into(), 2));
+        assert_eq!(preview_text("a\nb\nc", 2), ("a\nb…".into(), 1));
+        assert_eq!(preview_text("  ", 2), ("Attachment".into(), 2));
+    }
+
+    fn with_images(id: &str, minutes: i64, count: usize) -> MessageRecord {
+        let html: String = (0..count)
+            .map(|n| format!(r#"<img src="https://example.invalid/{id}/{n}.png">"#))
+            .collect();
+        record(id, minutes, &format!("<p>pictures</p>{html}"))
+    }
+
+    fn chat(records: &[MessageRecord]) -> Vec<Row> {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        super::super::rows::chat_rows(records, Some("me"), today)
+    }
+
+    fn message<'a>(rows: &'a [Row], id: &str) -> &'a MessageItem {
+        messages(rows).find(|item| item.id == id).unwrap()
+    }
+
+    #[test]
+    fn checking_adds_or_removes_and_stops_at_five() {
+        let mut selection = Selection::starting_with("m1");
+        assert!(selection.contains("m1"));
+        assert!(selection.toggle("m2"));
+        assert!(selection.toggle("m1"));
+        assert_eq!((selection.len(), selection.contains("m1")), (1, false));
+        for id in ["m3", "m4", "m5", "m6"] {
+            assert!(selection.toggle(id));
+        }
+        assert!(!selection.toggle("m7"));
+        assert_eq!(selection.len(), 5);
+        // A checked one can still be taken out.
+        assert!(selection.toggle("m6"));
+    }
+
+    #[test]
+    fn checked_messages_go_oldest_first_and_their_pictures_count() {
+        let rows = chat(&[
+            record("m1", 1, "<p>one</p>"),
+            with_images("m2", 2, 2),
+            record("m3", 3, "<p>three</p>"),
+        ]);
+        let mut selection = Selection::starting_with("m3");
+        selection.toggle("m1");
+        selection.toggle("m2");
+        assert_eq!(selection.ordered_ids(&rows), ["m1", "m2", "m3"]);
+        assert_eq!(selection.image_count(&rows), 2);
+    }
+
+    #[test]
+    fn what_cannot_be_checked_says_why_in_rusty_teams_words() {
+        let mut deleted = record("gone", 0, "<p>gone</p>");
+        deleted.deleted = true;
+        let rows = chat(&[
+            deleted,
+            record("m1", 1, "<p>one</p>"),
+            with_images("pics", 2, 3),
+            record("m2", 3, "<p>two</p>"),
+        ]);
+        let selection = Selection::starting_with("m1");
+        let reason = |id: &str, selection: &Selection, images: usize| {
+            block_reason(Some(message(&rows, id)), selection, images)
+        };
+        assert_eq!(reason("m2", &selection, 0), None);
+        assert_eq!(reason("gone", &selection, 0), Some(DEFAULT_REASON));
+        assert_eq!(block_reason(None, &selection, 0), Some(DEFAULT_REASON));
+        // Three pictures more than five checked already would be too many.
+        assert_eq!(reason("pics", &selection, 2), None);
+        assert_eq!(
+            reason("pics", &selection, 3),
+            Some("Messages with more than 5 images can't be forwarded.")
+        );
+        let mut full = Selection::starting_with("m1");
+        for id in ["a", "b", "c", "d"] {
+            full.toggle(id);
+        }
+        assert_eq!(
+            reason("m2", &full, 0),
+            Some("You can only forward up to 5 messages at a time.")
+        );
+        // A checked message stays free to uncheck, even with five.
+        assert_eq!(reason("m1", &full, 0), None);
+    }
+
+    #[test]
     fn the_texts_are_rusty_teams_words() {
+        assert_eq!(selected(2), "2 selected");
         assert_eq!(sent_to("Release planning"), "Forwarded to Release planning");
         assert_eq!(to("Release planning"), "To: Release planning");
     }

@@ -113,7 +113,10 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Forward (work accounts), as in Rusty Teams: a dialog shows the message and finds any chat or
   channel as you type (arrows and Enter pick); "To:" holds the choice until cleared, a message
   can go along, and "Forwarded to …" with Open follows. Teams' refusal stays in the dialog. In
-  the demo the forward lands in the chosen demo chat
+  the demo the forward lands in the chosen demo chat. In a chat, Forward › Multiple messages
+  puts a check before each message and "2 selected", Cancel and Next in place of the box: up to
+  5 messages with 5 pictures at most go, oldest first; a check that cannot be checked says why
+  (Rusty Teams' words), and Escape ends the checking
 - "Name is typing..." under the messages, and Teams hears when you type (every 20 seconds at most)
 - Read receipts in chats, as in Rusty Teams: beside each message you sent a small check
   ("Sent") until someone read up to it, then an eye: "Seen" in a 1:1 chat, "Seen by" the names

@@ -501,6 +501,8 @@ button.reaction.mine {
   border-radius: 0 6px 6px 0;
   background-color: color-mix(in srgb, currentColor 5%, transparent);
 }
+/* Forward › Multiple messages: the count, Cancel and Next in place of the box. */
+.forward-select { padding: 6px 6px 6px 14px; }
 .typing { min-height: 18px; }
 .composer-context {
   padding: 4px 4px 4px 10px;

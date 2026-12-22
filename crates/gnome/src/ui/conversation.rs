@@ -11,7 +11,8 @@ use std::time::Instant;
 use gtk::{gdk, gio, glib};
 
 use super::composer::{Composer, MentionChoice, Outgoing};
-use super::rows::{self, Row};
+use super::forward;
+use super::rows::{self, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
 use crate::backend::{Body, Command};
@@ -58,6 +59,16 @@ pub struct Conversation {
     upload_bar: gtk::ProgressBar,
     /// The last file reached 100: the message is on its way, and goes when it shows.
     uploaded: Cell<bool>,
+    /// The messages checked for a forward (Forward › Multiple messages), in a chat.
+    selection: RefCell<Option<forward::Selection>>,
+    /// The pictures in the checked messages, for the limit of 5.
+    selected_images: Cell<usize>,
+    /// Each listed message's check while checking, to show what can be checked next.
+    checks: RefCell<HashMap<String, glib::WeakRef<gtk::CheckButton>>>,
+    /// "2 selected", Cancel and Next in place of the box while checking.
+    select_bar: adw::Clamp,
+    select_count: gtk::Label,
+    select_next: gtk::Button,
 }
 
 impl Conversation {
@@ -123,6 +134,41 @@ impl Conversation {
         widget.append(&typing_clamp);
         widget.append(&upload);
         widget.append(&composer.widget);
+        // Rusty Teams' forward footer: the count, Cancel and Next.
+        let select_count = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let select_cancel = gtk::Button::builder().label("Cancel").build();
+        let select_next = gtk::Button::builder()
+            .label(forward::NEXT)
+            .css_classes(["suggested-action"])
+            .build();
+        let select_box = gtk::Box::builder()
+            .spacing(8)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(6)
+            .margin_bottom(12)
+            .css_classes(["card", "forward-select"])
+            .build();
+        select_box.append(
+            &gtk::Image::builder()
+                .icon_name("mail-forward-symbolic")
+                .css_classes(["dim-label"])
+                .build(),
+        );
+        select_box.append(&select_count);
+        select_box.append(&select_cancel);
+        select_box.append(&select_next);
+        let select_bar = adw::Clamp::builder()
+            .maximum_size(960)
+            .tightening_threshold(600)
+            .child(&select_box)
+            .visible(false)
+            .build();
+        widget.append(&select_bar);
 
         let conversation = Rc::new(Conversation {
             widget,
@@ -146,8 +192,40 @@ impl Conversation {
             upload_label,
             upload_bar,
             uploaded: Cell::new(false),
+            selection: RefCell::default(),
+            selected_images: Cell::new(0),
+            checks: RefCell::default(),
+            select_bar,
+            select_count,
+            select_next,
         });
         conversation.install_actions();
+        let weak = Rc::downgrade(&conversation);
+        select_cancel.connect_clicked(move |_| {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.cancel_selection();
+            }
+        });
+        let weak = Rc::downgrade(&conversation);
+        conversation.select_next.connect_clicked(move |_| {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.forward_selected();
+            }
+        });
+        // Escape leaves the checking, as in Teams.
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(&conversation);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some(conversation) = weak.upgrade()
+                && conversation.selection.borrow().is_some()
+            {
+                conversation.cancel_selection();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        conversation.widget.add_controller(keys);
         // A personal account sends no files yet (Rusty Teams' personal send refuses them).
         if conversation.context.backend.capabilities().files {
             conversation.accept_dropped_files();
@@ -221,11 +299,47 @@ impl Conversation {
         conversation
     }
 
+    /// A row with a check before it while messages are checked for a forward; `item` is `None`
+    /// for a call's line, which cannot be checked.
+    fn checkable(self: &Rc<Self>, child: gtk::Widget, item: Option<&MessageItem>) -> gtk::Widget {
+        let selection = self.selection.borrow();
+        let Some(selection) = selection.as_ref() else {
+            return child;
+        };
+        let check = gtk::CheckButton::builder()
+            .valign(gtk::Align::Center)
+            .margin_start(6)
+            .active(item.is_some_and(|item| selection.contains(&item.id)))
+            .build();
+        check.update_property(&[gtk::accessible::Property::Label(forward::SELECT_MESSAGE)]);
+        show_reason(
+            &check,
+            forward::block_reason(item, selection, self.selected_images.get()),
+        );
+        if let Some(item) = item {
+            let (weak, id) = (Rc::downgrade(self), item.id.clone());
+            check.connect_toggled(move |check| {
+                if let Some(conversation) = weak.upgrade() {
+                    conversation.toggle_selected(&id, check);
+                }
+            });
+            self.checks
+                .borrow_mut()
+                .insert(item.id.clone(), check.downgrade());
+        }
+        child.set_hexpand(true);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        line.append(&check);
+        line.append(&child);
+        line.upcast()
+    }
+
     fn row_widget(self: &Rc<Self>, object: &glib::Object) -> gtk::Widget {
         let Some(boxed) = object.downcast_ref::<glib::BoxedAnyObject>() else {
             return gtk::Label::new(None).upcast();
         };
         let row = boxed.borrow::<Row>();
+        let selecting = self.selection.borrow().is_some();
         let child = match &*row {
             Row::Day(label) => rows::day_widget(label),
             Row::Event(text) => rows::event_widget(text),
@@ -234,7 +348,7 @@ impl Conversation {
                 message_id,
                 url,
             } => rows::recording_widget(text, message_id, url.as_deref()),
-            Row::Message(item) => rows::message_widget(&self.context, item),
+            Row::Message(item) => rows::message_widget(&self.context, item, selecting),
             Row::Post { root, replies } => {
                 let weak = Rc::downgrade(self);
                 rows::post_widget(&self.context, root, replies, move |id, author| {
@@ -243,6 +357,11 @@ impl Conversation {
                     }
                 })
             }
+        };
+        let child = match &*row {
+            Row::Message(item) if selecting => self.checkable(child, Some(item)),
+            Row::Recording { .. } if selecting => self.checkable(child, None),
+            _ => child,
         };
         let row = gtk::ListBoxRow::builder()
             .activatable(false)
@@ -398,6 +517,7 @@ impl Conversation {
         self.limit.set(PAGE);
         self.stick.set(true);
         self.anchor.set(None);
+        self.end_selection();
         // A different conversation replaces every row.
         self.model.remove_all();
         self.rows.borrow_mut().clear();
@@ -824,16 +944,17 @@ impl Conversation {
     /// `msg.undo-delete(id)`.
     fn install_actions(self: &Rc<Self>) {
         let group = gio::SimpleActionGroup::new();
-        let add = |name: &str, kind: &glib::VariantTy, run: fn(&Conversation, &glib::Variant)| {
-            let action = gio::SimpleAction::new(name, Some(kind));
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |_, parameter| {
-                if let (Some(conversation), Some(parameter)) = (weak.upgrade(), parameter) {
-                    run(&conversation, parameter);
-                }
-            });
-            group.add_action(&action);
-        };
+        let add =
+            |name: &str, kind: &glib::VariantTy, run: fn(&Rc<Conversation>, &glib::Variant)| {
+                let action = gio::SimpleAction::new(name, Some(kind));
+                let weak = Rc::downgrade(self);
+                action.connect_activate(move |_, parameter| {
+                    if let (Some(conversation), Some(parameter)) = (weak.upgrade(), parameter) {
+                        run(&conversation, parameter);
+                    }
+                });
+                group.add_action(&action);
+            };
         let pair = glib::VariantTy::new("(ss)").expect("valid variant type");
         add("react", pair, |this, parameter| {
             if let Some((id, key)) = parameter.get::<(String, String)>() {
@@ -849,6 +970,11 @@ impl Conversation {
         add("forward", id, |this, parameter| {
             if let Some(id) = parameter.get::<String>() {
                 this.forward(&[id]);
+            }
+        });
+        add("select", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.select(&id);
             }
         });
         add("copy", id, |this, parameter| {
@@ -950,8 +1076,8 @@ impl Conversation {
     }
 
     /// Forward: the dialog for these messages; once they went, a toast with Open, as Rusty Teams'
-    /// "Forwarded to" notice.
-    fn forward(&self, message_ids: &[String]) {
+    /// "Forwarded to" notice, and the checking ends.
+    fn forward(self: &Rc<Self>, message_ids: &[String]) {
         let Some(target) = self.target.borrow().clone() else {
             return;
         };
@@ -965,11 +1091,15 @@ impl Conversation {
         let Some(source) = super::forward::source(&target.id, records, chrono::Local::now()) else {
             return;
         };
-        let widget = self.widget.downgrade();
+        let weak = Rc::downgrade(self);
         let dialog = super::forward::show(&self.widget, &self.context, source, move |place| {
-            let overlay = widget
-                .upgrade()
-                .and_then(|widget| widget.ancestor(adw::ToastOverlay::static_type()))
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            this.cancel_selection();
+            let overlay = this
+                .widget
+                .ancestor(adw::ToastOverlay::static_type())
                 .and_downcast::<adw::ToastOverlay>();
             if let Some(overlay) = overlay {
                 overlay.add_toast(
@@ -982,13 +1112,127 @@ impl Conversation {
                 );
             }
         });
-        // The menu that opened it is gone: back to the message box.
-        let composer = Rc::downgrade(&self.composer);
+        // The menu that opened it is gone: back to the message box, or to Next while checking.
+        let weak = Rc::downgrade(self);
         dialog.connect_closed(move |_| {
-            if let Some(composer) = composer.upgrade() {
-                composer.focus();
+            if let Some(this) = weak.upgrade() {
+                if this.selection.borrow().is_some() {
+                    this.select_next.grab_focus();
+                } else {
+                    this.composer.focus();
+                }
             }
         });
+    }
+
+    /// Forward › Multiple messages, in a chat: a check before each message, this one checked,
+    /// and the count with Cancel and Next in place of the box.
+    fn select(&self, message_id: &str) {
+        let chat = self
+            .target
+            .borrow()
+            .as_ref()
+            .is_some_and(|target| !target.channel);
+        if !chat || !self.context.backend.capabilities().forward {
+            return;
+        }
+        let selection = forward::Selection::starting_with(message_id);
+        self.selected_images
+            .set(selection.image_count(&self.rows.borrow()));
+        *self.selection.borrow_mut() = Some(selection);
+        self.composer.widget.set_visible(false);
+        self.select_bar.set_visible(true);
+        self.rebind_rows();
+        self.update_selection();
+        self.select_next.grab_focus();
+    }
+
+    fn toggle_selected(&self, message_id: &str, check: &gtk::CheckButton) {
+        let refused = {
+            let mut selection = self.selection.borrow_mut();
+            let Some(selection) = selection.as_mut() else {
+                return;
+            };
+            if check.is_active() == selection.contains(message_id) {
+                return;
+            }
+            !selection.toggle(message_id)
+        };
+        if refused {
+            check.set_active(false);
+            return;
+        }
+        if let Some(selection) = self.selection.borrow().as_ref() {
+            self.selected_images
+                .set(selection.image_count(&self.rows.borrow()));
+        }
+        self.update_selection();
+    }
+
+    /// The count, Next once one is checked, and which messages can be checked next and why not.
+    fn update_selection(&self) {
+        let selection = self.selection.borrow();
+        let Some(selection) = selection.as_ref() else {
+            return;
+        };
+        self.select_count
+            .set_label(&forward::selected(selection.len()));
+        self.select_next.set_sensitive(selection.len() > 0);
+        let rows = self.rows.borrow();
+        let items: HashMap<&str, &MessageItem> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Message(item) => Some((item.id.as_str(), item)),
+                _ => None,
+            })
+            .collect();
+        let images = self.selected_images.get();
+        self.checks.borrow_mut().retain(|id, check| {
+            let Some(check) = check.upgrade() else {
+                return false;
+            };
+            let item = items.get(id.as_str()).copied();
+            show_reason(&check, forward::block_reason(item, selection, images));
+            true
+        });
+    }
+
+    /// Next: the dialog for the checked messages, oldest first. The checks stay until they went.
+    fn forward_selected(self: &Rc<Self>) {
+        let ids = self
+            .selection
+            .borrow()
+            .as_ref()
+            .map(|selection| selection.ordered_ids(&self.rows.borrow()))
+            .unwrap_or_default();
+        if !ids.is_empty() {
+            self.forward(&ids);
+        }
+    }
+
+    /// Ends the checking without redrawing the rows; whether it was on.
+    fn end_selection(&self) -> bool {
+        if self.selection.borrow_mut().take().is_none() {
+            return false;
+        }
+        self.checks.borrow_mut().clear();
+        self.select_bar.set_visible(false);
+        self.composer.widget.set_visible(true);
+        true
+    }
+
+    /// Cancel, Escape or the forward sent: the rows without checks and the box back.
+    fn cancel_selection(&self) {
+        if self.end_selection() {
+            self.rebind_rows();
+            self.composer.focus();
+        }
+    }
+
+    /// Every row made again, with or without its check.
+    fn rebind_rows(&self) {
+        let count = self.model.n_items();
+        self.model.items_changed(0, count, count);
     }
 
     fn delete(&self, message_id: Option<String>, undo: bool) {
@@ -1025,5 +1269,15 @@ impl Conversation {
     /// Whether the newest message is in view (to decide about marking read).
     pub fn at_bottom(&self) -> bool {
         self.stick.get()
+    }
+}
+
+/// A check that cannot be checked says why, as Rusty Teams' tooltip, and to screen readers.
+fn show_reason(check: &gtk::CheckButton, reason: Option<&str>) {
+    check.set_sensitive(reason.is_none());
+    check.set_tooltip_text(reason);
+    match reason {
+        Some(reason) => check.update_property(&[gtk::accessible::Property::Description(reason)]),
+        None => check.reset_property(gtk::AccessibleProperty::Description),
     }
 }

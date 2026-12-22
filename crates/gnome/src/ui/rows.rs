@@ -630,9 +630,23 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
 /// Between a message and its floating bar.
 const BAR_GAP: i32 = 6;
 
+/// Where a message's bar is: in a chat, in a channel, or none while messages are checked for a
+/// forward.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Actions {
+    Chat,
+    Channel,
+    Off,
+}
+
 /// Teams' bar on a hovered message: the quick reactions and More options. Right-click opens
 /// the same menu.
-fn hover_bar(context: &Ctx, item: &MessageItem, row: &impl IsA<gtk::Widget>) -> gtk::Box {
+fn hover_bar(
+    context: &Ctx,
+    item: &MessageItem,
+    row: &impl IsA<gtk::Widget>,
+    actions: Actions,
+) -> gtk::Box {
     let bar = gtk::Box::builder()
         .spacing(2)
         .valign(gtk::Align::Start)
@@ -641,7 +655,7 @@ fn hover_bar(context: &Ctx, item: &MessageItem, row: &impl IsA<gtk::Widget>) -> 
         .can_focus(false)
         .css_classes(["message-actions"])
         .build();
-    if item.deleted {
+    if item.deleted || actions == Actions::Off {
         return bar;
     }
     let target = item.id.to_variant();
@@ -658,15 +672,24 @@ fn hover_bar(context: &Ctx, item: &MessageItem, row: &impl IsA<gtk::Widget>) -> 
         );
     }
     let menu = gio::Menu::new();
-    let add = |label: &str, action: &str| {
+    let entry = |label: &str, action: &str| {
         let entry = gio::MenuItem::new(Some(label), None);
         entry.set_action_and_target_value(Some(action), Some(&target));
-        menu.append_item(&entry);
+        entry
     };
+    let add = |label: &str, action: &str| menu.append_item(&entry(label, action));
     add("Reply", "msg.reply");
-    // After Reply, as in Teams and Rusty Teams' message menu; deleted messages have no menu.
+    // After Reply, as in Teams and Rusty Teams' message menu; deleted messages have no menu. In
+    // a chat it asks whether this message goes or several.
     if context.backend.capabilities().forward {
-        add(super::forward::ACTION, "msg.forward");
+        if actions == Actions::Chat {
+            let forward = gio::Menu::new();
+            forward.append_item(&entry(super::forward::THIS_MESSAGE, "msg.forward"));
+            forward.append_item(&entry(super::forward::MULTIPLE_MESSAGES, "msg.select"));
+            menu.append_submenu(Some(super::forward::ACTION), &forward);
+        } else {
+            add(super::forward::ACTION, "msg.forward");
+        }
     }
     add("Copy Text", "msg.copy");
     if item.own {
@@ -915,8 +938,9 @@ fn bubble(context: &Ctx, item: &MessageItem) -> gtk::Box {
     bubble
 }
 
-/// A chat message: others on the left with avatar and name, own messages on the right.
-pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
+/// A chat message: others on the left with avatar and name, own messages on the right. No bar
+/// or menu while `selecting` messages to forward.
+pub fn message_widget(context: &Ctx, item: &MessageItem, selecting: bool) -> gtk::Widget {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
@@ -930,7 +954,12 @@ pub fn message_widget(context: &Ctx, item: &MessageItem) -> gtk::Widget {
     // The bar floats instead of taking room: beside the message where there is space, over its
     // top corner where there is not, so a narrow list (the chat beside a call) keeps its width.
     let line = gtk::Overlay::builder().child(&row).build();
-    let bar = hover_bar(context, item, &line);
+    let actions = if selecting {
+        Actions::Off
+    } else {
+        Actions::Chat
+    };
+    let bar = hover_bar(context, item, &line, actions);
     line.add_overlay(&bar);
     let (placed_row, own) = (row.downgrade(), item.own);
     line.connect_get_child_position(move |line, bar| {
@@ -1054,7 +1083,7 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Ove
     // The bar floats over the top corner instead of taking room, as on chat messages, so a
     // narrow list (a channel meeting's thread beside the call) keeps its width.
     let line = gtk::Overlay::builder().child(&row).build();
-    let bar = hover_bar(context, item, &line);
+    let bar = hover_bar(context, item, &line, Actions::Channel);
     bar.set_halign(gtk::Align::End);
     line.add_overlay(&bar);
     line
