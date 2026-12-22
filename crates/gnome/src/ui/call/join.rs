@@ -179,7 +179,8 @@ fn background_failed_text() -> String {
 
 impl CallUi {
     /// The Join button of a meeting chat or channel: the running meeting, or else the chat's
-    /// meeting from its join link, as Rusty Teams does.
+    /// meeting from its join link, or from its organizer and tenant when the chat has no link,
+    /// as Rusty Teams does (#1073).
     pub fn join_chat_meeting(self: &Rc<Self>, chat_id: &str, title: &str) {
         if self.in_call() {
             self.present();
@@ -193,9 +194,13 @@ impl CallUi {
                 this.prejoin(target, title, Some(chat_id), None);
                 return;
             }
-            let url = backend.meeting_join_url(&chat_id).await;
-            if !url.is_some_and(|url| this.join_link(&url)) {
-                this.notice(meeting::UNAVAILABLE);
+            match backend.meeting_join(&chat_id).await {
+                Some(teams_core::ChatMeeting { url: Some(url), .. }) if this.join_link(&url) => {}
+                Some(teams_core::ChatMeeting {
+                    target: Some(target),
+                    ..
+                }) => this.prejoin(meeting::target_of(&target), title, Some(chat_id), None),
+                _ => this.notice(meeting::UNAVAILABLE),
             }
         });
     }

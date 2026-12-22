@@ -572,8 +572,9 @@ impl Backend {
             .collect()
     }
 
-    /// The join link of a meeting chat's meeting, for joining when no meeting is running.
-    pub async fn meeting_join_url(&self, chat_id: &str) -> Option<String> {
+    /// How a meeting chat's meeting is joined when none is running: its join link, or else its
+    /// organizer and tenant (Rusty Teams #1073).
+    pub async fn meeting_join(&self, chat_id: &str) -> Option<teams_core::ChatMeeting> {
         let engine = self.engine.as_ref()?.borrow().clone()?;
         let chat_id = chat_id.to_owned();
         crate::runtime::run(async move { engine.meeting_join(&chat_id).await })
@@ -581,7 +582,6 @@ impl Backend {
             .inspect_err(|error| log::warn!("meeting link not read: {error}"))
             .ok()
             .flatten()
-            .and_then(|meeting| meeting.url)
     }
 
     pub fn me(&self) -> Option<String> {
