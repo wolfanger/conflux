@@ -46,7 +46,9 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 
 ## What works
 
-- Chat list with unread, muted and meeting chats, previews and times; search
+- Chat list with unread, muted and meeting chats, previews and times; search. Mark All as Read
+  in the main menu (Shift+Escape), as Rusty Teams' chat list menu: on Chat every unread chat
+  (muted ones too), on Teams every channel, through Teams' own "mark all channels read"
 - Activity, as Teams' feed: mentions, replies, reactions, missed calls and more, new ones in
   bold with a count on the tab; opening one shows the message and marks it read; Mark All as Read
 - Search (Ctrl+F): chats and channels by name, and the messages holding every word typed

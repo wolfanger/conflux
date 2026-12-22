@@ -10,6 +10,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Search", "<Control>f"),
             ("New Chat", "<Control>n"),
+            ("Mark All as Read", "<Shift>Escape"),
             ("Preferences", "<Control>comma"),
             ("Keyboard Shortcuts", "<Control>question"),
             ("Close Window", "<Control>w"),

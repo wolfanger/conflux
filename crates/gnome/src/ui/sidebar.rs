@@ -218,6 +218,24 @@ fn request_older_chats(context: &Ctx) {
     }
 }
 
+/// What Mark All as Read marks on a tab, as Rusty Teams' `mark_list_read` (#1411): on Chat the
+/// unread chats, muted ones too; on Teams every channel, through Teams' own "mark all channels
+/// read". Nothing on the other tabs, nor on Chat while no chat is unread.
+fn to_mark_read(page: &str, chats: &[ChatItem]) -> Option<(Vec<String>, bool)> {
+    match page {
+        "chat" => {
+            let unread: Vec<String> = chats
+                .iter()
+                .filter(|chat| chat.unread)
+                .map(|chat| chat.id.clone())
+                .collect();
+            (!unread.is_empty()).then_some((unread, false))
+        }
+        "teams" => Some((Vec::new(), true)),
+        _ => None,
+    }
+}
+
 /// Whether a scrolled list shows its end: scrolled down to it, or short enough to need no
 /// scrolling. Not before it has a size.
 fn shows_end(value: f64, upper: f64, page_size: f64) -> bool {
@@ -702,6 +720,25 @@ impl Sidebar {
         });
     }
 
+    /// Whether the tab shown is the chat or the channel list.
+    pub fn shows_list(&self) -> bool {
+        matches!(
+            self.stack.visible_child_name().as_deref(),
+            Some("chat" | "teams")
+        )
+    }
+
+    /// What Mark All as Read marks on the tab shown: the chats, and whether every channel.
+    pub fn to_mark_read(&self) -> Option<(Vec<String>, bool)> {
+        to_mark_read(
+            self.stack
+                .visible_child_name()
+                .as_deref()
+                .unwrap_or_default(),
+            &self.chat_items.borrow(),
+        )
+    }
+
     pub fn show_page(&self, name: &str) {
         self.stack.set_visible_child_name(name);
     }
@@ -1178,6 +1215,44 @@ fn snippet_markup(snippet: &str) -> String {
     }
     markup.push_str(&glib::markup_escape_text(rest));
     crate::format::one_line(&markup).replace("...", "\u{2026}")
+}
+
+#[cfg(test)]
+mod mark_all_tests {
+    use super::{ChatItem, to_mark_read};
+
+    fn chat(id: &str, unread: bool, muted: bool) -> ChatItem {
+        ChatItem {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            subtitle: String::new(),
+            preview: String::new(),
+            time: String::new(),
+            unread,
+            muted,
+            meeting: false,
+            avatar_user: None,
+            presence_user: None,
+        }
+    }
+
+    #[test]
+    fn mark_all_as_read_marks_the_unread_chats_or_every_channel() {
+        let chats = [
+            chat("read", false, false),
+            chat("new", true, false),
+            chat("quiet", true, true),
+        ];
+        assert_eq!(
+            to_mark_read("chat", &chats),
+            Some((vec!["new".to_owned(), "quiet".to_owned()], false))
+        );
+        assert_eq!(to_mark_read("chat", &chats[..1]), None);
+        // Teams marks the channels itself, unread here or not.
+        assert_eq!(to_mark_read("teams", &[]), Some((Vec::new(), true)));
+        assert_eq!(to_mark_read("activity", &chats), None);
+        assert_eq!(to_mark_read("calendar", &chats), None);
+    }
 }
 
 #[cfg(test)]

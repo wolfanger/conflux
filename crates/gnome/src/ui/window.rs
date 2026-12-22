@@ -57,6 +57,8 @@ pub struct Window {
     /// Unread chats and sign-in signs of the other organizations.
     marks: RefCell<Marks>,
     switching: adw::StatusPage,
+    /// Mark All as Read runs: a second one waits for it to finish.
+    marking_all: Cell<bool>,
 }
 
 /// The open meeting chat's recordings, and those listed this session with the recording events
@@ -318,6 +320,7 @@ impl Window {
             orgs: RefCell::new(orgs),
             marks: RefCell::default(),
             switching,
+            marking_all: Cell::new(false),
         });
         // A guest org has no calendar for the account, like in Teams (Rusty Teams'
         // `calendar_available`), nor has a personal account here.
@@ -988,6 +991,21 @@ impl Window {
             }
         });
         self.window.add_action(&new_chat);
+        let mark_all = gio::SimpleAction::new("mark-all-read", None);
+        let weak = Rc::downgrade(self);
+        mark_all.connect_activate(move |action, _| {
+            if let Some(window) = weak.upgrade() {
+                window.mark_all_read(action);
+            }
+        });
+        self.window.add_action(&mark_all);
+        // Only the chat and channel lists have it, as Rusty Teams' "..." menu of each list.
+        let weak = Rc::downgrade(self);
+        self.sidebar.connect_page(move |_| {
+            if let Some(window) = weak.upgrade() {
+                mark_all.set_enabled(window.sidebar.shows_list() && !window.marking_all.get());
+            }
+        });
         let weak = Rc::downgrade(self);
         self.new_chat.set_open_chat(move |id| {
             if let Some(window) = weak.upgrade() {
@@ -1008,6 +1026,37 @@ impl Window {
                 window.show_typing();
             }
             glib::ControlFlow::Continue
+        });
+    }
+
+    /// Mark All as Read of the list shown (Rusty Teams' chat list menu and Shift+Escape, #1411),
+    /// one run at a time. Behind a dialog or with only the conversation shown the list is not
+    /// there to act on, as Rusty Teams' `act_on_list`.
+    fn mark_all_read(self: &Rc<Self>, action: &gio::SimpleAction) {
+        let list_hidden = self.split.is_collapsed() && self.split.shows_content();
+        if self.marking_all.get() || self.window.visible_dialog().is_some() || list_hidden {
+            return;
+        }
+        let Some((chat_ids, channels)) = self.sidebar.to_mark_read() else {
+            return;
+        };
+        self.marking_all.set(true);
+        action.set_enabled(false);
+        let (done, finished) = async_channel::bounded(1);
+        self.context.backend.send(Command::MarkAllRead {
+            chat_ids,
+            channels,
+            done,
+        });
+        let (weak, action) = (Rc::downgrade(self), action.clone());
+        glib::spawn_future_local(async move {
+            let _ = finished.recv().await;
+            if let Some(window) = weak.upgrade() {
+                window.marking_all.set(false);
+                action.set_enabled(window.sidebar.shows_list());
+                window.sidebar.refresh();
+                window.update_root();
+            }
         });
     }
 

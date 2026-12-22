@@ -103,6 +103,9 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
 /// The main menu. A personal account has no calls or meetings, so nothing for them shows.
 fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
     let menu = gio::Menu::new();
+    let list = gio::Menu::new();
+    list.append(Some("_Mark All as Read"), Some("win.mark-all-read"));
+    menu.append_section(None, &list);
     let calls = context.capabilities().calls;
     if demo && calls {
         let scenes = gio::Menu::new();
@@ -821,6 +824,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
     app.set_accels_for_action("win.shared", &["<Alt><Shift>s"]);
     app.set_accels_for_action("win.new-chat", &["<Control>n"]);
     app.set_accels_for_action("win.search", &["<Control>f"]);
+    app.set_accels_for_action("win.mark-all-read", &["<Shift>Escape"]);
     app.set_accels_for_action("win.show-help-overlay", &["<Control>question"]);
     app.set_accels_for_action("app.preferences", &["<Control>comma"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);

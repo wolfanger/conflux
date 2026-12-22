@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use chatsvc::{EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent, StatusKind};
+use futures_util::StreamExt;
 use graph::Graph;
 use session::{Session, SessionConfig, Transport};
 use store::Store;
@@ -1348,6 +1349,10 @@ async fn handle_commands(
             Command::Forward { done, .. } => {
                 let _ = done.try_send(Err(NOT_CONNECTED.to_owned()));
             }
+            Command::MarkAllRead { done, .. } => {
+                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")));
+                let _ = done.try_send(());
+            }
             Command::Typing { .. } | Command::LoadOlderChats => {}
             command => {
                 let (mut engine_rx, events) = (engine_rx.clone(), events.clone());
@@ -1448,6 +1453,28 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             if let Err(error) = engine.mark_read(&id).await {
                 log::debug!("not marked read: {error}");
             }
+        }
+        Command::MarkAllRead {
+            chat_ids,
+            channels,
+            done,
+        } => {
+            futures_util::stream::iter(chat_ids)
+                .for_each_concurrent(super::MARK_ALL_LANES, |id| async move {
+                    if let Err(error) = engine.mark_read(&id).await {
+                        log::debug!("not marked read: {error}");
+                    }
+                })
+                .await;
+            if channels && let Err(error) = engine.mark_all_channels_read().await {
+                log::warn!("channels not marked read: {error}");
+                emit(
+                    events,
+                    Event::Failed(shorten(&format!("{}: {error}", super::MARK_ALL_FAILED))),
+                );
+            }
+            emit(events, Event::SidebarChanged);
+            let _ = done.try_send(());
         }
         Command::MarkActivityRead(id) => {
             if let Err(error) = engine.mark_activity_read(&id).await {

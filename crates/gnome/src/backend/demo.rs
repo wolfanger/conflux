@@ -363,6 +363,21 @@ async fn run(
                     snapshot.mark_all_read(now);
                 });
             }
+            Command::MarkAllRead {
+                chat_ids,
+                channels,
+                done,
+            } => {
+                let now = Utc::now();
+                for id in &chat_ids {
+                    let _ = store.mark_chat_read(id, now);
+                }
+                if channels {
+                    let _ = store.mark_all_channels_read();
+                }
+                emit(&events, Event::SidebarChanged);
+                let _ = done.try_send(());
+            }
             Command::MarkRead(id) => {
                 let result = if store.channel(&id).ok().flatten().is_some() {
                     store.mark_channel_read(&id)

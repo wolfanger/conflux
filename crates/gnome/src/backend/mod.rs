@@ -147,6 +147,14 @@ pub enum Command {
         files: Vec<std::path::PathBuf>,
     },
     MarkRead(String),
+    /// The chat list's Mark All as Read, as Rusty Teams' `mark_list_read` (#1411): these chats,
+    /// and every channel through Teams' own "mark all channels read" when `channels`. `done`
+    /// hears when all went; failures are logged, a refused channel mark also shows.
+    MarkAllRead {
+        chat_ids: Vec<String>,
+        channels: bool,
+        done: async_channel::Sender<()>,
+    },
     /// Teams' Read receipts setting (`readReceiptsEnabled`), saved to the Teams account as Rusty
     /// Teams' Settings › Chats › Read receipts. `saved` hears whether Teams took it; the cache
     /// changes only when it did.
@@ -304,6 +312,10 @@ pub type Events = async_channel::Receiver<Event>;
 
 /// The most an "@" lists.
 const MENTION_CANDIDATES: usize = 8;
+/// Chats Mark All as Read marks at the same time.
+const MARK_ALL_LANES: usize = 4;
+/// What a refused Mark All as Read says, with Teams' reason (Rusty Teams' `action_failed`).
+const MARK_ALL_FAILED: &str = "Mark all as read failed";
 pub(crate) type EventSender = async_channel::Sender<Event>;
 
 impl Backend {

@@ -214,6 +214,10 @@ pub(super) async fn handle_commands(
             Command::Forward { done, .. } => {
                 let _ = done.try_send(Err(FORWARD_UNAVAILABLE.to_owned()));
             }
+            Command::MarkAllRead { done, .. } => {
+                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")));
+                let _ = done.try_send(());
+            }
             Command::Typing { .. } | Command::LoadOlderChats => {}
             command => {
                 let mut session_rx = session_rx.clone();
@@ -384,6 +388,14 @@ async fn run_command(
             }
         }
         Command::MarkRead(id) => mark_read(session, store, events, receipts, &id).await,
+        // A personal account has no channels.
+        Command::MarkAllRead { chat_ids, done, .. } => {
+            for id in chat_ids {
+                mark_read(session, store, events, receipts, &id).await;
+            }
+            emit(events, Event::SidebarChanged);
+            let _ = done.try_send(());
+        }
         Command::FetchAvatars(keys) => {
             for key in keys {
                 fetch_avatar(session, store, &key).await;
