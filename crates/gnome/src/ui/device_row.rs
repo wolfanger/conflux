@@ -58,8 +58,9 @@ impl DeviceRow {
 /// Teams' pre-join screen and Settings do (#1430): the camera nodes are looked at every two
 /// seconds, and after a change `reload` runs after each of the settle waits, as a USB camera
 /// shows up before udev has set it up. Each reload finishes before the next, so an older list
-/// never replaces a newer one. The watch ends when the row leaves its window or that window
-/// closes: a closed window is hidden, and it may live on while a closure still holds it.
+/// never replaces a newer one. The watch rests while its window is hidden (the app running in
+/// the background) and ends when the row leaves its window or that window is closed: a closed
+/// window leaves the application, and it may live on while a closure still holds it.
 pub(crate) fn watch_cameras<F, Fut>(row: &adw::ComboRow, reload: F)
 where
     F: Fn() -> Fut + 'static,
@@ -69,17 +70,14 @@ where
         return;
     };
     let row = row.downgrade();
-    let shown = move || {
-        row.upgrade()
-            .and_then(|row| row.root())
-            .and_then(|root| root.downcast::<gtk::Window>().ok())
-            .is_some_and(|window| window.is_visible())
-    };
+    let watch = move || camera_watch(row.upgrade().and_then(|row| row.root()));
     glib::spawn_future_local(async move {
         loop {
             glib::timeout_future(CAMERA_WATCH_PERIOD).await;
-            if !shown() {
-                return;
+            match watch() {
+                CameraWatch::End => return,
+                CameraWatch::Rest => continue,
+                CameraWatch::Look => {}
             }
             if !hotplug.poll() {
                 continue;
@@ -88,12 +86,36 @@ where
             let mut step = 0;
             while let Some(wait) = CAMERA_SETTLE.get(step) {
                 glib::timeout_future(*wait).await;
-                if !shown() {
-                    return;
+                match watch() {
+                    CameraWatch::End => return,
+                    CameraWatch::Rest => break,
+                    CameraWatch::Look => {}
                 }
                 step = if hotplug.poll() { 0 } else { step + 1 };
                 reload().await;
             }
         }
     });
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CameraWatch {
+    /// The window shows: look at the camera nodes.
+    Look,
+    /// The window is hidden but still the app's: look again once it shows.
+    Rest,
+    /// The row left its window, or the window was closed.
+    End,
+}
+
+fn camera_watch(root: Option<gtk::Root>) -> CameraWatch {
+    let Some(root) = root else {
+        return CameraWatch::End;
+    };
+    match root.downcast::<gtk::Window>() {
+        // A closed window is no longer the application's.
+        Ok(window) if window.application().is_none() => CameraWatch::End,
+        Ok(window) if !window.is_visible() => CameraWatch::Rest,
+        _ => CameraWatch::Look,
+    }
 }

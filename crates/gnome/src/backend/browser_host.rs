@@ -301,6 +301,11 @@ impl BrowserHost {
                 log::warn!("browser launch failed: {error}");
                 host.sign_in(Connection::NoBrowser(error.to_string()));
             } else if supervisor_browser.is_visible_managed() {
+                // A sign-in window left open by the last run is the one shown since the app
+                // was last online.
+                host.0
+                    .login_launch
+                    .store(LoginLaunch::Shown as u8, Ordering::SeqCst);
                 host.sign_in(Connection::SignIn);
             }
             let _ = init_done_tx.send(true);

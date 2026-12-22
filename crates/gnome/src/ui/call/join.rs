@@ -84,7 +84,6 @@ impl CameraPreview {
 
     fn start(&self, choice: &DeviceChoice) {
         self.stop();
-        *self.failure.lock().expect("preview failure") = None;
         if self.demo {
             return;
         }
