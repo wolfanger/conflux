@@ -482,13 +482,36 @@ impl CallUi {
         devices.append(&speaker_row.row);
         {
             let service = self.context.backend.calls.clone();
-            let calls = calls.clone();
+            let (calls, camera_row) = (calls.clone(), camera_row.clone());
             glib::spawn_future_local(async move {
                 let lists = service.devices().await;
                 mic_row.fill(lists.input_entries(), &calls.input());
                 speaker_row.fill(lists.output_entries(), &calls.output());
                 let cameras = service.cameras().await;
                 camera_row.fill(calling::camera::camera_entries(&cameras), &calls.camera());
+            });
+        }
+        // A camera plugged in while the screen is open joins the list, and a preview that
+        // failed (no camera yet) starts again.
+        {
+            let row = camera_row.row.clone();
+            let service = self.context.backend.calls.clone();
+            let (calls, preview, options) = (calls.clone(), preview.clone(), options.clone());
+            crate::ui::device_row::watch_cameras(&row, move || {
+                let (service, calls, preview, options, camera_row) = (
+                    service.clone(),
+                    calls.clone(),
+                    preview.clone(),
+                    options.clone(),
+                    camera_row.clone(),
+                );
+                async move {
+                    let cameras = service.cameras().await;
+                    camera_row.fill(calling::camera::camera_entries(&cameras), &calls.camera());
+                    if options.get().camera_on && preview.failure().is_some() {
+                        preview.start(&calls.camera());
+                    }
+                }
             });
         }
 
@@ -679,6 +702,7 @@ impl CallUi {
 pub struct CameraTest {
     pub widget: gtk::Widget,
     restart: Rc<dyn Fn()>,
+    preview: Rc<CameraPreview>,
 }
 
 impl CameraTest {
@@ -686,11 +710,17 @@ impl CameraTest {
     pub fn restart(&self) {
         (self.restart)();
     }
+
+    /// The camera did not start.
+    pub fn failed(&self) -> bool {
+        self.preview.failure().is_some()
+    }
 }
 
 impl CallUi {
     pub fn camera_test(self: &Rc<Self>) -> CameraTest {
         let preview = Rc::new(CameraPreview::new(self.context.backend.demo));
+        let test_preview = preview.clone();
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
             .build();
@@ -806,6 +836,7 @@ impl CallUi {
         CameraTest {
             widget: widget.upcast(),
             restart,
+            preview: test_preview,
         }
     }
 }

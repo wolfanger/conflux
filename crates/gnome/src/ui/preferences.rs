@@ -522,6 +522,23 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     page.add(&video);
 
     let service = context.backend.calls.clone();
+    // A camera plugged in while the page is open joins the list, and a camera test that failed
+    // (no camera yet) starts again.
+    {
+        let (service, calls, camera) = (service.clone(), calls.clone(), camera.clone());
+        let row = camera.row.clone();
+        crate::ui::device_row::watch_cameras(&row, move || {
+            let (service, calls, camera, test) =
+                (service.clone(), calls.clone(), camera.clone(), test.clone());
+            async move {
+                let cameras = service.cameras().await;
+                camera.fill(calling::camera::camera_entries(&cameras), &calls.camera());
+                if test.failed() {
+                    test.restart();
+                }
+            }
+        });
+    }
     let calls = calls.clone();
     glib::spawn_future_local(async move {
         let lists = service.devices().await;

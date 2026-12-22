@@ -4,7 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
+use calling::camera::{CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraHotplug};
 use calling::{DeviceChoice, DeviceEntry};
+use gtk::glib;
 
 /// A device dropdown: the entries behind its labels and a guard against its own updates. The
 /// selection handler owns both, so it keeps working however long the dialog stays open.
@@ -50,4 +52,42 @@ impl DeviceRow {
         *self.entries.borrow_mut() = entries;
         self.filling.set(false);
     }
+}
+
+/// Reads the cameras again when one is plugged in or out while `row` is in a window, as Rusty
+/// Teams' pre-join screen and Settings do (#1430): the camera nodes are looked at every two
+/// seconds, and after a change `reload` runs after each of the settle waits, as a USB camera
+/// shows up before udev has set it up. Each reload finishes before the next, so an older list
+/// never replaces a newer one. The watch ends when the row leaves its window.
+pub(crate) fn watch_cameras<F, Fut>(row: &adw::ComboRow, reload: F)
+where
+    F: Fn() -> Fut + 'static,
+    Fut: std::future::Future<Output = ()> + 'static,
+{
+    let Some(mut hotplug) = CameraHotplug::new() else {
+        return;
+    };
+    let row = row.downgrade();
+    let shown = move || row.upgrade().is_some_and(|row| row.root().is_some());
+    glib::spawn_future_local(async move {
+        loop {
+            glib::timeout_future(CAMERA_WATCH_PERIOD).await;
+            if !shown() {
+                return;
+            }
+            if !hotplug.poll() {
+                continue;
+            }
+            // Another change while settling starts the waits again.
+            let mut step = 0;
+            while let Some(wait) = CAMERA_SETTLE.get(step) {
+                glib::timeout_future(*wait).await;
+                if !shown() {
+                    return;
+                }
+                step = if hotplug.poll() { 0 } else { step + 1 };
+                reload().await;
+            }
+        }
+    });
 }
