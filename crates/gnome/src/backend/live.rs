@@ -1317,7 +1317,7 @@ async fn handle_commands(
             Command::Forward { done, .. } => {
                 let _ = done.try_send(Err(NOT_CONNECTED.to_owned()));
             }
-            Command::Typing { .. } => {}
+            Command::Typing { .. } | Command::LoadOlderChats => {}
             command => {
                 let (mut engine_rx, events) = (engine_rx.clone(), events.clone());
                 tokio::spawn(async move {
@@ -1357,6 +1357,12 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::LoadOlder(id) => {
             if let Err(error) = engine.load_older(&id).await {
                 log::warn!("older messages not loaded: {error}");
+            }
+        }
+        // The engine tells the list when the page starts and ends loading (`SidebarChanged`).
+        Command::LoadOlderChats => {
+            if let Err(error) = engine.load_older_chats().await {
+                log::warn!("older chats not loaded: {error}");
             }
         }
         Command::Send {

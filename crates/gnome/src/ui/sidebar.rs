@@ -192,6 +192,37 @@ type FoundHandler = Box<dyn Fn(&str, &str)>;
 
 /// Found messages listed at most.
 const FOUND_LIMIT: usize = 40;
+/// How close to the end of the chat list counts as at its end, in pixels.
+const END_SLACK: f64 = 1.0;
+
+/// Whether the chat list asks Teams for older chats, as Rusty Teams' `request_older_chats`: only
+/// while Teams lists more (`has_more`) and no page loads.
+fn wants_older_chats((has_more, loading): (bool, bool)) -> bool {
+    has_more && !loading
+}
+
+/// Whether the end of the list, still in view, asks again: after a page finished loading or
+/// once Teams lists more (Rusty Teams' `older_chats_trigger_resets`).
+fn older_chats_ask_again(previous: (bool, bool), current: (bool, bool)) -> bool {
+    let ((had_more, was_loading), (has_more, is_loading)) = (previous, current);
+    (was_loading && !is_loading) || (!had_more && has_more)
+}
+
+/// The end of the chat list is in view: Teams' next page of older chats, if it has one and none
+/// loads.
+fn request_older_chats(context: &Ctx) {
+    if wants_older_chats(context.backend.older_chats()) {
+        context
+            .backend
+            .send(crate::backend::Command::LoadOlderChats);
+    }
+}
+
+/// Whether a scrolled list shows its end: scrolled down to it, or short enough to need no
+/// scrolling. Not before it has a size.
+fn shows_end(value: f64, upper: f64, page_size: f64) -> bool {
+    page_size > 0.0 && value + page_size >= upper - END_SLACK
+}
 
 pub struct Sidebar {
     pub widget: adw::ToolbarView,
@@ -204,6 +235,11 @@ pub struct Sidebar {
     chat_filter: gtk::CustomFilter,
     chat_items: RefCell<Vec<ChatItem>>,
     chat_list: gtk::ListBox,
+    chat_scroller: gtk::ScrolledWindow,
+    /// "Loading older chats" under the list while Teams' next page loads.
+    older_row: gtk::Box,
+    /// The last (more chats, loading) the engine told.
+    older: Cell<(bool, bool)>,
     team_list: gtk::ListBox,
     teams: RefCell<Vec<TeamItem>>,
     team_rows: RefCell<Vec<TeamRow>>,
@@ -288,9 +324,28 @@ impl Sidebar {
                 .build(),
         );
         found_section.append(&found_list);
+        let older_row = gtk::Box::builder()
+            .spacing(12)
+            .halign(gtk::Align::Center)
+            .margin_top(6)
+            .margin_bottom(12)
+            .visible(false)
+            .build();
+        older_row.append(&adw::Spinner::new());
+        older_row.append(
+            &gtk::Label::builder()
+                .label("Loading older chats")
+                .css_classes(["dim-label"])
+                .build(),
+        );
         let chat_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         chat_page.append(&chat_list);
+        chat_page.append(&older_row);
         chat_page.append(&found_section);
+        let chat_scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&chat_page)
+            .build();
 
         // A personal account has only chats (Rusty Teams' rail hides the rest for it).
         let capabilities = context.backend.capabilities();
@@ -304,10 +359,7 @@ impl Sidebar {
         );
         activity_page.set_visible(capabilities.activity);
         stack.add_titled_with_icon(
-            &gtk::ScrolledWindow::builder()
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .child(&chat_page)
-                .build(),
+            &chat_scroller,
             Some("chat"),
             "Chat",
             "chat-message-new-symbolic",
@@ -405,6 +457,9 @@ impl Sidebar {
             chat_filter,
             chat_items: RefCell::default(),
             chat_list,
+            chat_scroller,
+            older_row,
+            older: Cell::new((false, false)),
             team_list,
             teams: RefCell::default(),
             team_rows: RefCell::default(),
@@ -483,6 +538,14 @@ impl Sidebar {
                     sidebar.chat_list.set_visible(model.n_items() > 0 || !found);
                 }
             });
+        let weak = Rc::downgrade(&sidebar);
+        sidebar.chat_scroller.connect_edge_reached(move |_, edge| {
+            if let Some(sidebar) = weak.upgrade()
+                && edge == gtk::PositionType::Bottom
+            {
+                request_older_chats(&sidebar.context);
+            }
+        });
         let weak = Rc::downgrade(&sidebar);
         sidebar.found_list.connect_row_activated(move |_, row| {
             let Some(sidebar) = weak.upgrade() else {
@@ -861,6 +924,12 @@ impl Sidebar {
         splice_diff(&self.chat_model, &mut self.chat_items.borrow_mut(), items);
         self.suppress.set(false);
         self.reselect_chat();
+        let older = self.context.backend.older_chats();
+        let previous = self.older.replace(older);
+        self.older_row.set_visible(older.1);
+        if older_chats_ask_again(previous, older) {
+            self.ask_if_end_shows();
+        }
         let teams = team_items(&data);
         if *self.teams.borrow() != teams {
             if self.teams.borrow().is_empty() {
@@ -872,6 +941,28 @@ impl Sidebar {
             *self.teams.borrow_mut() = teams;
             self.rebuild_teams();
         }
+    }
+
+    /// Asks for older chats if the end of the list shows once the rows just changed are laid
+    /// out: in the second frame from now, as a frame lays out after its tick callbacks. Waits
+    /// while the list is not shown.
+    fn ask_if_end_shows(&self) {
+        let (context, frames) = (self.context.clone(), Cell::new(0));
+        self.chat_scroller.add_tick_callback(move |scroller, _| {
+            frames.set(frames.get() + 1);
+            if frames.get() < 2 {
+                return glib::ControlFlow::Continue;
+            }
+            let adjustment = scroller.vadjustment();
+            if shows_end(
+                adjustment.value(),
+                adjustment.upper(),
+                adjustment.page_size(),
+            ) {
+                request_older_chats(&context);
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     /// Builds every row again, e.g. after new pictures arrived (the row data is unchanged).
@@ -1087,6 +1178,41 @@ fn snippet_markup(snippet: &str) -> String {
     }
     markup.push_str(&glib::markup_escape_text(rest));
     crate::format::one_line(&markup).replace("...", "\u{2026}")
+}
+
+#[cfg(test)]
+mod older_chats_tests {
+    use super::{older_chats_ask_again, shows_end, wants_older_chats};
+
+    #[test]
+    fn older_chats_load_only_while_teams_has_more_and_none_load() {
+        assert!(wants_older_chats((true, false)));
+        assert!(!wants_older_chats((true, true)));
+        assert!(!wants_older_chats((false, false)));
+        assert!(!wants_older_chats((false, true)));
+    }
+
+    #[test]
+    fn the_end_in_view_asks_again_after_a_page_or_when_teams_lists_more() {
+        assert!(older_chats_ask_again((true, true), (true, false)));
+        assert!(older_chats_ask_again((true, true), (false, false)));
+        assert!(older_chats_ask_again((false, false), (true, false)));
+        assert!(!older_chats_ask_again((true, false), (true, false)));
+        assert!(!older_chats_ask_again((true, false), (true, true)));
+        assert!(!older_chats_ask_again((false, false), (false, false)));
+    }
+
+    #[test]
+    fn the_end_shows_when_scrolled_down_or_when_the_list_fits() {
+        // 1000 px of rows in a 400 px view.
+        assert!(shows_end(600.0, 1000.0, 400.0));
+        assert!(shows_end(599.5, 1000.0, 400.0));
+        assert!(!shows_end(500.0, 1000.0, 400.0));
+        // A short list needs no scrolling.
+        assert!(shows_end(0.0, 300.0, 400.0));
+        // Not laid out yet.
+        assert!(!shows_end(0.0, 0.0, 0.0));
+    }
 }
 
 #[cfg(test)]

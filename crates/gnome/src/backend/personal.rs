@@ -214,7 +214,7 @@ pub(super) async fn handle_commands(
             Command::Forward { done, .. } => {
                 let _ = done.try_send(Err(FORWARD_UNAVAILABLE.to_owned()));
             }
-            Command::Typing { .. } => {}
+            Command::Typing { .. } | Command::LoadOlderChats => {}
             command => {
                 let mut session_rx = session_rx.clone();
                 tokio::spawn(async move {
@@ -411,6 +411,7 @@ async fn run_command(
         Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
         Command::OpenThread { .. }
         | Command::LoadOlder(_)
+        | Command::LoadOlderChats
         | Command::Typing { .. }
         | Command::MarkActivityRead(_)
         | Command::MarkAllActivityRead

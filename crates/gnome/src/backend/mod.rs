@@ -86,6 +86,9 @@ pub enum Command {
         root_id: String,
     },
     LoadOlder(String),
+    /// The chat list was scrolled to its end: the next page of older chats Teams lists
+    /// (Rusty Teams' `request_older_chats`). The list hears of it as `SidebarChanged`.
+    LoadOlderChats,
     Send {
         conversation_id: String,
         body: Body,
@@ -413,6 +416,17 @@ impl Backend {
             .and_then(|engine| engine.borrow().clone())
             .map_or(teams_core::ReceiptState::Unknown, |engine| {
                 engine.receipt_state_for(record)
+            })
+    }
+
+    /// Whether Teams lists older chats than the cache has, and whether they load right now
+    /// (Rusty Teams' `older_chats`). Neither in the demo nor for a personal account.
+    pub fn older_chats(&self) -> (bool, bool) {
+        self.engine
+            .as_ref()
+            .and_then(|engine| engine.borrow().clone())
+            .map_or((false, false), |engine| {
+                (engine.has_older_chats(), engine.is_loading_older_chats())
             })
     }
 
