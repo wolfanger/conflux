@@ -511,7 +511,10 @@ impl TypedEmail {
 
 /// The account's own port for a browser that listens on one (Firefox, `TEAMS_DEBUG_PORT`). A
 /// Chromium browser on the debugging pipe has no port to probe, and a port a developer asked for
-/// stays theirs (Rusty Teams' `with_own_port`).
+/// stays theirs (Rusty Teams' `with_own_port`). Firefox gets a random free port on every start,
+/// or the one a Firefox left running on its profile serves (`browser::firefox_port`): a port
+/// known in advance could be taken by another program before the app opens Firefox's only
+/// session.
 fn with_own_port(
     account: &Account,
     config: browser::Config,
@@ -519,6 +522,9 @@ fn with_own_port(
 ) -> browser::Config {
     if !config.listens_on_port() || config.debug_port_requested() {
         return config;
+    }
+    if let Some(port) = browser::firefox_port(&config) {
+        return config.with_port(port);
     }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
@@ -774,10 +780,13 @@ mod tests {
         let piped = with_own_port(&account, chromium.clone(), &candidates);
         assert_eq!(piped.port, browser::DEFAULT_PORT);
         assert!(piped.uses_pipe());
-        // Firefox speaks WebDriver BiDi only over a port, so it still gets the account's.
+        // Firefox speaks WebDriver BiDi only over a port: a random free one, not the account's,
+        // as no Firefox runs on this profile.
         let mut firefox = chromium.clone();
         firefox.engine = browser::Engine::Firefox;
         assert!(firefox.listens_on_port() && !firefox.debug_port_requested());
+        let own = with_own_port(&account, firefox, &candidates);
+        assert!((10_000..32_768).contains(&own.port), "{}", own.port);
         // TEAMS_DEBUG_PORT: the developer's port stays, and Chromium listens on it.
         let requested = with_own_port(&account, chromium.with_debug_port(9333), &candidates);
         assert_eq!(requested.port, 9333);
