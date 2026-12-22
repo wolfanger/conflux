@@ -658,7 +658,11 @@ fn touch(store: &Store, record: &MessageRecord) {
         let _ = store.upsert_channels(&[channel]);
         return;
     }
-    let preview = crate::format::one_line(&teams_core::readable_text(record));
+    let mut preview = crate::format::one_line(&teams_core::readable_text(record));
+    // A forward without a comment, in teams-core's chat list words.
+    if preview.is_empty() && teams_core::is_forwarded(record) {
+        teams_core::FORWARD_PREVIEW.clone_into(&mut preview);
+    }
     let _ = store.update_chat_preview(
         id,
         record.created_at,
@@ -741,6 +745,42 @@ fn recording_lines(now: DateTime<Utc>) -> Vec<MessageRecord> {
             }
         })
         .collect()
+}
+
+/// A forward as Graph serves it and teams-core reads it (`forwards`): the comment, an
+/// `<attachment>` marker for each original and the originals in `forwardedMessageReference`
+/// attachments. Rusty Teams' demo `forwarded_message` makes one quote per original, too.
+fn forwarded(
+    conversation_id: &str,
+    sender: (&str, &str),
+    created_at: DateTime<Utc>,
+    comment_html: &str,
+    originals: &[MessageRecord],
+) -> MessageRecord {
+    let mut record = message(conversation_id, sender, created_at, comment_html);
+    let mut attachments = Vec::new();
+    for original in originals {
+        let id = &original.message_id;
+        record
+            .body_html
+            .push_str(&format!("<attachment id=\"{id}\"></attachment>"));
+        let content = serde_json::json!({
+            "originalMessageId": id,
+            "originalMessageContent": original.body_html,
+            "originalConversationId": original.conversation_id,
+            "originalSentDateTime": original.created_at.to_rfc3339(),
+            "originalMessageSender": {
+                "user": { "id": original.sender_id, "displayName": original.sender_name },
+            },
+        });
+        attachments.push(serde_json::json!({
+            "content_type": teams_core::FORWARDED_CONTENT_TYPE,
+            "id": id,
+            "content": content.to_string(),
+        }));
+    }
+    record.attachments_json = serde_json::Value::Array(attachments).to_string();
+    record
 }
 
 /// Files shared with the message: (name, size in bytes).
@@ -1013,6 +1053,22 @@ fn seed_chats(store: &Store, context: TeamsContext) {
             at(0, 9, 16),
             "<p>The draft is here: <a href=\"https://example.com/migration-plan\">migration plan</a></p>",
         ),
+        forwarded(
+            "demo-chat-priya",
+            PRIYA,
+            at(0, 9, 18),
+            "<p>This is the window of our dry run, FYI.</p>",
+            &[MessageRecord {
+                // Graph names the original's sender by id only; the list finds the name.
+                sender_name: None,
+                ..message(
+                    "19:demo-platform-general@thread.tacv2",
+                    TOMAS,
+                    at(1, 9, 0),
+                    "<p>Heads-up: the build cluster gets <b>new runners</b> tonight. Expect queued jobs between 22:00 and 23:00.</p>",
+                )
+            }],
+        ),
         with_files(
             message(
                 SURPRISE_CHAT,
@@ -1107,7 +1163,11 @@ fn seed_chats(store: &Store, context: TeamsContext) {
         messages.retain(|record| {
             personal_chat(&record.conversation_id) && !record.body_html.contains("/meet/")
         });
-        for record in &mut messages {
+        // Files go; a forward keeps its original.
+        for record in messages
+            .iter_mut()
+            .filter(|record| !teams_core::is_forwarded(record))
+        {
             record.attachments_json = "[]".to_owned();
         }
     } else {
@@ -1569,6 +1629,42 @@ mod mention_tests {
     }
 
     #[test]
+    fn priya_forwards_a_post_whose_sender_the_cache_names() {
+        let (_folder, store) = seeded();
+        let messages = store.messages("demo-chat-priya", None, 50).unwrap();
+        let forward = messages
+            .iter()
+            .find(|record| teams_core::is_forwarded(record))
+            .expect("a forward in Priya's chat");
+        let [original] = teams_core::forwards(forward).try_into().unwrap();
+        assert_eq!(original.state, teams_core::ForwardState::Ready);
+        assert!(original.text().starts_with("Heads-up: the build cluster"));
+        assert_eq!(
+            teams_core::readable_text(forward),
+            "This is the window of our dry run, FYI."
+        );
+        let sender = original.sender_id.clone().unwrap();
+        assert_eq!(original.sender_name, None);
+        assert_eq!(
+            store.display_names(std::slice::from_ref(&sender)).unwrap()[&sender],
+            TOMAS.1
+        );
+        // The chat list shows the comment; a forward without one says so.
+        let chat = store.chat("demo-chat-priya").unwrap().unwrap();
+        assert_eq!(
+            chat.last_message_preview.as_deref(),
+            Some("This is the window of our dry run, FYI.")
+        );
+        let bare = forwarded("demo-chat-lunch", MEI, Utc::now(), "", &[forward.clone()]);
+        touch(&store, &bare);
+        let lunch = store.chat("demo-chat-lunch").unwrap().unwrap();
+        assert_eq!(
+            lunch.last_message_preview.as_deref(),
+            Some(teams_core::FORWARD_PREVIEW)
+        );
+    }
+
+    #[test]
     fn a_demo_message_is_seen_by_those_who_wrote_after_it() {
         let (_folder, store) = seeded();
         // After the seeded messages, in whole seconds as the cache keeps them.
@@ -1618,7 +1714,13 @@ mod mention_tests {
         assert_eq!(store.team("demo-team-platform").unwrap(), None);
         for id in &ids {
             for record in store.messages(id, None, 100).unwrap() {
-                assert!(teams_core::attachments(&record).is_empty(), "{id}");
+                // A forward keeps its original; nothing else is attached.
+                assert!(
+                    teams_core::is_forwarded(&record)
+                        || teams_core::attachments(&record).is_empty(),
+                    "{id}"
+                );
+                assert!(teams_core::files(&record).is_empty(), "{id}");
                 assert!(!record.body_html.contains("/meet/"), "{id}");
             }
         }

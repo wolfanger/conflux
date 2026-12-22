@@ -441,7 +441,7 @@ impl Conversation {
         };
         let read = records.len();
         let me = self.context.me();
-        let rows = if target.channel {
+        let mut rows = if target.channel {
             rows::channel_rows(
                 &records,
                 me.as_deref(),
@@ -461,6 +461,9 @@ impl Conversation {
             });
             rows
         };
+        rows::name_forwards(&mut rows, |user_ids| {
+            store.display_names(user_ids).unwrap_or_default()
+        });
         let adjustment = self.scroller.vadjustment();
         let from_bottom = adjustment.upper() - adjustment.value();
         // Newest on top, rows change anywhere (a post with a new reply moves up, older posts
@@ -843,10 +846,11 @@ impl Conversation {
             }
         });
         add("copy", id, |this, parameter| {
+            // A forward's original text is copied too, as in Rusty Teams.
             if let Some((_, record)) = parameter.get::<String>().and_then(|id| this.record(&id)) {
                 this.widget
                     .clipboard()
-                    .set_text(&teams_core::readable_text(&record));
+                    .set_text(&teams_core::copy_text(&record));
             }
         });
         add("edit", id, |this, parameter| {
@@ -929,11 +933,13 @@ impl Conversation {
             let root = record.reply_to_id.clone().unwrap_or(record.message_id);
             self.composer.set_reply(root, &author, "");
         } else {
-            self.composer.set_reply(
-                record.message_id.clone(),
-                &author,
-                &teams_core::readable_text(&record),
-            );
+            // A forward without a comment quotes its original (Rusty Teams #245).
+            let mut preview = teams_core::readable_text(&record);
+            if preview.is_empty() {
+                preview = teams_core::forwarded_texts(&record).join("\n");
+            }
+            self.composer
+                .set_reply(record.message_id.clone(), &author, &preview);
         }
     }
 

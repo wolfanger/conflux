@@ -54,6 +54,10 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Teams and channels, collapsible, unread channels in bold
 - Messages: day separators, sender grouping, own messages on the right, rich text (bold, italics,
   links, lists, code, quotes, tables as text), reactions, edited and importance labels
+- Forwarded messages, as in Rusty Teams: "Forwarded" over the forwarder's comment, and the original
+  in a quote frame with its sender, time and text. A forward cached before its original was kept
+  says "Loading forwarded message" until the first sync after start reads it again, or "Original
+  message not available" when Teams no longer has it. Copy Text takes the original too
 - Pictures in messages (click opens the image viewer) and file cards: a click downloads into
   Downloads with progress, the next click shows it in its folder; Open in browser and Copy link.
   Loop components open in the browser. Office documents (Word, Excel, PowerPoint, OneNote, Visio)

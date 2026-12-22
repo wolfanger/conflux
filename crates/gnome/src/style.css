@@ -494,6 +494,13 @@ button.reaction.mine {
   box-shadow: inset 0 0 0 1px var(--accent-bg-color);
 }
 .undo-delete { padding: 0 4px; min-height: 0; }
+/* A forwarded original in its message: a quote frame in the accent color, as Rusty Teams'. */
+.forward-card {
+  padding: 4px 10px 6px 10px;
+  border-left: 3px solid var(--accent-bg-color);
+  border-radius: 0 6px 6px 0;
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+}
 .typing { min-height: 18px; }
 .composer-context {
   padding: 4px 4px 4px 10px;

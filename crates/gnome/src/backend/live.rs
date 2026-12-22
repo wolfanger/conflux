@@ -41,6 +41,9 @@ const LIVE_CHATS_INTERVAL: Duration = Duration::from_secs(3 * 60);
 const SYNC_TICK: Duration = Duration::from_secs(60);
 /// Between two chats whose list line is looked up after a sync.
 const LINE_FILL_PAUSE: Duration = Duration::from_millis(500);
+/// Between two chats whose forwards cached without their original are read again, as Rusty
+/// Teams' `FORWARD_HEAL_PAUSE`.
+const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
 /// Failed starts in a row double the wait up to this; each start looks up a token in the tab.
@@ -761,6 +764,7 @@ async fn refresh_loop(
         renewal,
     } = flags;
     let mut sync_failing = false;
+    let mut forwards_healing = false;
     let mut clock = SyncClock::default();
     let mut interval = tokio::time::interval(SYNC_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -790,6 +794,12 @@ async fn refresh_loop(
             Ok(_) => {
                 if std::mem::take(&mut sync_failing) {
                     network_back.notify_waiters();
+                }
+                // Once per session, after the first chat list: forwards cached before their
+                // original was kept get it, newest chats first (Rusty Teams 6300858c).
+                if !std::mem::replace(&mut forwards_healing, true) {
+                    let engine = engine.clone();
+                    tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
                 let connection = connection_after_sync(
                     live_refused.load(Ordering::SeqCst),

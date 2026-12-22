@@ -38,6 +38,99 @@ pub struct MessageItem {
     pub images: Vec<teams_core::ImageRef>,
     /// On each message you sent in a chat: whether it was seen.
     pub receipt: Option<Receipt>,
+    /// Teams' "Forwarded" label above the message, as Rusty Teams' `forwarded` row flag.
+    pub forwarded: bool,
+    /// The forwarded originals, each shown as a quoted card under the forwarder's comment.
+    pub forwards: Vec<Forward>,
+}
+
+/// A forwarded original, as Rusty Teams' forward quote (`forward_header`): who wrote it and when,
+/// and its text, or why it cannot be shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forward {
+    pub sender_id: Option<String>,
+    /// The original sender's name; Graph often gives only the id, named later by `name_forwards`.
+    pub sender_name: Option<String>,
+    pub time: Option<String>,
+    pub markup: String,
+    pub plain: String,
+    pub state: teams_core::ForwardState,
+}
+
+fn forward(info: &teams_core::ForwardInfo, today: NaiveDate) -> Forward {
+    let (markup, plain) = match info.state {
+        teams_core::ForwardState::Ready => (
+            markup::spans_to_markup(&teams_core::html_to_spans(&info.content_html))
+                .trim_end()
+                .to_owned(),
+            info.text(),
+        ),
+        teams_core::ForwardState::Loading => (
+            format!("<i>{}</i>", teams_core::FORWARD_LOADING_TEXT),
+            teams_core::FORWARD_LOADING_TEXT.to_owned(),
+        ),
+        teams_core::ForwardState::Unavailable => (
+            format!("<i>{}</i>", teams_core::FORWARD_UNAVAILABLE_TEXT),
+            teams_core::FORWARD_UNAVAILABLE_TEXT.to_owned(),
+        ),
+    };
+    Forward {
+        sender_id: info.sender_id.clone(),
+        sender_name: info
+            .sender_name
+            .clone()
+            .filter(|name| !name.trim().is_empty()),
+        time: info.sent_at.map(|at| format::post_time(at, today)),
+        markup,
+        plain,
+        state: info.state,
+    }
+}
+
+/// Names the original senders of forwards that came without a name (Graph gives the id only),
+/// as Rusty Teams' `forward_sender_ids` and its name lookup: `names_of` gets the ids once.
+pub fn name_forwards(
+    rows: &mut [Row],
+    names_of: impl FnOnce(&[String]) -> HashMap<String, String>,
+) {
+    let mut unnamed: Vec<String> = Vec::new();
+    for forward in rows.iter().flat_map(row_forwards) {
+        if forward.sender_name.is_none()
+            && let Some(id) = &forward.sender_id
+            && !unnamed.contains(id)
+        {
+            unnamed.push(id.clone());
+        }
+    }
+    if unnamed.is_empty() {
+        return;
+    }
+    let names = names_of(&unnamed);
+    for row in rows {
+        let items: Vec<&mut MessageItem> = match row {
+            Row::Message(item) => vec![item],
+            Row::Post { root, replies } => std::iter::once(root).chain(replies).collect(),
+            _ => Vec::new(),
+        };
+        for forward in items.into_iter().flat_map(|item| item.forwards.iter_mut()) {
+            if forward.sender_name.is_none()
+                && let Some(name) = forward.sender_id.as_ref().and_then(|id| names.get(id))
+            {
+                forward.sender_name = Some(name.clone());
+            }
+        }
+    }
+}
+
+fn row_forwards(row: &Row) -> Vec<&Forward> {
+    match row {
+        Row::Message(item) => item.forwards.iter().collect(),
+        Row::Post { root, replies } => std::iter::once(root)
+            .chain(replies)
+            .flat_map(|item| item.forwards.iter())
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Teams' read state of your message, in Rusty Teams' words (`receipt_label`).
@@ -235,7 +328,7 @@ fn event_row(record: &MessageRecord) -> Option<Row> {
     })
 }
 
-fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
+fn item(record: &MessageRecord, me: Option<&str>, first: bool, today: NaiveDate) -> MessageItem {
     let plain = teams_core::readable_text(record);
     // Files and pictures show below the text.
     let (files, images) = if record.deleted {
@@ -243,13 +336,18 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
     } else {
         (teams_core::files(record), teams_core::images(record))
     };
+    // Empty for a deleted message.
+    let forwards: Vec<Forward> = teams_core::forwards(record)
+        .iter()
+        .map(|info| forward(info, today))
+        .collect();
     let markup = if record.deleted {
         String::new()
     } else {
         let mut markup = markup::spans_to_markup(&teams_core::message_spans(record))
             .trim_end()
             .to_owned();
-        let shown = !files.is_empty() || !images.is_empty();
+        let shown = !files.is_empty() || !images.is_empty() || !forwards.is_empty();
         if markup.is_empty() && !shown && record.attachments_json.len() > 2 {
             markup.push_str("<i>[Attachment]</i>");
         }
@@ -278,6 +376,8 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool) -> MessageItem {
         files,
         images,
         receipt: None,
+        forwarded: teams_core::is_forwarded(record),
+        forwards,
     }
 }
 
@@ -311,7 +411,7 @@ pub fn chat_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) 
             continue;
         }
         let first = !continues(previous.as_ref(), record);
-        rows.push(Row::Message(item(record, me, first)));
+        rows.push(Row::Message(item(record, me, first, today)));
         previous = Some((record.sender_id.clone(), record.created_at));
     }
     rows
@@ -358,7 +458,7 @@ pub fn channel_rows(
     }
     let post_item = |record: &MessageRecord, first: bool| MessageItem {
         time: format::post_time(record.created_at, today),
-        ..item(record, me, first)
+        ..item(record, me, first, today)
     };
     let mut rows = Vec::new();
     for root in roots {
@@ -393,20 +493,32 @@ pub fn today() -> NaiveDate {
 // ---- widgets ----
 
 fn body_label(item: &MessageItem) -> gtk::Label {
-    let label = gtk::Label::builder()
+    if item.deleted {
+        let label = text_label();
+        label.set_text("This message has been deleted.");
+        label.add_css_class("dim-label");
+        label.set_selectable(false);
+        return label;
+    }
+    rich_label(&item.markup, &item.plain)
+}
+
+fn text_label() -> gtk::Label {
+    gtk::Label::builder()
         .wrap(true)
         .wrap_mode(pango::WrapMode::WordChar)
         .xalign(0.0)
         .selectable(true)
         .max_width_chars(80)
         .css_classes(["message-body"])
-        .build();
-    if item.deleted {
-        label.set_text("This message has been deleted.");
-        label.add_css_class("dim-label");
-        label.set_selectable(false);
-    } else if markup::is_valid(&item.markup) {
-        label.set_markup(&item.markup);
+        .build()
+}
+
+/// Message text as markup, or as plain text when GTK refuses the markup.
+fn rich_label(markup: &str, plain: &str) -> gtk::Label {
+    let label = text_label();
+    if markup::is_valid(markup) {
+        label.set_markup(markup);
         // A Teams meeting link joins the meeting here, as Rusty Teams' Join card does; any
         // other link opens only when `open_link` allows it, not by the label's own handler.
         label.connect_activate_link(|label, uri| {
@@ -420,10 +532,70 @@ fn body_label(item: &MessageItem) -> gtk::Label {
             glib::Propagation::Stop
         });
     } else {
-        label.set_text(&item.plain);
+        label.set_text(plain);
     }
     label
 }
+
+/// Rusty Teams' `forwarded_header`: a small forward arrow and "Forwarded" at the top of the
+/// message.
+fn forwarded_label() -> gtk::Box {
+    let line = gtk::Box::builder()
+        .spacing(4)
+        .css_classes(["forwarded", "caption", "dim-label"])
+        .build();
+    line.append(
+        &gtk::Image::builder()
+            .icon_name("mail-forward-symbolic")
+            .pixel_size(12)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build(),
+    );
+    line.append(&gtk::Label::new(Some(FORWARDED)));
+    line
+}
+
+/// The forwarded original in a quote frame: its sender and time above its text, as Rusty Teams'
+/// forward quote.
+fn forward_card(forward: &Forward) -> gtk::Box {
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .css_classes(["forward-card"])
+        .build();
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    if let Some(name) = &forward.sender_name {
+        header.append(
+            &gtk::Label::builder()
+                .label(name)
+                .ellipsize(pango::EllipsizeMode::End)
+                .xalign(0.0)
+                .css_classes(["caption-heading"])
+                .build(),
+        );
+    }
+    if let Some(time) = &forward.time {
+        header.append(
+            &gtk::Label::builder()
+                .label(time)
+                .css_classes(["caption", "dim-label"])
+                .build(),
+        );
+    }
+    if header.first_child().is_some() {
+        card.append(&header);
+    }
+    let text = rich_label(&forward.markup, &forward.plain);
+    if forward.state != teams_core::ForwardState::Ready {
+        text.add_css_class("dim-label");
+        text.set_selectable(false);
+    }
+    card.append(&text);
+    card
+}
+
+/// Rusty Teams' `message_row.forwarded`.
+pub const FORWARDED: &str = "Forwarded";
 
 fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
     if item.reactions.is_empty() || item.deleted {
@@ -679,9 +851,40 @@ fn attachments(context: &Ctx, item: &MessageItem) -> Option<gtk::Box> {
     Some(column)
 }
 
-/// Text only when there is some: a message of just a picture or a file shows no empty line.
+/// Text only when there is some: a message of just a picture, a file or a forward shows no empty
+/// line.
 fn has_text(item: &MessageItem) -> bool {
-    item.deleted || !item.markup.is_empty() || (item.files.is_empty() && item.images.is_empty())
+    item.deleted
+        || !item.markup.is_empty()
+        || (item.files.is_empty() && item.images.is_empty() && item.forwards.is_empty())
+}
+
+/// What a message shows from its subject to its files: the forwarded label, the text (the
+/// forwarder's comment on a forward) and the forwarded originals.
+fn append_body(content: &gtk::Box, item: &MessageItem) {
+    if let Some(subject) = &item.subject {
+        content.append(
+            &gtk::Label::builder()
+                .label(subject)
+                .css_classes(["title-4"])
+                .wrap(true)
+                .xalign(0.0)
+                .build(),
+        );
+    }
+    if item.deleted {
+        content.append(&deleted_line(item));
+        return;
+    }
+    if item.forwarded {
+        content.append(&forwarded_label());
+    }
+    if has_text(item) {
+        content.append(&body_label(item));
+    }
+    for forward in &item.forwards {
+        content.append(&forward_card(forward));
+    }
 }
 
 fn bubble(context: &Ctx, item: &MessageItem) -> gtk::Box {
@@ -698,21 +901,7 @@ fn bubble(context: &Ctx, item: &MessageItem) -> gtk::Box {
         MessageImportance::High => bubble.add_css_class("important"),
         MessageImportance::Normal => {}
     }
-    if let Some(subject) = &item.subject {
-        bubble.append(
-            &gtk::Label::builder()
-                .label(subject)
-                .css_classes(["title-4"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-    }
-    if item.deleted {
-        bubble.append(&deleted_line(item));
-    } else if has_text(item) {
-        bubble.append(&body_label(item));
-    }
+    append_body(&bubble, item);
     if let Some(attachments) = attachments(context, item) {
         bubble.append(&attachments);
     }
@@ -850,21 +1039,7 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Ove
     if item.first {
         content.append(&header(item, true));
     }
-    if let Some(subject) = &item.subject {
-        content.append(
-            &gtk::Label::builder()
-                .label(subject)
-                .css_classes(["title-4"])
-                .wrap(true)
-                .xalign(0.0)
-                .build(),
-        );
-    }
-    if item.deleted {
-        content.append(&deleted_line(item));
-    } else if has_text(item) {
-        content.append(&body_label(item));
-    }
+    append_body(&content, item);
     if let Some(attachments) = attachments(context, item) {
         content.append(&attachments);
     }
@@ -1311,5 +1486,154 @@ mod tests {
         assert_eq!(shown_emoji(&reaction_emoji("heart")), "\u{2764}\u{FE0F}");
         assert_eq!(shown_emoji("\u{1F44D}"), "\u{1F44D}");
         assert_eq!(shown_emoji("\u{2764}\u{FE0F}"), "\u{2764}\u{FE0F}");
+    }
+
+    /// A forward as Graph serves it: the comment, the attachment marker and the original.
+    fn forward_record(comment: &str, attachment: serde_json::Value) -> MessageRecord {
+        let mut record = record("f", "bob", noon(), None);
+        record.body_html = format!("{comment}<attachment id=\"9\"></attachment>");
+        record.attachments_json = serde_json::json!([attachment]).to_string();
+        record
+    }
+
+    fn original(sent: DateTime<Utc>) -> serde_json::Value {
+        serde_json::json!({
+            "content_type": "forwardedMessageReference",
+            "id": "9",
+            "content": serde_json::json!({
+                "originalMessageId": "9",
+                "originalMessageContent": "<p>original <b>words</b></p>",
+                "originalSentDateTime": sent.to_rfc3339(),
+                "originalMessageSender": {"user": {"id": "orig", "displayName": null}},
+            })
+            .to_string(),
+        })
+    }
+
+    fn only_message(rows: &[Row]) -> &MessageItem {
+        match rows {
+            [Row::Day(_), Row::Message(item)] => item,
+            other => panic!("expected one message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_forward_shows_its_original_under_the_comment() {
+        let sent = noon() - Duration::days(1);
+        let records = [forward_record("<p>FYI</p>", original(sent))];
+        let mut rows = chat_rows(&records, Some("me"), format::local_day(noon()));
+        let item = only_message(&rows);
+        assert!(item.forwarded);
+        assert_eq!(item.markup, "FYI");
+        assert!(has_text(item));
+        assert_eq!(
+            item.forwards,
+            [Forward {
+                sender_id: Some("orig".into()),
+                sender_name: None,
+                time: Some(format::post_time(sent, format::local_day(noon()))),
+                markup: "original <b>words</b>".into(),
+                plain: "original words".into(),
+                state: teams_core::ForwardState::Ready,
+            }]
+        );
+        assert!(
+            item.forwards[0]
+                .time
+                .as_deref()
+                .unwrap()
+                .starts_with("Yesterday ")
+        );
+        // The sender Graph names by id only gets the name the cache knows, asked for once.
+        let asked = std::cell::RefCell::new(Vec::new());
+        name_forwards(&mut rows, |ids| {
+            asked.borrow_mut().push(ids.to_vec());
+            HashMap::from([("orig".to_owned(), "Priya Nair".to_owned())])
+        });
+        assert_eq!(asked.into_inner(), [vec!["orig".to_owned()]]);
+        let item = only_message(&rows);
+        assert_eq!(item.forwards[0].sender_name.as_deref(), Some("Priya Nair"));
+        // Named already: nothing more to ask.
+        name_forwards(&mut rows, |_| panic!("no name is missing"));
+    }
+
+    #[test]
+    fn a_forward_without_its_original_says_it_loads_or_is_not_available() {
+        let loading = serde_json::json!({
+            "content_type": "forwardedMessageReference",
+            "id": "9",
+            "content": null,
+        });
+        let records = [forward_record("", loading.clone())];
+        let rows = chat_rows(&records, None, format::local_day(noon()));
+        let item = only_message(&rows);
+        // No comment: no empty line and no "[Attachment]" above the card.
+        assert_eq!(item.markup, "");
+        assert!(!has_text(item));
+        let [forward] = item.forwards.as_slice() else {
+            panic!("expected one forward, got {:?}", item.forwards);
+        };
+        assert_eq!(forward.state, teams_core::ForwardState::Loading);
+        assert_eq!(forward.plain, teams_core::FORWARD_LOADING_TEXT);
+        assert_eq!(forward.markup, "<i>Loading forwarded message</i>");
+        assert_eq!(
+            (forward.sender_name.as_ref(), forward.time.as_ref()),
+            (None, None)
+        );
+
+        let mut unavailable = loading;
+        unavailable["unavailable"] = true.into();
+        let records = [forward_record("", unavailable)];
+        let rows = chat_rows(&records, None, format::local_day(noon()));
+        let forward = &only_message(&rows).forwards[0];
+        assert_eq!(forward.state, teams_core::ForwardState::Unavailable);
+        assert_eq!(forward.plain, "Original message not available");
+        assert_eq!(forward.markup, "<i>Original message not available</i>");
+    }
+
+    #[test]
+    fn a_forward_quoted_in_the_body_is_labelled_and_a_deleted_one_is_not() {
+        let mut quoted = record("q", "bob", noon(), None);
+        quoted.body_html = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Forward" itemid="1"><p>old</p></blockquote>"#.into();
+        let rows = chat_rows(
+            std::slice::from_ref(&quoted),
+            None,
+            format::local_day(noon()),
+        );
+        let item = only_message(&rows);
+        assert!(item.forwarded);
+        assert!(item.forwards.is_empty());
+        assert!(item.markup.contains("old"));
+
+        let mut deleted = forward_record("<p>FYI</p>", original(noon()));
+        deleted.deleted = true;
+        let rows = chat_rows(&[deleted], None, format::local_day(noon()));
+        let item = only_message(&rows);
+        assert!(!item.forwarded);
+        assert!(item.forwards.is_empty());
+    }
+
+    #[test]
+    fn channel_posts_and_replies_show_their_forwards_too() {
+        let post = forward_record("", original(noon()));
+        let mut reply = forward_record("<p>again</p>", original(noon()));
+        reply.message_id = "r".into();
+        reply.reply_to_id = Some("f".into());
+        let mut rows = channel_rows(
+            &[post, reply],
+            None,
+            format::local_day(noon()),
+            ChannelPostOrder::OldestFirst,
+        );
+        name_forwards(&mut rows, |_| {
+            HashMap::from([("orig".to_owned(), "Priya Nair".to_owned())])
+        });
+        let [Row::Post { root, replies }] = rows.as_slice() else {
+            panic!("expected one post, got {rows:?}");
+        };
+        for item in std::iter::once(root).chain(replies) {
+            assert_eq!(item.forwards.len(), 1, "{}", item.id);
+            assert_eq!(item.forwards[0].sender_name.as_deref(), Some("Priya Nair"));
+        }
     }
 }
