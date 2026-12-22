@@ -309,7 +309,16 @@ impl BrowserHost {
                     }
                     browser::BrowserEvent::Hung => log::warn!("browser hung, restarting"),
                     browser::BrowserEvent::Died => {
-                        log::info!("browser closed, restarting if needed")
+                        log::info!("browser closed, restarting if needed");
+                        // The sign-in window is gone with it: else the next sign-in never opens
+                        // a window again and waits for one that is not there (Rusty Teams
+                        // #1343).
+                        let _ = host.0.login_launch.compare_exchange(
+                            LoginLaunch::Shown as u8,
+                            LoginLaunch::Idle as u8,
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                        );
                     }
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {

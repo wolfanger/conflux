@@ -1,7 +1,8 @@
 //! Keeps an org that is not open in the window live, as Rusty Teams'
-//! `crates/app-state/src/org_watch.rs` does: its own realtime socket, a count of chats with new
-//! messages from someone else, and the sign that it needs a new sign-in. Desktop notifications
-//! for other orgs are not ported.
+//! `crates/ui/state/src/org_watch.rs` does: its own realtime socket, a count of chats with new
+//! messages from someone else, the sign that it needs a new sign-in, and the sign that the
+//! proxy in front of the browser blocks its live updates. Desktop notifications for other orgs
+//! are not ported.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -44,6 +45,8 @@ pub(super) async fn watch(
     let mut failures = Failures::default();
     // Whether the window was told this org needs a sign-in.
     let mut told_sign_in = false;
+    // The same for the sign that the proxy blocks this org's live updates.
+    let mut told_blocked = false;
     loop {
         let (start, woke) = super::live_backoff::noticing_resume(Realtime::start_with(
             &session,
@@ -54,6 +57,17 @@ pub(super) async fn watch(
             Ok(mut realtime) => {
                 if let Some(tries) = failures.recovered() {
                     log::info!("live updates for another org work again after {tries} tries");
+                }
+                if std::mem::take(&mut told_blocked)
+                    && events
+                        .send(Event::OrgLiveBlocked {
+                            org_id: org_id.clone(),
+                            blocked: false,
+                        })
+                        .await
+                        .is_err()
+                {
+                    return;
                 }
                 if std::mem::take(&mut told_sign_in)
                     && events
@@ -108,6 +122,22 @@ pub(super) async fn watch(
                 }
                 let refused =
                     matches!(&error, chatsvc::Error::Session(inner) if inner.refresh_refused());
+                let blocked = matches!(
+                    &error,
+                    chatsvc::Error::Session(inner) if inner.proxy_blocks_tokens()
+                );
+                if blocked != told_blocked
+                    && events
+                        .send(Event::OrgLiveBlocked {
+                            org_id: org_id.clone(),
+                            blocked,
+                        })
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+                told_blocked = blocked;
                 if refused
                     && !std::mem::replace(&mut told_sign_in, true)
                     && events
@@ -120,7 +150,9 @@ pub(super) async fn watch(
                 {
                     return;
                 }
-                if let Some(tries) = failures.failed(refused) {
+                // The proxy does not let it through soon either, so it waits as long as a
+                // refusal.
+                if let Some(tries) = failures.failed(refused || blocked) {
                     log::info!(
                         "live updates for another org failed (try {tries}, next in {} s): {error}",
                         failures.wait().as_secs()

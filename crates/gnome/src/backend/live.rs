@@ -275,7 +275,7 @@ pub(super) fn connection_for(error: &session::Error) -> Connection {
 /// Teams' `session_error_state`).
 fn session_connection(error: &session::Error, renewal: &RenewalWait) -> Connection {
     if error.teams_session_expired() {
-        return renewal.expired();
+        return renewal.expired_by(&error.to_string());
     }
     if error.refresh_refused() || matches!(error, session::Error::LoginRequired(_)) {
         renewal.abort();
@@ -622,7 +622,11 @@ async fn watch_presence(engine: &Engine, user_ids: Vec<String>) {
         log::debug!("presence not followed: {error}");
     }
     if let Err(error) = engine.refresh_presence(&user_ids).await {
-        log::debug!("presence not read: {error}");
+        // A failed read leaves the old status standing: say so (Rusty Teams #1343).
+        log::info!(
+            "presence: read of {} people failed: {error}",
+            user_ids.len()
+        );
         return;
     }
     let rows: Vec<(String, String)> = user_ids
@@ -828,6 +832,10 @@ async fn realtime_loop(
     let mut gap = LiveGap::default();
     // Failed starts back off, as Rusty Teams' since 85bd0e43.
     let mut failed_starts = 0u32;
+    // Starts in a row that found the browser on the sign-in page.
+    let mut pending_starts = 0u32;
+    // The last failure, logged once while the start waits for a sign-in.
+    let mut last_failure: Option<String> = None;
     loop {
         let config = RealtimeConfig {
             initially_active: true,
@@ -847,6 +855,8 @@ async fn realtime_loop(
                 // A live connection needs a fresh chat token: the session works.
                 renewal.renewed();
                 awaiting_sign_in = false;
+                pending_starts = 0;
+                last_failure = None;
                 let started = tokio::time::Instant::now();
                 let mut proven = false;
                 // Signed in again: sync now, so the app shows itself online without waiting.
@@ -864,10 +874,20 @@ async fn realtime_loop(
                     match &event {
                         RealtimeEvent::Message(_) => live.store(true, Ordering::SeqCst),
                         RealtimeEvent::Status(status) => {
-                            live.store(
-                                live_after(status.kind, live.load(Ordering::SeqCst)),
-                                Ordering::SeqCst,
-                            );
+                            let was_live = live.load(Ordering::SeqCst);
+                            live.store(live_after(status.kind, was_live), Ordering::SeqCst);
+                            if status.kind == StatusKind::Connected && !was_live {
+                                // Statuses pushed while live updates were down are lost, and
+                                // the subscription may be gone: read them again.
+                                let engine = engine.clone();
+                                tokio::spawn(async move {
+                                    if let Err(error) = engine.presence_reconnected().await {
+                                        log::info!(
+                                            "presence: refresh after reconnect failed: {error}"
+                                        );
+                                    }
+                                });
+                            }
                             let read_started = first_read_started.load(Ordering::SeqCst);
                             if let Some(resync) = gap.resync_after(status.kind, read_started) {
                                 let _ = nudge.send(resync);
@@ -953,17 +973,32 @@ async fn realtime_loop(
                 // this at once (`reconnect_loop`), as the network coming back does
                 // (`network_back`).
                 failed_starts = failed_starts.saturating_add(1);
+                pending_starts = if live_start_waits_for_sign_in(&error) {
+                    pending_starts.saturating_add(1)
+                } else {
+                    0
+                };
                 awaiting_sign_in = awaits_sign_in(&error);
-                log::warn!(
-                    "live updates did not start (try {failed_starts}, next in {} s): {error}",
-                    realtime_wait(failed_starts, awaiting_sign_in).as_secs()
-                );
+                // Waiting for a sign-in gives the same line every few seconds: once is enough.
+                let failure = error.to_string();
+                if !awaiting_sign_in || last_failure.as_ref() != Some(&failure) {
+                    log::warn!(
+                        "live updates did not start (try {failed_starts}, next in {} s): {failure}",
+                        realtime_wait(failed_starts, awaiting_sign_in).as_secs()
+                    );
+                }
+                last_failure = Some(failure);
                 // Microsoft refused the session's renewal: retrying cannot heal it, a sign-in
-                // can, so the app asks for one, as Rusty Teams does (#297). An expired Teams
-                // session first waits for Teams to renew it. A guest org's refusal shows in its
+                // can, so the app asks for one, as Rusty Teams does (#297, #1343). So does a
+                // login that ran out (an expired Teams session first waits for Teams to renew
+                // it), and the browser found on the sign-in page at two starts in a row: one can
+                // be Teams signing in by itself on its way. A guest org's refusal shows in its
                 // sync. Any other failure clears the mark, and a sync shows the app online again
                 // without waiting for its turn.
-                let refused = session.tenant().is_none() && live_start_refused(&error);
+                let refused = session.tenant().is_none()
+                    && (live_start_refused(&error)
+                        || live_session_expired(&error)
+                        || pending_starts >= SIGN_IN_PENDING_STARTS);
                 if live_refused.swap(refused, Ordering::SeqCst) && !refused {
                     let _ = nudge.send(Resync::Full);
                 }
@@ -1051,6 +1086,22 @@ fn live_start_refused(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.refresh_refused())
 }
 
+/// Every refresh token in Teams web ran out at a live start (Rusty Teams'
+/// `live_session_expired`).
+fn live_session_expired(error: &chatsvc::Error) -> bool {
+    matches!(error, chatsvc::Error::Session(inner) if inner.teams_session_expired())
+}
+
+/// How many live starts in a row find the browser on the sign-in page before the app asks for
+/// a sign-in (Rusty Teams' `SIGN_IN_PENDING_STARTS`). One can be Teams that signs in by itself
+/// and only passes there.
+const SIGN_IN_PENDING_STARTS: u32 = 2;
+
+/// The browser's tab shows the sign-in page (Rusty Teams' `live_start_waits_for_sign_in`).
+fn live_start_waits_for_sign_in(error: &chatsvc::Error) -> bool {
+    matches!(error, chatsvc::Error::Session(inner) if inner.sign_in_pending())
+}
+
 /// What a sync that worked says about the connection: online, unless live updates were refused
 /// (Rusty Teams' `connection_after_sync`) or the browser waits for a sign-in. Chats can still
 /// load on access tokens that have not expired yet, and calling that online would hide the
@@ -1101,6 +1152,7 @@ fn realtime_wait(failed_starts: u32, awaiting_sign_in: bool) -> Duration {
 /// `awaits_sign_in`).
 fn awaits_sign_in(error: &chatsvc::Error) -> bool {
     live_start_refused(error)
+        || live_session_expired(error)
         || matches!(
             error,
             chatsvc::Error::Session(session::Error::LoginRequired(_))
@@ -1783,10 +1835,33 @@ mod tests {
             detail: "invalid_grant".into(),
         }));
         assert!(!awaits(session::Error::NoAppTab));
+        // Teams web renews its tokens itself: the login ran out, which a sign-in heals.
+        let renewing = || session::Error::NoFreshToken {
+            scope: "s".into(),
+            detail: " (token refresh failed in teams: Teams web renews its tokens itself)".into(),
+        };
+        assert!(live_session_expired(&chatsvc::Error::Session(renewing())));
+        assert!(awaits(renewing()));
+        assert!(!live_session_expired(&chatsvc::Error::Session(
+            session::Error::LoginRequired("x".into())
+        )));
         assert_eq!(realtime_wait(1, true), REALTIME_RETRY);
         assert_eq!(realtime_wait(2, true), REALTIME_RETRY * 2);
         assert_eq!(realtime_wait(10, true), REALTIME_SIGN_IN_MAX);
         assert_eq!(realtime_wait(10, false), REALTIME_RETRY_MAX);
+    }
+
+    #[test]
+    fn only_the_open_sign_in_page_counts_as_waiting() {
+        let login = |detail: &str| {
+            chatsvc::Error::Session(session::Error::LoginRequired(detail.to_owned()))
+        };
+        assert!(live_start_waits_for_sign_in(&login(
+            "sign in in the browser window"
+        )));
+        assert!(!live_start_waits_for_sign_in(&login(
+            "the Teams web app is not granted x"
+        )));
     }
 
     #[test]

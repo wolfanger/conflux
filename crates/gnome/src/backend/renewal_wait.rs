@@ -5,8 +5,8 @@
 //! when Teams did not renew the session by then. A refusal by Microsoft itself (e.g. MFA) does
 //! not wait: Teams cannot heal it.
 //!
-//! Rusty Teams' `crates/app-state/src/renewal_wait.rs` (2a2d1765), with Conflux's [`Connection`]
-//! and the log in place of its diagnostics log.
+//! Rusty Teams' `crates/ui/state/src/renewal_wait.rs` (2a2d1765, d41ef1c7), with Conflux's
+//! [`Connection`] and the log in place of its diagnostics log.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -23,13 +23,19 @@ struct Expiry {
 }
 
 impl Expiry {
-    /// The connection to show for an expired session at `now`, and a line for the log.
-    fn expired(&mut self, now: Instant) -> (Connection, Option<String>) {
+    /// The connection to show for an expired session at `now`, and a line for the log. The
+    /// first line names `reason`, the request that found no token.
+    fn expired(&mut self, now: Instant, reason: &str) -> (Connection, Option<String>) {
         let mut line = None;
         let since = *self.since.get_or_insert_with(|| {
             line = Some(format!(
-                "session: Teams web asks to sign in again; waiting up to {} min for Teams to renew the session",
-                WAIT.as_secs() / 60
+                "session: Teams web asks to sign in again; waiting up to {} min for Teams to renew the session{}",
+                WAIT.as_secs() / 60,
+                if reason.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({reason})")
+                }
             ));
             now
         });
@@ -70,12 +76,14 @@ pub(super) struct RenewalWait {
 }
 
 impl RenewalWait {
-    /// `Connecting` while Teams may still renew the session, then `SignIn`.
-    pub(super) fn expired(&self) -> Connection {
+    /// `Connecting` while Teams may still renew the session, then `SignIn`. `reason` goes in the
+    /// log line when the wait starts, so it shows which request found no token (Rusty Teams'
+    /// `expired_by`).
+    pub(super) fn expired_by(&self, reason: &str) -> Connection {
         let Ok(mut expiry) = self.expiry.lock() else {
             return Connection::SignIn;
         };
-        let (connection, line) = expiry.expired(Instant::now());
+        let (connection, line) = expiry.expired(Instant::now(), reason);
         if let Some(line) = line {
             log::info!("{line}");
         }
@@ -91,7 +99,7 @@ impl RenewalWait {
         if expiry.since.is_none() {
             return Connection::SignIn;
         }
-        let (connection, line) = expiry.expired(Instant::now());
+        let (connection, line) = expiry.expired(Instant::now(), "");
         drop(expiry);
         if let Some(line) = line {
             log::info!("{line}");
@@ -129,16 +137,16 @@ mod tests {
     fn an_expired_session_asks_to_sign_in_only_after_the_wait() {
         let start = Instant::now();
         let mut expiry = Expiry::default();
-        let (connection, line) = expiry.expired(start);
+        let (connection, line) = expiry.expired(start, "");
         assert_eq!(connection, Connection::Connecting);
         assert!(line.is_some_and(|line| line.contains("waiting up to 2 min")));
-        let (connection, line) = expiry.expired(start + WAIT - Duration::from_secs(1));
+        let (connection, line) = expiry.expired(start + WAIT - Duration::from_secs(1), "");
         assert_eq!(connection, Connection::Connecting);
         assert_eq!(line, None);
-        let (connection, line) = expiry.expired(start + WAIT);
+        let (connection, line) = expiry.expired(start + WAIT, "");
         assert_eq!(connection, Connection::SignIn);
         assert!(line.is_some_and(|line| line.contains("asking to sign in")));
-        let (connection, line) = expiry.expired(start + WAIT * 2);
+        let (connection, line) = expiry.expired(start + WAIT * 2, "");
         assert_eq!(connection, Connection::SignIn);
         assert_eq!(line, None);
     }
@@ -148,7 +156,7 @@ mod tests {
         let start = Instant::now();
         let mut expiry = Expiry::default();
         assert_eq!(expiry.renewed(start), None);
-        expiry.expired(start);
+        expiry.expired(start, "");
         assert_eq!(
             expiry
                 .renewed(start + Duration::from_secs(13 * 60 + 30))
@@ -156,8 +164,8 @@ mod tests {
             Some("session: renewed 13m 30s after it expired, without a sign-in")
         );
         assert_eq!(expiry.renewed(start + WAIT), None);
-        expiry.expired(start);
-        expiry.expired(start + WAIT);
+        expiry.expired(start, "");
+        expiry.expired(start + WAIT, "");
         assert!(
             expiry
                 .renewed(start + WAIT + Duration::from_secs(5))
@@ -169,20 +177,33 @@ mod tests {
     fn a_new_expiry_waits_again() {
         let start = Instant::now();
         let mut expiry = Expiry::default();
-        expiry.expired(start);
-        expiry.expired(start + WAIT);
+        expiry.expired(start, "");
+        expiry.expired(start + WAIT, "");
         expiry.renewed(start + WAIT);
         let later = start + WAIT * 3;
-        assert_eq!(expiry.expired(later).0, Connection::Connecting);
+        assert_eq!(expiry.expired(later, "").0, Connection::Connecting);
     }
 
     #[test]
     fn refused_continues_only_while_waiting_and_abort_stops_the_wait() {
         let renewal = RenewalWait::default();
         assert_eq!(renewal.refused(), Connection::SignIn);
-        assert_eq!(renewal.expired(), Connection::Connecting);
+        assert_eq!(renewal.expired_by(""), Connection::Connecting);
         assert_eq!(renewal.refused(), Connection::Connecting);
         renewal.abort();
         assert_eq!(renewal.refused(), Connection::SignIn);
+    }
+
+    #[test]
+    fn the_first_line_names_the_request_that_found_no_token() {
+        let start = Instant::now();
+        let mut expiry = Expiry::default();
+        let (_, line) = expiry.expired(start, "no fresh token for https://x/Scope");
+        assert!(
+            line.unwrap()
+                .ends_with("(no fresh token for https://x/Scope)")
+        );
+        let (_, line) = expiry.expired(start + Duration::from_secs(1), "other");
+        assert!(line.is_none());
     }
 }

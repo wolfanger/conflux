@@ -532,7 +532,8 @@ impl StatusMenu {
     }
 }
 
-/// A check on the open org, the name, the warning sign right after it and the unread count.
+/// A check on the open org, the name, the warning or blocked sign right after it and the unread
+/// count.
 fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
     let line = gtk::Box::builder()
         .spacing(8)
@@ -564,6 +565,16 @@ fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
             .build();
         line.append(&sign);
         description.push(crate::orgs::SIGN_IN_PROBLEM.to_owned());
+    }
+    // Muted: nothing to fix, unlike the sign-in warning (Rusty Teams' `live_blocked_sign`).
+    if row.live_blocked {
+        let sign = gtk::Image::builder()
+            .icon_name("notifications-disabled-symbolic")
+            .css_classes(["dim-label"])
+            .tooltip_text(crate::orgs::LIVE_BLOCKED)
+            .build();
+        line.append(&sign);
+        description.push(crate::orgs::LIVE_BLOCKED.to_owned());
     }
     line.append(&gtk::Box::builder().hexpand(true).build());
     if row.unread > 0 {

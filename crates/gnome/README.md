@@ -258,7 +258,8 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Organizations, as in Rusty Teams' account menu: with more than one (your home organization
   and those where you are a guest) the status menu lists them, the open one checked, guest ones
   as "Name (Guest)", the others with their count of chats with new messages and a warning sign
-  when they need a new sign-in (also on your picture). Picking one switches to it: its own cache
+  when they need a new sign-in (also on your picture), or a muted bell when the network's proxy
+  blocks their live updates, so nothing new is counted. Picking one switches to it: its own cache
   (`cache-<tenant id>.sqlite3` beside `cache.sqlite3`), a new Teams session and sync for its
   tenant, and every view reloads. A guest organization has no Calendar tab, chat files go to your
   home OneDrive and calls keep ringing on the home organization; as in Rusty Teams, its call

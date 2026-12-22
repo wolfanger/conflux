@@ -228,6 +228,12 @@ pub enum Event {
         org_id: String,
         needed: bool,
     },
+    /// The proxy in front of the browser blocks the live updates of an org that is not open
+    /// (`blocked`), or they work again.
+    OrgLiveBlocked {
+        org_id: String,
+        blocked: bool,
+    },
     /// Someone calls.
     Ring(calling::IncomingRing),
     /// A ring stopped: answered here or elsewhere, declined, or the caller gave up.

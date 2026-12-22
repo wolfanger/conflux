@@ -15,6 +15,11 @@ pub const HOME_DATABASE: &str = "cache.sqlite3";
 /// Rusty Teams' `status_menu.org_sign_in`, the tooltip of the warning sign.
 pub const SIGN_IN_PROBLEM: &str =
     "There was a problem with this organization. Switch to learn more.";
+/// The tooltip of the muted sign on an org whose live updates the proxy in front of the browser
+/// blocks, after Rusty Teams' `status_menu.org_live_blocked`. Conflux counts other orgs' new
+/// messages rather than notifying, so it names the count.
+pub const LIVE_BLOCKED: &str = "New messages from this organization are not counted. Your \
+     organization's network blocks them. Switch to see new messages.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Org {
@@ -143,6 +148,8 @@ pub struct Marks {
     unread: HashMap<String, HashSet<String>>,
     /// Orgs that refuse to renew their session until the user signs in.
     sign_in: HashSet<String>,
+    /// Orgs whose live updates the proxy in front of the browser blocks.
+    live_blocked: HashSet<String>,
 }
 
 impl Marks {
@@ -163,6 +170,15 @@ impl Marks {
         }
     }
 
+    /// `false` when nothing changed.
+    pub fn live_blocked(&mut self, org_id: &str, blocked: bool) -> bool {
+        if blocked {
+            self.live_blocked.insert(org_id.to_owned())
+        } else {
+            self.live_blocked.remove(org_id)
+        }
+    }
+
     /// Chats with new messages in `org` since the window opened; zero for the open org.
     pub fn unread_count(&self, orgs: &Orgs, org: &Org) -> usize {
         if orgs.is_active(org) {
@@ -175,6 +191,15 @@ impl Marks {
     /// open one.
     pub fn needs_sign_in(&self, orgs: &Orgs, org: &Org) -> bool {
         !orgs.is_active(org) && self.sign_in.contains(&org.id)
+    }
+
+    /// No new messages are counted from `org`: the proxy in front of the browser blocks its live
+    /// updates. Never the open org, and the sign-in warning says more, so this one only counts
+    /// without it (Rusty Teams' `org_live_blocked`).
+    pub fn is_live_blocked(&self, orgs: &Orgs, org: &Org) -> bool {
+        !orgs.is_active(org)
+            && !self.needs_sign_in(orgs, org)
+            && self.live_blocked.contains(&org.id)
     }
 
     /// Whether any org in the switcher needs the user to sign in again.
@@ -193,6 +218,7 @@ pub struct Row {
     pub active: bool,
     pub unread: usize,
     pub sign_in: bool,
+    pub live_blocked: bool,
 }
 
 /// The switcher's lines; none for a single org.
@@ -205,6 +231,7 @@ pub fn rows(orgs: &Orgs, marks: &Marks) -> Vec<Row> {
             active: orgs.is_active(org),
             unread: marks.unread_count(orgs, org),
             sign_in: marks.needs_sign_in(orgs, org),
+            live_blocked: marks.is_live_blocked(orgs, org),
         })
         .collect()
 }
@@ -332,6 +359,28 @@ mod tests {
         orgs.active = None;
         assert!(marks.sign_in("bbbb-02", false));
         assert!(!marks.any_needs_sign_in(&orgs));
+    }
+
+    #[test]
+    fn an_org_the_proxy_blocks_is_marked_until_it_works_again() {
+        let mut orgs = two();
+        let guest = orgs.list[1].clone();
+        let mut marks = Marks::default();
+        assert!(marks.live_blocked("bbbb-02", true));
+        assert!(!marks.live_blocked("bbbb-02", true));
+        assert!(marks.is_live_blocked(&orgs, &guest));
+        assert!(rows(&orgs, &marks)[1].live_blocked);
+        // A sign-in warning wins: two signs on one org say nothing more.
+        marks.sign_in("bbbb-02", true);
+        assert!(!marks.is_live_blocked(&orgs, &guest));
+        marks.sign_in("bbbb-02", false);
+        assert!(marks.is_live_blocked(&orgs, &guest));
+        // The open org is never marked.
+        orgs.activate(&guest);
+        assert!(!marks.is_live_blocked(&orgs, &guest));
+        orgs.active = None;
+        assert!(marks.live_blocked("bbbb-02", false));
+        assert!(!marks.is_live_blocked(&orgs, &guest));
     }
 
     #[test]

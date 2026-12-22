@@ -537,7 +537,17 @@ impl Window {
                     self.refresh_orgs();
                 }
             }
+            Event::OrgLiveBlocked { org_id, blocked } => {
+                if self.marks.borrow_mut().live_blocked(&org_id, blocked) {
+                    self.refresh_orgs();
+                }
+            }
             Event::Connection(connection) => {
+                if matches!(connection, Connection::SignIn | Connection::SignInFailed(_)) {
+                    // The next sign-in can be another user on the same browser: the chat
+                    // service tokens are fetched again (Rusty Teams #1343).
+                    chatsvc::forget_skype_tokens();
+                }
                 let came_online = connection == Connection::Online
                     && *self.connection.borrow() != Connection::Online;
                 *self.connection.borrow_mut() = connection;
