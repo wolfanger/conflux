@@ -37,6 +37,8 @@ const DEMO_DOWNLOAD_STEP: std::time::Duration = std::time::Duration::from_millis
 const IMAGE_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
 /// How long a picture another view is fetching is waited for: 20 × 500 ms.
 const IMAGE_RETRIES: usize = 20;
+/// How long Teams web gets to renew an expired session; the call engine waits as long.
+pub(crate) const RENEWAL_WAIT: std::time::Duration = renewal_wait::WAIT;
 
 /// The sync engine once signed in; the UI reads through it what is not in the cache.
 pub(crate) type Engine = teams_core::SyncEngine<graph::Graph>;

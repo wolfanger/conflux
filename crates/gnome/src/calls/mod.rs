@@ -387,7 +387,7 @@ impl Calls {
                     .await
                     .unwrap_or_else(|| Err(String::new()));
                 resolved.map_err(|message| {
-                    if message == launcher::NOT_READY {
+                    if message == launcher::NOT_READY || message == launcher::SIGN_IN_NEEDED {
                         message
                     } else {
                         meeting::NOT_FOUND.to_owned()
@@ -409,6 +409,15 @@ impl Calls {
     pub fn set_default_camera(&self, camera: DeviceChoice) {
         if let Calls::Live(launcher) = self {
             launcher.set_default_camera(camera);
+        }
+    }
+
+    /// Microsoft refused the call engine's session and Teams web asks for the sign-in, so the
+    /// sign-in window helps (Rusty Teams' `teams_asks_for_sign_in`).
+    pub fn teams_asks_for_sign_in(&self) -> bool {
+        match self {
+            Calls::Live(launcher) => launcher.teams_asks_for_sign_in(),
+            Calls::Demo => false,
         }
     }
 

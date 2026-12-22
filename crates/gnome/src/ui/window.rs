@@ -328,9 +328,9 @@ impl Window {
         this.refresh_orgs();
         {
             let weak = Rc::downgrade(&this);
-            this.calls.set_toast(move |text| {
+            this.calls.set_toast(move |toast| {
                 if let Some(window) = weak.upgrade() {
-                    window.toasts.add_toast(adw::Toast::new(text));
+                    window.toasts.add_toast(toast);
                 }
             });
             let weak = Rc::downgrade(&this);

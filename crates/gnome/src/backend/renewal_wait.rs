@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::Connection;
 
 /// How long Teams web gets to renew an expired session before the app asks to sign in.
-const WAIT: Duration = Duration::from_secs(2 * 60);
+pub(crate) const WAIT: Duration = Duration::from_secs(2 * 60);
 
 #[derive(Debug, Default)]
 struct Expiry {

@@ -16,7 +16,7 @@ pub mod window;
 
 use std::cell::{Cell, RefCell};
 
-use crate::backend::Body;
+use crate::backend::{Body, Command};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -44,6 +44,8 @@ const CONSULT_ENDED: &str = "The consultation ended";
 const RING_TICK: Duration = Duration::from_secs(1);
 
 pub(crate) type Toast = Box<dyn Fn(&str)>;
+/// Shows a toast the call UI built, so it can carry a button.
+type ShowToast = Box<dyn Fn(adw::Toast)>;
 
 pub fn ring_notification_id(ring_id: u64) -> String {
     format!("ring-{ring_id}")
@@ -68,7 +70,7 @@ pub struct CallUi {
     /// The last one-shot tone, kept until the next one.
     tone: RefCell<Option<Player>>,
     ring_ticker: RefCell<Option<glib::SourceId>>,
-    toast: RefCell<Option<Toast>>,
+    toast: RefCell<Option<ShowToast>>,
     /// Gives text left in a call's chat panel to the main window's chat when the call ends.
     leftover: RefCell<Option<Leftover>>,
     /// Your home organization: a meeting of another one may not be recorded by you. Calls run
@@ -124,13 +126,23 @@ impl CallUi {
     }
 
     /// Where call notices go: the main window's toasts.
-    pub fn set_toast(&self, toast: impl Fn(&str) + 'static) {
+    pub fn set_toast(&self, toast: impl Fn(adw::Toast) + 'static) {
         *self.toast.borrow_mut() = Some(Box::new(toast));
     }
 
+    /// A call notice. That calls need a new sign-in offers Sign In where the sign-in window
+    /// helps, as Rusty Teams' `raise_sign_in_notice` (#1160).
     fn notice(&self, text: &str) {
-        if let Some(toast) = self.toast.borrow().as_ref() {
-            toast(text);
+        let toast = adw::Toast::new(text);
+        if text == calls::launcher::SIGN_IN_NEEDED
+            && self.context.backend.calls.teams_asks_for_sign_in()
+        {
+            toast.set_button_label(Some("Sign In"));
+            let backend = self.context.backend.clone();
+            toast.connect_button_clicked(move |_| backend.send(Command::ShowSignIn));
+        }
+        if let Some(show) = self.toast.borrow().as_ref() {
+            show(toast);
         }
     }
 
