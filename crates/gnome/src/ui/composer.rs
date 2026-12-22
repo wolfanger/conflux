@@ -80,6 +80,7 @@ impl MentionChoice {
             } => format!("Tag · {count} people"),
             MentionCandidate::Tag { .. } => "Tag".to_owned(),
             MentionCandidate::Everyone { .. } => "Everyone in this chat".to_owned(),
+            MentionCandidate::Bot { description, .. } => description.clone().unwrap_or_default(),
         };
         MentionChoice {
             input: candidate.to_mention(),

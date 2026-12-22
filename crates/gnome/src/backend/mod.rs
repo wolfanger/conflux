@@ -570,11 +570,12 @@ impl Backend {
     pub async fn meeting_join_url(&self, chat_id: &str) -> Option<String> {
         let engine = self.engine.as_ref()?.borrow().clone()?;
         let chat_id = chat_id.to_owned();
-        crate::runtime::run(async move { engine.meeting_join_url(&chat_id).await })
+        crate::runtime::run(async move { engine.meeting_join(&chat_id).await })
             .await?
             .inspect_err(|error| log::warn!("meeting link not read: {error}"))
             .ok()
             .flatten()
+            .and_then(|meeting| meeting.url)
     }
 
     pub fn me(&self) -> Option<String> {

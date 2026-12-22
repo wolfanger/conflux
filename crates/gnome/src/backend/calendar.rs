@@ -560,9 +560,11 @@ fn new_event(
         local_end,
         time_zone_name,
         attendees,
+        rooms: Vec::new(),
         repeat: draft.repeat,
         details: draft.details,
         show_as: draft.show_as,
+        location: None,
     }
 }
 

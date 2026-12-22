@@ -327,8 +327,7 @@ pub fn body_of(record: &store::MessageRecord) -> Option<Body> {
         return None;
     }
     // Each mention keeps which "@Name" it is (Rusty Teams #754).
-    let (draft, mentions) =
-        Draft::from_spans_with_user_mentions(&spans, &teams_core::mentions(record));
+    let (draft, mentions) = Draft::from_spans_with_mentions(&spans, &teams_core::mentions(record));
     if !supported(&draft) {
         return None;
     }

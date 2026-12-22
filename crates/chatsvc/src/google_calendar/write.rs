@@ -11,6 +11,8 @@ pub struct GoogleEventDraft {
     pub local: Option<LocalTimes>,
     pub attendees: Vec<Attendee>,
     pub details: String,
+    /// Place shown instead of the join link, which is in the description too.
+    pub location: Option<String>,
     pub join_url: Option<String>,
     pub repeat: Repeat,
     /// Shows the time as free. Google has no other Show as states for an event.
@@ -34,9 +36,15 @@ impl From<&NewEvent> for GoogleEventDraft {
             end: event.end,
             local: iana_time_zone::get_timezone()
                 .ok()
-                .map(|iana_zone| local_times(event, &chrono::Local, iana_zone)),
-            attendees: event.attendees.clone(),
+                .and_then(|iana_zone| local_times(event, iana_zone)),
+            attendees: event
+                .attendees
+                .iter()
+                .chain(&event.rooms)
+                .cloned()
+                .collect(),
             details: event.details.clone(),
+            location: event.location_line(),
             join_url: None,
             repeat: event.repeat,
             transparent: event.show_as == ShowAs::Free,
@@ -44,14 +52,23 @@ impl From<&NewEvent> for GoogleEventDraft {
     }
 }
 
-/// Google gets the computer's zone, so the wall-clock times come from that zone too:
-/// `local_start` is in the Outlook mailbox zone, which can differ.
-fn local_times(event: &NewEvent, zone: &impl chrono::TimeZone, iana_zone: String) -> LocalTimes {
-    LocalTimes {
-        start: event.start.with_timezone(zone).naive_local(),
-        end: event.end.with_timezone(zone).naive_local(),
+/// Times in the OS zone whose name Google gets (`chrono::Local` follows `TZ`); UTC if unknown.
+fn local_times(event: &NewEvent, iana_zone: String) -> Option<LocalTimes> {
+    // `/etc/localtime` can point into `zoneinfo/posix/` or `zoneinfo/right/`.
+    let iana_zone = ["posix/", "right/"]
+        .iter()
+        .find_map(|prefix| iana_zone.strip_prefix(prefix))
+        .map(str::to_owned)
+        .unwrap_or(iana_zone);
+    let Ok(zone) = iana_zone.parse::<chrono_tz::Tz>() else {
+        log::warn!("unknown time zone {iana_zone:?}, the Google event goes out in UTC");
+        return None;
+    };
+    Some(LocalTimes {
+        start: event.start.with_timezone(&zone).naive_local(),
+        end: event.end.with_timezone(&zone).naive_local(),
         iana_zone,
-    }
+    })
 }
 
 pub fn rrule_for_repeat(repeat: Repeat, start: chrono::NaiveDateTime) -> Option<String> {
@@ -117,8 +134,8 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
             "displayName": attendee.name,
         })).collect::<Vec<_>>(),
     });
-    if let Some(join_url) = &draft.join_url {
-        body["location"] = json!(join_url);
+    if let Some(location) = draft.location.as_ref().or(draft.join_url.as_ref()) {
+        body["location"] = json!(location);
     }
     if !description.is_empty() {
         body["description"] = json!(description);
@@ -163,6 +180,7 @@ mod tests {
                 address: "mara@example.com".into(),
             }],
             details: "Notes".into(),
+            location: None,
             join_url: Some("https://teams.microsoft.com/l/meetup-join/x".into()),
             repeat,
             transparent: false,
@@ -218,6 +236,21 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_place_wins_over_the_join_link_as_location() {
+        let body = google_event_body(&GoogleEventDraft {
+            location: Some("Room 1".into()),
+            ..draft(Repeat::Never)
+        });
+        assert_eq!(body["location"], "Room 1");
+        assert!(
+            body["description"]
+                .as_str()
+                .unwrap()
+                .contains("teams.microsoft.com")
+        );
+    }
+
+    #[test]
     fn weekdays_rrule_and_rsvp_query() {
         assert_eq!(
             rrule_for_repeat(
@@ -253,11 +286,19 @@ mod tests {
             repeat: Repeat::Weekly,
             details: String::new(),
             show_as: ShowAs::Busy,
+            rooms: Vec::new(),
+            location: None,
         };
-        let pacific = chrono::FixedOffset::west_opt(7 * 3600).unwrap();
-        let local = local_times(&event, &pacific, "America/Los_Angeles".into());
+        let local = local_times(&event, "America/Los_Angeles".into()).unwrap();
         assert_eq!(local.start.to_string(), "2026-10-14 11:00:00");
         assert_eq!(local.end.to_string(), "2026-10-14 11:30:00");
         assert_eq!(local.iana_zone, "America/Los_Angeles");
+        // The times always match the zone name, whatever `TZ` says.
+        let new_york = local_times(&event, "America/New_York".into()).unwrap();
+        assert_eq!(new_york.start.to_string(), "2026-10-14 14:00:00");
+        assert!(local_times(&event, "Not/AZone".into()).is_none());
+        let posix = local_times(&event, "posix/Europe/Berlin".into()).unwrap();
+        assert_eq!(posix.start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(posix.iana_zone, "Europe/Berlin");
     }
 }

@@ -128,10 +128,12 @@ pub fn cameras() -> Vec<CameraDevice> {
         CameraDevice {
             key: "demo-integrated-camera".to_owned(),
             name: "Integrated Camera".to_owned(),
+            dshow_alias: None,
         },
         CameraDevice {
             key: "demo-usb-camera".to_owned(),
             name: "USB Camera".to_owned(),
+            dshow_alias: None,
         },
     ]
 }
