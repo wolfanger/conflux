@@ -63,6 +63,69 @@ pub fn scheme_of(raw: &str) -> &str {
         .map_or("no scheme", |(scheme, _)| scheme)
 }
 
+/// How long a message link waits for its message to arrive, as Rusty Teams' `LINK_WAIT`.
+pub const LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What a clicked Teams message link does, after Rusty Teams' `open_message_link` and
+/// `open_pending_link` (`crates/ui/state/src/call/remote_command.rs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkJump {
+    /// Not a message link, or a conversation this account does not list: the browser opens it.
+    Browser,
+    /// The conversation opens at `message_id`, or at `fallback_id` (the root post of a channel
+    /// reply) when only that is there. `fetch` says how to get a message the cache lacks.
+    Open {
+        conversation_id: String,
+        message_id: String,
+        fallback_id: Option<String>,
+        fetch: Option<LinkFetch>,
+    },
+}
+
+/// How a message the cache does not hold yet is fetched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkFetch {
+    /// A channel post with its replies (`open_channel_thread`, which opens an uncached post as
+    /// Rusty Teams' `open_unloaded_post` does).
+    Post { root_id: String },
+    /// A chat's older pages, until the message is among them.
+    Older,
+}
+
+/// `listed` is whether the sidebar lists the conversation and if it is a channel;
+/// `cached(conversation_id, message_id)` whether the cache holds the message.
+pub fn link_jump(
+    link: &str,
+    listed: impl Fn(&str) -> Option<bool>,
+    cached: impl Fn(&str, &str) -> bool,
+) -> LinkJump {
+    let Some(target) = teams_core::parse_message_link(link) else {
+        return LinkJump::Browser;
+    };
+    let Some(channel) = listed(&target.conversation_id) else {
+        return LinkJump::Browser;
+    };
+    let conversation_id = target.conversation_id;
+    let holds = |id: &str| cached(&conversation_id, id);
+    let fetch = match (&target.parent_message_id, channel) {
+        _ if holds(&target.message_id) => None,
+        (Some(root_id), true) if holds(root_id) => None,
+        (Some(root_id), true) => Some(LinkFetch::Post {
+            root_id: root_id.clone(),
+        }),
+        (None, true) => Some(LinkFetch::Post {
+            root_id: target.message_id.clone(),
+        }),
+        (_, false) => Some(LinkFetch::Older),
+    };
+    LinkJump::Open {
+        conversation_id,
+        message_id: target.message_id,
+        fallback_id: target.parent_message_id.filter(|_| channel),
+        fetch,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +220,101 @@ mod tests {
                 let relative = path.strip_prefix(root).unwrap_or(&path);
                 offenders.push(relative.display().to_string());
             }
+        }
+    }
+
+    const POST: &str = "https://teams.microsoft.com/l/message/19:ch@thread.tacv2/1791368000555?tenantId=t&parentMessageId=1791368000000";
+    const CHAT: &str = "msteams:/l/message/19%3Aa%40thread.v2/1791368000000";
+
+    fn channels(id: &str) -> Option<bool> {
+        Some(id.ends_with("@thread.tacv2"))
+    }
+
+    const CHANNEL_ID: &str = "19:ch@thread.tacv2";
+    const CHAT_ID: &str = "19:a@thread.v2";
+
+    fn open(
+        conversation_id: &str,
+        message_id: &str,
+        fallback: Option<&str>,
+        fetch: Option<LinkFetch>,
+    ) -> LinkJump {
+        LinkJump::Open {
+            conversation_id: conversation_id.into(),
+            message_id: message_id.into(),
+            fallback_id: fallback.map(str::to_owned),
+            fetch,
+        }
+    }
+
+    #[test]
+    fn a_cached_chat_message_opens_without_a_fetch() {
+        assert_eq!(
+            link_jump(CHAT, channels, |_, _| true),
+            open(CHAT_ID, "1791368000000", None, None)
+        );
+    }
+
+    #[test]
+    fn an_uncached_chat_message_reads_older_pages() {
+        assert_eq!(
+            link_jump(CHAT, channels, |_, _| false),
+            open(CHAT_ID, "1791368000000", None, Some(LinkFetch::Older))
+        );
+    }
+
+    #[test]
+    fn a_channel_reply_opens_at_itself_or_its_cached_post() {
+        assert_eq!(
+            link_jump(POST, channels, |_, id| id == "1791368000555"),
+            open(CHANNEL_ID, "1791368000555", Some("1791368000000"), None)
+        );
+        assert_eq!(
+            link_jump(POST, channels, |_, id| id == "1791368000000"),
+            open(CHANNEL_ID, "1791368000555", Some("1791368000000"), None)
+        );
+    }
+
+    #[test]
+    fn an_uncached_channel_reply_fetches_its_post() {
+        assert_eq!(
+            link_jump(POST, channels, |_, _| false),
+            open(
+                CHANNEL_ID,
+                "1791368000555",
+                Some("1791368000000"),
+                Some(LinkFetch::Post {
+                    root_id: "1791368000000".into()
+                })
+            )
+        );
+        let root = "https://teams.cloud.microsoft/l/message/19:ch@thread.tacv2/1791368000000";
+        assert_eq!(
+            link_jump(root, channels, |_, _| false),
+            open(
+                CHANNEL_ID,
+                "1791368000000",
+                None,
+                Some(LinkFetch::Post {
+                    root_id: "1791368000000".into()
+                })
+            )
+        );
+    }
+
+    #[test]
+    fn unknown_conversations_and_other_links_go_to_the_browser() {
+        assert_eq!(link_jump(CHAT, |_| None, |_, _| true), LinkJump::Browser);
+        for link in [
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0",
+            "https://example.com/l/message/19:a@thread.v2/1791368000000",
+            "https://teams.microsoft.com/l/chat/19:a@thread.v2/conversations",
+        ] {
+            assert_eq!(
+                link_jump(link, channels, |_, _| true),
+                LinkJump::Browser,
+                "{link}"
+            );
         }
     }
 }

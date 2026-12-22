@@ -59,6 +59,17 @@ pub struct Window {
     switching: adw::StatusPage,
     /// Mark All as Read runs: a second one waits for it to finish.
     marking_all: Cell<bool>,
+    /// A clicked message link whose message is being fetched.
+    pending_link: RefCell<Option<PendingLink>>,
+}
+
+/// Rusty Teams' `PendingLink`: the message a link opens, shown once a fetch brings it.
+struct PendingLink {
+    conversation_id: String,
+    message_id: String,
+    fallback_id: Option<String>,
+    older: bool,
+    since: std::time::Instant,
 }
 
 /// The open meeting chat's recordings, and those listed this session with the recording events
@@ -76,6 +87,8 @@ struct RecapState {
 
 /// How long a View Recap clicked during the listing waits for it before the recording opens in
 /// the browser.
+/// Rusty Teams' `conversation.notice.message_not_found`.
+const MESSAGE_NOT_FOUND: &str = "Could not find the message";
 const RECAP_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -321,6 +334,7 @@ impl Window {
             marks: RefCell::default(),
             switching,
             marking_all: Cell::new(false),
+            pending_link: RefCell::new(None),
         });
         // A guest org has no calendar for the account, like in Teams (Rusty Teams'
         // `calendar_available`), nor has a personal account here.
@@ -576,6 +590,7 @@ impl Window {
                 {
                     self.conversation.message_shown();
                     self.conversation.reload();
+                    self.reveal_pending_link(&id);
                     self.mark_read_if_seen();
                     // A meeting starting or ending posts to its thread.
                     if let Some(target) = self.conversation.target() {
@@ -880,6 +895,15 @@ impl Window {
     /// `activated`: clicked or Enter. A selection that only follows the arrow keys loads the
     /// conversation but does not leave the list when the window is narrow.
     fn open(&self, target: Target, activated: bool) {
+        // A message link of another conversation no longer waits.
+        let other = self
+            .pending_link
+            .borrow()
+            .as_ref()
+            .is_some_and(|pending| pending.conversation_id != target.id);
+        if other {
+            self.pending_link.replace(None);
+        }
         if activated {
             self.split.set_show_content(true);
         }
@@ -957,10 +981,107 @@ impl Window {
         let shown = opened && message_id.is_none_or(|id| self.conversation.reveal(id));
         if !shown {
             self.toasts.add_toast(adw::Toast::new(if opened {
-                "Message not found"
+                MESSAGE_NOT_FOUND
             } else {
                 "Conversation not found"
             }));
+        }
+    }
+
+    /// A Teams message link: the chat or channel opens at the message, fetched when the cache
+    /// lacks it, as Rusty Teams' `open_message_link`; links to conversations the account does
+    /// not list open in the browser.
+    fn open_message_link(self: &Rc<Self>, link: &str) {
+        let store = &self.context.backend.store;
+        let jump = crate::open_link::link_jump(
+            link,
+            |id| self.sidebar.lists(id),
+            |conversation_id, message_id| {
+                store
+                    .messages_by_id(conversation_id, &[message_id.to_owned()])
+                    .is_ok_and(|found| found.contains_key(message_id))
+            },
+        );
+        let crate::open_link::LinkJump::Open {
+            conversation_id,
+            message_id,
+            fallback_id,
+            fetch,
+        } = jump
+        else {
+            super::files::open_in_browser(&self.window, link);
+            return;
+        };
+        self.pending_link.replace(None);
+        self.open_id(&conversation_id);
+        let Some(fetch) = fetch else {
+            let shown = self.conversation.reveal(&message_id)
+                || fallback_id.is_some_and(|root| self.conversation.reveal(&root));
+            if !shown {
+                self.toasts.add_toast(adw::Toast::new(MESSAGE_NOT_FOUND));
+            }
+            return;
+        };
+        let older = fetch == crate::open_link::LinkFetch::Older;
+        self.context.backend.send(match fetch {
+            crate::open_link::LinkFetch::Post { root_id } => Command::OpenThread {
+                channel_id: conversation_id.clone(),
+                root_id,
+            },
+            crate::open_link::LinkFetch::Older => Command::LoadOlder(conversation_id.clone()),
+        });
+        let since = std::time::Instant::now();
+        self.pending_link.replace(Some(PendingLink {
+            conversation_id,
+            message_id,
+            fallback_id,
+            older,
+            since,
+        }));
+        // A message that never comes says so, as Rusty Teams' expired link.
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(crate::open_link::LINK_WAIT, move || {
+            if let Some(window) = weak.upgrade() {
+                let expired = window
+                    .pending_link
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|pending| pending.since == since);
+                if expired {
+                    window.pending_link.replace(None);
+                    window.toasts.add_toast(adw::Toast::new(MESSAGE_NOT_FOUND));
+                }
+            }
+        });
+    }
+
+    /// The pending link's conversation changed: its message (or a reply's post) is shown if it
+    /// came, or a chat reads its next older page.
+    fn reveal_pending_link(&self, conversation_id: &str) {
+        let Some((message_id, fallback_id, older)) = self
+            .pending_link
+            .borrow()
+            .as_ref()
+            .filter(|pending| pending.conversation_id == conversation_id)
+            .map(|pending| {
+                (
+                    pending.message_id.clone(),
+                    pending.fallback_id.clone(),
+                    pending.older,
+                )
+            })
+        else {
+            return;
+        };
+        // Another change of the conversation (a new message) can come first: it waits on.
+        let shown = self.conversation.reveal(&message_id)
+            || (!older && fallback_id.is_some_and(|root| self.conversation.reveal(&root)));
+        if shown {
+            self.pending_link.replace(None);
+        } else if older {
+            self.context
+                .backend
+                .send(Command::LoadOlder(conversation_id.to_owned()));
         }
     }
 
@@ -1211,6 +1332,17 @@ impl Window {
         self.window.add_action(&join);
         self.window.add_action(&by_id);
         self.window.add_action(&link);
+        // Teams message links in messages open that message here, as Rusty Teams' links do.
+        let message_link = gio::SimpleAction::new("message-link", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        message_link.connect_activate(move |_, parameter| {
+            if let (Some(window), Some(link)) =
+                (weak.upgrade(), parameter.and_then(|value| value.str()))
+            {
+                window.open_message_link(link);
+            }
+        });
+        self.window.add_action(&message_link);
     }
 
     /// Join for meeting chats, green with a call icon while the meeting runs; channels show it

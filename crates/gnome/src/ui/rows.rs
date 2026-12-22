@@ -519,14 +519,20 @@ fn rich_label(markup: &str, plain: &str) -> gtk::Label {
     let label = text_label();
     if markup::is_valid(markup) {
         label.set_markup(markup);
-        // A Teams meeting link joins the meeting here, as Rusty Teams' Join card does; any
-        // other link opens only when `open_link` allows it, not by the label's own handler.
+        // A Teams meeting link joins the meeting here, as Rusty Teams' Join card does, and a
+        // Teams message link opens that message; any other link opens only when `open_link`
+        // allows it, not by the label's own handler.
         label.connect_activate_link(|label, uri| {
-            if crate::calls::meeting::from_link(uri).is_none()
-                || label
-                    .activate_action("win.join-link", Some(&uri.to_variant()))
+            let action = if crate::calls::meeting::from_link(uri).is_some() {
+                Some("win.join-link")
+            } else {
+                teams_core::parse_message_link(uri).map(|_| "win.message-link")
+            };
+            if action.is_none_or(|action| {
+                label
+                    .activate_action(action, Some(&uri.to_variant()))
                     .is_err()
-            {
+            }) {
                 super::files::open_in_browser(label, uri);
             }
             glib::Propagation::Stop

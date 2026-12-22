@@ -68,7 +68,11 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   does not have), Download is in their menu. A file link on SharePoint or OneDrive for work or
   school gets SharePoint's `web=1`, as its plain link may just download the file; the library's
   `Doc.aspx` link and sharing links open as they are, and Copy Link copies the plain link.
-  Personal accounts' files keep their link. Links from Teams data (messages, files, recordings, a
+  Personal accounts' files keep their link. A Teams message link (teams.microsoft.com,
+  teams.cloud.microsoft or msteams:) opens that chat or channel here at the message, marked, as
+  in Rusty Teams; a message older than the cache is fetched (a channel post with its replies, a
+  chat's older pages) for up to a minute, then "Could not find the message". A link to a
+  conversation the account does not list opens in the browser. Links from Teams data (messages, files, recordings, a
   call's whiteboard) open only as Rusty Teams' `openable_url` allows (web, mail, phone, Teams,
   Office documents on https); others, such as files or shares, are refused with a toast
 - Shared files and links of a chat or channel (header button, Alt+Shift+S): All, Files and Links,

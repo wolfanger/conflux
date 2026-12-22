@@ -1362,8 +1362,28 @@ fn seed_teams(store: &Store) {
         "<p>Two minutes late, sorry!</p>",
     );
     late.reply_to_id = Some(meeting.message_id.clone());
+    // A Teams link to Tomas' answer, which opens it in the channel.
+    let link = teams_core::channel_message_link(&teams_core::ChannelLinkInput {
+        tenant_id: "demo-tenant".into(),
+        group_id: "demo-team-platform".into(),
+        channel_id: general.into(),
+        team_name: "Platform Team".into(),
+        channel_name: "General".into(),
+        root_id: post.message_id.clone(),
+        message_id: answer.message_id.clone(),
+        created_ms: answer.created_at.timestamp_millis(),
+    });
+    let pointer = message(
+        "demo-chat-lunch",
+        MEI,
+        at(1, 9, 40),
+        &format!(
+            "<p>Tomás answered the runner question: <a href=\"{}\">Build runners in General</a></p>",
+            link.replace('&', "&amp;")
+        ),
+    );
     let _ = store.upsert_messages(&[
-        post, reply, answer, meeting, notes, late, second, deploy, design,
+        post, reply, answer, meeting, notes, late, second, deploy, design, pointer,
     ]);
     seed_activity(store);
 }
