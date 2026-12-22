@@ -7,7 +7,7 @@
 //! What Teams Free offers beyond that (files, new chats, calls, meetings, the calendar, your own
 //! status) the personal path does not do yet, and the window shows nothing for it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -47,17 +47,33 @@ const RESTORE_FAILED: &str = "Could not restore the message";
 pub(crate) struct Personal {
     session: SessionWatch,
     images: Option<Arc<store::ImageFileCache>>,
+    without_device: WithoutDevice,
 }
 
+/// People Teams last reported Offline without a `deviceType`: their dot stays hidden (Rusty
+/// Teams' `hide_offline_badge`, #1375). Kept for the session, as there.
+pub(super) type WithoutDevice = Arc<Mutex<HashSet<String>>>;
+
 impl Personal {
-    pub(crate) fn new(session: SessionWatch) -> Personal {
+    pub(crate) fn new(session: SessionWatch, without_device: WithoutDevice) -> Personal {
         let directory =
             crate::paths::data_dir().join(crate::account::TeamsContext::Personal.image_directory());
         let images = store::ImageFileCache::open(&directory, IMAGE_CACHE_MAX_BYTES)
             .inspect_err(|error| log::warn!("image folder not usable: {error}"))
             .ok()
             .map(Arc::new);
-        Personal { session, images }
+        Personal {
+            session,
+            images,
+            without_device,
+        }
+    }
+
+    /// Whether Teams last reported this person Offline without naming a device.
+    pub(crate) fn without_device(&self, user_id: &str) -> bool {
+        self.without_device
+            .lock()
+            .is_ok_and(|people| people.contains(user_id))
     }
 
     /// The file of a picture in a message, downloaded once and then kept, as Rusty Teams'
@@ -109,6 +125,18 @@ pub(super) async fn presence_loop(session: Session, store: Arc<Store>, events: E
     }
 }
 
+/// Notes who a presence lookup reports Offline without a `deviceType`, as Rusty Teams'
+/// `finish_personal_presence_request`; anyone else it reports is taken off.
+fn note_devices(without_device: &mut HashSet<String>, found: &[chatsvc::presence::UserPresence]) {
+    for presence in found {
+        if presence.availability == "Offline" && presence.device_type.is_none() {
+            without_device.insert(presence.user_id.clone());
+        } else {
+            without_device.remove(&presence.user_id);
+        }
+    }
+}
+
 /// The presence dots' codes for what the presence service says, mapped as on the work path.
 fn presence_rows(
     updates: impl IntoIterator<Item = (String, String, Option<String>)>,
@@ -151,6 +179,7 @@ pub(super) async fn handle_commands(
     host: BrowserHost,
     store: Arc<Store>,
     events: EventSender,
+    without_device: WithoutDevice,
 ) {
     let receipts = Receipts::default();
     // Messages go one after the other, in the order they were written, as Rusty Teams' outbox
@@ -158,9 +187,18 @@ pub(super) async fn handle_commands(
     let (sends, mut queued) = mpsc::unbounded_channel::<(Session, Command)>();
     {
         let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
+        let without_device = without_device.clone();
         tokio::spawn(async move {
             while let Some((session, command)) = queued.recv().await {
-                run_command(&session, &store, &events, &receipts, command).await;
+                run_command(
+                    &session,
+                    &store,
+                    &events,
+                    &receipts,
+                    &without_device,
+                    command,
+                )
+                .await;
             }
         });
     }
@@ -171,13 +209,22 @@ pub(super) async fn handle_commands(
         }
         let session = session_rx.borrow().clone();
         let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
+        let without_device = without_device.clone();
         if let Some(session) = session {
             if matches!(command, Command::Send { .. }) {
                 let _ = sends.send((session, command));
                 continue;
             }
             tokio::spawn(async move {
-                run_command(&session, &store, &events, &receipts, command).await
+                run_command(
+                    &session,
+                    &store,
+                    &events,
+                    &receipts,
+                    &without_device,
+                    command,
+                )
+                .await
             });
             continue;
         }
@@ -226,7 +273,15 @@ pub(super) async fn handle_commands(
                         Ok(session) => session.clone().expect("session is set"),
                         Err(_) => return,
                     };
-                    run_command(&session, &store, &events, &receipts, command).await;
+                    run_command(
+                        &session,
+                        &store,
+                        &events,
+                        &receipts,
+                        &without_device,
+                        command,
+                    )
+                    .await;
                 });
             }
         }
@@ -238,6 +293,7 @@ async fn run_command(
     store: &Store,
     events: &EventSender,
     receipts: &Receipts,
+    without_device: &WithoutDevice,
     command: Command,
 ) {
     match command {
@@ -406,6 +462,9 @@ async fn run_command(
             let transport = chatsvc::personal::PersonalCookieTransport::new(session);
             match chatsvc::personal::presences(&transport, &user_ids).await {
                 Ok(found) => {
+                    if let Ok(mut people) = without_device.lock() {
+                        note_devices(&mut people, &found);
+                    }
                     let rows = presence_rows(found.into_iter().map(|presence| {
                         (presence.user_id, presence.availability, presence.activity)
                     }));
@@ -882,6 +941,35 @@ mod tests {
         assert_eq!(teams_core::reactions(&message).len(), 1);
         message.reactions_json = with_my_reaction(&message, "like", false, Some("me"), None);
         assert!(teams_core::reactions(&message).is_empty());
+    }
+
+    #[test]
+    fn only_offline_without_a_device_is_noted() {
+        let presence = |user_id: &str, availability: &str, device_type: Option<&str>| {
+            chatsvc::presence::UserPresence {
+                user_id: user_id.to_owned(),
+                availability: availability.to_owned(),
+                activity: None,
+                last_active_at: None,
+                device_type: device_type.map(str::to_owned),
+            }
+        };
+        let mut without_device = HashSet::new();
+        note_devices(
+            &mut without_device,
+            &[
+                presence("never", "Offline", None),
+                presence("phone", "Offline", Some("Mobile")),
+                presence("here", "Available", None),
+            ],
+        );
+        assert_eq!(without_device, HashSet::from(["never".to_owned()]));
+        // A later lookup that names a device shows the dot again.
+        note_devices(
+            &mut without_device,
+            &[presence("never", "Offline", Some("Web"))],
+        );
+        assert!(without_device.is_empty());
     }
 
     #[test]

@@ -250,12 +250,14 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         events.clone(),
         connected,
     ));
+    let without_device = super::personal::WithoutDevice::default();
     tasks.spawn(super::personal::handle_commands(
         receiver,
         session_rx.clone(),
         shared.host.clone(),
         store.clone(),
         events.clone(),
+        without_device.clone(),
     ));
     Backend {
         store,
@@ -265,7 +267,7 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         calls: crate::calls::Calls::Live(shared.launcher.clone()),
         live: Some(shared),
         engine: None,
-        personal: Some(super::personal::Personal::new(session_rx)),
+        personal: Some(super::personal::Personal::new(session_rx, without_device)),
         demo_folder: None,
         events,
         tasks,

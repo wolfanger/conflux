@@ -371,7 +371,8 @@ impl Backend {
     }
 
     /// What the chat list and header show for these people (user ids): Teams' live presence,
-    /// else the last one cached.
+    /// else the last one cached. For a personal account, Offline without a device Teams names
+    /// shows no dot, as in Rusty Teams.
     pub fn presences(&self, user_ids: &[String]) -> HashMap<String, crate::status::Seen> {
         if self.demo {
             return user_ids
@@ -402,6 +403,12 @@ impl Backend {
                     .get(user_id)
                     .map(|code| crate::status::seen_cached(code))
             });
+            let seen = match &self.personal {
+                Some(personal) if personal.without_device(user_id) => {
+                    seen.map(crate::status::Seen::without_device)
+                }
+                _ => seen,
+            };
             if let Some(seen) = seen.filter(|seen| seen.shown != crate::status::Shown::Unknown) {
                 found.insert(user_id.clone(), seen);
             }

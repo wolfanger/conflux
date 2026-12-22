@@ -93,6 +93,19 @@ pub fn state_label(kind: ForcedKind) -> &'static str {
 pub struct Seen {
     pub shown: Shown,
     pub label: &'static str,
+    /// The dot shows on the person's picture in the lists.
+    pub badge: bool,
+}
+
+impl Seen {
+    /// Offline without a device Teams names (it sends no `deviceType`, e.g. for someone who never
+    /// signed in): the words stay, the dot goes, as Rusty Teams' `mask_offline_badge` (#1375).
+    pub fn without_device(self) -> Seen {
+        Seen {
+            badge: self.badge && self.shown != Shown::Offline,
+            ..self
+        }
+    }
 }
 
 impl Shown {
@@ -158,6 +171,7 @@ pub fn seen_live(presence: &Presence) -> Seen {
     Seen {
         shown,
         label: presence.activity.map_or(shown.label(), activity_label),
+        badge: true,
     }
 }
 
@@ -167,6 +181,7 @@ pub fn seen_cached(code: &str) -> Seen {
     Seen {
         shown,
         label: shown.label(),
+        badge: true,
     }
 }
 
@@ -415,6 +430,18 @@ mod presence_tests {
         }
         assert_eq!(seen_cached("DoNotDisturb").label, "Do not disturb");
         assert_eq!(seen_cached("junk").shown, Shown::Unknown);
+    }
+
+    #[test]
+    fn offline_without_a_device_keeps_its_words_but_not_its_dot() {
+        let offline = seen_cached("Offline").without_device();
+        assert_eq!((offline.shown, offline.label), (Shown::Offline, "Offline"));
+        assert!(!offline.badge);
+        assert!(seen_cached("Offline").badge);
+        // Only Offline loses its dot.
+        let available = seen_live(&presence(Availability::Available, None)).without_device();
+        assert!(available.badge);
+        assert_eq!(available.label, "Available");
     }
 }
 

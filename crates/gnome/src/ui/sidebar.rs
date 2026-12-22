@@ -900,12 +900,12 @@ impl Sidebar {
     /// Reads the sidebar from the cache and updates both lists.
     fn paint_dot(&self, user_id: &str, dot: &gtk::Box) {
         match self.presence.borrow().get(user_id) {
-            Some(seen) => {
+            Some(seen) if seen.badge => {
                 super::status::show(dot, seen.shown);
                 dot.set_visible(true);
                 dot.set_tooltip_text(Some(seen.label));
             }
-            None => dot.set_visible(false),
+            _ => dot.set_visible(false),
         }
     }
 
