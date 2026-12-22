@@ -26,6 +26,9 @@ const HIDE_POLL: Duration = Duration::from_millis(500);
 const HIDE_STABLE_CHECKS: u32 = 4;
 // Chromium: MSAL key budget + CDP close + profile release; Firefox quits about 2 s after close.
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
+/// How long the sign-in check may ask the browser: a Firefox that stopped answering on an open
+/// BiDi connection would otherwise hold up the session start and the sync.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 const META_EMAIL: &str = "me_email";
 const META_UPN: &str = "me_upn";
 
@@ -160,10 +163,11 @@ impl BrowserHost {
             return true;
         }
         !browser.is_busy()
-            && browser
-                .status()
+            && tokio::time::timeout(STATUS_TIMEOUT, browser.status())
                 .await
-                .is_ok_and(|status| status.login_state == browser::LoginState::Required)
+                .is_ok_and(|status| {
+                    status.is_ok_and(|status| status.login_state == browser::LoginState::Required)
+                })
     }
 
     /// Opens the sign-in window unless it shows, is opening, or (unless `force`) was opened

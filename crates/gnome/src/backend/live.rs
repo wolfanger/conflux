@@ -297,14 +297,6 @@ fn session_connection(error: &session::Error, renewal: &RenewalWait) -> Connecti
     connection_for(error)
 }
 
-/// The sync failed because Teams web's session expired (see [`RenewalWait`]).
-fn core_session_expired(error: &teams_core::Error) -> bool {
-    matches!(
-        error,
-        teams_core::Error::Graph(graph::Error::Session(inner)) if inner.teams_session_expired()
-    )
-}
-
 /// The browser showing the sign-in page wins over the wait for Teams to renew an expired
 /// session, as after a sync that worked ([`connection_after_sync`]): the banner would otherwise
 /// flip between Sign In and Connecting.
@@ -769,9 +761,6 @@ async fn refresh_loop(
         renewal,
     } = flags;
     let mut sync_failing = false;
-    // The last sync failed on an expired Teams session: the next one that works ends the wait
-    // for Teams to renew it, so the next expiry gets its own wait.
-    let mut sync_expired = false;
     let mut clock = SyncClock::default();
     let mut interval = tokio::time::interval(SYNC_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -802,9 +791,6 @@ async fn refresh_loop(
                 if std::mem::take(&mut sync_failing) {
                     network_back.notify_waiters();
                 }
-                if std::mem::take(&mut sync_expired) {
-                    renewal.renewed();
-                }
                 let connection = connection_after_sync(
                     live_refused.load(Ordering::SeqCst),
                     host.awaits_sign_in().await,
@@ -812,6 +798,10 @@ async fn refresh_loop(
                 );
                 if connection == Connection::Online {
                     host.note_online();
+                    // Online also ends the wait for Teams to renew an expired session that
+                    // only the sync saw, so the next expiry gets its own wait. Not before:
+                    // live updates still refused keep it, as in Rusty Teams.
+                    renewal.renewed();
                 }
                 emit(&events, Event::Connection(host.shown(connection)));
                 emit(&events, Event::SidebarChanged);
@@ -848,7 +838,6 @@ async fn refresh_loop(
                 clock.record(resync, started, false, false);
                 sync_failing = true;
                 log::warn!("sidebar refresh failed: {error}");
-                sync_expired = core_session_expired(&error);
                 let connection = browser_first(&host, connection_for_core(&error, &renewal)).await;
                 let wait = retry_after(&connection);
                 follow_personal_account(&events, &connection);
