@@ -29,16 +29,25 @@ const CHANNEL_SUFFIX: &str = "@thread.tacv2";
 const SYSTEM_PREFIX: &str = "48:";
 const MESSAGE_TYPES: [&str; 2] = ["RichText/Html", "Text"];
 
+/// `own_elsewhere`: your ids in the account's other orgs ([`own_ids`]); a chat this org lists can
+/// carry what you wrote under one of them.
 pub(super) async fn watch(
     session: Session,
     org_id: String,
     me: Option<String>,
+    own_elsewhere: Vec<String>,
     events: EventSender,
 ) {
     let me = match me {
-        Some(me) => Some(me.to_ascii_lowercase()),
+        Some(me) => Some(me),
         None => own_object_id(&session).await,
     };
+    let own_ids: Vec<String> = me
+        .into_iter()
+        .chain(own_elsewhere)
+        .filter(|user_id| !user_id.is_empty())
+        .map(|user_id| user_id.to_ascii_lowercase())
+        .collect();
     let listing = ChatListing::new(&session);
     let conversations = Conversations::new(&session);
     let mut muted: HashMap<String, bool> = HashMap::new();
@@ -103,7 +112,7 @@ pub(super) async fn watch(
                     let Ok(message) = listing.message(&conversation_id, &message_id).await else {
                         continue;
                     };
-                    if counts(&message, me.as_deref())
+                    if counts(&message, &own_ids)
                         && events
                             .send(Event::OrgMessage {
                                 org_id: org_id.clone(),
@@ -215,6 +224,30 @@ impl Failures {
     }
 }
 
+/// Your user id in every org of the account, as Rusty Teams' `own_ids` (#889): a chat that a
+/// guest org lists can carry what you wrote under your home id, so a watch needs more than your
+/// id in its own org. The home id is asked of Graph when the tenant list does not name it.
+pub(super) async fn own_ids(home: &Session, tenants: &[chatsvc::Tenant]) -> Vec<String> {
+    let mut user_ids = listed_own_ids(tenants);
+    let home_is_known = tenants
+        .iter()
+        .any(|tenant| tenant.home && tenant.user_id.is_some());
+    if !home_is_known && let Some(home_id) = own_object_id(home).await {
+        user_ids.push(home_id);
+    }
+    user_ids
+}
+
+/// Your ids the tenant list names, in lower case as messages are compared.
+fn listed_own_ids(tenants: &[chatsvc::Tenant]) -> Vec<String> {
+    tenants
+        .iter()
+        .filter_map(|tenant| tenant.user_id.as_deref())
+        .filter(|user_id| !user_id.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
 pub(super) async fn own_object_id(session: &Session) -> Option<String> {
     match graph::Graph::new(session.clone()).me().await {
         Ok(user) => Some(user.id.to_ascii_lowercase()),
@@ -229,8 +262,8 @@ fn is_chat(conversation_id: &str) -> bool {
     !conversation_id.starts_with(SYSTEM_PREFIX) && !conversation_id.ends_with(CHANNEL_SUFFIX)
 }
 
-/// A text message from someone else.
-fn counts(message: &Value, me: Option<&str>) -> bool {
+/// A text message from someone else: not from any of your ids (`own_ids`, lower case).
+fn counts(message: &Value, own_ids: &[String]) -> bool {
     let text = message["messagetype"]
         .as_str()
         .is_some_and(|kind| MESSAGE_TYPES.contains(&kind));
@@ -238,7 +271,7 @@ fn counts(message: &Value, me: Option<&str>) -> bool {
         .as_str()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    text && !me.is_some_and(|me| from.ends_with(me))
+    text && !own_ids.iter().any(|mine| from.ends_with(mine.as_str()))
 }
 
 #[cfg(test)]
@@ -283,14 +316,41 @@ mod tests {
     #[test]
     fn only_text_from_someone_else_in_a_chat_counts() {
         let from = |who: &str, kind: &str| json!({ "messagetype": kind, "from": format!("https://x/v1/users/ME/contacts/8:orgid:{who}") });
-        assert!(counts(&from("them", "RichText/Html"), Some("me")));
-        assert!(!counts(&from("me", "Text"), Some("me")));
-        assert!(!counts(
-            &from("them", "ThreadActivity/AddMember"),
-            Some("me")
-        ));
+        let me = ["me".to_owned()];
+        assert!(counts(&from("them", "RichText/Html"), &me));
+        assert!(!counts(&from("me", "Text"), &me));
+        assert!(!counts(&from("them", "ThreadActivity/AddMember"), &me));
         assert!(is_chat("19:abc@unq.gbl.spaces"));
         assert!(!is_chat("19:abc@thread.tacv2"));
         assert!(!is_chat("48:notifications"));
+    }
+
+    #[test]
+    fn what_you_wrote_under_your_id_in_another_org_does_not_count() {
+        let from = |who: &str| json!({ "messagetype": "RichText/Html", "from": format!("https://x/v1/users/ME/contacts/8:orgid:{who}") });
+        let own_ids = ["me-as-guest".to_owned(), "me-at-home".to_owned()];
+        assert!(!counts(&from("me-at-home"), &own_ids));
+        assert!(!counts(&from("ME-AS-GUEST"), &own_ids));
+        assert!(counts(&from("them"), &own_ids));
+        // Your id in the watched org alone does not cover it.
+        assert!(counts(&from("me-at-home"), &["me-as-guest".to_owned()]));
+    }
+
+    #[test]
+    fn your_ids_are_those_the_tenant_list_names() {
+        let tenant = |id: &str, home: bool, user_id: Option<&str>| chatsvc::Tenant {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            guest: !home,
+            home,
+            user_id: user_id.map(str::to_owned),
+        };
+        let tenants = [
+            tenant("home", true, Some("Me-At-Home")),
+            tenant("guest", false, Some("me-as-guest")),
+            tenant("other", false, None),
+            tenant("blank", false, Some("")),
+        ];
+        assert_eq!(listed_own_ids(&tenants), ["me-at-home", "me-as-guest"]);
     }
 }

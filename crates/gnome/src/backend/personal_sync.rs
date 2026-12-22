@@ -1182,7 +1182,7 @@ async fn fetch_changed_messages(
             }
             emit(events, Event::MessagesChanged(chat_id.clone()));
             for record in arrivals(&records, &known, notify_since) {
-                if let Some(incoming) = incoming_for(store, record, me.as_deref()) {
+                if let Some(incoming) = incoming_for(store, record, me.as_deref(), &[]) {
                     emit(events, Event::Incoming(incoming));
                 }
             }

@@ -685,7 +685,7 @@ fn arrive(store: &Store, events: &EventSender, record: MessageRecord) {
     }
     emit(events, Event::MessagesChanged(id));
     emit(events, Event::SidebarChanged);
-    if let Some(incoming) = incoming_for(store, &record, Some(ME)) {
+    if let Some(incoming) = incoming_for(store, &record, Some(ME), &[]) {
         emit(events, Event::Incoming(incoming));
     }
 }

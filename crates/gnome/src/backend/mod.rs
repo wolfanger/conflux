@@ -701,10 +701,20 @@ pub(crate) fn chat_takes_reaction(id: &str) -> bool {
 /// Whether a newly arrived message should become a desktop notification, and with which text.
 /// Chats notify; a muted one only when the message mentions you by name, not for @everyone, as in
 /// Teams (MC793965) and Rusty Teams' `build_incoming`. Channels only when the message mentions
-/// you, as Teams does by default (channel banners are opt-in per channel).
-pub fn incoming_for(store: &Store, record: &MessageRecord, me: Option<&str>) -> Option<Incoming> {
+/// you, as Teams does by default (channel banners are opt-in per channel). What you wrote, also
+/// under your id in another org of the account (`own_elsewhere`, Rusty Teams #889), does not.
+pub fn incoming_for(
+    store: &Store,
+    record: &MessageRecord,
+    me: Option<&str>,
+    own_elsewhere: &[String],
+) -> Option<Incoming> {
     let sender_id = record.sender_id.as_deref()?;
-    if Some(sender_id) == me || record.deleted {
+    let own = Some(sender_id) == me
+        || own_elsewhere
+            .iter()
+            .any(|mine| mine.eq_ignore_ascii_case(sender_id));
+    if own || record.deleted {
         return None;
     }
     let sender = record
@@ -875,7 +885,8 @@ mod tests {
             "19:group",
             r#"[{"user_id":"me","name":"Me"},{"user_id":null,"name":"Everyone","target_id":"19:group","group":true}]"#,
         );
-        let notifies = |record: &MessageRecord| incoming_for(&store, record, Some("me")).is_some();
+        let notifies =
+            |record: &MessageRecord| incoming_for(&store, record, Some("me"), &[]).is_some();
         // Not muted: everything notifies.
         assert!(notifies(&plain) && notifies(&everyone) && notifies(&personal));
         store.set_chat_muted("19:group", true).unwrap();
@@ -883,11 +894,31 @@ mod tests {
         assert!(!notifies(&everyone));
         assert!(notifies(&personal));
         assert!(notifies(&both));
-        let incoming = incoming_for(&store, &personal, Some("me")).unwrap();
+        let incoming = incoming_for(&store, &personal, Some("me"), &[]).unwrap();
         assert_eq!(incoming.title, "Team");
         assert_eq!(incoming.body, "Mara Lind: Lunch?");
         // Without knowing who you are, nothing names you.
-        assert!(incoming_for(&store, &personal, None).is_none());
+        assert!(incoming_for(&store, &personal, None, &[]).is_none());
+    }
+
+    #[test]
+    fn what_you_wrote_under_your_id_in_another_org_does_not_notify() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "19:group".into(),
+                kind: "group".into(),
+                title: "Team".into(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        let mut own = message("19:group", "[]");
+        own.sender_id = Some("me-at-home".into());
+        let elsewhere = ["me-as-guest".to_owned(), "Me-At-Home".to_owned()];
+        assert!(incoming_for(&store, &own, Some("me-as-guest"), &[]).is_some());
+        assert!(incoming_for(&store, &own, Some("me-as-guest"), &elsewhere).is_none());
+        let theirs = message("19:group", "[]");
+        assert!(incoming_for(&store, &theirs, Some("me-as-guest"), &elsewhere).is_some());
     }
 
     #[test]

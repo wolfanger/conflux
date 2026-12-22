@@ -387,9 +387,12 @@ async fn supervise(
     // The browser runs now: a guest org's sign-in page left open (e.g. after leaving that org)
     // goes, as in Rusty Teams.
     shared.host.close_tenant_login_tabs(stale_guest_logins);
+    // Your ids in every org of the account, once the tenant list is read.
+    let own_elsewhere = OwnIds::default();
     tasks.spawn(org_list(
         home.clone(),
         guest.as_ref().map(|org| org.id.clone()),
+        own_elsewhere.clone(),
         events.clone(),
         tasks.clone(),
     ));
@@ -473,6 +476,7 @@ async fn supervise(
             first_read_started: first_read_started.clone(),
             network_back: network_back.clone(),
             renewal: renewal.clone(),
+            own_elsewhere: own_elsewhere.clone(),
         },
     ));
     refresh_loop(
@@ -487,6 +491,7 @@ async fn supervise(
             first_read_started,
             network_back,
             renewal,
+            own_elsewhere,
         },
     )
     .await;
@@ -517,8 +522,15 @@ async fn reconnect_loop(
 
 /// Reads the account's organizations once per start, retried a few times while sign-in settles,
 /// and keeps every org that is not open live for its unread count and sign-in sign
-/// (Rusty Teams' `org_list`).
-async fn org_list(home: Session, open_guest: Option<String>, events: EventSender, tasks: Tasks) {
+/// (Rusty Teams' `org_list`). Your ids in all of them go to `own_elsewhere`, for the open org's
+/// notifications.
+async fn org_list(
+    home: Session,
+    open_guest: Option<String>,
+    own_elsewhere: OwnIds,
+    events: EventSender,
+    tasks: Tasks,
+) {
     let mut retry = CONNECT_RETRY;
     loop {
         match chatsvc::list_tenants(&home).await {
@@ -533,6 +545,10 @@ async fn org_list(home: Session, open_guest: Option<String>, events: EventSender
                 };
                 let tenants = chatsvc::settle_home(tenants, home_user_id.as_deref());
                 if !ambiguous || tenants.iter().any(|tenant| tenant.home) {
+                    let own_ids = super::org_watch::own_ids(&home, &tenants).await;
+                    if let Ok(mut known) = own_elsewhere.lock() {
+                        known.clone_from(&own_ids);
+                    }
                     // The home tenant is listed first.
                     let home_id = tenants
                         .iter()
@@ -560,6 +576,7 @@ async fn org_list(home: Session, open_guest: Option<String>, events: EventSender
                                 session,
                                 org.id.clone(),
                                 tenant.user_id,
+                                own_ids.clone(),
                                 events.clone(),
                             ));
                         }
@@ -744,7 +761,13 @@ struct LiveFlags {
     network_back: Arc<Notify>,
     /// How long an expired session still waits for Teams to renew it.
     renewal: Arc<RenewalWait>,
+    /// Your ids in the account's other orgs: what you wrote under one of them does not notify.
+    own_elsewhere: OwnIds,
 }
+
+/// Your user ids in every org of the account (Rusty Teams' `own_ids`), empty until the tenant
+/// list is read.
+type OwnIds = Arc<std::sync::Mutex<Vec<String>>>;
 
 /// `home`: the home tenant's sync, whose sign-in the browser window can do; a guest org's
 /// shows in its banner, as its live updates do.
@@ -762,6 +785,7 @@ async fn refresh_loop(
         first_read_started,
         network_back,
         renewal,
+        own_elsewhere: _,
     } = flags;
     let mut sync_failing = false;
     let mut forwards_healing = false;
@@ -873,6 +897,7 @@ async fn realtime_loop(
         first_read_started,
         network_back,
         renewal,
+        own_elsewhere,
     } = flags;
     let mut gap = LiveGap::default();
     // Failed starts back off, as Rusty Teams' since 85bd0e43.
@@ -956,6 +981,7 @@ async fn realtime_loop(
                                 engine.clone(),
                                 nudge.clone(),
                                 events.clone(),
+                                own_elsewhere.clone(),
                                 message,
                             ));
                         }
@@ -1217,6 +1243,7 @@ async fn handle_message_event(
     engine: Arc<Engine>,
     nudge: mpsc::UnboundedSender<Resync>,
     events: EventSender,
+    own_elsewhere: OwnIds,
     event: MessageEvent,
 ) {
     let Some(conversation_id) = event.conversation_id.clone() else {
@@ -1256,8 +1283,12 @@ async fn handle_message_event(
         return;
     };
     let me = engine.me().map(|me| me.user_id);
+    let own_elsewhere = own_elsewhere
+        .lock()
+        .map(|ids| ids.clone())
+        .unwrap_or_default();
     if let Some(record) = records.get(&message_id)
-        && let Some(incoming) = incoming_for(store, record, me.as_deref())
+        && let Some(incoming) = incoming_for(store, record, me.as_deref(), &own_elsewhere)
     {
         emit(&events, Event::Incoming(incoming));
     }
