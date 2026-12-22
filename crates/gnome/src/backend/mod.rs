@@ -699,8 +699,9 @@ pub(crate) fn chat_takes_reaction(id: &str) -> bool {
 }
 
 /// Whether a newly arrived message should become a desktop notification, and with which text.
-/// Chats notify unless muted; channels only when the message mentions the user, as Teams does by
-/// default (channel banners are opt-in per channel).
+/// Chats notify; a muted one only when the message mentions you by name, not for @everyone, as in
+/// Teams (MC793965) and Rusty Teams' `build_incoming`. Channels only when the message mentions
+/// you, as Teams does by default (channel banners are opt-in per channel).
 pub fn incoming_for(store: &Store, record: &MessageRecord, me: Option<&str>) -> Option<Incoming> {
     let sender_id = record.sender_id.as_deref()?;
     if Some(sender_id) == me || record.deleted {
@@ -718,8 +719,13 @@ pub fn incoming_for(store: &Store, record: &MessageRecord, me: Option<&str>) -> 
         text
     };
     let id = &record.conversation_id;
+    let mentions_me = me.is_some_and(|me| {
+        teams_core::mentions(record)
+            .iter()
+            .any(|mention| mention.user_id.as_deref() == Some(me))
+    });
     if let Ok(Some(chat)) = store.chat(id) {
-        if chat.muted {
+        if chat.muted && !mentions_me {
             return None;
         }
         let one_on_one = chat.kind.eq_ignore_ascii_case("oneOnOne");
@@ -736,12 +742,7 @@ pub fn incoming_for(store: &Store, record: &MessageRecord, me: Option<&str>) -> 
         });
     }
     let channel = store.channel(id).ok()??;
-    let mentioned = me.is_some_and(|me| {
-        teams_core::mentions(record)
-            .iter()
-            .any(|mention| mention.user_id.as_deref() == Some(me))
-    });
-    if !mentioned {
+    if !mentions_me {
         return None;
     }
     let team = store
@@ -840,6 +841,54 @@ async fn demo_download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn message(conversation_id: &str, mentions_json: &str) -> MessageRecord {
+        MessageRecord {
+            conversation_id: conversation_id.into(),
+            message_id: "m1".into(),
+            sender_id: Some("u1".into()),
+            sender_name: Some("Mara Lind".into()),
+            body_html: "<p>Lunch?</p>".into(),
+            mentions_json: mentions_json.into(),
+            ..MessageRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_muted_chat_notifies_only_for_a_mention_of_you_by_name() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_chats(&[store::ChatRecord {
+                id: "19:group".into(),
+                kind: "group".into(),
+                title: "Team".into(),
+                ..store::ChatRecord::default()
+            }])
+            .unwrap();
+        let plain = message("19:group", "[]");
+        let everyone = message(
+            "19:group",
+            r#"[{"user_id":null,"name":"Everyone","target_id":"19:group","group":true}]"#,
+        );
+        let personal = message("19:group", r#"[{"user_id":"me","name":"Me"}]"#);
+        let both = message(
+            "19:group",
+            r#"[{"user_id":"me","name":"Me"},{"user_id":null,"name":"Everyone","target_id":"19:group","group":true}]"#,
+        );
+        let notifies = |record: &MessageRecord| incoming_for(&store, record, Some("me")).is_some();
+        // Not muted: everything notifies.
+        assert!(notifies(&plain) && notifies(&everyone) && notifies(&personal));
+        store.set_chat_muted("19:group", true).unwrap();
+        assert!(!notifies(&plain));
+        assert!(!notifies(&everyone));
+        assert!(notifies(&personal));
+        assert!(notifies(&both));
+        let incoming = incoming_for(&store, &personal, Some("me")).unwrap();
+        assert_eq!(incoming.title, "Team");
+        assert_eq!(incoming.body, "Mara Lind: Lunch?");
+        // Without knowing who you are, nothing names you.
+        assert!(incoming_for(&store, &personal, None).is_none());
+    }
 
     #[test]
     fn reactions_go_to_teams_as_their_emoji() {
