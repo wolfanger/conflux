@@ -172,6 +172,19 @@ fn open_store(orgs: &Orgs) -> std::io::Result<Arc<Store>> {
     Ok(store)
 }
 
+/// The home org's engine for chat files a guest org put in the home OneDrive. It keeps the
+/// files it could not remove in the home org's cache, so the home org tries again.
+fn home_files_engine(home: &Session) -> Arc<Engine> {
+    let path = crate::paths::data_dir().join(crate::orgs::HOME_DATABASE);
+    let store = Store::open(&path)
+        .or_else(|error| {
+            log::warn!("home cache not opened for attachment removals: {error}");
+            Store::open_in_memory()
+        })
+        .expect("in-memory cache");
+    Arc::new(SyncEngine::new(Graph::new(home.clone()), Arc::new(store)))
+}
+
 fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender) -> Backend {
     let tasks = Tasks::default();
     let (commands, receiver) = mpsc::unbounded_channel();
@@ -389,18 +402,20 @@ async fn supervise(
     shared
         .launcher
         .begin(shared.transport.clone(), shared.process.clone());
-    // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
+    // Chat files of a guest org go to the home OneDrive: the guest tenant has none. Removing
+    // one is the home org's job, saved in its cache, so a removal that fails is tried again
+    // there (Rusty Teams' `with_home_engine`, #1282).
     let (session, home_drive) = match &guest {
-        Some(tenant) => (home.in_tenant(tenant), Some(home.clone())),
+        Some(tenant) => (home.in_tenant(tenant), Some(home_files_engine(&home))),
         None => (home.clone(), None),
     };
     let build = || {
         let graph = Graph::new(session.clone());
-        let graph = match &home_drive {
-            Some(home) => graph.with_home_drive(home.clone()),
-            None => graph,
-        };
-        SyncEngine::new(graph, store.clone())
+        match &home_drive {
+            Some(owner) => SyncEngine::new(graph.with_home_drive(home.clone()), store.clone())
+                .with_home_engine(owner.clone()),
+            None => SyncEngine::new(graph, store.clone()),
+        }
     };
     // Pictures in messages are kept as files, as Rusty Teams does, so the views can load them.
     let engine = build()
@@ -794,8 +809,19 @@ async fn refresh_loop(
                 }
                 let folders = engine.refresh_folders().await;
                 clock.record(resync, started, true, folders.is_ok());
-                if let Err(error) = folders {
-                    log::debug!("chat folders not refreshed: {error}");
+                match folders {
+                    // After a full refresh, attachments of a discarded send that could not be
+                    // removed then are removed now, as Rusty Teams does (#1282).
+                    Ok(_) if resync == Resync::Full => {
+                        let discards = engine.clone();
+                        tokio::spawn(async move {
+                            if discards.retry_discarded_attachments().await.is_err() {
+                                log::info!("attachments: discard retry interrupted");
+                            }
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) => log::debug!("chat folders not refreshed: {error}"),
                 }
             }
             Err(error) => {
