@@ -58,7 +58,8 @@ impl DeviceRow {
 /// Teams' pre-join screen and Settings do (#1430): the camera nodes are looked at every two
 /// seconds, and after a change `reload` runs after each of the settle waits, as a USB camera
 /// shows up before udev has set it up. Each reload finishes before the next, so an older list
-/// never replaces a newer one. The watch ends when the row leaves its window.
+/// never replaces a newer one. The watch ends when the row leaves its window or that window
+/// closes: a closed window is hidden, and it may live on while a closure still holds it.
 pub(crate) fn watch_cameras<F, Fut>(row: &adw::ComboRow, reload: F)
 where
     F: Fn() -> Fut + 'static,
@@ -68,7 +69,12 @@ where
         return;
     };
     let row = row.downgrade();
-    let shown = move || row.upgrade().is_some_and(|row| row.root().is_some());
+    let shown = move || {
+        row.upgrade()
+            .and_then(|row| row.root())
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+            .is_some_and(|window| window.is_visible())
+    };
     glib::spawn_future_local(async move {
         loop {
             glib::timeout_future(CAMERA_WATCH_PERIOD).await;

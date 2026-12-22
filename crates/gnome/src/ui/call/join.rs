@@ -113,8 +113,10 @@ impl CameraPreview {
         }
     }
 
-    /// Lets the camera go; closing it can take a moment, so not on the UI thread.
+    /// Lets the camera go; closing it can take a moment, so not on the UI thread. A failure
+    /// goes too: nothing may start a stopped preview again because it once failed.
     fn stop(&self) {
+        *self.failure.lock().expect("preview failure") = None;
         self.demo_effects.borrow_mut().take();
         if let Some(capture) = self.capture.borrow_mut().take() {
             std::thread::spawn(move || drop(capture));
@@ -671,17 +673,25 @@ impl CallUi {
                 glib::Propagation::Proceed
             });
         }
+        // Weak: the window holds these buttons, so a strong hold would keep it alive after
+        // it closed.
         {
-            let window = window.clone();
-            cancel.connect_clicked(move |_| window.close());
+            let window = window.downgrade();
+            cancel.connect_clicked(move |_| {
+                if let Some(window) = window.upgrade() {
+                    window.close();
+                }
+            });
         }
         {
-            let window = window.clone();
+            let window = window.downgrade();
             let store = self.clone();
             join.connect_clicked(move |_| {
                 let chosen = options.get();
                 chosen.save(store.store());
-                window.close();
+                if let Some(window) = window.upgrade() {
+                    window.close();
+                }
                 calls.start_meeting(
                     target.clone(),
                     title.clone(),
