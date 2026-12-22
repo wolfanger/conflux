@@ -453,11 +453,15 @@ async fn run(
                 comment,
                 done,
             } => {
-                let mut originals: Vec<MessageRecord> = store
+                // In the order given, oldest first, as the chat service keeps it: demo times
+                // before their hour today are all two minutes ago and would tie.
+                let mut found = store
                     .messages_by_id(&source_conversation_id, &message_ids)
-                    .map(|found| found.into_values().collect())
                     .unwrap_or_default();
-                originals.sort_by_key(|record| record.created_at);
+                let originals: Vec<MessageRecord> = message_ids
+                    .iter()
+                    .filter_map(|id| found.remove(id))
+                    .collect();
                 let outcome = if originals.is_empty() {
                     Err("the message is gone".to_owned())
                 } else {
@@ -1705,15 +1709,16 @@ mod mention_tests {
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events, _heard) = async_channel::unbounded();
         let running = tokio::spawn(run(store.clone(), receiver, events, false));
-        let mut ids: Vec<String> = store
+        // Two of Priya's messages, oldest first as the conversation sends them.
+        let mut picked: Vec<MessageRecord> = store
             .messages("demo-chat-priya", None, 50)
             .unwrap()
-            .iter()
+            .into_iter()
             .filter(|record| record.sender_id.as_deref() == Some(PRIYA.0))
-            .map(|record| record.message_id.clone())
             .take(2)
             .collect();
-        ids.reverse();
+        picked.sort_by(|a, b| (a.created_at, &a.message_id).cmp(&(b.created_at, &b.message_id)));
+        let ids: Vec<String> = picked.into_iter().map(|record| record.message_id).collect();
         let (done, reply) = async_channel::bounded(1);
         commands
             .send(Command::Forward {
@@ -1741,7 +1746,6 @@ mod mention_tests {
             .into_iter()
             .map(|forward| forward.message_id)
             .collect();
-        ids.sort();
         assert_eq!(originals, ids);
         // A message that is gone says so.
         let (done, reply) = async_channel::bounded(1);
