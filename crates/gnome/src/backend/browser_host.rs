@@ -7,7 +7,7 @@
 //! when the upstream sign-in flow changes.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -45,6 +45,9 @@ struct Host {
     reconnect: Arc<Notify>,
     /// A [`LoginLaunch`]: whether the sign-in window was opened since the app was last online.
     login_launch: AtomicU8,
+    /// The browser closed with the sign-in window shown and it was let open once more by
+    /// itself since the app was last online: a window the user closes again stays closed.
+    reopened_after_close: AtomicBool,
     /// Why the sign-in window did not open, until it is opened again or the app is online: a
     /// sign-in asked for meanwhile is shown as that failure (Rusty Teams keeps its
     /// `BrowserSignInState::Failed` apart from the connection).
@@ -75,6 +78,12 @@ impl LoginLaunch {
             _ => LoginLaunch::Idle,
         }
     }
+}
+
+/// The browser closed while the sign-in window was shown: `Some(Idle)` lets Microsoft's next
+/// request open it again, the first time since the app was last online only.
+fn launch_after_close(current: LoginLaunch, reopened: bool) -> Option<LoginLaunch> {
+    (current == LoginLaunch::Shown && !reopened).then_some(LoginLaunch::Idle)
 }
 
 /// `Some(Opening)`: open the window. `force` is the banner's button, which may open it again
@@ -109,6 +118,7 @@ impl BrowserHost {
             browser: OnceLock::new(),
             reconnect,
             login_launch: AtomicU8::new(LoginLaunch::Idle as u8),
+            reopened_after_close: AtomicBool::new(false),
             window_failed: Mutex::new(None),
             typed_email: Arc::new(TypedEmail::new(crate::account::path(), context)),
             loops: Mutex::default(),
@@ -130,6 +140,7 @@ impl BrowserHost {
         self.0
             .login_launch
             .store(LoginLaunch::Idle as u8, Ordering::SeqCst);
+        self.0.reopened_after_close.store(false, Ordering::SeqCst);
         self.set_window_failed(None);
         // Also a sign-in that needed no window.
         self.0.typed_email.forget();
@@ -316,13 +327,26 @@ impl BrowserHost {
                         log::info!("browser closed, restarting if needed");
                         // The sign-in window is gone with it: else the next sign-in never opens
                         // a window again and waits for one that is not there (Rusty Teams
-                        // #1343).
-                        let _ = host.0.login_launch.compare_exchange(
-                            LoginLaunch::Shown as u8,
-                            LoginLaunch::Idle as u8,
-                            Ordering::SeqCst,
-                            Ordering::SeqCst,
-                        );
+                        // #1343). Once until the app is online: closing the window also quits
+                        // the browser, and a user who closes it again is not asked again and
+                        // again (the banner's Sign In still opens it).
+                        let launch =
+                            LoginLaunch::from_u8(host.0.login_launch.load(Ordering::SeqCst));
+                        let reopened = host.0.reopened_after_close.load(Ordering::SeqCst);
+                        if let Some(next) = launch_after_close(launch, reopened)
+                            && host
+                                .0
+                                .login_launch
+                                .compare_exchange(
+                                    launch as u8,
+                                    next as u8,
+                                    Ordering::SeqCst,
+                                    Ordering::SeqCst,
+                                )
+                                .is_ok()
+                        {
+                            host.0.reopened_after_close.store(true, Ordering::SeqCst);
+                        }
                     }
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {
@@ -710,6 +734,20 @@ mod tests {
         for launch in [LoginLaunch::Idle, LoginLaunch::Opening, LoginLaunch::Shown] {
             assert_eq!(LoginLaunch::from_u8(launch as u8), launch);
         }
+    }
+
+    #[test]
+    fn a_closed_sign_in_window_opens_again_by_itself_once_until_online() {
+        // Closed (or the browser crashed) the first time: Microsoft's next request opens it.
+        assert_eq!(
+            launch_after_close(LoginLaunch::Shown, false),
+            Some(LoginLaunch::Idle)
+        );
+        // Closed again before the app was online: it stays closed.
+        assert_eq!(launch_after_close(LoginLaunch::Shown, true), None);
+        // Not shown or still opening: nothing to undo.
+        assert_eq!(launch_after_close(LoginLaunch::Idle, false), None);
+        assert_eq!(launch_after_close(LoginLaunch::Opening, false), None);
     }
 
     #[test]
