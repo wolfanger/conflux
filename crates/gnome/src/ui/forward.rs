@@ -60,6 +60,16 @@ pub fn to(title: &str) -> String {
     format!("To: {title}")
 }
 
+/// "Not forwarded: <reason>", in the dialog or, once it was closed, as a toast.
+pub fn not_forwarded(reason: &str) -> String {
+    format!("Not forwarded: {reason}")
+}
+
+/// A message's check while choosing them, as screen readers name it.
+pub fn select_label(author: &str, time: &str) -> String {
+    format!("{SELECT_MESSAGE} from {author}, {time}")
+}
+
 /// What is forwarded: 1 to 5 messages of one conversation, oldest first (Rusty Teams'
 /// `ForwardSource`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,6 +155,13 @@ impl Selection {
             .filter(|item| self.contains(&item.id))
             .map(|item| item.images.len())
             .sum()
+    }
+
+    /// Lets go of checked messages that `rows` no longer lists or shows deleted: they would not
+    /// be forwarded.
+    pub fn drop_gone(&mut self, rows: &[Row]) {
+        self.message_ids
+            .retain(|id| messages(rows).any(|item| item.id == *id && !item.deleted));
     }
 }
 
@@ -315,6 +332,7 @@ fn score_in(query: &[char], candidate: &[char], prefer_word_starts: bool) -> Opt
 }
 
 type Sent = Box<dyn Fn(&Target)>;
+type Failed = Box<dyn Fn(&str)>;
 
 struct Dialog {
     dialog: adw::Dialog,
@@ -325,6 +343,8 @@ struct Dialog {
     shown: RefCell<Vec<Place>>,
     target: RefCell<Option<Place>>,
     sending: Cell<bool>,
+    /// Closed, also while forwarding: the answer then goes to `sent` or `failed` only.
+    closed: Cell<bool>,
     search: gtk::SearchEntry,
     results: gtk::ListBox,
     nothing_found: gtk::Label,
@@ -334,14 +354,17 @@ struct Dialog {
     forward: gtk::Button,
     error: adw::Banner,
     sent: Sent,
+    failed: Failed,
 }
 
-/// Opens the dialog over `parent`; `sent` hears where the messages went once they did.
+/// Opens the dialog over `parent`; `sent` hears where the messages went once they did, and
+/// `failed` what to say when they did not and the dialog was closed before the answer came.
 pub fn show(
     parent: &impl IsA<gtk::Widget>,
     context: &Ctx,
     source: Source,
     sent: impl Fn(&Target) + 'static,
+    failed: impl Fn(&str) + 'static,
 ) -> adw::Dialog {
     let data = context.backend.store.sidebar().unwrap_or_default();
     let places = super::sidebar::places(&data, context.me().as_deref());
@@ -364,6 +387,8 @@ pub fn show(
     header.pack_start(&cancel);
     header.pack_end(&forward);
     let error = adw::Banner::new("");
+    // The server's words, as written.
+    error.set_use_markup(false);
 
     let search = gtk::SearchEntry::builder()
         .placeholder_text(SEARCH_PLACEHOLDER)
@@ -397,6 +422,7 @@ pub fn show(
     let preview = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
+        .accessible_role(gtk::AccessibleRole::Group)
         .build();
     preview.update_property(&[gtk::accessible::Property::Label(
         if source.messages.len() > 1 {
@@ -453,6 +479,7 @@ pub fn show(
         shown: RefCell::default(),
         target: RefCell::default(),
         sending: Cell::new(false),
+        closed: Cell::new(false),
         search: search.clone(),
         results,
         nothing_found,
@@ -462,16 +489,41 @@ pub fn show(
         forward,
         error,
         sent: Box::new(sent),
+        failed: Box::new(failed),
     });
     this.connect(&cancel);
     this.list("");
     // The handlers hold it weakly: it lives while the dialog is open.
     let open = RefCell::new(Some(this));
     dialog.connect_closed(move |_| {
-        open.borrow_mut().take();
+        if let Some(this) = open.borrow_mut().take() {
+            this.closed.set(true);
+        }
     });
     dialog.present(Some(parent));
-    search.grab_focus();
+    // The dialog gives the focus to this once it is shown: typing searches at once.
+    dialog.set_focus(Some(&search));
+    // The menu that opened the dialog gives the focus back to the window a frame later, which
+    // makes the dialog fall back to its first button: the first focus it takes goes here.
+    let first_focus = Rc::new(Cell::new(None));
+    let handler = dialog.connect_focus_widget_notify(glib::clone!(
+        #[strong]
+        first_focus,
+        #[weak]
+        search,
+        move |dialog| {
+            let Some(focus) = dialog.focus() else {
+                return;
+            };
+            if let Some(handler) = first_focus.take() {
+                dialog.disconnect(handler);
+            }
+            if !focus.is_ancestor(&search) {
+                search.grab_focus();
+            }
+        }
+    ));
+    first_focus.set(Some(handler));
     dialog
 }
 
@@ -514,7 +566,8 @@ fn preview_card(item: &Item, lines: i32) -> gtk::Box {
 
 /// The text for a preview of `lines` lines, and how many lines each of its paragraphs may wrap
 /// to: Pango limits the lines of each paragraph, not of the whole text. At most `lines`
-/// paragraphs stay, the last with an ellipsis when more followed, and they share the lines.
+/// paragraphs stay, the last with an ellipsis when more followed, and they share the lines, so
+/// all of them together never take more than `lines`.
 fn preview_text(text: &str, lines: i32) -> (String, i32) {
     let text = text.trim();
     if text.is_empty() {
@@ -526,13 +579,20 @@ fn preview_text(text: &str, lines: i32) -> (String, i32) {
     if kept < paragraphs.len() {
         shown.push('…');
     }
-    (shown, lines - kept as i32 + 1)
+    (shown, (lines / kept as i32).max(1))
 }
 
 impl Dialog {
     fn connect(self: &Rc<Self>, cancel: &gtk::Button) {
         let dialog = self.dialog.downgrade();
         cancel.connect_clicked(move |_| {
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.close();
+            }
+        });
+        // The search takes Escape for itself (stop-search): it closes the dialog all the same.
+        let dialog = self.dialog.downgrade();
+        self.search.connect_stop_search(move |_| {
             if let Some(dialog) = dialog.upgrade() {
                 dialog.close();
             }
@@ -722,8 +782,8 @@ impl Dialog {
         self.forward.set_child(Some(&adw::Spinner::new()));
         self.forward
             .update_property(&[gtk::accessible::Property::Label(ACTION)]);
-        // The answer is always shown: the dialog stays until it came.
-        self.dialog.set_can_close(false);
+        // Escape and Cancel still close the dialog, as in Rusty Teams; the answer then comes in
+        // the conversation. Nothing here forwards again: `sending` holds until the answer.
         let (done, reply) = async_channel::bounded(1);
         self.context.backend.send(Command::Forward {
             source_conversation_id: self.source.conversation_id.clone(),
@@ -739,16 +799,19 @@ impl Dialog {
                 .await
                 .unwrap_or_else(|_| Err("cancelled".to_owned()));
             this.sending.set(false);
-            this.dialog.set_can_close(true);
             this.forward.set_label(ACTION);
             this.update_forward();
+            let closed = this.closed.get();
             match outcome {
                 Ok(()) => {
-                    this.dialog.close();
+                    if !closed {
+                        this.dialog.close();
+                    }
                     (this.sent)(&place.target);
                 }
+                Err(reason) if closed => (this.failed)(&not_forwarded(&reason)),
                 Err(reason) => {
-                    this.error.set_title(&format!("Not forwarded: {reason}"));
+                    this.error.set_title(&not_forwarded(&reason));
                     this.error.set_revealed(true);
                 }
             }
@@ -906,9 +969,27 @@ mod tests {
             preview_text("one long line", 4),
             ("one long line".into(), 4)
         );
-        assert_eq!(preview_text("a\nb\r\nc", 4), ("a\nb\nc".into(), 2));
+        assert_eq!(preview_text("a\nb\r\nc", 4), ("a\nb\nc".into(), 1));
+        assert_eq!(preview_text("a\nb", 4), ("a\nb".into(), 2));
         assert_eq!(preview_text("a\nb\nc", 2), ("a\nb…".into(), 1));
         assert_eq!(preview_text("  ", 2), ("Attachment".into(), 2));
+    }
+
+    #[test]
+    fn a_preview_never_takes_more_lines_than_its_limit() {
+        for limit in [MULTI_PREVIEW_LINES, PREVIEW_LINES] {
+            for paragraphs in 1..=6 {
+                let text = vec!["a long paragraph"; paragraphs].join("\n");
+                let (shown, each) = preview_text(&text, limit);
+                let kept = shown.lines().count() as i32;
+                // Each kept paragraph may wrap to `each` lines.
+                assert!(
+                    kept * each <= limit,
+                    "{paragraphs} paragraphs in {limit} lines: {kept} of {each} lines"
+                );
+                assert!(each >= 1);
+            }
+        }
     }
 
     fn with_images(id: &str, minutes: i64, count: usize) -> MessageRecord {
@@ -958,6 +1039,29 @@ mod tests {
     }
 
     #[test]
+    fn checked_messages_deleted_or_gone_leave_the_count() {
+        let rows = chat(&[
+            record("m1", 1, "<p>one</p>"),
+            with_images("pics", 2, 2),
+            record("m3", 3, "<p>three</p>"),
+        ]);
+        let mut selection = Selection::starting_with("m1");
+        selection.toggle("pics");
+        selection.toggle("m3");
+        selection.drop_gone(&rows);
+        assert_eq!((selection.len(), selection.image_count(&rows)), (3, 2));
+        // Later m3 vanished from the chat and the pictures were deleted.
+        let mut deleted = with_images("pics", 2, 2);
+        deleted.deleted = true;
+        let rows = chat(&[record("m1", 1, "<p>one</p>"), deleted]);
+        selection.drop_gone(&rows);
+        assert_eq!((selection.len(), selection.image_count(&rows)), (1, 0));
+        assert_eq!(selection.ordered_ids(&rows), ["m1"]);
+        // A place freed by them can be taken again.
+        assert!(selection.toggle("m3"));
+    }
+
+    #[test]
     fn what_cannot_be_checked_says_why_in_rusty_teams_words() {
         let mut deleted = record("gone", 0, "<p>gone</p>");
         deleted.deleted = true;
@@ -997,5 +1101,14 @@ mod tests {
         assert_eq!(selected(2), "2 selected");
         assert_eq!(sent_to("Release planning"), "Forwarded to Release planning");
         assert_eq!(to("Release planning"), "To: Release planning");
+        assert_eq!(not_forwarded("timed out"), "Not forwarded: timed out");
+    }
+
+    #[test]
+    fn each_check_names_its_message() {
+        assert_eq!(
+            select_label("Ann Lee", "09:05"),
+            "Select message from Ann Lee, 09:05"
+        );
     }
 }

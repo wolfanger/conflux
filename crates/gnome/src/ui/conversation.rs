@@ -311,7 +311,11 @@ impl Conversation {
             .margin_start(6)
             .active(item.is_some_and(|item| selection.contains(&item.id)))
             .build();
-        check.update_property(&[gtk::accessible::Property::Label(forward::SELECT_MESSAGE)]);
+        let label = item.map_or_else(
+            || forward::SELECT_MESSAGE.to_owned(),
+            |item| forward::select_label(&item.sender_name, &item.time),
+        );
+        check.update_property(&[gtk::accessible::Property::Label(&label)]);
         show_reason(
             &check,
             forward::block_reason(item, selection, self.selected_images.get()),
@@ -584,6 +588,15 @@ impl Conversation {
         rows::name_forwards(&mut rows, |user_ids| {
             store.display_names(user_ids).unwrap_or_default()
         });
+        // Checked messages deleted or gone meanwhile would not be forwarded: out of the count,
+        // before their rows are made again.
+        let pruned = self.selection.borrow_mut().as_mut().map(|selection| {
+            selection.drop_gone(&rows);
+            selection.image_count(&rows)
+        });
+        if let Some(images) = pruned {
+            self.selected_images.set(images);
+        }
         let adjustment = self.scroller.vadjustment();
         let from_bottom = adjustment.upper() - adjustment.value();
         // Newest on top, rows change anywhere (a post with a new reply moves up, older posts
@@ -596,6 +609,9 @@ impl Conversation {
         let focus = self.take_list_focus();
         let (prefix, suffix) = splice_diff(&self.model, &mut self.rows.borrow_mut(), rows);
         self.restore_list_focus(focus);
+        if pruned.is_some() {
+            self.update_selection();
+        }
         if !in_view.is_empty() {
             self.keep_in_view(in_view);
         } else if !self.stick.get() && suffix > 0 && prefix <= 1 {
@@ -1022,7 +1038,7 @@ impl Conversation {
             .ancestor(adw::ToastOverlay::static_type())
             .and_downcast::<adw::ToastOverlay>();
         if let Some(overlay) = overlay {
-            overlay.add_toast(adw::Toast::new(text));
+            overlay.add_toast(adw::Toast::builder().title(text).use_markup(false).build());
         }
     }
 
@@ -1092,7 +1108,7 @@ impl Conversation {
             return;
         };
         let weak = Rc::downgrade(self);
-        let dialog = super::forward::show(&self.widget, &self.context, source, move |place| {
+        let sent = move |place: &Target| {
             let Some(this) = weak.upgrade() else {
                 return;
             };
@@ -1105,13 +1121,22 @@ impl Conversation {
                 overlay.add_toast(
                     adw::Toast::builder()
                         .title(super::forward::sent_to(&place.title))
+                        .use_markup(false)
                         .button_label("Open")
                         .action_name("app.open-conversation")
                         .action_target(&place.id.to_variant())
                         .build(),
                 );
             }
-        });
+        };
+        // The dialog was closed before the answer: the refusal shows here.
+        let weak = Rc::downgrade(self);
+        let failed = move |text: &str| {
+            if let Some(this) = weak.upgrade() {
+                this.toast(text);
+            }
+        };
+        let dialog = super::forward::show(&self.widget, &self.context, source, sent, failed);
         // The menu that opened it is gone: back to the message box, or to Next while checking.
         let weak = Rc::downgrade(self);
         dialog.connect_closed(move |_| {

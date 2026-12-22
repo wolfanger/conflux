@@ -133,7 +133,8 @@ impl CallUi {
     /// A call notice. That calls need a new sign-in offers Sign In where the sign-in window
     /// helps, as Rusty Teams' `raise_sign_in_notice` (#1160).
     fn notice(&self, text: &str) {
-        let toast = adw::Toast::new(text);
+        // Names and the server's words, as written.
+        let toast = adw::Toast::builder().title(text).use_markup(false).build();
         if text == calls::launcher::SIGN_IN_NEEDED
             && self.context.backend.calls.teams_asks_for_sign_in()
         {

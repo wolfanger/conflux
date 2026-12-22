@@ -659,9 +659,13 @@ impl Window {
                 }
             }
             Event::NewChatFailed { body, error } => {
-                let toast = adw::Toast::new(&format!("Chat not created: {error}"));
-                toast.set_timeout(6);
-                self.toasts.add_toast(toast);
+                self.toasts.add_toast(
+                    adw::Toast::builder()
+                        .title(format!("Chat not created: {error}"))
+                        .use_markup(false)
+                        .timeout(6)
+                        .build(),
+                );
                 self.new_chat.restore(&body);
             }
             Event::UploadProgress {
@@ -697,9 +701,13 @@ impl Window {
                 {
                     return;
                 }
-                let toast = adw::Toast::new(&format!("Message not sent: {error}"));
-                toast.set_timeout(6);
-                self.toasts.add_toast(toast);
+                self.toasts.add_toast(
+                    adw::Toast::builder()
+                        .title(format!("Message not sent: {error}"))
+                        .use_markup(false)
+                        .timeout(6)
+                        .build(),
+                );
                 self.conversation
                     .restore_unsent(&conversation_id, &body, files);
             }
@@ -821,8 +829,10 @@ impl Window {
         self.orgs.borrow().clone()
     }
 
+    /// A toast with `text` as written (it may hold an error from the server).
     pub fn toast(&self, text: &str) {
-        self.toasts.add_toast(adw::Toast::new(text));
+        self.toasts
+            .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
     /// Progress while the window switches to `name`.

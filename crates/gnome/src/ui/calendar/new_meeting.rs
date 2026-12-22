@@ -48,6 +48,8 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     header.pack_end(&send);
     let page = adw::PreferencesPage::new();
     let error = adw::Banner::new("");
+    // The server's words, as written.
+    error.set_use_markup(false);
     let view = adw::ToolbarView::new();
     view.add_top_bar(&header);
     view.add_top_bar(&error);

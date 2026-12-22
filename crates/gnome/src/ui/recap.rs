@@ -555,8 +555,12 @@ impl RecapDialog {
                 return;
             };
             if let Err(reason) = outcome {
-                this.toasts
-                    .add_toast(adw::Toast::new(&format!("Recording not deleted: {reason}")));
+                this.toasts.add_toast(
+                    adw::Toast::builder()
+                        .title(format!("Recording not deleted: {reason}"))
+                        .use_markup(false)
+                        .build(),
+                );
                 return;
             }
             this.occurrences

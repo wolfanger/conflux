@@ -402,11 +402,11 @@ async fn run_command(
                 Err(error) => log::debug!("personal presence not read: {error}"),
             }
         }
-        // The window offers none of these for a personal account.
         // The window offers no Forward here (`Capabilities::forward`).
         Command::Forward { done, .. } => {
             let _ = done.try_send(Err(FORWARD_UNAVAILABLE.to_owned()));
         }
+        // The window offers none of these for a personal account.
         Command::SetAvailability(_) => emit(events, Event::StatusFailed("Status")),
         Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
         Command::OpenThread { .. }

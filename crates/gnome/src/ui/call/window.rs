@@ -579,7 +579,11 @@ impl CallWindow {
             .css_classes(["call-push-to-talk"])
             .build();
         stage_overlay.add_overlay(&push_to_talk_hint);
-        let share_banner = adw::Banner::builder().button_label("Stop Sharing").build();
+        // "You are sharing: <window title>", as written.
+        let share_banner = adw::Banner::builder()
+            .button_label("Stop Sharing")
+            .use_markup(false)
+            .build();
         // On hold the stage says so, with Resume when you held the call.
         let resume = gtk::Button::builder()
             .label("Resume")
@@ -1172,7 +1176,8 @@ impl CallWindow {
     }
 
     pub fn notice(&self, text: &str) {
-        self.toasts.add_toast(adw::Toast::new(text));
+        self.toasts
+            .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
     pub fn hang_up(&self) {
@@ -1799,8 +1804,7 @@ impl CallWindow {
                 self.update_consult(|consult| consult.replacement = Some(replacement));
             }
             Changed::Notice(text) => {
-                self.toasts
-                    .add_toast(adw::Toast::new(&model::notice_text(&text)));
+                self.notice(&model::notice_text(&text));
                 if text == calling::notices::CONSENT_FIRST_NOTICE {
                     self.refresh_consent();
                 }
@@ -1899,9 +1903,13 @@ impl CallWindow {
             chat.restore_unsent(conversation_id, body, files);
         }
         self.chat_button.set_active(true);
-        let toast = adw::Toast::new(&format!("Message not sent: {error}"));
-        toast.set_timeout(6);
-        self.toasts.add_toast(toast);
+        self.toasts.add_toast(
+            adw::Toast::builder()
+                .title(format!("Message not sent: {error}"))
+                .use_markup(false)
+                .timeout(6)
+                .build(),
+        );
         true
     }
 
@@ -2013,7 +2021,10 @@ impl CallWindow {
         });
         for (mri, name) in &guests {
             if !seen.iter().any(|(known, _)| known == mri) {
-                let toast = adw::Toast::new(&format!("{name} is waiting in the lobby"));
+                let toast = adw::Toast::builder()
+                    .title(format!("{name} is waiting in the lobby"))
+                    .use_markup(false)
+                    .build();
                 self.toasts.add_toast(toast.clone());
                 seen.push((mri.clone(), toast));
             }
