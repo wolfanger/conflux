@@ -485,9 +485,10 @@ pub fn entry_size_label(entry: &DriveEntry) -> String {
     }
 }
 
-/// Folders first, then by name without regard to case.
+/// Folders first, then by name as a person reads it: case and accents only break ties, so
+/// "Évaluation" sorts with the E names (`store::name_sort_key`, Rusty Teams #1021).
 pub fn sorted_entries(mut entries: Vec<DriveEntry>) -> Vec<DriveEntry> {
-    entries.sort_by_cached_key(|entry| (!entry.is_folder(), entry.name.to_lowercase()));
+    entries.sort_by_cached_key(|entry| (!entry.is_folder(), store::name_sort_key(&entry.name)));
     entries
 }
 
@@ -568,6 +569,30 @@ mod tests {
         ]);
         let names: Vec<&str> = sorted.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["alpha", "Zeta", "a.pdf", "b.pdf"]);
+    }
+
+    #[test]
+    fn names_with_an_accent_sort_under_their_letter() {
+        let sorted = sorted_entries(vec![
+            entry("Zahlen.xlsx", None, 1),
+            entry("Évaluation.docx", None, 1),
+            entry("Fiche.pdf", None, 1),
+            entry("ellipse.svg", None, 1),
+            entry("Zeitplan", Some(0), 0),
+            entry("Übersicht", Some(0), 0),
+        ]);
+        let names: Vec<&str> = sorted.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Übersicht",
+                "Zeitplan",
+                "ellipse.svg",
+                "Évaluation.docx",
+                "Fiche.pdf",
+                "Zahlen.xlsx"
+            ]
+        );
     }
 
     #[test]
