@@ -58,7 +58,8 @@ const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(8),
 ];
 const MAX_ERROR_CHARS: usize = 120;
-const ORG_LIST_ATTEMPTS: usize = 5;
+/// The longest wait between tries to list the account's organizations.
+const ORG_LIST_MAX_RETRY: Duration = Duration::from_secs(300);
 
 /// What outlives a switch of organization: the sign-in browser and the call engine. Calls stay
 /// on the home tenant's registration, as in Rusty Teams (`crates/app-state/src/backend.rs`).
@@ -189,7 +190,7 @@ fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender
     let tasks = Tasks::default();
     let (commands, receiver) = mpsc::unbounded_channel();
     let (engine_tx, engine_rx) = watch::channel(None);
-    let guest = orgs.active_guest().map(|org| org.id.clone());
+    let guest = orgs.active_guest().cloned();
     tasks.spawn(supervise(
         store.clone(),
         shared.clone(),
@@ -355,11 +356,11 @@ fn follow_personal_account(events: &EventSender, connection: &Connection) {
     }
 }
 
-/// `guest`: the open guest org's tenant id; `None` is the home tenant.
+/// `guest`: the open org when it is not the home tenant; `None` is the home tenant.
 async fn supervise(
     store: Arc<Store>,
     shared: Shared,
-    guest: Option<String>,
+    guest: Option<Org>,
     stale_guest_logins: Vec<String>,
     events: EventSender,
     engine_tx: watch::Sender<Option<Arc<Engine>>>,
@@ -393,7 +394,7 @@ async fn supervise(
     shared.host.close_tenant_login_tabs(stale_guest_logins);
     tasks.spawn(org_list(
         home.clone(),
-        guest.clone(),
+        guest.as_ref().map(|org| org.id.clone()),
         events.clone(),
         tasks.clone(),
     ));
@@ -404,9 +405,13 @@ async fn supervise(
         .begin(shared.transport.clone(), shared.process.clone());
     // Chat files of a guest org go to the home OneDrive: the guest tenant has none. Removing
     // one is the home org's job, saved in its cache, so a removal that fails is tried again
-    // there (Rusty Teams' `with_home_engine`, #1282).
+    // there (Rusty Teams' `with_home_engine`, #1282). Another org the account is a member of
+    // has its own OneDrive (#1228).
     let (session, home_drive) = match &guest {
-        Some(tenant) => (home.in_tenant(tenant), Some(home_files_engine(&home))),
+        Some(org) => (
+            home.in_tenant(&org.id),
+            (!org.member).then(|| home_files_engine(&home)),
+        ),
         None => (home.clone(), None),
     };
     let build = || {
@@ -519,48 +524,63 @@ async fn reconnect_loop(
 /// and keeps every org that is not open live for its unread count and sign-in sign
 /// (Rusty Teams' `org_list`).
 async fn org_list(home: Session, open_guest: Option<String>, events: EventSender, tasks: Tasks) {
-    for _ in 0..ORG_LIST_ATTEMPTS {
+    let mut retry = CONNECT_RETRY;
+    loop {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
-                // The home tenant is listed first (chatsvc sorts guests last).
-                let home_id = tenants
-                    .iter()
-                    .find(|tenant| !tenant.guest)
-                    .map(|tenant| tenant.id.clone());
-                let mut orgs = Vec::with_capacity(tenants.len());
-                for tenant in tenants {
-                    let org = Org {
-                        id: tenant.id,
-                        name: tenant.name,
-                        guest: tenant.guest,
-                    };
-                    let open = match &open_guest {
-                        Some(open) => open.eq_ignore_ascii_case(&org.id),
-                        None => home_id.as_deref() == Some(org.id.as_str()),
-                    };
-                    if !open {
-                        let session = if org.guest {
-                            home.in_tenant(&org.id)
-                        } else {
-                            home.clone()
+                // An account that is a member of more than one tenant: its own id in the home
+                // tenant tells which one is home (Rusty Teams #1228).
+                let ambiguous = chatsvc::home_is_ambiguous(&tenants);
+                let home_user_id = if ambiguous {
+                    super::org_watch::own_object_id(&home).await
+                } else {
+                    None
+                };
+                let tenants = chatsvc::settle_home(tenants, home_user_id.as_deref());
+                if !ambiguous || tenants.iter().any(|tenant| tenant.home) {
+                    // The home tenant is listed first.
+                    let home_id = tenants
+                        .iter()
+                        .find(|tenant| tenant.home)
+                        .map(|tenant| tenant.id.clone());
+                    let mut orgs = Vec::with_capacity(tenants.len());
+                    for tenant in tenants {
+                        let org = Org {
+                            id: tenant.id,
+                            name: tenant.name,
+                            guest: !tenant.home,
+                            member: !tenant.home && !tenant.guest,
                         };
-                        tasks.spawn(super::org_watch::watch(
-                            session,
-                            org.id.clone(),
-                            tenant.user_id,
-                            events.clone(),
-                        ));
+                        let open = match &open_guest {
+                            Some(open) => open.eq_ignore_ascii_case(&org.id),
+                            None => home_id.as_deref() == Some(org.id.as_str()),
+                        };
+                        if !open {
+                            let session = if org.guest {
+                                home.in_tenant(&org.id)
+                            } else {
+                                home.clone()
+                            };
+                            tasks.spawn(super::org_watch::watch(
+                                session,
+                                org.id.clone(),
+                                tenant.user_id,
+                                events.clone(),
+                            ));
+                        }
+                        orgs.push(org);
                     }
-                    orgs.push(org);
+                    emit(&events, Event::Orgs(orgs));
+                    return;
                 }
-                emit(&events, Event::Orgs(orgs));
-                return;
             }
-            Err(error) => {
-                log::info!("organizations not loaded: {error}");
-                tokio::time::sleep(CONNECT_RETRY).await;
-            }
+            Err(error) => log::info!("organizations not loaded: {error}"),
         }
+        if events.is_closed() {
+            return;
+        }
+        tokio::time::sleep(retry).await;
+        retry = (retry * 2).min(ORG_LIST_MAX_RETRY);
     }
 }
 

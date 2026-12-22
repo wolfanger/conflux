@@ -118,6 +118,7 @@ pub fn org_list() -> Vec<Org> {
         id: id.to_owned(),
         name: name.to_owned(),
         guest,
+        member: false,
     };
     vec![
         org(HOME_ORG, "Contoso", false),

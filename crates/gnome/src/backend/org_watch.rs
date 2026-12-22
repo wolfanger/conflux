@@ -215,7 +215,7 @@ impl Failures {
     }
 }
 
-async fn own_object_id(session: &Session) -> Option<String> {
+pub(super) async fn own_object_id(session: &Session) -> Option<String> {
     match graph::Graph::new(session.clone()).me().await {
         Ok(user) => Some(user.id.to_ascii_lowercase()),
         Err(error) => {

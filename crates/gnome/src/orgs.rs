@@ -25,7 +25,13 @@ pub const LIVE_BLOCKED: &str = "New messages from this organization are not coun
 pub struct Org {
     pub id: String,
     pub name: String,
+    /// Another org than the account's home org, so it needs its own tokens and cache: a tenant
+    /// the account is a guest in, or a second tenant it is a member of (`member`).
     pub guest: bool,
+    /// The account is a member of this other org, not a guest (Rusty Teams #1228). It is opened,
+    /// watched and cached like a guest org; only the name shown differs.
+    #[serde(default)]
+    pub member: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +133,7 @@ fn is_tenant_id(id: &str) -> bool {
 
 /// How the menu names an org: "Name (Guest)" for a guest org, as Teams does.
 pub fn label(org: &Org) -> String {
-    if org.guest {
+    if org.guest && !org.member {
         format!("{} (Guest)", org.name)
     } else {
         org.name.clone()
@@ -245,6 +251,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             guest,
+            member: false,
         }
     }
 
@@ -307,6 +314,25 @@ mod tests {
             .map(|row| row.id)
             .collect();
         assert_eq!(open, ["aaaa-01"]);
+    }
+
+    #[test]
+    fn another_org_the_account_is_a_member_of_opens_on_its_own_without_the_guest_label() {
+        let mut orgs = two();
+        orgs.list.push(Org {
+            member: true,
+            ..org("cccc-03", "Partner", true)
+        });
+        let member = orgs.list[2].clone();
+        assert_eq!(label(&member), "Partner");
+        assert_eq!(label(&orgs.list[1]), "Northwind Traders (Guest)");
+        orgs.activate(&member);
+        assert_eq!(orgs.database_file(), "cache-cccc-03.sqlite3");
+        assert!(orgs.is_active(&member));
+        assert_eq!(
+            back_to_home(&orgs),
+            Some(("aaaa-01".to_owned(), "Back to Contoso".to_owned()))
+        );
     }
 
     #[test]
