@@ -201,7 +201,9 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   same way; the stage says "Shared content is open in its own window" with Bring Back. Closing
   that window brings the share back, and it closes when the share or the call ends
 - Joining meetings: Join in a meeting chat's header (green with a call icon while the meeting
-  runs, also in channels), Teams meeting links in messages, and "Join with a meeting ID" in the
+  runs, also in channels), Meet Now in a channel's header while no meeting runs there (as Rusty
+  Teams: the call joins the channel and Teams posts "Meeting started"), Teams meeting links in
+  messages, and "Join with a meeting ID" in the
   main menu (the ID field also takes an invitation link). The pre-join screen shows your camera,
   turns camera and microphone on or off and picks the devices before "Join now"; the choices are
   remembered. A meeting with a lobby shows "Waiting in the lobby..." until you are let in

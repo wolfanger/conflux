@@ -206,6 +206,57 @@ impl CallUi {
         });
     }
 
+    /// Meet now in a channel's header, as Rusty Teams' `start_channel_meeting`: the meeting has
+    /// no post yet, so the call joins the channel without one and the calling service posts
+    /// the thread's "Meeting started" root, as for the Teams web client.
+    pub fn start_channel_meeting(self: &Rc<Self>, channel_id: &str, title: &str) {
+        if self.in_call() {
+            self.present();
+            return;
+        }
+        if self.meet_now_pending.get() {
+            return;
+        }
+        let thread_id = channel_id.to_owned();
+        let target = move |tenant_id: String, organizer_id: String| MeetingTarget {
+            thread_id,
+            message_id: None,
+            tenant_id,
+            organizer_id,
+            meeting_data: None,
+        };
+        let (channel_id, title) = (channel_id.to_owned(), title.to_owned());
+        let backend = &self.context.backend;
+        if backend.demo {
+            let target = target("demo-tenant".to_owned(), "demo-organizer".to_owned());
+            self.prejoin(target, title, Some(channel_id), None);
+            return;
+        }
+        let Some(organizer_id) = backend.me() else {
+            self.notice(meeting::NOT_CONNECTED);
+            return;
+        };
+        self.meet_now_pending.set(true);
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let tenant_id = this.context.backend.my_tenant_id().await;
+            this.meet_now_pending.set(false);
+            // A call that started meanwhile wins.
+            if this.in_call() {
+                return;
+            }
+            match tenant_id {
+                Some(tenant_id) => this.prejoin(
+                    target(tenant_id, organizer_id),
+                    title,
+                    Some(channel_id),
+                    None,
+                ),
+                None => this.notice(meeting::MEET_NOW_FAILED),
+            }
+        });
+    }
+
     /// Joins from a Teams meeting link. False when the text is no meeting link.
     pub fn join_link(self: &Rc<Self>, link: &str) -> bool {
         match meeting::from_link(link) {

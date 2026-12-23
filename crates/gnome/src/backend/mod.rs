@@ -629,6 +629,15 @@ impl Backend {
             .flatten()
     }
 
+    /// The open organization's tenant (Rusty Teams' `my_tenant_id`), for Meet now in a channel.
+    pub async fn my_tenant_id(&self) -> Option<String> {
+        let engine = self.engine.as_ref()?.borrow().clone()?;
+        crate::runtime::run(async move { engine.my_tenant_id().await })
+            .await?
+            .inspect_err(|error| log::warn!("tenant not read: {error}"))
+            .ok()
+    }
+
     pub fn me(&self) -> Option<String> {
         self.store
             .meta(META_USER_ID)

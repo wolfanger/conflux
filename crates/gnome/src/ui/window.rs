@@ -38,6 +38,7 @@ pub struct Window {
     call_action: gio::SimpleAction,
     video_action: gio::SimpleAction,
     join_button: gtk::Button,
+    meet_button: gtk::Button,
     /// Bumped on every conversation change, so a late running-meeting answer is dropped.
     join_check: Rc<Cell<u64>>,
     /// Recap, for a meeting chat with a recording (Teams' Recap tab).
@@ -162,6 +163,19 @@ impl Window {
             .css_classes(["suggested-action", "join-button"])
             .visible(false)
             .build();
+        // Teams' Meet now in a channel's header: starts a channel meeting, while none runs.
+        let meet_button = gtk::Button::builder()
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("camera-web-symbolic")
+                    .label("Meet Now")
+                    .can_shrink(true)
+                    .build(),
+            )
+            .tooltip_text("Start a Meeting in This Channel")
+            .action_name("win.channel-meet-now")
+            .visible(false)
+            .build();
         // Teams' "Shared" tab of a chat: its files and links.
         let shared_button = gtk::Button::builder()
             .icon_name("folder-documents-symbolic")
@@ -180,6 +194,7 @@ impl Window {
         content_header.pack_end(&shared_button);
         content_header.pack_end(&recap_button);
         content_header.pack_end(&join_button);
+        content_header.pack_end(&meet_button);
         let shared_action = gio::SimpleAction::new("shared", None);
         shared_action.set_enabled(false);
         window.add_action(&shared_action);
@@ -320,6 +335,7 @@ impl Window {
             call_action,
             video_action,
             join_button,
+            meet_button,
             join_check: Rc::default(),
             recap_button,
             recap: Rc::default(),
@@ -1189,6 +1205,7 @@ impl Window {
         self.call_action.set_enabled(false);
         self.video_action.set_enabled(false);
         self.join_button.set_visible(false);
+        self.meet_button.set_visible(false);
         self.recap_check.set(self.recap_check.get() + 1);
         self.recap_button.set_visible(false);
         self.content_stack.set_visible_child_name("new-chat");
@@ -1287,6 +1304,19 @@ impl Window {
                 window.calls.join_chat_meeting(&target.id, &target.title);
             }
         });
+        let meet_now = gio::SimpleAction::new("channel-meet-now", None);
+        let weak = Rc::downgrade(self);
+        meet_now.connect_activate(move |_, _| {
+            if let Some(window) = weak.upgrade()
+                && let Some(target) = window.conversation.target()
+                && target.channel
+            {
+                window
+                    .calls
+                    .start_channel_meeting(&target.id, &target.title);
+            }
+        });
+        self.window.add_action(&meet_now);
         let by_id = gio::SimpleAction::new("join-by-id", None);
         let weak = Rc::downgrade(self);
         by_id.connect_activate(move |_, _| {
@@ -1350,6 +1380,7 @@ impl Window {
     fn refresh_join(&self, target: &Target) {
         let check = self.join_check.get() + 1;
         self.join_check.set(check);
+        self.meet_button.set_visible(false);
         if !self.context.backend.capabilities().calls {
             show_join(&self.join_button, false, false);
             return;
@@ -1368,15 +1399,18 @@ impl Window {
             return;
         }
         let calls = self.context.backend.calls.clone();
-        let (id, button, join_check) = (
+        let (id, button, meet_button, join_check) = (
             target.id.clone(),
             self.join_button.clone(),
+            self.meet_button.clone(),
             self.join_check.clone(),
         );
+        let channel = target.channel;
         glib::spawn_future_local(async move {
             let running = calls.running_meeting(&id).await.is_some();
             if join_check.get() == check {
                 show_join(&button, meeting_chat || running, running);
+                meet_button.set_visible(channel && !running);
             }
         });
     }

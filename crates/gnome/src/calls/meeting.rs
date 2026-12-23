@@ -15,6 +15,9 @@ pub const MEETING_TITLE: &str = "Meeting";
 pub const NOT_FOUND: &str = "Could not find that meeting";
 pub const BAD_ID: &str = "Enter the meeting ID from the invitation.";
 pub const UNAVAILABLE: &str = "This meeting cannot be joined";
+/// Rusty Teams' `calls.notice.not_connected` and `meet_now_failed`.
+pub const NOT_CONNECTED: &str = "Not connected to Teams yet";
+pub const MEET_NOW_FAILED: &str = "Could not start the meeting";
 /// The pre-join choices, under Rusty Teams' key and in its format.
 const OPTIONS_KEY: &str = "prejoin_options";
 const MEETING_KIND: &str = "meeting";

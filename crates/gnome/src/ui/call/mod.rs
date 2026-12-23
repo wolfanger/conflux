@@ -76,6 +76,8 @@ pub struct CallUi {
     /// Your home organization: a meeting of another one may not be recorded by you. Calls run
     /// on the home tenant, also while a guest org is open (Rusty Teams' `apply_recording_rights`).
     home_tenant: RefCell<Option<String>>,
+    /// Meet now in a channel looks up the tenant: a second click meanwhile does nothing.
+    meet_now_pending: Cell<bool>,
     /// The org's recording policy, read once per session.
     recording_policy: Cell<Option<teams_core::RecordingPolicy>>,
     /// The camera's background and effects, shared by the call, the pre-join screen and
@@ -102,6 +104,7 @@ impl CallUi {
             toast: RefCell::default(),
             leftover: RefCell::default(),
             home_tenant: RefCell::default(),
+            meet_now_pending: Cell::new(false),
             recording_policy: Cell::default(),
             look: RefCell::new(backgrounds::Look::load(
                 &context.backend.store,
