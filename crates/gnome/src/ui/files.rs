@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use teams_core::{DriveEntry, FileCard, FileKind, ImageRef};
+use teams_core::{DriveEntry, FileCard, ImageRef};
 
 use super::Ctx;
 use crate::backend::DownloadEvent;
@@ -130,7 +130,7 @@ impl Downloads {
             label: label.downgrade(),
             idle,
             tip: tip.upcast_ref::<gtk::Widget>().downgrade(),
-            opens: if card.kind == FileKind::Image {
+            opens: if files::opens_in_viewer(card) {
                 Some(OPEN_IN_VIEWER)
             } else {
                 office_url(card).map(|_| OPEN_IN_BROWSER)
@@ -254,13 +254,18 @@ fn activate(
     }
     // A picture opens in the image viewer, as in Rusty Teams (#972): fetched again on every
     // click, into the account's picture folder rather than Downloads.
-    if card.kind == FileKind::Image {
+    if files::opens_in_viewer(card) {
         if context.backend.demo {
             if let Some(path) = demo_picture(&card.name) {
                 open_picture(widget, &path);
             }
         } else {
-            view_picture(widget, download(context.backend.picture_directory()));
+            view_picture(
+                context,
+                widget,
+                &card.open_url,
+                download(context.backend.picture_directory()),
+            );
         }
         return;
     }
@@ -277,8 +282,15 @@ fn activate(
     }
 }
 
-/// Opens the picture once it is in, or says it could not be fetched.
-fn view_picture(widget: &impl IsA<gtk::Widget>, events: async_channel::Receiver<DownloadEvent>) {
+/// Opens the picture once it is in, or says it could not be fetched. A file whose bytes are no
+/// raster picture is not launched: it moves to the downloads folder, as a Download of `url`.
+fn view_picture(
+    context: &Ctx,
+    widget: &impl IsA<gtk::Widget>,
+    url: &str,
+    events: async_channel::Receiver<DownloadEvent>,
+) {
+    let (context, url) = (context.clone(), url.to_owned());
     let widget = widget.upcast_ref::<gtk::Widget>().downgrade();
     glib::spawn_future_local(async move {
         let outcome = loop {
@@ -292,13 +304,34 @@ fn view_picture(widget: &impl IsA<gtk::Widget>, events: async_channel::Receiver<
             return;
         };
         match outcome {
-            Ok(path) => open_picture(&widget, &path),
+            Ok(path) if files::is_raster_picture(&path) => open_picture(&widget, &path),
+            Ok(path) => {
+                log::warn!("not a picture by its bytes: kept as a download");
+                let (sender, moved) = async_channel::bounded(1);
+                let _ = sender.try_send(DownloadEvent::Done(move_to_downloads(&context, &path)));
+                start_download(&context, &url, moved);
+            }
             Err(reason) => {
                 log::warn!("picture not fetched: {reason}");
                 toast_near(&widget, PICTURE_FAILED);
             }
         }
     });
+}
+
+/// Moves a fetched file into the downloads folder under a free name.
+fn move_to_downloads(context: &Ctx, path: &std::path::Path) -> Result<PathBuf, String> {
+    let directory = context.backend.downloads_directory();
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("download");
+    let target = directory.join(files::free_name(&directory, name));
+    std::fs::rename(path, &target)
+        .or_else(|_| std::fs::copy(path, &target).and_then(|_| std::fs::remove_file(path)))
+        .map_err(|error| error.to_string())?;
+    Ok(target)
 }
 
 /// A menu's Download: `download` starts it unless the file at `url` is being saved already.
@@ -318,7 +351,7 @@ fn download_item(
 /// Download in the menu of a message's file when a click opens it in the browser or the image
 /// viewer instead.
 fn menu_download(context: &Ctx, card: &FileCard) -> Option<Box<dyn Fn()>> {
-    let elsewhere = office_url(card).is_some() || card.kind == FileKind::Image;
+    let elsewhere = office_url(card).is_some() || files::opens_in_viewer(card);
     (downloads(context, card) && elsewhere).then(|| {
         let (backend, file) = (context.backend.clone(), card.clone());
         download_item(context, &card.open_url, move || backend.download(&file))

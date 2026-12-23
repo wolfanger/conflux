@@ -482,11 +482,14 @@ impl Backend {
     }
 
     /// Where picture files go to be opened in the image viewer: the account's data folder,
-    /// the demo's temp folder. Those from a week ago and more are removed first: the viewer may
+    /// the demo's in the user's own cache folder, which other users cannot write to as they can
+    /// to the temp folder. Those from a week ago and more are removed first: the viewer may
     /// still have a newer one open.
     pub fn picture_directory(&self) -> std::path::PathBuf {
         let directory = if self.demo {
-            std::env::temp_dir().join(format!("{}-demo-pictures", crate::paths::scope()))
+            gtk::glib::user_cache_dir()
+                .join(crate::paths::scope())
+                .join("demo-pictures")
         } else {
             crate::paths::data_dir().join("opened-pictures")
         };

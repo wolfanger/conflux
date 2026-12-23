@@ -121,6 +121,40 @@ pub fn description(card: &FileCard) -> String {
 }
 
 /// Loop components live in the browser only; everything else can be downloaded.
+/// Picture files the image viewer opens: raster kinds only. Not SVG, which can carry scripts and
+/// may open in a browser, nor TIFF.
+const VIEWER_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "avif"];
+
+/// Whether a click opens the file in the image viewer (Rusty Teams #972). Core's
+/// [`FileKind::Image`] also takes SVG and any name sent with an `image/*` content type, such as
+/// `notes.html` as `image/png`; the viewer takes only names with a raster picture extension, so
+/// the file it saves keeps one.
+pub fn opens_in_viewer(card: &FileCard) -> bool {
+    card.kind == FileKind::Image
+        && Path::new(&card.name)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                VIEWER_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+            })
+}
+
+/// Whether the fetched file at `path` is a raster picture by its first bytes, whatever its name
+/// says: an `image/*` type that is not SVG.
+pub fn is_raster_picture(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|file| file.take(4096).read_to_end(&mut head));
+    if read.is_err() || head.is_empty() {
+        return false;
+    }
+    // Without the name: with one, GIO trusts the extension and ignores the bytes.
+    let (content_type, _) = gtk::gio::content_type_guess(None::<&Path>, head.as_slice());
+    let mime = gtk::gio::content_type_get_mime_type(&content_type)
+        .map_or_else(|| content_type.to_string(), |mime| mime.to_string());
+    mime.starts_with("image/") && !mime.contains("svg")
+}
+
 /// Removes the files in `directory` last changed `keep` or longer before `now`.
 pub fn remove_older(directory: &Path, keep: Duration, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -1096,6 +1130,49 @@ mod tests {
         ] {
             assert_eq!(folder_name_problem(good), None, "{good:?}");
         }
+    }
+
+    #[test]
+    fn only_raster_picture_names_open_in_the_viewer() {
+        // Core counts each of these a picture: by its name, or by an `image/*` content type.
+        let card = |name: &str| FileCard {
+            name: name.to_owned(),
+            kind: FileKind::Image,
+            content_type: None,
+            size: None,
+            open_url: String::new(),
+        };
+        assert!(opens_in_viewer(&card("photo.PNG")));
+        assert!(opens_in_viewer(&card("scan.avif")));
+        assert!(!opens_in_viewer(&card("notes.html")));
+        assert!(!opens_in_viewer(&card("logo.svg")));
+        assert!(!opens_in_viewer(&card("scan.tiff")));
+        assert!(!opens_in_viewer(&card("photo")));
+        let document = FileCard {
+            kind: FileKind::Other,
+            ..card("photo.png")
+        };
+        assert!(!opens_in_viewer(&document));
+    }
+
+    #[test]
+    fn only_raster_bytes_count_as_a_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
+        assert!(is_raster_picture(&write("photo.png", png)));
+        let gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!";
+        assert!(is_raster_picture(&write("photo.gif", gif)));
+        let html = b"<!DOCTYPE html><html><script>alert(1)</script></html>";
+        assert!(!is_raster_picture(&write("notes.png", html)));
+        let svg = b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+        assert!(!is_raster_picture(&write("logo.png", svg)));
+        assert!(!is_raster_picture(&write("empty.png", b"")));
+        assert!(!is_raster_picture(&folder.path().join("missing.png")));
     }
 
     #[test]
