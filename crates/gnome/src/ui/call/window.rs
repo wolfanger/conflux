@@ -1991,6 +1991,35 @@ impl CallWindow {
     }
 
     /// New or changed messages: the panel reads them again when they are its chat's.
+    /// Meet Now in this channel joined without a post: whether the call waits for it.
+    pub fn awaits_post(&self, conversation_id: &str) -> bool {
+        self.model
+            .borrow()
+            .info
+            .meeting
+            .as_ref()
+            .is_some_and(|meeting| {
+                meeting.thread_id == conversation_id && meeting.message_id.is_none()
+            })
+    }
+
+    /// The channel's live meeting appeared: when it is the one this call started, its post
+    /// anchors the meeting, so Chat opens its replies and Rejoin joins it again instead of
+    /// starting another (`calls::meeting::started_post`).
+    pub fn anchor_started_meeting(&self, meeting: &calling::meeting::LiveMeeting) {
+        {
+            let mut model = self.model.borrow_mut();
+            let Some(target) = model.info.meeting.as_mut() else {
+                return;
+            };
+            let Some(post) = crate::calls::meeting::started_post(target, meeting) else {
+                return;
+            };
+            target.message_id = Some(post);
+        }
+        self.refresh_chat();
+    }
+
     pub fn chat_changed(&self, conversation_id: &str) {
         if let Some(chat) = self.chat.borrow().as_ref()
             && chat

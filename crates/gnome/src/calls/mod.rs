@@ -354,15 +354,24 @@ impl Calls {
         }
     }
 
-    /// The running meeting of a meeting chat or channel, ready to join.
-    pub async fn running_meeting(&self, thread_id: &str) -> Option<calling::MeetingTarget> {
+    /// Teams' live meeting of a meeting chat or channel, running or not; none in the demo.
+    pub async fn live_meeting(&self, thread_id: &str) -> Option<calling::meeting::LiveMeeting> {
         match self {
             Calls::Live(launcher) => {
                 let (launcher, thread_id) = (launcher.clone(), thread_id.to_owned());
-                let meeting =
-                    crate::runtime::run(async move { launcher.live_meeting(&thread_id).await })
-                        .await
-                        .flatten()?;
+                crate::runtime::run(async move { launcher.live_meeting(&thread_id).await })
+                    .await
+                    .flatten()
+            }
+            Calls::Demo => None,
+        }
+    }
+
+    /// The running meeting of a meeting chat or channel, ready to join.
+    pub async fn running_meeting(&self, thread_id: &str) -> Option<calling::MeetingTarget> {
+        match self {
+            Calls::Live(_) => {
+                let meeting = self.live_meeting(thread_id).await?;
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |since| since.as_secs() as i64);

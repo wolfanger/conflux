@@ -80,6 +80,13 @@ pub struct CallUi {
     home_tenant: RefCell<Option<String>>,
     /// Meet now in a channel looks up the tenant: a second click meanwhile does nothing.
     meet_now_pending: Cell<bool>,
+    /// Pre-join windows and calls opened so far: a Meet Now lookup that ends after another one
+    /// opened is dropped, as Rusty Teams' `(prejoin_count, call_count)`.
+    staged: Cell<u64>,
+    /// The pre-join window open now: another join brings it to the front.
+    prejoin: glib::WeakRef<adw::Window>,
+    /// A live meeting lookup to anchor a Meet Now call runs.
+    anchoring: Cell<bool>,
     /// The org's recording policy, read once per session.
     recording_policy: Cell<Option<teams_core::RecordingPolicy>>,
     /// The camera's background and effects, shared by the call, the pre-join screen and
@@ -108,6 +115,9 @@ impl CallUi {
             leftover: RefCell::default(),
             home_tenant: RefCell::default(),
             meet_now_pending: Cell::new(false),
+            staged: Cell::new(0),
+            prejoin: glib::WeakRef::new(),
+            anchoring: Cell::new(false),
             recording_policy: Cell::default(),
             look: RefCell::new(backgrounds::Look::load(
                 &context.backend.store,
@@ -286,10 +296,43 @@ impl CallUi {
     }
 
     /// Messages changed: the call's Chat panel shows them when they are its chat's.
-    pub fn chat_changed(&self, conversation_id: &str) {
+    pub fn chat_changed(self: &Rc<Self>, conversation_id: &str) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.chat_changed(conversation_id);
         }
+        self.anchor_started_meeting(conversation_id);
+    }
+
+    /// A Meet Now call, or one held, still without its channel post: the channel changed, so
+    /// Teams' live meeting may name the "Meeting started" post now (Rusty Teams' refresh on a
+    /// thread change). One lookup at a time.
+    fn anchor_started_meeting(self: &Rc<Self>, conversation_id: &str) {
+        let waiting = [&self.current, &self.held].iter().any(|call| {
+            call.borrow()
+                .as_ref()
+                .is_some_and(|call| call.awaits_post(conversation_id))
+        });
+        if !waiting || self.anchoring.replace(true) {
+            return;
+        }
+        let (this, conversation_id) = (self.clone(), conversation_id.to_owned());
+        glib::spawn_future_local(async move {
+            let meeting = this
+                .context
+                .backend
+                .calls
+                .live_meeting(&conversation_id)
+                .await;
+            this.anchoring.set(false);
+            let Some(meeting) = meeting else {
+                return;
+            };
+            for call in [&this.current, &this.held] {
+                if let Some(call) = call.borrow().as_ref() {
+                    call.anchor_started_meeting(&meeting);
+                }
+            }
+        });
     }
 
     pub fn redraw_chat(&self) {
@@ -412,6 +455,7 @@ impl CallUi {
             handle,
         );
         window.window.present();
+        self.staged.set(self.staged.get() + 1);
         self.apply_recording_policy(&window);
         if let Some(old) = self.current.replace(Some(window)) {
             old.window.close();

@@ -161,9 +161,89 @@ pub fn info(
     }
 }
 
+/// The post that anchors a channel meeting started here, as Rusty Teams'
+/// `anchor_started_channel_meeting` (3df68f02): Meet Now joins `target` without one, and the
+/// calling service posts "Meeting started". The channel's live `meeting` names that post once
+/// it is there. Only a meeting `target`'s organizer organizes is ours: another meeting running
+/// in the same channel keeps its own post. `None` when `target` already has a post.
+pub fn started_post(
+    target: &MeetingTarget,
+    meeting: &calling::meeting::LiveMeeting,
+) -> Option<String> {
+    let message_id = meeting
+        .message_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "0")?;
+    let ours = meeting.organizer_id.as_deref().is_some_and(|organizer| {
+        !organizer.is_empty() && organizer.eq_ignore_ascii_case(&target.organizer_id)
+    });
+    (target.message_id.is_none() && target.thread_id == meeting.thread_id && ours)
+        .then(|| message_id.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_channel_meeting_started_here_is_anchored_to_its_own_post() {
+        let channel = "19:channel@thread.tacv2";
+        let target = MeetingTarget {
+            thread_id: channel.into(),
+            message_id: None,
+            tenant_id: "tenant".into(),
+            organizer_id: "8:orgid:Me".into(),
+            meeting_data: None,
+        };
+        let live = |thread_id: &str, message_id: Option<&str>, organizer: Option<&str>| {
+            calling::meeting::LiveMeeting {
+                subject: None,
+                started_at: None,
+                attendance: Default::default(),
+                thread_id: thread_id.into(),
+                message_id: message_id.map(str::to_owned),
+                conversation_url: None,
+                expiration: None,
+                organizer_id: organizer.map(str::to_owned),
+                tenant_id: None,
+                meeting_code: None,
+                passcode: None,
+            }
+        };
+        let mine = Some("8:orgid:me");
+        assert_eq!(
+            started_post(&target, &live(channel, Some(" 1790000000000 "), mine)),
+            Some("1790000000000".to_owned())
+        );
+        // Another channel, someone else's meeting, or no organizer named: not ours.
+        assert_eq!(
+            started_post(&target, &live("19:other@thread.tacv2", Some("1"), mine)),
+            None
+        );
+        assert_eq!(
+            started_post(&target, &live(channel, Some("3"), Some("8:orgid:someone"))),
+            None
+        );
+        assert_eq!(started_post(&target, &live(channel, Some("4"), None)), None);
+        assert_eq!(
+            started_post(&target, &live(channel, Some("4"), Some(""))),
+            None
+        );
+        // No post yet.
+        for anchor in [None, Some(""), Some("0")] {
+            assert_eq!(started_post(&target, &live(channel, anchor, mine)), None);
+        }
+        // Anchored already: it keeps its post.
+        let anchored = MeetingTarget {
+            message_id: Some("1790000000000".into()),
+            ..target
+        };
+        assert_eq!(
+            started_post(&anchored, &live(channel, Some("2"), mine)),
+            None
+        );
+    }
 
     const THREAD_LINK: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22organizer-1%22%7d";
 

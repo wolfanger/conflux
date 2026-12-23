@@ -237,12 +237,12 @@ impl CallUi {
             return;
         };
         self.meet_now_pending.set(true);
-        let this = self.clone();
+        let (this, generation) = (self.clone(), self.staged.get());
         glib::spawn_future_local(async move {
             let tenant_id = this.context.backend.my_tenant_id().await;
             this.meet_now_pending.set(false);
-            // A call that started meanwhile wins.
-            if this.in_call() {
+            // A call or pre-join that opened meanwhile wins, also a call that already ended.
+            if this.in_call() || this.staged.get() != generation {
                 return;
             }
             match tenant_id {
@@ -395,6 +395,10 @@ impl CallUi {
     ) {
         if self.in_call() {
             self.present();
+            return;
+        }
+        if let Some(open) = self.prejoin.upgrade().filter(|open| open.is_visible()) {
+            open.present();
             return;
         }
         let options = Rc::new(Cell::new(JoinOptions::load(self.store())));
@@ -751,6 +755,8 @@ impl CallUi {
                 );
             });
         }
+        self.prejoin.set(Some(&window));
+        self.staged.set(self.staged.get() + 1);
         window.present();
         join.grab_focus();
     }
