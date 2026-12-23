@@ -159,6 +159,33 @@ fn sink_for(key: &str) -> Option<gst::Element> {
         .ok()
 }
 
+/// The secondary ringer's device when it is connected and not the speaker the call plays on.
+/// Blocks while the device monitor starts.
+fn second_ringer_device(ringer: &SecondRinger, output: &DeviceChoice) -> Option<gst::Device> {
+    let monitor = gst::DeviceMonitor::new();
+    monitor.add_filter(Some("Audio/Sink"), None);
+    monitor.start().ok()?;
+    let found = ringer.find_in(monitor.devices(), |device| SecondRinger {
+        id: device_keys(device)
+            .into_iter()
+            .find(|key| *key == ringer.id)
+            .unwrap_or_default(),
+        name: device.display_name().to_string(),
+    });
+    monitor.stop();
+    let Some(device) = found else {
+        log::info!("secondary ringer is not connected");
+        return None;
+    };
+    let is_default = device
+        .properties()
+        .is_some_and(|properties| properties.get::<bool>("is-default").unwrap_or(false));
+    if *output == DeviceChoice::SystemDefault && is_default {
+        return None;
+    }
+    Some(device)
+}
+
 /// A playing tone. It stops when dropped.
 pub struct Player {
     playbin: gst::Element,
@@ -179,34 +206,30 @@ impl Player {
     }
 
     /// The ringtone on the secondary ringer too, as Rusty Teams' `play_second_ring`: nothing
-    /// plays when the call speaker is that device, or when it is not connected.
-    pub fn ring_also(ringer: &SecondRinger, output: &DeviceChoice) -> Option<Player> {
-        if !gst::INITIALIZED.load(std::sync::atomic::Ordering::SeqCst) || !ringer.apart_from(output)
+    /// plays when the call speaker is that device, or when it is not connected. The device is
+    /// looked up off the main thread, as a device monitor can take a while to start; `ringing`
+    /// gets the player once it is found, and the first ringtone does not wait for it.
+    pub fn ring_also(
+        ringer: SecondRinger,
+        output: DeviceChoice,
+        ringing: impl FnOnce(Player) + 'static,
+    ) {
+        if !gst::INITIALIZED.load(std::sync::atomic::Ordering::SeqCst)
+            || !ringer.apart_from(&output)
         {
-            return None;
+            return;
         }
-        let monitor = gst::DeviceMonitor::new();
-        monitor.add_filter(Some("Audio/Sink"), None);
-        monitor.start().ok()?;
-        let found = ringer.find_in(monitor.devices(), |device| SecondRinger {
-            id: device_keys(device)
-                .into_iter()
-                .find(|key| *key == ringer.id)
-                .unwrap_or_default(),
-            name: device.display_name().to_string(),
+        glib::spawn_future_local(async move {
+            let found = gtk::gio::spawn_blocking(move || second_ringer_device(&ringer, &output))
+                .await
+                .ok()
+                .flatten();
+            if let Some(player) = found.and_then(|device| {
+                Self::start(Tone::Ringtone, device.create_element(None).ok(), false)
+            }) {
+                ringing(player);
+            }
         });
-        monitor.stop();
-        let Some(device) = found else {
-            log::info!("secondary ringer is not connected");
-            return None;
-        };
-        let is_default = device
-            .properties()
-            .is_some_and(|properties| properties.get::<bool>("is-default").unwrap_or(false));
-        if *output == DeviceChoice::SystemDefault && is_default {
-            return None;
-        }
-        Self::start(Tone::Ringtone, device.create_element(None).ok(), false)
     }
 
     /// `fall_back`: the chosen speaker failing plays on the default one instead.

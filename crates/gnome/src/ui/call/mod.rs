@@ -743,8 +743,17 @@ impl CallUi {
         if self.ringtone.borrow().is_none() {
             let output = self.output();
             *self.ringtone.borrow_mut() = Player::play(Tone::Ringtone, &output);
-            *self.second_ringtone.borrow_mut() = calls::ringer::load(self.store())
-                .and_then(|ringer| Player::ring_also(&ringer, &output));
+            if let Some(ringer) = calls::ringer::load(self.store()) {
+                let weak = Rc::downgrade(self);
+                Player::ring_also(ringer, output, move |player| {
+                    // Only while it still rings: an answer or a hang-up may have come first.
+                    if let Some(calls) = weak.upgrade()
+                        && !calls.rings.borrow().is_empty()
+                    {
+                        *calls.second_ringtone.borrow_mut() = Some(player);
+                    }
+                });
+            }
         }
         self.start_ring_ticker();
     }
