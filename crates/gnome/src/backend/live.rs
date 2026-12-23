@@ -1394,9 +1394,19 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 log::warn!("channel thread not refreshed: {error}");
             }
         }
-        Command::LoadOlder(id) => {
-            if let Err(error) = engine.load_older(&id).await {
-                log::warn!("older messages not loaded: {error}");
+        Command::LoadOlder {
+            conversation_id,
+            loaded,
+        } => {
+            let count = match engine.load_older(&conversation_id).await {
+                Ok(page) => page.len(),
+                Err(error) => {
+                    log::warn!("older messages not loaded: {error}");
+                    0
+                }
+            };
+            if let Some(loaded) = loaded {
+                let _ = loaded.try_send(count);
             }
         }
         // The engine tells the list when the page starts and ends loading (`SidebarChanged`).

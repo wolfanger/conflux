@@ -508,7 +508,7 @@ async fn run(
             }
             Command::Open(_)
             | Command::OpenThread { .. }
-            | Command::LoadOlder(_)
+            | Command::LoadOlder { .. }
             | Command::LoadOlderChats { .. }
             | Command::FetchAvatars(_)
             | Command::Typing { .. }

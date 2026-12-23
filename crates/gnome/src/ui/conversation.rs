@@ -868,7 +868,10 @@ impl Conversation {
         }
         self.limit.set(self.limit.get() + PAGE);
         self.reload();
-        self.context.backend.send(Command::LoadOlder(target.id));
+        self.context.backend.send(Command::LoadOlder {
+            conversation_id: target.id,
+            loaded: None,
+        });
     }
 
     fn send(&self, outgoing: Outgoing) -> bool {

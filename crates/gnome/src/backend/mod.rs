@@ -87,7 +87,12 @@ pub enum Command {
         channel_id: String,
         root_id: String,
     },
-    LoadOlder(String),
+    /// The next older page of a conversation. `loaded`, when given, hears how many messages it
+    /// brought: none when it brought nothing new or failed; dropped when it could not be asked.
+    LoadOlder {
+        conversation_id: String,
+        loaded: Option<async_channel::Sender<usize>>,
+    },
     /// The chat list was scrolled near its end: the next page of older chats Teams lists
     /// (Rusty Teams' `request_older_chats`). The list hears of it as `SidebarChanged`; `done`
     /// hears when the page is in, or dropped when none could be asked for.

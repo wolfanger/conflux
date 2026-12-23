@@ -1124,7 +1124,6 @@ impl Sidebar {
         self.suppress.set(false);
     }
 
-    /// Shows a conversation by id (from a notification), switching between Chat and Teams.
     /// Whether [`Self::select`] finds the conversation, and if it is a channel; selects nothing.
     pub fn lists(&self, id: &str) -> Option<bool> {
         let store = &self.context.backend.store;
@@ -1143,6 +1142,7 @@ impl Sidebar {
         }
     }
 
+    /// Shows a conversation by id (from a notification), switching between Chat and Teams.
     pub fn select(&self, id: &str) -> Option<Target> {
         if let Some(item) = self.chat_items.borrow().iter().find(|item| item.id == id) {
             self.stack.set_visible_child_name("chat");

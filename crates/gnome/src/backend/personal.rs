@@ -500,7 +500,7 @@ async fn run_command(
         Command::SetAvailability(_) => emit(events, Event::StatusFailed("Status")),
         Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
         Command::OpenThread { .. }
-        | Command::LoadOlder(_)
+        | Command::LoadOlder { .. }
         | Command::LoadOlderChats { .. }
         | Command::Typing { .. }
         | Command::MarkActivityRead(_)

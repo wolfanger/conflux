@@ -86,10 +86,10 @@ struct RecapState {
     pending: Option<(String, String)>,
 }
 
-/// How long a View Recap clicked during the listing waits for it before the recording opens in
-/// the browser.
 /// Rusty Teams' `conversation.notice.message_not_found`.
 const MESSAGE_NOT_FOUND: &str = "Could not find the message";
+/// How long a View Recap clicked during the listing waits for it before the recording opens in
+/// the browser.
 const RECAP_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub fn notification_id(conversation_id: &str) -> String {
@@ -1041,14 +1041,16 @@ impl Window {
             return;
         };
         let older = fetch == crate::open_link::LinkFetch::Older;
-        self.context.backend.send(match fetch {
-            crate::open_link::LinkFetch::Post { root_id } => Command::OpenThread {
-                channel_id: conversation_id.clone(),
-                root_id,
-            },
-            crate::open_link::LinkFetch::Older => Command::LoadOlder(conversation_id.clone()),
-        });
         let since = std::time::Instant::now();
+        match fetch {
+            crate::open_link::LinkFetch::Post { root_id } => {
+                self.context.backend.send(Command::OpenThread {
+                    channel_id: conversation_id.clone(),
+                    root_id,
+                })
+            }
+            crate::open_link::LinkFetch::Older => self.page_to_link(&conversation_id, since),
+        }
         self.pending_link.replace(Some(PendingLink {
             conversation_id,
             message_id,
@@ -1073,8 +1075,49 @@ impl Window {
         });
     }
 
+    /// A chat reads older pages, one at a time, until the link's message (pending since `since`)
+    /// shows, the wait for it ends, or a page brings nothing new.
+    fn page_to_link(self: &Rc<Self>, conversation_id: &str, since: std::time::Instant) {
+        let (weak, conversation_id) = (Rc::downgrade(self), conversation_id.to_owned());
+        glib::spawn_future_local(async move {
+            loop {
+                let (sender, loaded) = async_channel::bounded(1);
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                window.context.backend.send(Command::LoadOlder {
+                    conversation_id: conversation_id.clone(),
+                    loaded: Some(sender),
+                });
+                drop(window);
+                let count = loaded.recv().await.unwrap_or(0);
+                let Some(window) = weak.upgrade() else {
+                    return;
+                };
+                let waiting = |window: &Window| {
+                    window
+                        .pending_link
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|pending| pending.since == since)
+                };
+                if waiting(&window) {
+                    window.reveal_pending_link(&conversation_id);
+                }
+                if !waiting(&window) {
+                    return;
+                }
+                if count == 0 {
+                    window.pending_link.replace(None);
+                    window.toasts.add_toast(adw::Toast::new(MESSAGE_NOT_FOUND));
+                    return;
+                }
+            }
+        });
+    }
+
     /// The pending link's conversation changed: its message (or a reply's post) is shown if it
-    /// came, or a chat reads its next older page.
+    /// came. A chat's older pages are read by [`Self::page_to_link`].
     fn reveal_pending_link(&self, conversation_id: &str) {
         let Some((message_id, fallback_id, older)) = self
             .pending_link
@@ -1096,10 +1139,6 @@ impl Window {
             || (!older && fallback_id.is_some_and(|root| self.conversation.reveal(&root)));
         if shown {
             self.pending_link.replace(None);
-        } else if older {
-            self.context
-                .backend
-                .send(Command::LoadOlder(conversation_id.to_owned()));
         }
     }
 
