@@ -196,25 +196,24 @@ impl Backend {
     }
 
     /// The mailbox's Outlook categories with a color: name to color preset, as Rusty Teams'
-    /// `load_categories`. Empty when they cannot be read.
-    pub async fn category_presets(&self) -> HashMap<String, u8> {
+    /// `load_categories`. None when they cannot be read.
+    pub async fn category_presets(&self) -> Option<HashMap<String, u8>> {
         if self.demo {
-            return demo_category_presets();
+            return Some(demo_category_presets());
         }
-        let Ok(engine) = self.live_engine() else {
-            return HashMap::new();
-        };
+        let engine = self.live_engine().ok()?;
         let read = crate::runtime::run(async move { engine.remote().master_categories().await });
-        match read.await {
-            Some(Ok(categories)) => categories
-                .into_iter()
-                .filter_map(|category| Some((category.name, category.preset?)))
-                .collect(),
-            Some(Err(error)) => {
+        match read.await? {
+            Ok(categories) => Some(
+                categories
+                    .into_iter()
+                    .filter_map(|category| Some((category.name, category.preset?)))
+                    .collect(),
+            ),
+            Err(error) => {
                 log::info!("calendar: Outlook categories not read: {error}");
-                HashMap::new()
+                None
             }
-            None => HashMap::new(),
         }
     }
 

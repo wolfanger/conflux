@@ -399,11 +399,12 @@ impl CalendarUi {
         if !asked {
             let this = self.clone();
             glib::spawn_future_local(async move {
-                let categories = this.context.backend.category_presets().await;
-                if categories.is_empty() {
+                // Asked again on the next refresh only after an error: an account without
+                // categories answers with none every time.
+                let Some(categories) = this.context.backend.category_presets().await else {
                     this.state.borrow_mut().categories_asked = false;
                     return;
-                }
+                };
                 this.state.borrow_mut().categories = categories;
                 this.draw();
                 this.draw_agenda();

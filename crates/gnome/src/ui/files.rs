@@ -26,6 +26,8 @@ const FILE_CARD_WIDTH: i32 = 280;
 /// A link of a kind that is not opened (`open_link`); own text.
 const LINK_REFUSED: &str = "This link can't be opened";
 const PICTURE_FAILED: &str = "The picture could not be opened";
+/// After the file's name, for a file a click fetched as a picture that is none.
+const SAVED_TO_DOWNLOADS: &str = "was saved to Downloads";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum State {
@@ -176,7 +178,7 @@ fn toast_near(widget: &gtk::Widget, text: &str) {
         })
         .and_downcast::<adw::ToastOverlay>();
     if let Some(overlay) = overlay {
-        overlay.add_toast(adw::Toast::new(text));
+        overlay.add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 }
 
@@ -253,12 +255,21 @@ fn activate(
         return;
     }
     // A picture opens in the image viewer, as in Rusty Teams (#972): fetched again on every
-    // click, into the account's picture folder rather than Downloads.
+    // click, into the account's picture folder rather than Downloads. One that turned out to be
+    // no picture was saved to Downloads: it shows there, as another saved file.
     if files::opens_in_viewer(card) {
+        let saved = match context.downloads.state(&card.open_url) {
+            Some(State::Saved(path)) if path.exists() && !files::is_raster_picture(&path) => {
+                Some(path)
+            }
+            _ => None,
+        };
         if context.backend.demo {
             if let Some(path) = demo_picture(&card.name) {
                 open_picture(widget, &path);
             }
+        } else if let Some(path) = saved {
+            show_in_folder(widget, &path);
         } else {
             view_picture(
                 context,
@@ -283,7 +294,8 @@ fn activate(
 }
 
 /// Opens the picture once it is in, or says it could not be fetched. A file whose bytes are no
-/// raster picture is not launched: it moves to the downloads folder, as a Download of `url`.
+/// raster picture is not launched: it moves to the downloads folder, as a Download of `url`,
+/// and a toast says so.
 fn view_picture(
     context: &Ctx,
     widget: &impl IsA<gtk::Widget>,
@@ -307,9 +319,14 @@ fn view_picture(
             Ok(path) if files::is_raster_picture(&path) => open_picture(&widget, &path),
             Ok(path) => {
                 log::warn!("not a picture by its bytes: kept as a download");
-                let (sender, moved) = async_channel::bounded(1);
-                let _ = sender.try_send(DownloadEvent::Done(move_to_downloads(&context, &path)));
-                start_download(&context, &url, moved);
+                let moved = move_to_downloads(&context, &path);
+                if let Ok(saved) = &moved {
+                    let name = saved.file_name().unwrap_or_default().to_string_lossy();
+                    toast_near(&widget, &format!("{name} {SAVED_TO_DOWNLOADS}"));
+                }
+                let (sender, events) = async_channel::bounded(1);
+                let _ = sender.try_send(DownloadEvent::Done(moved));
+                start_download(&context, &url, events);
             }
             Err(reason) => {
                 log::warn!("picture not fetched: {reason}");
