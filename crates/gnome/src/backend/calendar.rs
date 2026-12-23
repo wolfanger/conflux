@@ -195,6 +195,29 @@ impl Backend {
         .unwrap_or_else(|| Err("The request was cancelled.".to_owned()))
     }
 
+    /// The mailbox's Outlook categories with a color: name to color preset, as Rusty Teams'
+    /// `load_categories`. Empty when they cannot be read.
+    pub async fn category_presets(&self) -> HashMap<String, u8> {
+        if self.demo {
+            return demo_category_presets();
+        }
+        let Ok(engine) = self.live_engine() else {
+            return HashMap::new();
+        };
+        let read = crate::runtime::run(async move { engine.remote().master_categories().await });
+        match read.await {
+            Some(Ok(categories)) => categories
+                .into_iter()
+                .filter_map(|category| Some((category.name, category.preset?)))
+                .collect(),
+            Some(Err(error)) => {
+                log::info!("calendar: Outlook categories not read: {error}");
+                HashMap::new()
+            }
+            None => HashMap::new(),
+        }
+    }
+
     /// Meet now: a new meeting to join at once; its link.
     pub async fn meet_now(&self) -> Result<String, String> {
         if self.demo {
@@ -287,6 +310,31 @@ const PRIYA: &str = "Priya Natarajan";
 const TOMAS: &str = "Tomás Ortega";
 const YOU: &str = "Sam Sample";
 
+/// Some demo meetings carry an Outlook category, as in Rusty Teams' demo.
+fn demo_categories(subject: &str) -> Vec<String> {
+    let name = match subject {
+        "Design review" => "Blue category",
+        "Planning" => "Green category",
+        "Sprint retro" => "Purple category",
+        "Architecture deep dive" => "Orange category",
+        _ => return Vec::new(),
+    };
+    vec![name.to_owned()]
+}
+
+/// The demo's categories with their Outlook color presets.
+fn demo_category_presets() -> HashMap<String, u8> {
+    [
+        ("Blue category", 7),
+        ("Green category", 4),
+        ("Purple category", 8),
+        ("Orange category", 1),
+    ]
+    .into_iter()
+    .map(|(name, preset)| (name.to_owned(), preset))
+    .collect()
+}
+
 fn demo_meeting(
     id: String,
     subject: &str,
@@ -311,6 +359,7 @@ fn demo_meeting(
         response,
         show_as,
         location: Some("Microsoft Teams meeting".to_owned()),
+        categories: demo_categories(subject),
         ..Default::default()
     }
 }

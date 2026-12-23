@@ -432,28 +432,58 @@ popover .presence-dot.offline {
 .calendar-day-name { padding: 6px 0; font-weight: bold; }
 .calendar-day-name.today, .calendar-month-number.today { color: var(--accent-color); }
 .calendar-all-day { padding: 4px 0; }
+/* A meeting's color: the accent, or its Outlook category's (Rusty Teams' CATEGORY_PRESETS).
+   The text stays the theme's own over a light tint, so it reads in light and dark. */
+.calendar-event, .calendar-month-event, .calendar-category { --event-color: var(--accent-bg-color); }
+.category-0 { --event-color: #d13438; }
+.category-1 { --event-color: #f7630c; }
+.category-2 { --event-color: #8e562e; }
+.category-3 { --event-color: #ffb900; }
+.category-4 { --event-color: #107c10; }
+.category-5 { --event-color: #00b7c3; }
+.category-6 { --event-color: #498205; }
+.category-7 { --event-color: #0078d4; }
+.category-8 { --event-color: #8764b8; }
+.category-9 { --event-color: #c50f1f; }
+.category-10 { --event-color: #69797e; }
+.category-11 { --event-color: #4a5459; }
+.category-12 { --event-color: #7a7574; }
+.category-13 { --event-color: #5d5a58; }
+.category-14 { --event-color: #393939; }
+.category-15 { --event-color: #a4262c; }
+.category-16 { --event-color: #ca5010; }
+.category-17 { --event-color: #603d30; }
+.category-18 { --event-color: #c19c00; }
+.category-19 { --event-color: #0b6a0b; }
+.category-20 { --event-color: #038387; }
+.category-21 { --event-color: #5c7e10; }
+.category-22 { --event-color: #004e8c; }
+.category-23 { --event-color: #5c2e91; }
+.category-24 { --event-color: #750b1c; }
+.calendar-category { border-radius: 2px; background-color: var(--event-color); }
+.calendar-category.no-category { background-color: transparent; }
 .calendar-event, .calendar-month-event {
   min-height: 0;
   padding: 2px 6px;
   border-radius: 6px;
-  border-left: 3px solid var(--accent-bg-color);
-  background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
+  border-left: 3px solid var(--event-color);
+  background-color: color-mix(in srgb, var(--event-color) 22%, transparent);
   font-size: 0.9em;
 }
 .calendar-event:hover, .calendar-month-event:hover {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 32%, transparent);
+  background-color: color-mix(in srgb, var(--event-color) 32%, transparent);
 }
 .calendar-event.tentative, .calendar-event.not-responded,
 .calendar-month-event.tentative, .calendar-month-event.not-responded {
   background-image: repeating-linear-gradient(135deg,
-      color-mix(in srgb, var(--accent-bg-color) 22%, transparent) 0px,
-      color-mix(in srgb, var(--accent-bg-color) 22%, transparent) 6px,
-      color-mix(in srgb, var(--accent-bg-color) 8%, transparent) 6px,
-      color-mix(in srgb, var(--accent-bg-color) 8%, transparent) 12px);
+      color-mix(in srgb, var(--event-color) 22%, transparent) 0px,
+      color-mix(in srgb, var(--event-color) 22%, transparent) 6px,
+      color-mix(in srgb, var(--event-color) 8%, transparent) 6px,
+      color-mix(in srgb, var(--event-color) 8%, transparent) 12px);
 }
 .calendar-event.free, .calendar-month-event.free {
   background-color: transparent;
-  border: 1px solid color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--event-color) 60%, transparent);
   border-left-width: 3px;
 }
 .calendar-event.out-of-office, .calendar-month-event.out-of-office {

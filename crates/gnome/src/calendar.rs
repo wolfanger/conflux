@@ -6,7 +6,7 @@
 //! week is Monday to Friday, upstream's defaults. Days are cut at local midnight in the zone
 //! passed in (the system's), not at a fixed offset, so a week across a clock change stays right.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chatsvc::{CalendarEvent, Repeat, ResponseType, ShowAs};
 use chrono::{
@@ -438,6 +438,50 @@ pub fn all_day_bars(days: &[Day]) -> Vec<Bar> {
 
 pub fn hour_label(hour: u32) -> String {
     format!("{hour:02}:00")
+}
+
+/// The style classes of Outlook's 25 category colors (`preset0` Red .. `preset24`
+/// DarkCranberry), painted in `style.css` as Rusty Teams' `CATEGORY_PRESETS`.
+const CATEGORY_CLASSES: [&str; 25] = [
+    "category-0",
+    "category-1",
+    "category-2",
+    "category-3",
+    "category-4",
+    "category-5",
+    "category-6",
+    "category-7",
+    "category-8",
+    "category-9",
+    "category-10",
+    "category-11",
+    "category-12",
+    "category-13",
+    "category-14",
+    "category-15",
+    "category-16",
+    "category-17",
+    "category-18",
+    "category-19",
+    "category-20",
+    "category-21",
+    "category-22",
+    "category-23",
+    "category-24",
+];
+
+/// The color class of the event's first category that has a color, as Outlook and Teams paint
+/// it (Rusty Teams' `category_preset`); `presets` maps the mailbox's category names to their
+/// color presets. `None` for no color or a preset Outlook does not define.
+pub fn category_class(
+    event: &CalendarEvent,
+    presets: &HashMap<String, u8>,
+) -> Option<&'static str> {
+    let preset = event
+        .categories
+        .iter()
+        .find_map(|name| presets.get(name).copied())?;
+    CATEGORY_CLASSES.get(usize::from(preset)).copied()
 }
 
 /// Rusty Teams' `calendar.forward.*` texts.
@@ -1227,5 +1271,27 @@ mod tests {
             ("occurrence".to_owned(), Some("uid".to_owned()))
         );
         assert_eq!(forward_target(&meeting, true), ("master".to_owned(), None));
+    }
+
+    #[test]
+    fn the_first_category_with_a_color_paints_the_meeting() {
+        let presets = HashMap::from([
+            ("Orange category".to_owned(), 1),
+            ("Travel".to_owned(), 24),
+            ("Odd".to_owned(), 25),
+        ]);
+        let mut meeting = event("a", at(2026, 12, 21, 9, 0), 30);
+        let with = |meeting: &mut CalendarEvent, names: &[&str]| {
+            meeting.categories = names.iter().map(|name| (*name).to_owned()).collect();
+            category_class(meeting, &presets)
+        };
+        assert_eq!(
+            with(&mut meeting, &["Gone", "Travel", "Orange category"]),
+            Some("category-24")
+        );
+        assert_eq!(with(&mut meeting, &["Orange category"]), Some("category-1"));
+        assert_eq!(with(&mut meeting, &["Gone"]), None);
+        assert_eq!(with(&mut meeting, &["Odd"]), None);
+        assert_eq!(with(&mut meeting, &[]), None);
     }
 }

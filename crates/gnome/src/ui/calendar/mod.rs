@@ -56,6 +56,9 @@ struct State {
     reminders: calendar::Reminders,
     /// The grid scrolls to the morning (or now) once per shown range.
     scrolled_for: Option<(Span, NaiveDate)>,
+    /// Outlook category names to color presets, read once.
+    categories: std::collections::HashMap<String, u8>,
+    categories_asked: bool,
 }
 
 pub struct CalendarUi {
@@ -318,6 +321,8 @@ impl CalendarUi {
                 agenda_request: 0,
                 reminders: calendar::Reminders::default(),
                 scrolled_for: None,
+                categories: std::collections::HashMap::new(),
+                categories_asked: false,
             }),
             shown: Cell::new(false),
             available: Cell::new(true),
@@ -388,6 +393,29 @@ impl CalendarUi {
     pub fn refresh(self: &Rc<Self>) {
         self.refresh_agenda();
         self.show_range(true);
+        let asked = std::mem::replace(&mut self.state.borrow_mut().categories_asked, true);
+        if !asked {
+            let this = self.clone();
+            glib::spawn_future_local(async move {
+                let categories = this.context.backend.category_presets().await;
+                if categories.is_empty() {
+                    return;
+                }
+                this.state.borrow_mut().categories = categories;
+                this.draw();
+                this.draw_agenda();
+            });
+        }
+    }
+
+    /// The style classes of a meeting: how it shows you, and its Outlook category color.
+    fn classes(&self, event: &CalendarEvent, base: &'static str) -> Vec<&'static str> {
+        let mut classes = look_classes(event, base);
+        classes.extend(calendar::category_class(
+            event,
+            &self.state.borrow().categories,
+        ));
+        classes
     }
 
     fn add_actions(self: &Rc<Self>) {
@@ -894,7 +922,7 @@ impl CalendarUi {
                     .build(),
             )
             .tooltip_text(tooltip(event))
-            .css_classes(look_classes(event, "calendar-month-event"))
+            .css_classes(self.classes(event, "calendar-month-event"))
             .build();
         self.open_on_click(&button, event);
         button
@@ -928,7 +956,7 @@ impl CalendarUi {
             .child(&label)
             .tooltip_text(tooltip(event))
             .overflow(gtk::Overflow::Hidden)
-            .css_classes(look_classes(event, "calendar-event"))
+            .css_classes(self.classes(event, "calendar-event"))
             .build();
         if event.end <= Utc::now() {
             button.add_css_class("past");
@@ -997,6 +1025,21 @@ impl CalendarUi {
             .subtitle_lines(1)
             .activatable(true)
             .build();
+        // Its Outlook category color, as a bar like the grid's; an empty one keeps the rows'
+        // titles in line.
+        let categories = &self.state.borrow().categories;
+        if !categories.is_empty() {
+            let class = calendar::category_class(event, categories).unwrap_or("no-category");
+            row.add_prefix(
+                &gtk::Box::builder()
+                    .width_request(4)
+                    .margin_top(10)
+                    .margin_bottom(10)
+                    .accessible_role(gtk::AccessibleRole::Presentation)
+                    .css_classes(["calendar-category", class])
+                    .build(),
+            );
+        }
         if calendar::join_available(event, now) {
             let join = gtk::Button::builder()
                 .label("Join")

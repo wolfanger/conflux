@@ -293,7 +293,9 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   opens, with Back to the month) and the meetings of the next seven days with Join from five
   minutes before the start; Day, Work week, Week and Month views with
   overlapping meetings side by side, all-day events as bars, the now line, busy, tentative, free
-  and out of office looks; a meeting's details with Join, Copy join info, Chat with
+  and out of office looks; meetings in the color of their first Outlook category that has one
+  (the mailbox's master categories, read once), in the grid and as a bar in the agenda, as in
+  Rusty Teams and Teams; a meeting's details with Join, Copy join info, Chat with
   participants, Accept / Tentative / Decline, attendees and the description; delete or cancel
   your own; Forward a meeting someone else organizes (Forward Occurrence and Forward Series for
   one of a series), as in Rusty Teams: "Forward meeting" or "Forward series" finds people as New
