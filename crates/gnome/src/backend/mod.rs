@@ -88,7 +88,8 @@ pub enum Command {
         root_id: String,
     },
     /// The next older page of a conversation. `loaded`, when given, hears how many messages it
-    /// brought: none when it brought nothing new or failed; dropped when it could not be asked.
+    /// brought once it is read (none when it brought nothing new); dropped when it failed or
+    /// could not be asked.
     LoadOlder {
         conversation_id: String,
         loaded: Option<async_channel::Sender<usize>>,

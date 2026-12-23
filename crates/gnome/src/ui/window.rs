@@ -1076,7 +1076,7 @@ impl Window {
     }
 
     /// A chat reads older pages, one at a time, until the link's message (pending since `since`)
-    /// shows, the wait for it ends, or a page brings nothing new.
+    /// shows, the wait for it ends, or the chat has no older page left.
     fn page_to_link(self: &Rc<Self>, conversation_id: &str, since: std::time::Instant) {
         let (weak, conversation_id) = (Rc::downgrade(self), conversation_id.to_owned());
         glib::spawn_future_local(async move {
@@ -1090,7 +1090,8 @@ impl Window {
                     loaded: Some(sender),
                 });
                 drop(window);
-                let count = loaded.recv().await.unwrap_or(0);
+                // Unanswered when the page failed or no account is connected: paging stops.
+                let answered = loaded.recv().await.is_ok();
                 let Some(window) = weak.upgrade() else {
                     return;
                 };
@@ -1107,7 +1108,19 @@ impl Window {
                 if !waiting(&window) {
                     return;
                 }
-                if count == 0 {
+                // A page can bring nothing while older history is left (`load_older` walks a
+                // cycle of empty pages or drops a stale link): only the engine's end of the
+                // history stops paging.
+                let older_left = answered
+                    && window
+                        .context
+                        .backend
+                        .store
+                        .sync_state(&conversation_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|state| state.has_more);
+                if !older_left {
                     window.pending_link.replace(None);
                     window.toasts.add_toast(adw::Toast::new(MESSAGE_NOT_FOUND));
                     return;
@@ -1222,6 +1235,7 @@ impl Window {
             return;
         };
         self.marking_all.set(true);
+        self.sidebar.set_marking_all(true);
         action.set_enabled(false);
         let (done, finished) = async_channel::bounded(1);
         self.context.backend.send(Command::MarkAllRead {
@@ -1235,7 +1249,7 @@ impl Window {
             if let Some(window) = weak.upgrade() {
                 window.marking_all.set(false);
                 action.set_enabled(window.sidebar.shows_list());
-                window.sidebar.refresh();
+                window.sidebar.set_marking_all(false);
                 window.update_root();
             }
         });

@@ -253,6 +253,8 @@ pub struct Sidebar {
     end_check: Cell<Option<u32>>,
     /// A page of older chats was asked for and has not answered: scrolling asks no more.
     older_asked: Cell<bool>,
+    /// Mark All as Read runs: the list does not grow until it ends, so the end does not check.
+    marking_all: Cell<bool>,
     team_list: gtk::ListBox,
     teams: RefCell<Vec<TeamItem>>,
     team_rows: RefCell<Vec<TeamRow>>,
@@ -475,6 +477,7 @@ impl Sidebar {
             older: Cell::new((false, false)),
             end_check: Cell::new(None),
             older_asked: Cell::new(false),
+            marking_all: Cell::new(false),
             team_list,
             teams: RefCell::default(),
             team_rows: RefCell::default(),
@@ -1021,7 +1024,7 @@ impl Sidebar {
     /// while the list is not shown, one check at a time: asking while one waits makes it count
     /// its frames again.
     fn ask_if_end_shows(self: &Rc<Self>) {
-        if self.end_check.replace(Some(0)).is_some() {
+        if self.marking_all.get() || self.end_check.replace(Some(0)).is_some() {
             return;
         }
         let weak = Rc::downgrade(self);
@@ -1045,6 +1048,17 @@ impl Sidebar {
             }
             glib::ControlFlow::Break
         });
+    }
+
+    /// Mark All as Read starts or ends. The list reloads only when it ends, so a page of older
+    /// chats that comes meanwhile would leave the end near and ask for the next one, page after
+    /// page: the end checks once, after the reload at its end.
+    pub fn set_marking_all(self: &Rc<Self>, running: bool) {
+        self.marking_all.set(running);
+        if !running {
+            self.refresh();
+            self.ask_if_end_shows();
+        }
     }
 
     /// Builds every row again, e.g. after new pictures arrived (the row data is unchanged).

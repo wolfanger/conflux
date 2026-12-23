@@ -1397,18 +1397,14 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::LoadOlder {
             conversation_id,
             loaded,
-        } => {
-            let count = match engine.load_older(&conversation_id).await {
-                Ok(page) => page.len(),
-                Err(error) => {
-                    log::warn!("older messages not loaded: {error}");
-                    0
+        } => match engine.load_older(&conversation_id).await {
+            Ok(page) => {
+                if let Some(loaded) = loaded {
+                    let _ = loaded.try_send(page.len());
                 }
-            };
-            if let Some(loaded) = loaded {
-                let _ = loaded.try_send(count);
             }
-        }
+            Err(error) => log::warn!("older messages not loaded: {error}"),
+        },
         // The engine tells the list when the page starts and ends loading (`SidebarChanged`).
         Command::LoadOlderChats { done } => {
             if let Err(error) = engine.load_older_chats().await {
