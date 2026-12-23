@@ -10,6 +10,8 @@ use chatsvc::sounds::{CallTone, Ringtone};
 use gst::prelude::*;
 use gtk::glib;
 
+use super::ringer::SecondRinger;
+
 const FREEDESKTOP: &str = "/usr/share/sounds/freedesktop/stereo";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +122,18 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&partial, path)
 }
 
+const KEY_FIELDS: [&str; 3] = ["node.name", "device.name", "sink.name"];
+
+/// A sink's Pulse/PipeWire names, one of which WebRTC lists as the device key.
+fn device_keys(device: &gst::Device) -> Vec<String> {
+    device.properties().map_or_else(Vec::new, |properties| {
+        KEY_FIELDS
+            .iter()
+            .filter_map(|field| properties.get::<String>(*field).ok())
+            .collect()
+    })
+}
+
 /// The sink for a call speaker: the device key is the Pulse/PipeWire sink name or its
 /// description, as WebRTC lists them.
 fn sink_for(key: &str) -> Option<gst::Element> {
@@ -129,7 +143,7 @@ fn sink_for(key: &str) -> Option<gst::Element> {
         let found = monitor.devices().into_iter().find(|device| {
             device.display_name() == key
                 || device.properties().is_some_and(|properties| {
-                    ["node.name", "device.name", "sink.name"]
+                    KEY_FIELDS
                         .iter()
                         .any(|field| properties.get::<&str>(*field).ok() == Some(key))
                 })
@@ -156,24 +170,60 @@ impl Player {
         if !gst::INITIALIZED.load(std::sync::atomic::Ordering::SeqCst) {
             return None;
         }
+        let custom = match output {
+            DeviceChoice::Device(key) => sink_for(key),
+            DeviceChoice::SystemDefault => None,
+        };
+        let fall_back = custom.is_some();
+        Self::start(tone, custom, fall_back)
+    }
+
+    /// The ringtone on the secondary ringer too, as Rusty Teams' `play_second_ring`: nothing
+    /// plays when the call speaker is that device, or when it is not connected.
+    pub fn ring_also(ringer: &SecondRinger, output: &DeviceChoice) -> Option<Player> {
+        if !gst::INITIALIZED.load(std::sync::atomic::Ordering::SeqCst) || !ringer.apart_from(output)
+        {
+            return None;
+        }
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(Some("Audio/Sink"), None);
+        monitor.start().ok()?;
+        let found = ringer.find_in(monitor.devices(), |device| SecondRinger {
+            id: device_keys(device)
+                .into_iter()
+                .find(|key| *key == ringer.id)
+                .unwrap_or_default(),
+            name: device.display_name().to_string(),
+        });
+        monitor.stop();
+        let Some(device) = found else {
+            log::info!("secondary ringer is not connected");
+            return None;
+        };
+        let is_default = device
+            .properties()
+            .is_some_and(|properties| properties.get::<bool>("is-default").unwrap_or(false));
+        if *output == DeviceChoice::SystemDefault && is_default {
+            return None;
+        }
+        Self::start(Tone::Ringtone, device.create_element(None).ok(), false)
+    }
+
+    /// `fall_back`: the chosen speaker failing plays on the default one instead.
+    fn start(tone: Tone, sink: Option<gst::Element>, fall_back: bool) -> Option<Player> {
         let path = tone.path()?;
         let uri = glib::filename_to_uri(&path, None).ok()?;
         let playbin = gst::ElementFactory::make("playbin")
             .property("uri", uri.as_str())
             .build()
             .ok()?;
-        let custom = match output {
-            DeviceChoice::Device(key) => sink_for(key),
-            DeviceChoice::SystemDefault => None,
-        };
-        let has_custom = custom.is_some();
-        if let Some(sink) = custom {
+        if let Some(sink) = sink {
             playbin.set_property("audio-sink", &sink);
         }
         let bus = playbin.bus()?;
         let weak = playbin.downgrade();
         let looped = tone.looped();
-        let retried = std::cell::Cell::new(!has_custom);
+        let retried = std::cell::Cell::new(!fall_back);
         let watch = bus
             .add_watch_local(move |_, message| {
                 let Some(playbin) = weak.upgrade() else {

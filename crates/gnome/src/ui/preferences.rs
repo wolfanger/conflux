@@ -431,8 +431,10 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         let calls = calls.clone();
         DeviceRow::new("Microphone", move |choice| calls.set_input(choice))
     };
+    let ringer = RingerRow::new(calls);
     let empty = calling::DeviceLists::default();
     speaker.fill(empty.output_entries(), &DeviceChoice::SystemDefault);
+    ringer.fill(&empty.output_entries());
     microphone.fill(empty.input_entries(), &DeviceChoice::SystemDefault);
     let test_call = adw::ButtonRow::builder()
         .title("Make a Test Call")
@@ -446,6 +448,7 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         .title("Audio Devices")
         .build();
     audio.add(&speaker.row);
+    audio.add(&ringer.row);
     audio.add(&microphone.row);
     audio.add(&test_call);
 
@@ -543,9 +546,57 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     glib::spawn_future_local(async move {
         let lists = service.devices().await;
         speaker.fill(lists.output_entries(), &calls.output());
+        ringer.fill(&lists.output_entries());
         microphone.fill(lists.input_entries(), &calls.input());
         let cameras = service.cameras().await;
         camera.fill(calling::camera::camera_entries(&cameras), &calls.camera());
     });
     page
+}
+
+/// Rusty Teams' "Secondary ringer": a speaker that also plays the ringtone on incoming calls.
+struct RingerRow {
+    row: adw::ComboRow,
+    calls: Rc<CallUi>,
+    options: Rc<RefCell<Vec<crate::calls::ringer::RingerOption>>>,
+    filling: Rc<Cell<bool>>,
+}
+
+impl RingerRow {
+    fn new(calls: &Rc<CallUi>) -> RingerRow {
+        let this = RingerRow {
+            row: adw::ComboRow::builder()
+                .title(crate::calls::ringer::TITLE)
+                .subtitle(crate::calls::ringer::DETAIL)
+                .build(),
+            calls: calls.clone(),
+            options: Rc::default(),
+            filling: Rc::default(),
+        };
+        let (calls, options, filling) = (calls.clone(), this.options.clone(), this.filling.clone());
+        this.row.connect_selected_notify(move |row| {
+            if filling.get() {
+                return;
+            }
+            let picked = options
+                .borrow()
+                .get(row.selected() as usize)
+                .map(|option| option.ringer.clone());
+            if let Some(ringer) = picked {
+                calls.set_second_ringer(ringer.as_ref());
+            }
+        });
+        this
+    }
+
+    fn fill(&self, outputs: &[calling::DeviceEntry]) {
+        let options = crate::calls::ringer::options(outputs, self.calls.second_ringer());
+        self.filling.set(true);
+        let labels: Vec<&str> = options.iter().map(|option| option.label.as_str()).collect();
+        self.row.set_model(Some(&gtk::StringList::new(&labels)));
+        let chosen = options.iter().position(|option| option.chosen).unwrap_or(0);
+        self.row.set_selected(chosen as u32);
+        *self.options.borrow_mut() = options;
+        self.filling.set(false);
+    }
 }

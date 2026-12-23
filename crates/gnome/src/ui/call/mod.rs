@@ -67,6 +67,8 @@ pub struct CallUi {
     held: RefCell<Option<Rc<CallWindow>>>,
     rings: RefCell<Vec<Ring>>,
     ringtone: RefCell<Option<Player>>,
+    /// The ringtone on the secondary ringer, with `ringtone`.
+    second_ringtone: RefCell<Option<Player>>,
     /// The last one-shot tone, kept until the next one.
     tone: RefCell<Option<Player>>,
     ring_ticker: RefCell<Option<glib::SourceId>>,
@@ -99,6 +101,7 @@ impl CallUi {
             held: RefCell::default(),
             rings: RefCell::default(),
             ringtone: RefCell::default(),
+            second_ringtone: RefCell::default(),
             tone: RefCell::default(),
             ring_ticker: RefCell::default(),
             toast: RefCell::default(),
@@ -612,6 +615,14 @@ impl CallUi {
         }
     }
 
+    pub fn second_ringer(&self) -> Option<calls::ringer::SecondRinger> {
+        calls::ringer::load(self.store())
+    }
+
+    pub fn set_second_ringer(&self, ringer: Option<&calls::ringer::SecondRinger>) {
+        calls::ringer::save(self.store(), ringer);
+    }
+
     pub fn set_output(&self, choice: DeviceChoice) {
         calls::save_device(self.store(), OUTPUT_KEY, &choice);
         if let Some(call) = self.current.borrow().as_ref() {
@@ -686,7 +697,10 @@ impl CallUi {
             window,
         });
         if self.ringtone.borrow().is_none() {
-            *self.ringtone.borrow_mut() = Player::play(Tone::Ringtone, &self.output());
+            let output = self.output();
+            *self.ringtone.borrow_mut() = Player::play(Tone::Ringtone, &output);
+            *self.second_ringtone.borrow_mut() = calls::ringer::load(self.store())
+                .and_then(|ringer| Player::ring_also(&ringer, &output));
         }
         self.start_ring_ticker();
     }
@@ -757,6 +771,7 @@ impl CallUi {
             .withdraw_notification(&ring_notification_id(ring_id));
         if empty {
             self.ringtone.borrow_mut().take();
+            self.second_ringtone.borrow_mut().take();
         }
         if state.is_missed() {
             let notification = gio::Notification::new(CALL_MISSED);

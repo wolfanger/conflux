@@ -167,7 +167,10 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
     suppression, automatic mic sensitivity and music mode; speaker menu next to it
   - incoming calls ring with Teams' ringtone, a ring window and a notification with Decline and
     Accept (Ctrl+Shift+D / Ctrl+Shift+S); a missed call leaves a notification
-  - ringtone, ringback and end tones play on the speaker chosen for calls
+  - ringtone, ringback and end tones play on the speaker chosen for calls. Preferences ›
+    Devices › Secondary ringer (Rusty Teams' words) picks another speaker that also plays the
+    ringtone: not when the call speaker is that device, nor while it is not connected (the
+    choice stays, "(not connected)"); found by its name when the system gives it a new id
 - Video: the Video call button (Alt+Shift+V), camera on and off (Ctrl+Shift+O) with the camera
   picked on the camera button's arrow, video in the people's tiles, your own video in the corner,
   and Audio or Video to answer a video call (Ctrl+Shift+S / Ctrl+Shift+A)

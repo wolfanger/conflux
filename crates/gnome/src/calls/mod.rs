@@ -7,6 +7,7 @@ pub mod demo;
 pub mod effects;
 pub mod launcher;
 pub mod meeting;
+pub mod ringer;
 pub mod sounds;
 
 use std::sync::Arc;
