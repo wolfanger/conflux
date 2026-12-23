@@ -1102,7 +1102,13 @@ impl Conversation {
             .backend
             .store
             .messages_by_id(&target.id, message_ids)
-            .map(|found| found.into_values().collect())
+            // In the conversation's order, which messages sent at the same time keep.
+            .map(|mut found| {
+                message_ids
+                    .iter()
+                    .filter_map(|id| found.remove(id))
+                    .collect()
+            })
             .unwrap_or_default();
         let Some(source) = super::forward::source(&target.id, records, chrono::Local::now()) else {
             return;

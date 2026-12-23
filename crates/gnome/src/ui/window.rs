@@ -688,9 +688,7 @@ impl Window {
                 }
                 self.show_typing();
             }
-            Event::Failed(text) => {
-                self.toasts.add_toast(adw::Toast::new(&text));
-            }
+            Event::Failed(text) => self.toast(&text),
             Event::ChatCreated(id) => {
                 if self.content_stack.visible_child_name().as_deref() == Some("new-chat") {
                     self.open_id(&id);

@@ -199,7 +199,8 @@ pub fn block_reason(
 }
 
 /// The messages to forward from the cached records, as Rusty Teams' `request_forward_messages`:
-/// deleted ones left out, oldest first, at most 5. `None` when nothing is left.
+/// deleted ones left out, oldest first, at most 5. `records` come in the conversation's order,
+/// which messages sent at the same time keep. `None` when nothing is left.
 pub fn source(
     conversation_id: &str,
     mut records: Vec<MessageRecord>,
@@ -943,6 +944,19 @@ mod tests {
         );
         // Nothing left to forward.
         assert_eq!(super::source("chat", vec![deleted], now), None);
+    }
+
+    #[test]
+    fn messages_sent_at_the_same_time_keep_the_conversation_order() {
+        let now = Local.with_ymd_and_hms(2026, 12, 14, 18, 0, 0).unwrap();
+        let records = vec![
+            record("m9", 2, ""),
+            record("m3", 1, ""),
+            record("m7", 1, ""),
+            record("m1", 1, ""),
+        ];
+        let source = source("chat", records, now).unwrap();
+        assert_eq!(source.message_ids(), ["m3", "m7", "m1", "m9"]);
     }
 
     #[test]
