@@ -232,13 +232,16 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
     let tasks = Tasks::default();
     let (commands, receiver) = mpsc::unbounded_channel();
     let (session_tx, session_rx) = watch::channel(None);
+    let without_device = super::personal::WithoutDevice::default();
     let connected = {
         let (store, events, tasks) = (store.clone(), events.clone(), tasks.clone());
+        let without_device = without_device.clone();
         move |session: Session| {
             tasks.spawn(super::personal::presence_loop(
                 session.clone(),
                 store,
                 events,
+                without_device,
             ));
             let _ = session_tx.send(Some(session));
         }
@@ -250,7 +253,6 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         events.clone(),
         connected,
     ));
-    let without_device = super::personal::WithoutDevice::default();
     tasks.spawn(super::personal::handle_commands(
         receiver,
         session_rx.clone(),

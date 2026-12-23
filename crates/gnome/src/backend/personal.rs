@@ -98,7 +98,12 @@ impl Personal {
 
 /// Follows other people's presence over the personal realtime socket (Rusty Teams'
 /// `start_personal_realtime`); a start that fails is tried again, waiting longer each time.
-pub(super) async fn presence_loop(session: Session, store: Arc<Store>, events: EventSender) {
+pub(super) async fn presence_loop(
+    session: Session,
+    store: Arc<Store>,
+    events: EventSender,
+    without_device: WithoutDevice,
+) {
     let mut failed_starts = 0u32;
     loop {
         match Realtime::start_with(&session, RealtimeConfig::personal()).await {
@@ -106,6 +111,9 @@ pub(super) async fn presence_loop(session: Session, store: Arc<Store>, events: E
                 failed_starts = 0;
                 while let Some(event) = realtime.recv().await {
                     if let RealtimeEvent::Presence(updates) = event {
+                        if let Ok(mut people) = without_device.lock() {
+                            note_updates(&mut people, &updates);
+                        }
                         let rows =
                             presence_rows(updates.into_iter().map(|update| {
                                 (update.user_id, update.availability, update.activity)
@@ -133,6 +141,17 @@ fn note_devices(without_device: &mut HashSet<String>, found: &[chatsvc::presence
             without_device.insert(presence.user_id.clone());
         } else {
             without_device.remove(&presence.user_id);
+        }
+    }
+}
+
+/// Takes off whoever a realtime update reports other than Offline: they have a device now, so
+/// their dot shows when they go Offline again. The one lookup a session makes would not.
+/// An Offline update names no device, so the lookup's note stays for it.
+fn note_updates(without_device: &mut HashSet<String>, updates: &[chatsvc::PresenceUpdate]) {
+    for update in updates {
+        if update.availability != "Offline" {
+            without_device.remove(&update.user_id);
         }
     }
 }
@@ -970,6 +989,23 @@ mod tests {
             &[presence("never", "Offline", Some("Web"))],
         );
         assert!(without_device.is_empty());
+    }
+
+    #[test]
+    fn a_realtime_update_other_than_offline_shows_the_dot_again() {
+        let update = |user_id: &str, availability: &str| chatsvc::PresenceUpdate {
+            user_id: user_id.to_owned(),
+            availability: availability.to_owned(),
+            activity: None,
+        };
+        let mut without_device = HashSet::from(["ann".to_owned(), "bob".to_owned()]);
+        note_updates(&mut without_device, &[update("ann", "Offline")]);
+        assert_eq!(without_device.len(), 2);
+        note_updates(&mut without_device, &[update("ann", "Available")]);
+        assert_eq!(without_device, HashSet::from(["bob".to_owned()]));
+        // Offline later, with the device Teams now knows: the dot stays.
+        note_updates(&mut without_device, &[update("ann", "Offline")]);
+        assert_eq!(without_device, HashSet::from(["bob".to_owned()]));
     }
 
     #[test]
