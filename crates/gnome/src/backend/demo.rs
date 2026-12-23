@@ -1184,7 +1184,10 @@ fn seed_chats(store: &Store, context: TeamsContext) {
                 at(3, 14, 5),
                 "<p>Here are the slides from yesterday.</p>",
             ),
-            &[("Q4-Review.pptx", 3_250_000)],
+            &[
+                ("Q4-Review.pptx", 3_250_000),
+                ("Roadmap-sketch.png", 840_000),
+            ],
         ),
         message(
             "demo-chat-jonas",

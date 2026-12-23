@@ -44,6 +44,8 @@ pub(crate) const RENEWAL_WAIT: std::time::Duration = renewal_wait::WAIT;
 pub(crate) type Engine = teams_core::SyncEngine<graph::Graph>;
 pub(crate) type EngineWatch = watch::Receiver<Option<Arc<Engine>>>;
 
+/// How long a picture opened in the image viewer is kept.
+const PICTURE_KEEP: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 pub const META_USER_ID: &str = "me_user_id";
 pub const META_DISPLAY_NAME: &str = "me_display_name";
 
@@ -476,10 +478,31 @@ impl Backend {
         }
     }
 
+    /// Where picture files go to be opened in the image viewer: the account's data folder,
+    /// the demo's temp folder. Those from a week ago and more are removed first: the viewer may
+    /// still have a newer one open.
+    pub fn picture_directory(&self) -> std::path::PathBuf {
+        let directory = if self.demo {
+            std::env::temp_dir().join(format!("{}-demo-pictures", crate::paths::scope()))
+        } else {
+            crate::paths::data_dir().join("opened-pictures")
+        };
+        crate::files::remove_older(&directory, PICTURE_KEEP, std::time::SystemTime::now());
+        directory
+    }
+
     /// Downloads a shared file into the downloads folder under a free name.
     pub fn download(&self, card: &teams_core::FileCard) -> async_channel::Receiver<DownloadEvent> {
+        self.download_to(card, self.downloads_directory())
+    }
+
+    /// Downloads a shared file into `directory` under a free name.
+    pub fn download_to(
+        &self,
+        card: &teams_core::FileCard,
+        directory: std::path::PathBuf,
+    ) -> async_channel::Receiver<DownloadEvent> {
         let (sender, receiver) = async_channel::unbounded();
-        let directory = self.downloads_directory();
         let (name, url, demo) = (card.name.clone(), card.open_url.clone(), self.demo);
         let engine = self
             .engine

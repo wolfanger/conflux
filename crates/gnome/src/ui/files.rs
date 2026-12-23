@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use teams_core::{DriveEntry, FileCard, ImageRef};
+use teams_core::{DriveEntry, FileCard, FileKind, ImageRef};
 
 use super::Ctx;
 use crate::backend::DownloadEvent;
@@ -25,6 +25,7 @@ const IMAGE_DEFAULT: (i32, i32) = (320, 180);
 const FILE_CARD_WIDTH: i32 = 280;
 /// A link of a kind that is not opened (`open_link`); own text.
 const LINK_REFUSED: &str = "This link can't be opened";
+const PICTURE_FAILED: &str = "The picture could not be opened";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum State {
@@ -40,32 +41,43 @@ struct Watch {
     /// What the label says before any download.
     idle: String,
     tip: glib::WeakRef<gtk::Widget>,
-    /// A click opens the file in the browser rather than downloading it (`activate`).
-    opens: bool,
+    /// A click opens the file in the browser or the image viewer rather than downloading it
+    /// (`activate`): what the click does.
+    opens: Option<&'static str>,
 }
+
+const OPEN_IN_BROWSER: &str = "Open in Browser";
+const OPEN_IN_VIEWER: &str = "Open in Image Viewer";
 
 impl Watch {
     fn show(&self, state: Option<&State>) {
         let (Some(label), Some(tip)) = (self.label.upgrade(), self.tip.upgrade()) else {
             return;
         };
-        let (text, tooltip) = match state {
-            None if self.opens => (self.idle.clone(), "Open in Browser".to_owned()),
-            None => (self.idle.clone(), "Download".to_owned()),
-            Some(State::Saving(percent)) if self.opens => (
+        let (text, tooltip) = match (state, self.opens) {
+            (None, Some(opens)) => (self.idle.clone(), opens.to_owned()),
+            (None, None) => (self.idle.clone(), "Download".to_owned()),
+            (Some(State::Saving(percent)), Some(opens)) => (
                 format!("Saving {percent} %"),
-                format!("Open in Browser (saving {percent} %)"),
+                format!("{opens} (saving {percent} %)"),
             ),
-            Some(State::Saving(percent)) => (format!("Saving {percent} %"), "Saving".to_owned()),
-            Some(State::Saved(path)) => (
+            (Some(State::Saving(percent)), None) => {
+                (format!("Saving {percent} %"), "Saving".to_owned())
+            }
+            // A saved picture still opens in the viewer.
+            (Some(State::Saved(path)), Some(OPEN_IN_VIEWER)) => (
+                "Saved".to_owned(),
+                format!("{OPEN_IN_VIEWER} (saved to {})", path.display()),
+            ),
+            (Some(State::Saved(path)), _) => (
                 "Show in folder".to_owned(),
                 format!("Show in folder: {}", path.display()),
             ),
-            Some(State::Failed(reason)) if self.opens => (
+            (Some(State::Failed(reason)), Some(opens)) => (
                 "Save failed".to_owned(),
-                format!("Open in Browser (save failed: {reason})"),
+                format!("{opens} (save failed: {reason})"),
             ),
-            Some(State::Failed(reason)) => (
+            (Some(State::Failed(reason)), None) => (
                 "Save failed".to_owned(),
                 format!("Save failed: {reason}. Click to retry"),
             ),
@@ -118,7 +130,11 @@ impl Downloads {
             label: label.downgrade(),
             idle,
             tip: tip.upcast_ref::<gtk::Widget>().downgrade(),
-            opens: office_url(card).is_some(),
+            opens: if card.kind == FileKind::Image {
+                Some(OPEN_IN_VIEWER)
+            } else {
+                office_url(card).map(|_| OPEN_IN_BROWSER)
+            },
         };
         watch.show(self.state(&card.open_url).as_ref());
         let mut watches = self.watches.borrow_mut();
@@ -225,14 +241,27 @@ fn browser_url(card: &FileCard) -> String {
 /// there. Loop components open in the browser, and so do Office documents with an Office for the
 /// web link, also while one downloads from the menu: Teams opens those in its own Office viewer,
 /// which Conflux does not have.
+/// `download` fetches the file into the folder it is given.
 fn activate(
     context: &Ctx,
     widget: &impl IsA<gtk::Widget>,
     card: &FileCard,
-    download: impl FnOnce() -> async_channel::Receiver<DownloadEvent>,
+    download: impl FnOnce(PathBuf) -> async_channel::Receiver<DownloadEvent>,
 ) {
     if !downloads(context, card) {
         open_in_browser(widget, &browser_url(card));
+        return;
+    }
+    // A picture opens in the image viewer, as in Rusty Teams (#972): fetched again on every
+    // click, into the account's picture folder rather than Downloads.
+    if card.kind == FileKind::Image {
+        if context.backend.demo {
+            if let Some(path) = demo_picture(&card.name) {
+                open_picture(widget, &path);
+            }
+        } else {
+            view_picture(widget, download(context.backend.picture_directory()));
+        }
         return;
     }
     let office = office_url(card);
@@ -240,8 +269,36 @@ fn activate(
         (Some(State::Saved(path)), _) if path.exists() => show_in_folder(widget, &path),
         (_, Some(url)) => open_in_browser(widget, &url),
         (Some(State::Saving(_)), None) => {}
-        (_, None) => start_download(context, &card.open_url, download()),
+        (_, None) => start_download(
+            context,
+            &card.open_url,
+            download(context.backend.downloads_directory()),
+        ),
     }
+}
+
+/// Opens the picture once it is in, or says it could not be fetched.
+fn view_picture(widget: &impl IsA<gtk::Widget>, events: async_channel::Receiver<DownloadEvent>) {
+    let widget = widget.upcast_ref::<gtk::Widget>().downgrade();
+    glib::spawn_future_local(async move {
+        let outcome = loop {
+            match events.recv().await {
+                Ok(DownloadEvent::Progress(_)) => {}
+                Ok(DownloadEvent::Done(outcome)) => break outcome,
+                Err(_) => break Err("the download stopped".to_owned()),
+            }
+        };
+        let Some(widget) = widget.upgrade() else {
+            return;
+        };
+        match outcome {
+            Ok(path) => open_picture(&widget, &path),
+            Err(reason) => {
+                log::warn!("picture not fetched: {reason}");
+                toast_near(&widget, PICTURE_FAILED);
+            }
+        }
+    });
 }
 
 /// A menu's Download: `download` starts it unless the file at `url` is being saved already.
@@ -258,9 +315,11 @@ fn download_item(
     })
 }
 
-/// Download in the menu of a message's file when a click opens it in the browser instead.
+/// Download in the menu of a message's file when a click opens it in the browser or the image
+/// viewer instead.
 fn menu_download(context: &Ctx, card: &FileCard) -> Option<Box<dyn Fn()>> {
-    (downloads(context, card) && office_url(card).is_some()).then(|| {
+    let elsewhere = office_url(card).is_some() || card.kind == FileKind::Image;
+    (downloads(context, card) && elsewhere).then(|| {
         let (backend, file) = (context.backend.clone(), card.clone());
         download_item(context, &card.open_url, move || backend.download(&file))
     })
@@ -356,12 +415,14 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
     if downloads(context, card) {
         context.downloads.watch(card, &detail, description, &main);
     } else {
-        main.set_tooltip_text(Some("Open in Browser"));
+        main.set_tooltip_text(Some(OPEN_IN_BROWSER));
     }
     {
         let (context, card) = (context.clone(), card.clone());
         main.connect_clicked(move |button| {
-            activate(&context, button, &card, || context.backend.download(&card))
+            activate(&context, button, &card, |directory| {
+                context.backend.download_to(&card, directory)
+            })
         });
     }
     let card_box = gtk::Box::builder()
@@ -399,13 +460,10 @@ fn shown_size(image: &ImageRef) -> (i32, i32) {
 }
 
 /// The demo's pictures: a made-up whiteboard, drawn once into the temp folder.
-fn demo_picture(image: &ImageRef) -> Option<PathBuf> {
+fn demo_picture(id: &str) -> Option<PathBuf> {
     let directory = std::env::temp_dir().join(format!("{}-demo-images", crate::paths::scope()));
     std::fs::create_dir_all(&directory).ok()?;
-    let path = directory.join(format!(
-        "whiteboard-{}.png",
-        files::safe_file_name(&image.id)
-    ));
+    let path = directory.join(format!("whiteboard-{}.png", files::safe_file_name(id)));
     if path.exists() {
         return Some(path);
     }
@@ -620,7 +678,7 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
     let weak = button.downgrade();
     glib::spawn_future_local(async move {
         let file = if context.backend.demo {
-            demo_picture(&image)
+            demo_picture(&image.id)
         } else {
             context.backend.image_file(&image).await
         };
@@ -632,7 +690,7 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
                 picture.set_filename(Some(&file));
                 stack.set_visible_child_name("picture");
                 button.set_sensitive(true);
-                button.set_tooltip_text(Some("Open in Image Viewer"));
+                button.set_tooltip_text(Some(OPEN_IN_VIEWER));
                 *path.borrow_mut() = Some(file);
             }
             None => button.set_visible(false),
@@ -940,7 +998,7 @@ pub(super) fn shared_row(
                 row.add_suffix(&state);
                 context.downloads.watch(card, &state, String::new(), &row);
             } else {
-                row.set_tooltip_text(Some("Open in Browser"));
+                row.set_tooltip_text(Some(OPEN_IN_BROWSER));
             }
             let menu = link_menu(
                 &row,
@@ -950,12 +1008,14 @@ pub(super) fn shared_row(
             );
             let (context, card) = (context.clone(), card.clone());
             row.connect_activated(move |row| {
-                activate(&context, row, &card, || context.backend.download(&card))
+                activate(&context, row, &card, |directory| {
+                    context.backend.download_to(&card, directory)
+                })
             });
             row.add_suffix(&menu);
         }
         files::Content::Link(url) => {
-            row.set_tooltip_text(Some("Open in Browser"));
+            row.set_tooltip_text(Some(OPEN_IN_BROWSER));
             row.add_suffix(&link_menu(&row, url, url, None));
             let url = url.clone();
             row.connect_activated(move |row| open_in_browser(row, &url));
@@ -995,15 +1055,17 @@ pub(super) fn library_file_row(
         row.add_suffix(&state);
         context.downloads.watch(&card, &state, String::new(), row);
     } else {
-        row.set_tooltip_text(Some("Open in Browser"));
+        row.set_tooltip_text(Some(OPEN_IN_BROWSER));
     }
     {
         let (context, card, entry) = (context.clone(), card.clone(), entry.clone());
         row.connect_activated(move |row| {
-            activate(&context, row, &card, || {
-                context
-                    .backend
-                    .download_library(&entry, retry_at(&context, &entry, listed_at))
+            activate(&context, row, &card, |directory| {
+                context.backend.download_library_to(
+                    &entry,
+                    retry_at(&context, &entry, listed_at),
+                    directory,
+                )
             })
         });
     }

@@ -62,7 +62,10 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   message not available" when Teams no longer has it. Copy Text takes the original too
 - Pictures in messages (click opens the image viewer) and file cards: a click downloads into
   Downloads with progress, the next click shows it in its folder; Open in browser and Copy link.
-  Loop components open in the browser. Office documents (Word, Excel, PowerPoint, OneNote, Visio)
+  Loop components open in the browser. Picture files (PNG, JPEG, GIF, WebP and the other image
+  kinds), here, in the Shared dialog and in a channel's library, open in the image viewer, as
+  in Rusty Teams: a click fetches the file into `opened-pictures` in the account's folder (kept
+  for a week) rather than Downloads, which their menu's Download still offers. Office documents (Word, Excel, PowerPoint, OneNote, Visio)
   open in Office for the web, here and in the Shared dialog and a channel's library: a click
   and Open in Browser open them there (Teams opens them in its own Office viewer, which Conflux
   does not have), Download is in their menu. A file link on SharePoint or OneDrive for work or

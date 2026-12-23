@@ -114,8 +114,17 @@ impl Backend {
         entry: &DriveEntry,
         listed_at: Option<SystemTime>,
     ) -> async_channel::Receiver<DownloadEvent> {
+        self.download_library_to(entry, listed_at, self.downloads_directory())
+    }
+
+    /// Like [`Self::download_library`], into `directory`.
+    pub fn download_library_to(
+        &self,
+        entry: &DriveEntry,
+        listed_at: Option<SystemTime>,
+        directory: std::path::PathBuf,
+    ) -> async_channel::Receiver<DownloadEvent> {
         let (sender, receiver) = async_channel::unbounded();
-        let directory = self.downloads_directory();
         let file = crate::files::library_file(entry, listed_at, SystemTime::now());
         let (demo, engine) = (self.demo, self.live_engine());
         crate::runtime::spawn(async move {

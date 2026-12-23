@@ -121,6 +121,22 @@ pub fn description(card: &FileCard) -> String {
 }
 
 /// Loop components live in the browser only; everything else can be downloaded.
+/// Removes the files in `directory` last changed `keep` or longer before `now`.
+pub fn remove_older(directory: &Path, keep: Duration, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|changed| now.duration_since(changed).is_ok_and(|age| age >= keep));
+        if old && entry.path().is_file() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 pub fn downloadable(card: &FileCard) -> bool {
     card.kind != FileKind::Loop
 }
@@ -1080,5 +1096,25 @@ mod tests {
         ] {
             assert_eq!(folder_name_problem(good), None, "{good:?}");
         }
+    }
+
+    #[test]
+    fn only_files_older_than_the_wait_are_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let write = |name: &str, age: Duration| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, b"picture").unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(now - age).unwrap();
+            path
+        };
+        let week = Duration::from_secs(7 * 24 * 3600);
+        let old = write("old.png", week + Duration::from_secs(60));
+        let new = write("new.png", Duration::from_secs(60));
+        remove_older(folder.path(), week, now);
+        assert!(!old.exists());
+        assert!(new.exists());
+        remove_older(&folder.path().join("missing"), week, now);
     }
 }
