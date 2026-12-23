@@ -440,6 +440,41 @@ pub fn hour_label(hour: u32) -> String {
     format!("{hour:02}:00")
 }
 
+/// Rusty Teams' `calendar.forward.*` texts.
+pub const FORWARD_TITLE: &str = "Forward meeting";
+pub const FORWARD_SERIES_TITLE: &str = "Forward series";
+pub const FORWARD_NOTE: &str = "Add a note (optional)";
+pub const FORWARD_NO_PEOPLE: &str = "Add at least one person.";
+
+/// Rusty Teams' `can_forward`: an Outlook meeting someone else organizes, not cancelled.
+pub fn can_forward(event: &CalendarEvent) -> bool {
+    event.source == chatsvc::CalendarSource::Outlook
+        && event.response != ResponseType::Organizer
+        && !event.cancelled
+}
+
+/// The Forward buttons of a meeting's details, each with whether it forwards the series:
+/// Forward, or for an occurrence of a series Forward Occurrence and Forward Series, as Rusty
+/// Teams' details.
+pub fn forward_choices(event: &CalendarEvent) -> Vec<(&'static str, bool)> {
+    if !can_forward(event) {
+        Vec::new()
+    } else if event.series_master_id.is_some() {
+        vec![("Forward Occurrence", false), ("Forward Series", true)]
+    } else {
+        vec![("Forward", false)]
+    }
+}
+
+/// Rusty Teams' `forward_target`: the event id to forward, and the iCal UID that finds an
+/// occurrence again when Outlook no longer knows its id. A series goes by its master.
+pub fn forward_target(event: &CalendarEvent, series: bool) -> (String, Option<String>) {
+    match event.series_master_id.as_ref().filter(|_| series) {
+        Some(master) => (master.clone(), None),
+        None => (event.object_id.clone(), event.ical_uid.clone()),
+    }
+}
+
 pub fn subject(event: &CalendarEvent) -> String {
     let subject = if event.subject.trim().is_empty() {
         NO_TITLE
@@ -1158,5 +1193,39 @@ mod tests {
             time_label(&long, &Utc),
             "Tue 15 Dec 10:00 – Thu 17 Dec 00:00"
         );
+    }
+
+    #[test]
+    fn only_meetings_of_others_can_be_forwarded() {
+        let mut meeting = event("a", at(2026, 12, 21, 9, 0), 30);
+        assert_eq!(forward_choices(&meeting), vec![("Forward", false)]);
+        meeting.response = ResponseType::Organizer;
+        assert!(forward_choices(&meeting).is_empty());
+        meeting.response = ResponseType::Accepted;
+        meeting.cancelled = true;
+        assert!(!can_forward(&meeting));
+        meeting.cancelled = false;
+        meeting.source = chatsvc::CalendarSource::Google;
+        assert!(!can_forward(&meeting));
+    }
+
+    #[test]
+    fn an_occurrence_forwards_itself_or_its_series() {
+        let mut meeting = event("occurrence", at(2026, 12, 21, 9, 0), 30);
+        meeting.ical_uid = Some("uid".to_owned());
+        assert_eq!(
+            forward_target(&meeting, true),
+            ("occurrence".to_owned(), Some("uid".to_owned()))
+        );
+        meeting.series_master_id = Some("master".to_owned());
+        assert_eq!(
+            forward_choices(&meeting),
+            vec![("Forward Occurrence", false), ("Forward Series", true)]
+        );
+        assert_eq!(
+            forward_target(&meeting, false),
+            ("occurrence".to_owned(), Some("uid".to_owned()))
+        );
+        assert_eq!(forward_target(&meeting, true), ("master".to_owned(), None));
     }
 }

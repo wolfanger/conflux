@@ -277,6 +277,29 @@ fn fill(
         page.add(&group);
     }
 
+    // Meetings others organize go on to more people, as in Rusty Teams' details.
+    let choices = calendar::forward_choices(event);
+    if !choices.is_empty() {
+        let group = adw::PreferencesGroup::new();
+        let buttons = gtk::Box::builder().spacing(12).build();
+        for (label, series) in choices {
+            let button = gtk::Button::builder()
+                .label(label)
+                .css_classes(["pill"])
+                .build();
+            let (ui_weak, event_copy, dialog_copy) =
+                (Rc::downgrade(ui), event.clone(), dialog.downgrade());
+            button.connect_clicked(move |_| {
+                if let (Some(ui), Some(dialog)) = (ui_weak.upgrade(), dialog_copy.upgrade()) {
+                    super::forward::show(&ui, &dialog, &event_copy, series);
+                }
+            });
+            buttons.append(&button);
+        }
+        group.add(&buttons);
+        page.add(&group);
+    }
+
     // Your own entries and meetings: delete; for a meeting with people, Teams sends them the
     // cancellation. Invitations from others are declined instead.
     if event.response == ResponseType::Organizer {

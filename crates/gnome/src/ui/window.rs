@@ -391,7 +391,9 @@ impl Window {
             let weak = Rc::downgrade(&this);
             this.calendar.set_toast(move |text| {
                 if let Some(window) = weak.upgrade() {
-                    window.toasts.add_toast(adw::Toast::new(text));
+                    // Server words and names, as written.
+                    let toast = adw::Toast::builder().title(text).use_markup(false).build();
+                    window.toasts.add_toast(toast);
                 }
             });
             let weak = Rc::downgrade(&this);

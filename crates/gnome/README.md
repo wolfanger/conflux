@@ -292,7 +292,10 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   overlapping meetings side by side, all-day events as bars, the now line, busy, tentative, free
   and out of office looks; a meeting's details with Join, Copy join info, Chat with
   participants, Accept / Tentative / Decline, attendees and the description; delete or cancel
-  your own; New meeting (title, people from your chats or an email address, date, start, end,
+  your own; Forward a meeting someone else organizes (Forward Occurrence and Forward Series for
+  one of a series), as in Rusty Teams: "Forward meeting" or "Forward series" finds people as New
+  chat does, with "Add a note (optional)", and Outlook sends them the invitation (in the demo
+  nothing is sent; the Weekly sync is one of a series); New meeting (title, people from your chats or an email address, date, start, end,
   repeat, show as, details; always with a Teams link), also by clicking free time in the grid;
   Meet now. Meetings remind 5 minutes ahead and at the start with a notification that joins.
   The calendar is cached for the next start

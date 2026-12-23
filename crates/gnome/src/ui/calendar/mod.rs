@@ -5,6 +5,7 @@
 //! notification that joins.
 
 mod event;
+mod forward;
 mod new_meeting;
 
 use std::cell::{Cell, RefCell};

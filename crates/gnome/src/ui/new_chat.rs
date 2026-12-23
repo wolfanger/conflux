@@ -14,9 +14,9 @@ use super::Ctx;
 use super::composer::{Composer, Outgoing};
 use crate::backend::{Command, Found};
 
-const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
+pub(super) const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 const SUGGESTED_LIMIT: usize = 6;
-const RESULT_LIMIT: usize = 8;
+pub(super) const RESULT_LIMIT: usize = 8;
 
 /// Someone you can pick, and your 1:1 chat with them when there is one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub struct Pick {
 }
 
 /// People from your 1:1 chats, newest first.
-fn known_people(context: &Ctx) -> Vec<Pick> {
+pub(super) fn known_people(context: &Ctx) -> Vec<Pick> {
     let backend = &context.backend;
     let chats = backend.store.recent_chats(500).unwrap_or_default();
     crate::calls::transfer_candidates(&chats, backend.me().as_deref(), None)

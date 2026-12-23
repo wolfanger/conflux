@@ -10,7 +10,7 @@ use chatsvc::{Calendar, CalendarEvent, CreatedEvent, EventAttendee, Reply, Respo
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 
 use super::{Backend, Engine};
-use crate::calendar::{self, MeetingDraft};
+use crate::calendar::{self, Invitee, MeetingDraft};
 
 pub const LOAD_FAILED: &str = "We couldn't load your calendar.";
 pub const RESPONSE_FAILED: &str = "Could not send your response";
@@ -150,22 +150,7 @@ impl Backend {
         let engine = self.live_engine()?;
         crate::runtime::run(async move {
             let graph = engine.remote();
-            let mut attendees = Vec::with_capacity(draft.people.len());
-            for invitee in &draft.people {
-                let looked_up = match (&invitee.mail, &invitee.user_id) {
-                    (None, Some(user_id)) => graph.user_mail(user_id).await.ok().flatten(),
-                    _ => None,
-                };
-                let address = invitee
-                    .mail
-                    .clone()
-                    .or(looked_up)
-                    .ok_or_else(|| format!("No email address found for {}.", invitee.name))?;
-                attendees.push(chatsvc::Attendee {
-                    name: invitee.name.clone(),
-                    address,
-                });
-            }
+            let attendees = attendees(graph, &draft.people).await?;
             let time_zone_name = match graph.me().await {
                 Ok(me) => match me.mail.or(me.user_principal_name) {
                     Some(mail) => graph.time_zone_name(&mail).await.ok().flatten(),
@@ -176,6 +161,33 @@ impl Backend {
             let event = new_event(draft, time_zone_name, attendees);
             Calendar::new(graph.session())
                 .create_event(&event)
+                .await
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .unwrap_or_else(|| Err("The request was cancelled.".to_owned()))
+    }
+
+    /// Forwards a meeting someone else organizes to more people, with an optional note: the
+    /// occurrence, or its whole series. As Rusty Teams' `forward_event`; the demo forwards
+    /// nothing.
+    pub async fn forward_event(
+        &self,
+        event: &CalendarEvent,
+        series: bool,
+        people: Vec<Invitee>,
+        comment: String,
+    ) -> Result<(), String> {
+        if self.demo {
+            return Ok(());
+        }
+        let engine = self.live_engine()?;
+        let (event_id, ical_uid) = calendar::forward_target(event, series);
+        crate::runtime::run(async move {
+            let graph = engine.remote();
+            let recipients = attendees(graph, &people).await?;
+            Calendar::new(graph.session())
+                .forward(&event_id, ical_uid.as_deref(), &recipients, &comment)
                 .await
                 .map_err(|error| error.to_string())
         })
@@ -318,6 +330,8 @@ fn demo_near(anchor: DateTime<Utc>) -> Vec<CalendarEvent> {
     };
     let mut sync = near("sync", "Weekly sync", 3, 30, MEI, ResponseType::Accepted);
     sync.thread_id = Some("demo-chat-sync".to_owned());
+    sync.series = true;
+    sync.series_master_id = Some("demo-sync-series".to_owned());
     vec![
         sync,
         near(
@@ -528,6 +542,31 @@ fn demo_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
 /// and a repeating meeting repeats on the wrong days. `day_shift`: how many days the mailbox
 /// date is ahead of the picked one, so Monday to Friday stays the picked weekdays. A zone that
 /// neither table knows is left out: the times then go in UTC, which keeps the moment.
+/// The people's addresses, looked up when only the person is known, as Rusty Teams'
+/// `attendee_for`.
+async fn attendees(
+    graph: &graph::Graph,
+    people: &[Invitee],
+) -> Result<Vec<chatsvc::Attendee>, String> {
+    let mut attendees = Vec::with_capacity(people.len());
+    for invitee in people {
+        let looked_up = match (&invitee.mail, &invitee.user_id) {
+            (None, Some(user_id)) => graph.user_mail(user_id).await.ok().flatten(),
+            _ => None,
+        };
+        let address = invitee
+            .mail
+            .clone()
+            .or(looked_up)
+            .ok_or_else(|| format!("No email address found for {}.", invitee.name))?;
+        attendees.push(chatsvc::Attendee {
+            name: invitee.name.clone(),
+            address,
+        });
+    }
+    Ok(attendees)
+}
+
 fn new_event(
     draft: MeetingDraft,
     time_zone_name: Option<String>,
