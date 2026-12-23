@@ -397,10 +397,20 @@ impl CallUi {
             self.present();
             return;
         }
-        if let Some(open) = self.prejoin.upgrade().filter(|open| open.is_visible()) {
-            open.present();
-            return;
+        // A join of another meeting replaces the one waiting, as Rusty Teams'
+        // `stage_meeting_join`.
+        let open = self.prejoin.borrow().as_ref().and_then(|(window, open)| {
+            let window = window.upgrade().filter(|window| window.is_visible())?;
+            Some((window, same_meeting(open, &target)))
+        });
+        if let Some((open, same)) = open {
+            if same {
+                open.present();
+                return;
+            }
+            open.close();
         }
+        let shown = target.clone();
         let options = Rc::new(Cell::new(JoinOptions::load(self.store())));
         let preview = Rc::new(CameraPreview::new(self.context.backend.demo));
         let window = adw::Window::builder()
@@ -755,11 +765,17 @@ impl CallUi {
                 );
             });
         }
-        self.prejoin.set(Some(&window));
+        *self.prejoin.borrow_mut() = Some((window.downgrade(), shown));
         self.staged.set(self.staged.get() + 1);
         window.present();
         join.grab_focus();
     }
+}
+
+/// The pre-join window waiting for `open` shows the meeting a join of `next` asks for: the same
+/// thread and message.
+fn same_meeting(open: &MeetingTarget, next: &MeetingTarget) -> bool {
+    open.thread_id == next.thread_id && open.message_id == next.message_id
 }
 
 /// Preferences › Devices' camera test, as Rusty Teams' Settings preview: the camera with its
@@ -904,5 +920,39 @@ impl CallUi {
             restart,
             preview: test_preview,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(thread_id: &str, message_id: Option<&str>) -> MeetingTarget {
+        MeetingTarget {
+            thread_id: thread_id.to_owned(),
+            message_id: message_id.map(str::to_owned),
+            tenant_id: "tenant".to_owned(),
+            organizer_id: "organizer".to_owned(),
+            meeting_data: None,
+        }
+    }
+
+    #[test]
+    fn a_join_of_the_waiting_meeting_brings_it_forward_another_replaces_it() {
+        let waiting = target("19:meeting_a@thread.v2", Some("1700000000000"));
+        assert!(same_meeting(&waiting, &waiting.clone()));
+        // Another meeting: a chat's own, or another channel post of the same channel.
+        assert!(!same_meeting(
+            &waiting,
+            &target("19:meeting_b@thread.v2", Some("1700000000000"))
+        ));
+        assert!(!same_meeting(
+            &waiting,
+            &target("19:meeting_a@thread.v2", Some("1700000000999"))
+        ));
+        assert!(!same_meeting(
+            &waiting,
+            &target("19:meeting_a@thread.v2", None)
+        ));
     }
 }

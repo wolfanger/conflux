@@ -1990,7 +1990,6 @@ impl CallWindow {
         *self.chat.borrow_mut() = Some(chat);
     }
 
-    /// New or changed messages: the panel reads them again when they are its chat's.
     /// Meet Now in this channel joined without a post: whether the call waits for it.
     pub fn awaits_post(&self, conversation_id: &str) -> bool {
         self.model
@@ -2020,6 +2019,7 @@ impl CallWindow {
         self.refresh_chat();
     }
 
+    /// New or changed messages: the panel reads them again when they are its chat's.
     pub fn chat_changed(&self, conversation_id: &str) {
         if let Some(chat) = self.chat.borrow().as_ref()
             && chat

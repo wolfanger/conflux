@@ -59,6 +59,35 @@ struct Ring {
 
 type Leftover = Box<dyn Fn(&str, &Body, Vec<std::path::PathBuf>)>;
 
+/// Live meeting lookups, one at a time. A channel change while one runs may come after the
+/// answer was read, so it queues one more, as Rusty Teams' `refresh_live_meeting` (a burst of
+/// changes queues one).
+#[derive(Default)]
+struct Lookups {
+    running: bool,
+    /// The channel to look up again once the running lookup ends.
+    again: Option<String>,
+}
+
+impl Lookups {
+    /// A lookup of `conversation_id` is wanted: true when it starts now, false when it waits
+    /// for the running one.
+    fn start(&mut self, conversation_id: &str) -> bool {
+        if self.running {
+            self.again = Some(conversation_id.to_owned());
+            return false;
+        }
+        self.running = true;
+        true
+    }
+
+    /// The running lookup ended: the channel to look up once more, if one changed meanwhile.
+    fn finish(&mut self) -> Option<String> {
+        self.running = false;
+        self.again.take()
+    }
+}
+
 pub struct CallUi {
     context: Ctx,
     app: adw::Application,
@@ -83,10 +112,11 @@ pub struct CallUi {
     /// Pre-join windows and calls opened so far: a Meet Now lookup that ends after another one
     /// opened is dropped, as Rusty Teams' `(prejoin_count, call_count)`.
     staged: Cell<u64>,
-    /// The pre-join window open now: another join brings it to the front.
-    prejoin: glib::WeakRef<adw::Window>,
-    /// A live meeting lookup to anchor a Meet Now call runs.
-    anchoring: Cell<bool>,
+    /// The pre-join window open now and its meeting: a join of that meeting brings it to the
+    /// front, a join of another one replaces it.
+    prejoin: RefCell<Option<(glib::WeakRef<adw::Window>, calling::MeetingTarget)>>,
+    /// The live meeting lookups that anchor a Meet Now call: one at a time.
+    anchoring: RefCell<Lookups>,
     /// The org's recording policy, read once per session.
     recording_policy: Cell<Option<teams_core::RecordingPolicy>>,
     /// The camera's background and effects, shared by the call, the pre-join screen and
@@ -116,8 +146,8 @@ impl CallUi {
             home_tenant: RefCell::default(),
             meet_now_pending: Cell::new(false),
             staged: Cell::new(0),
-            prejoin: glib::WeakRef::new(),
-            anchoring: Cell::new(false),
+            prejoin: RefCell::default(),
+            anchoring: RefCell::default(),
             recording_policy: Cell::default(),
             look: RefCell::new(backgrounds::Look::load(
                 &context.backend.store,
@@ -305,14 +335,15 @@ impl CallUi {
 
     /// A Meet Now call, or one held, still without its channel post: the channel changed, so
     /// Teams' live meeting may name the "Meeting started" post now (Rusty Teams' refresh on a
-    /// thread change). One lookup at a time.
+    /// thread change). One lookup at a time; a change meanwhile looks up once more after it,
+    /// when a call still waits for its post.
     fn anchor_started_meeting(self: &Rc<Self>, conversation_id: &str) {
         let waiting = [&self.current, &self.held].iter().any(|call| {
             call.borrow()
                 .as_ref()
                 .is_some_and(|call| call.awaits_post(conversation_id))
         });
-        if !waiting || self.anchoring.replace(true) {
+        if !waiting || !self.anchoring.borrow_mut().start(conversation_id) {
             return;
         }
         let (this, conversation_id) = (self.clone(), conversation_id.to_owned());
@@ -323,14 +354,16 @@ impl CallUi {
                 .calls
                 .live_meeting(&conversation_id)
                 .await;
-            this.anchoring.set(false);
-            let Some(meeting) = meeting else {
-                return;
-            };
-            for call in [&this.current, &this.held] {
-                if let Some(call) = call.borrow().as_ref() {
-                    call.anchor_started_meeting(&meeting);
+            let again = this.anchoring.borrow_mut().finish();
+            if let Some(meeting) = meeting {
+                for call in [&this.current, &this.held] {
+                    if let Some(call) = call.borrow().as_ref() {
+                        call.anchor_started_meeting(&meeting);
+                    }
                 }
+            }
+            if let Some(again) = again {
+                this.anchor_started_meeting(&again);
             }
         });
     }
@@ -874,5 +907,31 @@ impl CallUi {
     /// Demo only: Priya calls.
     pub fn demo_ring(self: &Rc<Self>) {
         self.on_ring(crate::calls::demo::ring());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lookups;
+
+    #[test]
+    fn a_channel_change_during_a_lookup_queues_one_more() {
+        let mut lookups = Lookups::default();
+        assert!(lookups.start("19:channel@thread.tacv2"));
+        // The "Meeting started" post arrives while the first lookup runs: a burst queues one.
+        assert!(!lookups.start("19:channel@thread.tacv2"));
+        assert!(!lookups.start("19:channel@thread.tacv2"));
+        assert_eq!(lookups.finish().as_deref(), Some("19:channel@thread.tacv2"));
+        // The queued lookup runs; nothing came meanwhile, so it is the last.
+        assert!(lookups.start("19:channel@thread.tacv2"));
+        assert_eq!(lookups.finish(), None);
+    }
+
+    #[test]
+    fn a_lookup_without_changes_meanwhile_queues_none() {
+        let mut lookups = Lookups::default();
+        assert!(lookups.start("19:channel@thread.tacv2"));
+        assert_eq!(lookups.finish(), None);
+        assert!(lookups.start("19:channel@thread.tacv2"));
     }
 }
