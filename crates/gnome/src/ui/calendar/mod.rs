@@ -58,6 +58,8 @@ struct State {
     scrolled_for: Option<(Span, NaiveDate)>,
     /// Outlook category names to color presets, read once.
     categories: std::collections::HashMap<String, u8>,
+    /// Set while the read runs and once it brought categories; a failed or empty read leaves it
+    /// unset, so the next refresh reads again.
     categories_asked: bool,
 }
 
@@ -399,6 +401,7 @@ impl CalendarUi {
             glib::spawn_future_local(async move {
                 let categories = this.context.backend.category_presets().await;
                 if categories.is_empty() {
+                    this.state.borrow_mut().categories_asked = false;
                     return;
                 }
                 this.state.borrow_mut().categories = categories;
