@@ -88,9 +88,12 @@ pub enum Command {
         root_id: String,
     },
     LoadOlder(String),
-    /// The chat list was scrolled to its end: the next page of older chats Teams lists
-    /// (Rusty Teams' `request_older_chats`). The list hears of it as `SidebarChanged`.
-    LoadOlderChats,
+    /// The chat list was scrolled near its end: the next page of older chats Teams lists
+    /// (Rusty Teams' `request_older_chats`). The list hears of it as `SidebarChanged`; `done`
+    /// hears when the page is in, or dropped when none could be asked for.
+    LoadOlderChats {
+        done: async_channel::Sender<()>,
+    },
     Send {
         conversation_id: String,
         body: Body,

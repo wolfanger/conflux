@@ -265,7 +265,7 @@ pub(super) async fn handle_commands(
                 emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")));
                 let _ = done.try_send(());
             }
-            Command::Typing { .. } | Command::LoadOlderChats => {}
+            Command::Typing { .. } | Command::LoadOlderChats { .. } => {}
             command => {
                 let mut session_rx = session_rx.clone();
                 tokio::spawn(async move {
@@ -482,7 +482,7 @@ async fn run_command(
         Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
         Command::OpenThread { .. }
         | Command::LoadOlder(_)
-        | Command::LoadOlderChats
+        | Command::LoadOlderChats { .. }
         | Command::Typing { .. }
         | Command::MarkActivityRead(_)
         | Command::MarkAllActivityRead

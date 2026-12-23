@@ -592,6 +592,8 @@ impl Window {
                 self.update_root();
                 self.update_banner();
             }
+            // Mark All as Read changes every chat it marks: the list reloads once, when it ends.
+            Event::SidebarChanged if self.marking_all.get() => {}
             Event::SidebarChanged => {
                 self.sidebar.refresh();
                 self.update_root();
@@ -1138,13 +1140,16 @@ impl Window {
             }
         });
         self.window.add_action(&mark_all);
-        // Only the chat and channel lists have it, as Rusty Teams' "..." menu of each list.
+        // Only the chat and channel lists have it, as Rusty Teams' "..." menu of each list; the
+        // tab shown at start counts too.
         let weak = Rc::downgrade(self);
-        self.sidebar.connect_page(move |_| {
+        let enable = move || {
             if let Some(window) = weak.upgrade() {
                 mark_all.set_enabled(window.sidebar.shows_list() && !window.marking_all.get());
             }
-        });
+        };
+        enable();
+        self.sidebar.connect_page(move |_| enable());
         let weak = Rc::downgrade(self);
         self.new_chat.set_open_chat(move |id| {
             if let Some(window) = weak.upgrade() {

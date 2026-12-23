@@ -208,16 +208,6 @@ fn older_chats_ask_again(previous: (bool, bool), current: (bool, bool)) -> bool 
     (was_loading && !is_loading) || (!had_more && has_more)
 }
 
-/// The end of the chat list is in view: Teams' next page of older chats, if it has one and none
-/// loads.
-fn request_older_chats(context: &Ctx) {
-    if wants_older_chats(context.backend.older_chats()) {
-        context
-            .backend
-            .send(crate::backend::Command::LoadOlderChats);
-    }
-}
-
 /// What Mark All as Read marks on a tab, as Rusty Teams' `mark_list_read` (#1411): on Chat the
 /// unread chats, muted ones too; on Teams every channel, through Teams' own "mark all channels
 /// read". Nothing on the other tabs, nor on Chat while no chat is unread.
@@ -236,10 +226,11 @@ fn to_mark_read(page: &str, chats: &[ChatItem]) -> Option<(Vec<String>, bool)> {
     }
 }
 
-/// Whether a scrolled list shows its end: scrolled down to it, or short enough to need no
-/// scrolling. Not before it has a size.
-fn shows_end(value: f64, upper: f64, page_size: f64) -> bool {
-    page_size > 0.0 && value + page_size >= upper - END_SLACK
+/// Whether the end of a scrolled list is within a screen of the view, so the next page loads
+/// before it shows (Rusty Teams' pre-fetch, 99454a26): scrolled near it, or short enough to need
+/// no scrolling. Not before it has a size.
+fn near_end(value: f64, upper: f64, page_size: f64) -> bool {
+    page_size > 0.0 && value + 2.0 * page_size >= upper - END_SLACK
 }
 
 pub struct Sidebar {
@@ -258,6 +249,10 @@ pub struct Sidebar {
     older_row: gtk::Box,
     /// The last (more chats, loading) the engine told.
     older: Cell<(bool, bool)>,
+    /// Frames the pending "is the end near" check has waited; `None` while none is pending.
+    end_check: Cell<Option<u32>>,
+    /// A page of older chats was asked for and has not answered: scrolling asks no more.
+    older_asked: Cell<bool>,
     team_list: gtk::ListBox,
     teams: RefCell<Vec<TeamItem>>,
     team_rows: RefCell<Vec<TeamRow>>,
@@ -478,6 +473,8 @@ impl Sidebar {
             chat_scroller,
             older_row,
             older: Cell::new((false, false)),
+            end_check: Cell::new(None),
+            older_asked: Cell::new(false),
             team_list,
             teams: RefCell::default(),
             team_rows: RefCell::default(),
@@ -557,13 +554,20 @@ impl Sidebar {
                 }
             });
         let weak = Rc::downgrade(&sidebar);
-        sidebar.chat_scroller.connect_edge_reached(move |_, edge| {
-            if let Some(sidebar) = weak.upgrade()
-                && edge == gtk::PositionType::Bottom
-            {
-                request_older_chats(&sidebar.context);
-            }
-        });
+        sidebar
+            .chat_scroller
+            .vadjustment()
+            .connect_value_changed(move |adjustment| {
+                if let Some(sidebar) = weak.upgrade()
+                    && near_end(
+                        adjustment.value(),
+                        adjustment.upper(),
+                        adjustment.page_size(),
+                    )
+                {
+                    sidebar.request_older_chats();
+                }
+            });
         let weak = Rc::downgrade(&sidebar);
         sidebar.found_list.connect_row_activated(move |_, row| {
             let Some(sidebar) = weak.upgrade() else {
@@ -928,7 +932,11 @@ impl Sidebar {
         }
     }
 
-    pub fn refresh(&self) {
+    pub fn refresh(self: &Rc<Self>) {
+        // Before the cache read, so a failed read leaves no spinner behind.
+        if self.sync_older() {
+            self.ask_if_end_shows();
+        }
         let data = match self.context.backend.store.sidebar() {
             Ok(data) => data,
             Err(error) => {
@@ -961,12 +969,6 @@ impl Sidebar {
         splice_diff(&self.chat_model, &mut self.chat_items.borrow_mut(), items);
         self.suppress.set(false);
         self.reselect_chat();
-        let older = self.context.backend.older_chats();
-        let previous = self.older.replace(older);
-        self.older_row.set_visible(older.1);
-        if older_chats_ask_again(previous, older) {
-            self.ask_if_end_shows();
-        }
         let teams = team_items(&data);
         if *self.teams.borrow() != teams {
             if self.teams.borrow().is_empty() {
@@ -980,30 +982,73 @@ impl Sidebar {
         }
     }
 
-    /// Asks for older chats if the end of the list shows once the rows just changed are laid
+    /// The spinner under the list follows the engine. True when the end, still near, should ask
+    /// again (`older_chats_ask_again`).
+    fn sync_older(&self) -> bool {
+        let older = self.context.backend.older_chats();
+        let previous = self.older.replace(older);
+        self.older_row.set_visible(older.1);
+        older_chats_ask_again(previous, older)
+    }
+
+    /// The end of the chat list is near: Teams' next page of older chats, if it has one and none
+    /// loads. Once the page is in, the end asks again if it is still near.
+    fn request_older_chats(self: &Rc<Self>) {
+        if self.older_asked.get() || !wants_older_chats(self.context.backend.older_chats()) {
+            return;
+        }
+        self.older_asked.set(true);
+        let (done, loaded) = async_channel::bounded(1);
+        self.context
+            .backend
+            .send(crate::backend::Command::LoadOlderChats { done });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            // Dropped unanswered when no account is connected: nothing to ask again then.
+            let answered = loaded.recv().await.is_ok();
+            if let Some(sidebar) = weak.upgrade() {
+                sidebar.older_asked.set(false);
+                sidebar.sync_older();
+                if answered {
+                    sidebar.ask_if_end_shows();
+                }
+            }
+        });
+    }
+
+    /// Asks for older chats if the end of the list is near once the rows just changed are laid
     /// out: in the second frame from now, as a frame lays out after its tick callbacks. Waits
-    /// while the list is not shown.
-    fn ask_if_end_shows(&self) {
-        let (context, frames) = (self.context.clone(), Cell::new(0));
+    /// while the list is not shown, one check at a time: asking while one waits makes it count
+    /// its frames again.
+    fn ask_if_end_shows(self: &Rc<Self>) {
+        if self.end_check.replace(Some(0)).is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
         self.chat_scroller.add_tick_callback(move |scroller, _| {
-            frames.set(frames.get() + 1);
-            if frames.get() < 2 {
+            let Some(sidebar) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let frames = sidebar.end_check.get().unwrap_or_default() + 1;
+            if frames < 2 {
+                sidebar.end_check.set(Some(frames));
                 return glib::ControlFlow::Continue;
             }
+            sidebar.end_check.set(None);
             let adjustment = scroller.vadjustment();
-            if shows_end(
+            if near_end(
                 adjustment.value(),
                 adjustment.upper(),
                 adjustment.page_size(),
             ) {
-                request_older_chats(&context);
+                sidebar.request_older_chats();
             }
             glib::ControlFlow::Break
         });
     }
 
     /// Builds every row again, e.g. after new pictures arrived (the row data is unchanged).
-    pub fn redraw(&self) {
+    pub fn redraw(self: &Rc<Self>) {
         self.suppress.set(true);
         self.chat_model.remove_all();
         self.chat_items.borrow_mut().clear();
@@ -1275,7 +1320,7 @@ mod mark_all_tests {
 
 #[cfg(test)]
 mod older_chats_tests {
-    use super::{older_chats_ask_again, shows_end, wants_older_chats};
+    use super::{near_end, older_chats_ask_again, wants_older_chats};
 
     #[test]
     fn older_chats_load_only_while_teams_has_more_and_none_load() {
@@ -1296,15 +1341,16 @@ mod older_chats_tests {
     }
 
     #[test]
-    fn the_end_shows_when_scrolled_down_or_when_the_list_fits() {
-        // 1000 px of rows in a 400 px view.
-        assert!(shows_end(600.0, 1000.0, 400.0));
-        assert!(shows_end(599.5, 1000.0, 400.0));
-        assert!(!shows_end(500.0, 1000.0, 400.0));
+    fn the_end_is_near_within_a_screen_or_when_the_list_fits() {
+        // 2000 px of rows in a 400 px view: the end is a screen below from 1200 px down.
+        assert!(near_end(1600.0, 2000.0, 400.0));
+        assert!(near_end(1200.0, 2000.0, 400.0));
+        assert!(near_end(1199.5, 2000.0, 400.0));
+        assert!(!near_end(1100.0, 2000.0, 400.0));
         // A short list needs no scrolling.
-        assert!(shows_end(0.0, 300.0, 400.0));
+        assert!(near_end(0.0, 300.0, 400.0));
         // Not laid out yet.
-        assert!(!shows_end(0.0, 0.0, 0.0));
+        assert!(!near_end(0.0, 0.0, 0.0));
     }
 }
 
