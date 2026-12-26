@@ -23,6 +23,7 @@ const DEFAULT_LENGTH: Duration = Duration::days(1);
 pub const END_BEFORE_START: &str = "The end must be after the start.";
 pub const START_MISSING: &str = "That start time does not exist.";
 pub const END_MISSING: &str = "That end time does not exist.";
+pub const END_PASSED: &str = "The end must be in the future.";
 /// Teams needs a reply to turn automatic replies on (Microsoft support: "a message is required").
 pub const MESSAGE_MISSING: &str = "Add a reply to turn on automatic replies.";
 
@@ -69,6 +70,18 @@ pub struct AutomaticReplies {
     pub end: DateTime<Utc>,
     /// The mailbox's time zone (Windows or IANA name), which the times are written in.
     pub time_zone: Option<String>,
+    /// What the mailbox held when read: a save writes only what changed from it.
+    pub stored: Stored,
+}
+
+/// The messages (as plain text) and the time period as read from the mailbox. Reading Outlook's
+/// HTML as text loses its formatting, so a message goes back only when it was edited, and the
+/// times only when they were picked anew.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stored {
+    pub internal: Option<String>,
+    pub external: Option<String>,
+    pub period: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
 impl AutomaticReplies {
@@ -85,6 +98,7 @@ impl AutomaticReplies {
             start,
             end,
             time_zone: None,
+            stored: Stored::default(),
         }
     }
 
@@ -114,7 +128,8 @@ pub fn default_period(now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
     (start, start + DEFAULT_LENGTH)
 }
 
-/// Reads `GET /me/mailboxSettings`. `None` when the answer has no automatic replies.
+/// Reads `GET /me/mailboxSettings`. `None` when the answer has no automatic replies, or when
+/// they are scheduled in a time zone neither table knows: a save would replace that period.
 pub fn parse(body: &Value, now: DateTime<Utc>) -> Option<AutomaticReplies> {
     let setting = body.get("automaticRepliesSetting")?;
     let text = |key: &str| setting.get(key).and_then(Value::as_str);
@@ -141,6 +156,14 @@ pub fn parse(body: &Value, now: DateTime<Utc>) -> Option<AutomaticReplies> {
         .map(str::to_owned);
     let start = setting.get("scheduledStartDateTime").and_then(moment);
     let end = setting.get("scheduledEndDateTime").and_then(moment);
+    if replies.scheduled && (start.is_none() || end.is_none()) {
+        return None;
+    }
+    replies.stored = Stored {
+        internal: Some(replies.internal.clone()),
+        external: Some(replies.external.clone()),
+        period: start.zip(end),
+    };
     // Outlook keeps an old period while replies are always on or off: a new one is offered
     // once that has passed.
     if let (Some(start), Some(end)) = (start, end)
@@ -153,8 +176,9 @@ pub fn parse(body: &Value, now: DateTime<Utc>) -> Option<AutomaticReplies> {
     Some(replies)
 }
 
-/// The `PATCH /me/mailboxSettings` body. Off still writes the messages, so they are there the
-/// next time; the times go only with a time period.
+/// The `PATCH /me/mailboxSettings` body, which changes only what it names: the status and the
+/// audience always, a message when it differs from the one read, the times with a time period
+/// when they differ from the ones read.
 pub fn body(replies: &AutomaticReplies) -> Value {
     let status = match (replies.on, replies.scheduled) {
         (false, _) => "disabled",
@@ -164,10 +188,15 @@ pub fn body(replies: &AutomaticReplies) -> Value {
     let mut setting = json!({
         "status": status,
         "externalAudience": if replies.external_on { replies.audience.code() } else { "none" },
-        "internalReplyMessage": text_to_html(&replies.internal),
-        "externalReplyMessage": text_to_html(&replies.external),
     });
-    if replies.on && replies.scheduled {
+    let stored = &replies.stored;
+    if stored.internal.as_deref() != Some(replies.internal.as_str()) {
+        setting["internalReplyMessage"] = json!(text_to_html(&replies.internal));
+    }
+    if stored.external.as_deref() != Some(replies.external.as_str()) {
+        setting["externalReplyMessage"] = json!(text_to_html(&replies.external));
+    }
+    if replies.on && replies.scheduled && stored.period != Some((replies.start, replies.end)) {
         let zone = replies.time_zone.as_deref();
         setting["scheduledStartDateTime"] = graph_time(replies.start, zone);
         setting["scheduledEndDateTime"] = graph_time(replies.end, zone);
@@ -248,24 +277,32 @@ pub struct Form {
     pub start: (NaiveDate, NaiveTime),
     pub end: (NaiveDate, NaiveTime),
     pub time_zone: Option<String>,
+    pub stored: Stored,
 }
 
-/// Checks the form: with a time period both times must exist and the end must come after the
-/// start; without one the times are kept as they are, unchecked. Replies that are on need the
-/// reply to your organization.
+/// Checks the form: with a time period both times must exist, the end must come after the start
+/// and after `now`; without one the times are kept as they are, unchecked. Replies that are on
+/// need the reply to your organization. A time still showing what `kept` showed keeps that
+/// instant, so opening and saving changes nothing.
 pub fn from_form<Tz: TimeZone>(
     form: Form,
     zone: &Tz,
     kept: (DateTime<Utc>, DateTime<Utc>),
+    now: DateTime<Utc>,
 ) -> Result<AutomaticReplies, &'static str> {
-    let instant = |(date, time): (NaiveDate, NaiveTime)| {
+    let instant = |picked: (NaiveDate, NaiveTime), kept: DateTime<Utc>| {
+        if picked == shown(kept, zone) {
+            return Some(kept);
+        }
+        let (date, time) = picked;
         zone.from_local_datetime(&date.and_time(time))
             .earliest()
             .map(|time| time.with_timezone(&Utc))
     };
-    let (start, end) = match (instant(form.start), instant(form.end)) {
+    let checked = form.on && form.scheduled;
+    let (start, end) = match (instant(form.start, kept.0), instant(form.end, kept.1)) {
         (Some(start), Some(end)) => (start, end),
-        (start, _) if form.on && form.scheduled => {
+        (start, _) if checked => {
             return Err(if start.is_none() {
                 START_MISSING
             } else {
@@ -274,8 +311,11 @@ pub fn from_form<Tz: TimeZone>(
         }
         _ => kept,
     };
-    if form.on && form.scheduled && end <= start {
+    if checked && end <= start {
         return Err(END_BEFORE_START);
+    }
+    if checked && end <= now {
+        return Err(END_PASSED);
     }
     if form.on && form.internal.trim().is_empty() {
         return Err(MESSAGE_MISSING);
@@ -290,12 +330,40 @@ pub fn from_form<Tz: TimeZone>(
         start,
         end,
         time_zone: form.time_zone,
+        stored: form.stored,
     })
 }
 
-/// Plain text as Graph's HTML: every character escaped, lines as `<br>`.
+/// `moment` as the form shows it: the date and the minute in `zone`.
+pub fn shown<Tz: TimeZone>(moment: DateTime<Utc>, zone: &Tz) -> (NaiveDate, NaiveTime) {
+    let local = moment.with_timezone(zone).naive_local();
+    let time = local.time();
+    (
+        local.date(),
+        NaiveTime::from_hms_opt(time.hour(), time.minute(), 0).unwrap_or(time),
+    )
+}
+
+/// Plain text as Graph's HTML: every character escaped, lines as `<br>`, and a space at a
+/// line's start or after another space as `&nbsp;`, so runs of spaces show as typed.
 pub fn text_to_html(text: &str) -> String {
-    teams_core::plain_text_to_html(&text.replace("\r\n", "\n"))
+    teams_core::escape_html(&text.replace("\r\n", "\n"))
+        .split('\n')
+        .map(|line| {
+            let mut html = String::with_capacity(line.len());
+            let mut after_space = true;
+            for character in line.chars() {
+                if character == ' ' && after_space {
+                    html.push_str("&nbsp;");
+                } else {
+                    html.push(character);
+                }
+                after_space = character == ' ';
+            }
+            html
+        })
+        .collect::<Vec<_>>()
+        .join("<br>")
 }
 
 /// An Outlook reply message as plain text: the tags gone (and what `head`, `style` and `script`
@@ -354,10 +422,10 @@ pub fn html_to_text(html: &str) -> String {
     if skipping.is_none() {
         push_source(&mut text, rest);
     }
-    let decoded = decode_entities(&text);
-    let joined = decoded
+    // The source's spaces around a line go; `&nbsp;` at its start is indentation and stays.
+    let joined = text
         .split('\n')
-        .map(str::trim)
+        .map(|line| decode_entities(line.trim()).trim_end().to_owned())
         .collect::<Vec<_>>()
         .join("\n");
     joined.trim_matches('\n').to_owned()
@@ -451,6 +519,7 @@ mod tests {
             start: at(14, 7, 0),
             end: at(19, 6, 0),
             time_zone: Some("W. Europe Standard Time".into()),
+            stored: Stored::default(),
         }
     }
 
@@ -597,6 +666,64 @@ mod tests {
     }
 
     #[test]
+    fn a_save_without_changes_writes_only_the_status_and_audience() {
+        let read = parse(&answer(), at(1, 0, 0)).unwrap();
+        let setting = body(&read)["automaticRepliesSetting"].clone();
+        assert_eq!(
+            setting,
+            json!({"status": "scheduled", "externalAudience": "all"})
+        );
+        // Turned off: Outlook's formatted messages and the period stay as they are.
+        let mut off = read.clone();
+        off.on = false;
+        assert_eq!(
+            body(&off)["automaticRepliesSetting"],
+            json!({"status": "disabled", "externalAudience": "all"})
+        );
+    }
+
+    #[test]
+    fn an_edited_message_or_period_is_written() {
+        let read = parse(&answer(), at(1, 0, 0)).unwrap();
+        let mut edited = read.clone();
+        edited.external = "Back on Monday.".into();
+        let setting = body(&edited)["automaticRepliesSetting"].clone();
+        assert_eq!(setting["externalReplyMessage"], "Back on Monday.");
+        assert!(setting.get("internalReplyMessage").is_none());
+        assert!(setting.get("scheduledStartDateTime").is_none());
+        let mut moved = read;
+        moved.end = at(20, 6, 0);
+        let setting = body(&moved)["automaticRepliesSetting"].clone();
+        assert_eq!(
+            setting["scheduledEndDateTime"],
+            json!({"dateTime": "2026-10-20T08:00:00", "timeZone": "W. Europe Standard Time"})
+        );
+        assert!(setting.get("scheduledStartDateTime").is_some());
+    }
+
+    #[test]
+    fn a_new_period_for_replies_that_had_none_is_written() {
+        let mut answer = answer();
+        answer["automaticRepliesSetting"]["status"] = json!("alwaysEnabled");
+        let mut read = parse(&answer, at(20, 10, 10)).unwrap();
+        // The old period is over: the form offers a new one, which goes with "scheduled".
+        read.scheduled = true;
+        let setting = body(&read)["automaticRepliesSetting"].clone();
+        assert!(setting.get("scheduledStartDateTime").is_some());
+    }
+
+    #[test]
+    fn a_period_in_an_unknown_zone_is_not_read() {
+        let mut answer = answer();
+        answer["automaticRepliesSetting"]["scheduledStartDateTime"]["timeZone"] =
+            json!("Nowhere Time");
+        assert!(parse(&answer, at(1, 0, 0)).is_none());
+        // Without a period in use, it does not matter.
+        answer["automaticRepliesSetting"]["status"] = json!("disabled");
+        assert!(parse(&answer, at(1, 0, 0)).is_some());
+    }
+
+    #[test]
     fn an_answer_without_automatic_replies_is_none() {
         assert!(parse(&json!({"timeZone": "UTC"}), at(1, 0, 0)).is_none());
     }
@@ -655,9 +782,16 @@ mod tests {
         assert!(!html.contains('<') || !html.contains("<script"));
         assert_eq!(
             html,
-            "&lt;script&gt;alert(1)&lt;/script&gt;<br><br>&quot;Fish&quot; &amp; &#x27;chips&#x27;  twice<br>"
+            "&lt;script&gt;alert(1)&lt;/script&gt;<br><br>&quot;Fish&quot; &amp; &#x27;chips&#x27; &nbsp;twice<br>"
         );
         assert_eq!(html_to_text(&html), typed.trim_end());
+        // Indentation and runs of spaces show as typed, and read back.
+        let indented = "List:\n  - one\n  - two   three";
+        assert_eq!(
+            text_to_html(indented),
+            "List:<br>&nbsp;&nbsp;- one<br>&nbsp;&nbsp;- two &nbsp;&nbsp;three"
+        );
+        assert_eq!(html_to_text(&text_to_html(indented)), indented);
     }
 
     #[test]
@@ -694,7 +828,13 @@ mod tests {
             start: point(start),
             end: point(end),
             time_zone: None,
+            stored: Stored::default(),
         }
+    }
+
+    /// Before every period of the tests.
+    fn before() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
     }
 
     fn kept() -> (DateTime<Utc>, DateTime<Utc>) {
@@ -704,7 +844,7 @@ mod tests {
     #[test]
     fn the_form_takes_the_computer_zone() {
         let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
-        let replies = from_form(form((2, 9, 0), (6, 17, 30)), &pacific, kept()).unwrap();
+        let replies = from_form(form((2, 9, 0), (6, 17, 30)), &pacific, kept(), before()).unwrap();
         assert_eq!(
             replies.start,
             Utc.with_ymd_and_hms(2026, 3, 2, 16, 0, 0).unwrap()
@@ -719,11 +859,11 @@ mod tests {
     #[test]
     fn the_end_must_come_after_the_start() {
         assert_eq!(
-            from_form(form((6, 9, 0), (6, 9, 0)), &Utc, kept()),
+            from_form(form((6, 9, 0), (6, 9, 0)), &Utc, kept(), before()),
             Err(END_BEFORE_START)
         );
         assert_eq!(
-            from_form(form((6, 9, 0), (5, 9, 0)), &Utc, kept()),
+            from_form(form((6, 9, 0), (5, 9, 0)), &Utc, kept(), before()),
             Err(END_BEFORE_START)
         );
     }
@@ -733,11 +873,11 @@ mod tests {
         let berlin = chatsvc::ical::resolve_tzid("Europe/Berlin").unwrap();
         // 29 March 2026: Berlin's clocks go from 02:00 to 03:00.
         assert_eq!(
-            from_form(form((29, 2, 30), (30, 9, 0)), &berlin, kept()),
+            from_form(form((29, 2, 30), (30, 9, 0)), &berlin, kept(), before()),
             Err(START_MISSING)
         );
         assert_eq!(
-            from_form(form((28, 9, 0), (29, 2, 30)), &berlin, kept()),
+            from_form(form((28, 9, 0), (29, 2, 30)), &berlin, kept(), before()),
             Err(END_MISSING)
         );
     }
@@ -746,26 +886,58 @@ mod tests {
     fn replies_that_are_on_need_a_reply() {
         let mut empty = form((2, 9, 0), (6, 17, 30));
         empty.internal = " \n ".into();
-        assert_eq!(from_form(empty.clone(), &Utc, kept()), Err(MESSAGE_MISSING));
+        assert_eq!(
+            from_form(empty.clone(), &Utc, kept(), before()),
+            Err(MESSAGE_MISSING)
+        );
         // A wrong time period is said first.
         empty.end = empty.start;
         assert_eq!(
-            from_form(empty.clone(), &Utc, kept()),
+            from_form(empty.clone(), &Utc, kept(), before()),
             Err(END_BEFORE_START)
         );
         empty.on = false;
-        assert!(from_form(empty, &Utc, kept()).is_ok());
+        assert!(from_form(empty, &Utc, kept(), before()).is_ok());
+    }
+
+    #[test]
+    fn an_end_in_the_past_is_refused() {
+        let after = Utc.with_ymd_and_hms(2026, 3, 7, 0, 0, 0).unwrap();
+        assert_eq!(
+            from_form(form((2, 9, 0), (6, 17, 30)), &Utc, kept(), after),
+            Err(END_PASSED)
+        );
+    }
+
+    #[test]
+    fn times_left_as_shown_keep_their_instant() {
+        let berlin = chatsvc::ical::resolve_tzid("Europe/Berlin").unwrap();
+        // 01:30 UTC is the second 02:30 in Berlin on 25 October, and 09:00:30 has seconds:
+        // read and saved again, neither moves.
+        let kept = (
+            at(25, 1, 30),
+            Utc.with_ymd_and_hms(2026, 10, 26, 9, 0, 30).unwrap(),
+        );
+        let mut unchanged = form((1, 0, 0), (1, 0, 0));
+        unchanged.start = shown(kept.0, &berlin);
+        unchanged.end = shown(kept.1, &berlin);
+        let replies = from_form(unchanged.clone(), &berlin, kept, before()).unwrap();
+        assert_eq!((replies.start, replies.end), kept);
+        // A time picked anew is that minute.
+        unchanged.end.1 = NaiveTime::from_hms_opt(11, 0, 0).unwrap();
+        let replies = from_form(unchanged, &berlin, kept, before()).unwrap();
+        assert_eq!(replies.end, at(26, 10, 0));
     }
 
     #[test]
     fn without_a_time_period_the_times_are_not_checked() {
         let mut unscheduled = form((6, 9, 0), (5, 9, 0));
         unscheduled.scheduled = false;
-        let replies = from_form(unscheduled, &Utc, kept()).unwrap();
+        let replies = from_form(unscheduled, &Utc, kept(), before()).unwrap();
         assert!(!replies.scheduled);
         let mut off = form((6, 9, 0), (5, 9, 0));
         off.on = false;
-        assert!(from_form(off, &Utc, kept()).is_ok());
+        assert!(from_form(off, &Utc, kept(), before()).is_ok());
     }
 
     #[test]

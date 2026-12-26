@@ -249,19 +249,48 @@ fn run_home(store: Arc<Store>, events: EventSender, home: bool) -> Backend {
 /// How long the demo takes to save automatic replies.
 const AUTOMATIC_REPLIES_SAVE: Duration = Duration::from_millis(600);
 
-/// The demo mailbox's automatic replies, off at start. Kept across switches of organization, as
-/// they belong to the home mailbox.
-fn automatic_replies() -> std::sync::MutexGuard<'static, crate::out_of_office::AutomaticReplies> {
-    static STATE: OnceLock<std::sync::Mutex<crate::out_of_office::AutomaticReplies>> =
-        OnceLock::new();
+/// The demo mailbox's settings as Graph would hold them (`automaticRepliesSetting` and
+/// `timeZone`), off at start. Kept across switches of organization, as they belong to the home
+/// mailbox. Read and changed through the same JSON as a real mailbox.
+fn mailbox() -> std::sync::MutexGuard<'static, serde_json::Value> {
+    static STATE: OnceLock<std::sync::Mutex<serde_json::Value>> = OnceLock::new();
     STATE
         .get_or_init(|| {
-            let mut replies = crate::out_of_office::AutomaticReplies::off(Utc::now());
-            replies.time_zone = Some("W. Europe Standard Time".to_owned());
-            std::sync::Mutex::new(replies)
+            let (start, end) = crate::out_of_office::default_period(Utc::now());
+            std::sync::Mutex::new(serde_json::json!({
+                "timeZone": "W. Europe Standard Time",
+                "automaticRepliesSetting": {
+                    "status": "disabled",
+                    "externalAudience": "none",
+                    "internalReplyMessage": "",
+                    "externalReplyMessage": "",
+                    "scheduledStartDateTime": crate::out_of_office::graph_time(start, None),
+                    "scheduledEndDateTime": crate::out_of_office::graph_time(end, None),
+                },
+            }))
         })
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The demo's automatic replies as `GET /me/mailboxSettings` would read them.
+fn automatic_replies() -> crate::out_of_office::AutomaticReplies {
+    let now = Utc::now();
+    crate::out_of_office::parse(&mailbox(), now)
+        .unwrap_or_else(|| crate::out_of_office::AutomaticReplies::off(now))
+}
+
+/// Applies a `PATCH /me/mailboxSettings` body: only the properties it names change.
+fn patch_mailbox(body: &serde_json::Value) {
+    let mut mailbox = mailbox();
+    if let (Some(changes), Some(setting)) = (
+        body["automaticRepliesSetting"].as_object(),
+        mailbox["automaticRepliesSetting"].as_object_mut(),
+    ) {
+        for (key, value) in changes {
+            setting.insert(key.clone(), value.clone());
+        }
+    }
 }
 
 /// Your status as Teams' presence reports it while automatic replies are in effect
@@ -315,6 +344,8 @@ async fn run(
         ..chatsvc::PresenceStatus::default()
     };
     emit(&events, Event::OwnStatus(with_replies(&status)));
+    // A save runs on its own, so other commands do not wait for it; it says here when it is in.
+    let (saved_tx, mut saved) = mpsc::unbounded_channel::<()>();
     loop {
         // Teams shows Out of office from the start of the replies' time period to its end.
         let next_change = automatic_replies().next_change(Utc::now());
@@ -324,6 +355,10 @@ async fn run(
                 None => break,
             },
             () = until(next_change) => {
+                emit(&events, Event::OwnStatus(with_replies(&status)));
+                continue;
+            }
+            Some(()) = saved.recv() => {
                 emit(&events, Event::OwnStatus(with_replies(&status)));
                 continue;
             }
@@ -341,14 +376,17 @@ async fn run(
                 emit(&events, Event::OwnStatus(with_replies(&status)));
             }
             Command::LoadAutomaticReplies { done } => {
-                let _ = done.try_send(Ok(automatic_replies().clone()));
+                let _ = done.try_send(Ok(automatic_replies()));
             }
             Command::SetAutomaticReplies { replies, done } => {
-                // As long as a save takes, so the spinner shows.
-                tokio::time::sleep(AUTOMATIC_REPLIES_SAVE).await;
-                *automatic_replies() = replies;
-                let _ = done.try_send(Ok(()));
-                emit(&events, Event::OwnStatus(with_replies(&status)));
+                let saved_tx = saved_tx.clone();
+                tokio::spawn(async move {
+                    // As long as a save takes, so the spinner shows.
+                    tokio::time::sleep(AUTOMATIC_REPLIES_SAVE).await;
+                    patch_mailbox(&crate::out_of_office::body(&replies));
+                    let _ = done.try_send(Ok(()));
+                    let _ = saved_tx.send(());
+                });
             }
             Command::WatchPresence(user_ids) => {
                 if user_ids.iter().any(|id| id == JONAS.0) {

@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use chrono::{DateTime, Local, NaiveDate, NaiveTime, Timelike, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveTime, Utc};
 use gtk::glib;
 
 use super::Ctx;
@@ -90,8 +90,8 @@ impl Moment {
     /// Shows `at` in the computer's zone. A time between the half hours (set in Outlook) joins
     /// the list, so it is kept as it is.
     fn set(&self, at: DateTime<Utc>) {
-        let local = at.with_timezone(&Local).naive_local();
-        let local = local.with_second(0).unwrap_or(local);
+        let (date, time) = out_of_office::shown(at, &Local);
+        let local = date.and_time(time);
         self.date.set(local.date());
         self.date_label
             .set_label(&super::calendar::date_text(local.date()));
@@ -155,6 +155,7 @@ struct Dialog {
     toasts: adw::ToastOverlay,
     stack: gtk::Stack,
     failed: adw::StatusPage,
+    cancel: gtk::Button,
     save: gtk::Button,
     save_content: gtk::Stack,
     on: adw::SwitchRow,
@@ -325,6 +326,7 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
         toasts,
         stack,
         failed,
+        cancel: cancel.clone(),
         save,
         save_content,
         on,
@@ -464,6 +466,12 @@ impl Dialog {
                 .borrow()
                 .as_ref()
                 .and_then(|replies| replies.time_zone.clone()),
+            stored: self
+                .loaded
+                .borrow()
+                .as_ref()
+                .map(|replies| replies.stored.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -473,7 +481,12 @@ impl Dialog {
             .borrow()
             .as_ref()
             .map(|replies| (replies.start, replies.end))?;
-        Some(out_of_office::from_form(self.form(), &Local, kept))
+        Some(out_of_office::from_form(
+            self.form(),
+            &Local,
+            kept,
+            Utc::now(),
+        ))
     }
 
     /// What may be changed follows the switches; a time period that ends before it starts
@@ -511,18 +524,27 @@ impl Dialog {
         self.save.set_sensitive(matches!(checked, Some(Ok(_))));
     }
 
+    /// While a save runs the dialog stays open (Escape and Cancel too), so its answer is shown.
+    fn set_saving(&self, saving: bool) {
+        self.saving.set(saving);
+        self.dialog.set_can_close(!saving);
+        self.cancel.set_sensitive(!saving);
+        if saving {
+            self.save.set_sensitive(false);
+        }
+        if let Some(page) = self.stack.child_by_name("form") {
+            page.set_sensitive(!saving);
+        }
+    }
+
     fn save(self: &Rc<Self>) {
         let Some(Ok(replies)) = self.checked() else {
             return;
         };
-        self.saving.set(true);
-        self.save.set_sensitive(false);
+        self.set_saving(true);
         self.save_content.set_visible_child_name("spinner");
         self.save
             .update_property(&[gtk::accessible::Property::Label("Saving")]);
-        if let Some(page) = self.stack.child_by_name("form") {
-            page.set_sensitive(false);
-        }
         let (done, reply) = async_channel::bounded(1);
         self.context
             .backend
@@ -538,17 +560,15 @@ impl Dialog {
             };
             match answer {
                 Ok(()) => {
+                    this.dialog.set_can_close(true);
                     this.dialog.close();
                     (this.done)(SAVED);
                 }
                 Err(problem) => {
-                    this.saving.set(false);
+                    this.set_saving(false);
                     this.save_content.set_visible_child_name("label");
                     this.save
                         .update_property(&[gtk::accessible::Property::Label("Save")]);
-                    if let Some(page) = this.stack.child_by_name("form") {
-                        page.set_sensitive(true);
-                    }
                     this.refresh();
                     this.toasts.add_toast(
                         adw::Toast::builder()
