@@ -104,7 +104,7 @@ impl Window {
         settings: Rc<RefCell<Settings>>,
         menu: &gio::MenuModel,
     ) -> Rc<Window> {
-        let context = Context::new(backend);
+        let context = Context::new(backend, orgs.active_guest().is_some());
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title(crate::APP_NAME)

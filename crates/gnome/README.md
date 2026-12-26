@@ -280,6 +280,19 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
   Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
   status message. They are saved to the Teams account, so every Teams client shows them
+- Schedule Out of Office, as in Teams (Microsoft's support page "Schedule an out of office status
+  in Microsoft Teams"), in the status menu and Preferences › General: Turn On Automatic Replies,
+  the reply to your organization, Send Replies Outside My Organization to Only My Contacts or
+  All External Senders with its own reply (filled from the first one when turned on), and Send
+  Replies Only During a Time Period with a start and an end (the end must come after it). They
+  are Outlook's automatic replies, read and saved in your mailbox through Graph
+  (`/me/mailboxSettings`), the messages as plain text (escaped into Graph's HTML, read back
+  without tags). The times are picked in the computer's time zone and written in the
+  mailbox's, or in UTC where that zone is unknown or the time happens twice there. Teams shows
+  you Out of office while they are sent; your status is read again after a save. A guest
+  organization's Preferences say they belong to the home organization; a personal account has
+  none. In `--demo` they start off, are kept for the session and show you Out of office while
+  in effect
 - Organizations, as in Rusty Teams' account menu: with more than one (your home organization
   and those where you are a guest) the status menu lists them, the open one checked, guest ones
   as "Name (Guest)", the others with their count of chats with new messages and a warning sign
@@ -436,6 +449,9 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   GTK (the saved values, your pictures, Microsoft's library and its downloads, the demo's
   pictures, putting a choice on a preview's `BlurSettings`; tested); `ui/call/backgrounds.rs` is
   the shared choice in `CallUi`, the picker and Add Image….
+- `out_of_office.rs` holds the automatic replies without GTK (Graph's JSON both ways, the
+  messages' HTML and text, the times' zones and the form's checks); `backend/out_of_office.rs`
+  reads and saves them, `ui/out_of_office.rs` is the dialog.
 - `recap.rs` holds the Recap's rules without GTK (labels, expiry, the transcript search, file
   names, the listing cache, the demo's recordings) after `crates/app-base/src/{recap,demo_recap}.rs`;
   `backend/recap.rs` reads and deletes through `chatsvc::Recap` and saves the files, and

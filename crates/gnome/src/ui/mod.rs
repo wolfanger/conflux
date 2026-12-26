@@ -9,6 +9,7 @@ pub mod first_start;
 mod forward;
 mod library;
 pub mod new_chat;
+mod out_of_office;
 mod preferences;
 mod recap;
 pub mod rich_text;
@@ -48,12 +49,15 @@ pub struct Context {
     pub downloads: files::Downloads,
     /// Saves of Teams' Read receipts setting, one at a time across Preferences windows.
     read_receipts: preferences::ReadReceipts,
+    /// The open organization is one where you are a guest: your mailbox, and so your automatic
+    /// replies, belong to the home organization.
+    pub guest_org: bool,
 }
 
 pub type Ctx = Rc<Context>;
 
 impl Context {
-    pub fn new(backend: Backend) -> Ctx {
+    pub fn new(backend: Backend, guest_org: bool) -> Ctx {
         Rc::new(Context {
             backend,
             avatars: RefCell::default(),
@@ -61,6 +65,7 @@ impl Context {
             pending: RefCell::default(),
             downloads: files::Downloads::default(),
             read_receipts: preferences::ReadReceipts::default(),
+            guest_org,
         })
     }
 

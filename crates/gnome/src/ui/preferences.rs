@@ -121,7 +121,12 @@ pub fn show(
         .build();
     // A personal account has no channels and no calls here: nothing for them shows.
     let capabilities = context.backend.capabilities();
-    dialog.add(&general_page(&context, &settings, Rc::new(on_change)));
+    dialog.add(&general_page(
+        &dialog,
+        &context,
+        &settings,
+        Rc::new(on_change),
+    ));
     dialog.add(&notifications_page(&settings, capabilities));
     if capabilities.calls {
         dialog.add(&devices_page(&context, &calls));
@@ -133,6 +138,7 @@ pub fn show(
 }
 
 fn general_page(
+    dialog: &adw::PreferencesDialog,
     context: &Ctx,
     settings: &Rc<RefCell<Settings>>,
     on_change: Rc<dyn Fn()>,
@@ -242,6 +248,46 @@ fn general_page(
     chats.add(&post_order);
     chats.set_visible(context.backend.capabilities().teams_and_channels);
     page.add(&chats);
+
+    // Teams' Settings › General › Out of office: automatic replies, kept in the home mailbox.
+    let schedule = adw::ActionRow::builder()
+        .title(super::out_of_office::TITLE)
+        .subtitle(if context.guest_org {
+            "Automatic replies are set in your home organization. Switch to it to change them."
+        } else {
+            "Automatic replies, and Teams shows you as out of office"
+        })
+        .activatable(!context.guest_org)
+        .sensitive(!context.guest_org)
+        .build();
+    if !context.guest_org {
+        schedule.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    }
+    {
+        let (context, dialog) = (context.clone(), dialog.downgrade());
+        schedule.connect_activated(move |_| {
+            let Some(dialog) = dialog.upgrade() else {
+                return;
+            };
+            let toasts = dialog.downgrade();
+            super::out_of_office::show(
+                &dialog,
+                &context,
+                Rc::new(move |text: &str| {
+                    if let Some(toasts) = toasts.upgrade() {
+                        toasts
+                            .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+                    }
+                }),
+            );
+        });
+    }
+    let out_of_office = adw::PreferencesGroup::builder()
+        .title("Out of Office")
+        .build();
+    out_of_office.add(&schedule);
+    out_of_office.set_visible(context.backend.capabilities().own_status);
+    page.add(&out_of_office);
 
     if !context.backend.demo {
         let sign_in = adw::ButtonRow::builder()

@@ -418,11 +418,11 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     focus_title.grab_focus();
 }
 
-fn date_text(date: NaiveDate) -> String {
+pub(crate) fn date_text(date: NaiveDate) -> String {
     date.format("%a %-d %B %Y").to_string()
 }
 
-fn select(picker: &gtk::Calendar, date: NaiveDate) {
+pub(crate) fn select(picker: &gtk::Calendar, date: NaiveDate) {
     if let Ok(day) = glib::DateTime::from_local(
         date.year(),
         date.month() as i32,

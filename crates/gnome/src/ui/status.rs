@@ -203,6 +203,14 @@ impl StatusMenu {
             menu.append_section(None, &more);
             let message = gio::Menu::new();
             message.append(Some("Set Status Message"), Some("status.message"));
+            // Teams' "Schedule out of office", under the status message. A guest org's mailbox
+            // is not yours: Preferences says so.
+            if !context.guest_org {
+                message.append(
+                    Some(&format!("{}…", super::out_of_office::TITLE)),
+                    Some("status.out-of-office"),
+                );
+            }
             menu.append_section(None, &message);
         }
         // Rusty Teams' Switch account: asks for the email again, so a folder can go from work
@@ -231,6 +239,8 @@ impl StatusMenu {
         group.add_action(&duration_menu);
         group.add_action(&reset);
         group.add_action(&message_action);
+        let out_of_office = gio::SimpleAction::new("out-of-office", None);
+        group.add_action(&out_of_office);
         button.insert_action_group("status", Some(&group));
 
         let this = Rc::new(StatusMenu {
@@ -299,6 +309,24 @@ impl StatusMenu {
             if let Some(this) = weak.upgrade() {
                 this.message_dialog();
             }
+        });
+        let weak = Rc::downgrade(&this);
+        out_of_office.connect_activate(move |_, _| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let toast = Rc::downgrade(&this);
+            super::out_of_office::show(
+                &this.button,
+                &this.context,
+                Rc::new(move |text: &str| {
+                    if let Some(this) = toast.upgrade()
+                        && let Some(toast) = this.toast.borrow().as_ref()
+                    {
+                        toast(text);
+                    }
+                }),
+            );
         });
         this.refresh();
         this
