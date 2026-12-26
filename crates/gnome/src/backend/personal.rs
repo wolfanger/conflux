@@ -499,6 +499,12 @@ async fn run_command(
         // The window offers none of these for a personal account.
         Command::SetAvailability(_) => emit(events, Event::StatusFailed("Status")),
         Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
+        Command::LoadAutomaticReplies { done } => {
+            let _ = done.try_send(Err(super::AUTOMATIC_REPLIES_LOAD_FAILED.to_owned()));
+        }
+        Command::SetAutomaticReplies { done, .. } => {
+            let _ = done.try_send(Err(super::AUTOMATIC_REPLIES_SAVE_FAILED.to_owned()));
+        }
         Command::OpenThread { .. }
         | Command::LoadOlder { .. }
         | Command::LoadOlderChats { .. }

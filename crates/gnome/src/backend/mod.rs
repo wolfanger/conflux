@@ -13,6 +13,10 @@ pub use library::UploadEvent;
 pub mod live;
 mod live_backoff;
 mod org_watch;
+mod out_of_office;
+pub use out_of_office::{
+    LOAD_FAILED as AUTOMATIC_REPLIES_LOAD_FAILED, SAVE_FAILED as AUTOMATIC_REPLIES_SAVE_FAILED,
+};
 mod personal;
 mod personal_sync;
 mod recap;
@@ -184,6 +188,17 @@ pub enum Command {
     SetStatusNote(Option<chatsvc::StatusNote>),
     /// Follow these people's presence (user ids): read it now and keep it updated.
     WatchPresence(Vec<String>),
+    /// Reads your automatic replies, Outlook's setting that Teams' "Schedule out of office"
+    /// shows (`/me/mailboxSettings`). `done` hears them, or why not.
+    LoadAutomaticReplies {
+        done: async_channel::Sender<Result<crate::out_of_office::AutomaticReplies, String>>,
+    },
+    /// Saves your automatic replies; `done` hears whether Outlook took them. Teams shows you
+    /// Out of office by itself while they are in effect, so your status is read again after.
+    SetAutomaticReplies {
+        replies: crate::out_of_office::AutomaticReplies,
+        done: async_channel::Sender<Result<(), String>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

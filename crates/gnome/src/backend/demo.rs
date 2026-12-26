@@ -246,6 +246,49 @@ fn run_home(store: Arc<Store>, events: EventSender, home: bool) -> Backend {
     }
 }
 
+/// How long the demo takes to save automatic replies.
+const AUTOMATIC_REPLIES_SAVE: Duration = Duration::from_millis(600);
+
+/// The demo mailbox's automatic replies, off at start. Kept across switches of organization, as
+/// they belong to the home mailbox.
+fn automatic_replies() -> std::sync::MutexGuard<'static, crate::out_of_office::AutomaticReplies> {
+    static STATE: OnceLock<std::sync::Mutex<crate::out_of_office::AutomaticReplies>> =
+        OnceLock::new();
+    STATE
+        .get_or_init(|| {
+            let mut replies = crate::out_of_office::AutomaticReplies::off(Utc::now());
+            replies.time_zone = Some("W. Europe Standard Time".to_owned());
+            std::sync::Mutex::new(replies)
+        })
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Your status as Teams' presence reports it while automatic replies are in effect
+/// (`calendarData.isOutOfOffice` with the reply as its note).
+fn with_replies(status: &chatsvc::PresenceStatus) -> chatsvc::PresenceStatus {
+    let replies = automatic_replies();
+    let on = replies.in_effect(Utc::now());
+    chatsvc::PresenceStatus {
+        out_of_office: on,
+        out_of_office_note: on
+            .then(|| replies.internal.clone())
+            .filter(|note| !note.is_empty()),
+        ..status.clone()
+    }
+}
+
+/// Waits until `moment`, or for ever without one.
+async fn until(moment: Option<DateTime<Utc>>) {
+    match moment {
+        Some(moment) => {
+            let wait = (moment - Utc::now()).to_std().unwrap_or_default();
+            tokio::time::sleep(wait).await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
 /// `home`: the home org, where a colleague writes a little after start.
 async fn run(
     store: Arc<Store>,
@@ -271,19 +314,41 @@ async fn run(
         availability: "Available".to_owned(),
         ..chatsvc::PresenceStatus::default()
     };
-    emit(&events, Event::OwnStatus(status.clone()));
-    while let Some(command) = commands.recv().await {
+    emit(&events, Event::OwnStatus(with_replies(&status)));
+    loop {
+        // Teams shows Out of office from the start of the replies' time period to its end.
+        let next_change = automatic_replies().next_change(Utc::now());
+        let command = tokio::select! {
+            command = commands.recv() => match command {
+                Some(command) => command,
+                None => break,
+            },
+            () = until(next_change) => {
+                emit(&events, Event::OwnStatus(with_replies(&status)));
+                continue;
+            }
+        };
         match command {
             Command::SetAvailability(forced) => {
                 status = crate::status::with_forced(&status, forced);
                 if forced.is_none() {
                     status.availability = "Available".to_owned();
                 }
-                emit(&events, Event::OwnStatus(status.clone()));
+                emit(&events, Event::OwnStatus(with_replies(&status)));
             }
             Command::SetStatusNote(note) => {
                 status = crate::status::with_note(&status, note);
-                emit(&events, Event::OwnStatus(status.clone()));
+                emit(&events, Event::OwnStatus(with_replies(&status)));
+            }
+            Command::LoadAutomaticReplies { done } => {
+                let _ = done.try_send(Ok(automatic_replies().clone()));
+            }
+            Command::SetAutomaticReplies { replies, done } => {
+                // As long as a save takes, so the spinner shows.
+                tokio::time::sleep(AUTOMATIC_REPLIES_SAVE).await;
+                *automatic_replies() = replies;
+                let _ = done.try_send(Ok(()));
+                emit(&events, Event::OwnStatus(with_replies(&status)));
             }
             Command::WatchPresence(user_ids) => {
                 if user_ids.iter().any(|id| id == JONAS.0) {

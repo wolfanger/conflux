@@ -1353,6 +1353,18 @@ async fn handle_commands(
             Command::Forward { done, .. } => {
                 let _ = done.try_send(Err(NOT_CONNECTED.to_owned()));
             }
+            Command::LoadAutomaticReplies { done } => {
+                let _ = done.try_send(Err(format!(
+                    "{}: {NOT_CONNECTED}",
+                    super::AUTOMATIC_REPLIES_LOAD_FAILED
+                )));
+            }
+            Command::SetAutomaticReplies { done, .. } => {
+                let _ = done.try_send(Err(format!(
+                    "{}: {NOT_CONNECTED}",
+                    super::AUTOMATIC_REPLIES_SAVE_FAILED
+                )));
+            }
             Command::MarkAllRead { done, .. } => {
                 emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")));
                 let _ = done.try_send(());
@@ -1535,6 +1547,23 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             }
         }
         Command::WatchPresence(user_ids) => watch_presence(engine, user_ids).await,
+        Command::LoadAutomaticReplies { done } => {
+            let _ = done.try_send(super::out_of_office::load(engine.remote()).await);
+        }
+        Command::SetAutomaticReplies { replies, done } => {
+            let saved = super::out_of_office::save(engine.remote(), &replies).await;
+            let worked = saved.is_ok();
+            let _ = done.try_send(saved);
+            if worked {
+                // Teams turns Out of office on and off from the mailbox; it may take a moment.
+                for wait in AUTOMATIC_REPLIES_STATUS_READS {
+                    tokio::time::sleep(wait).await;
+                    if let Err(error) = engine.refresh_own_status().await {
+                        log::debug!("status not read after automatic replies: {error}");
+                    }
+                }
+            }
+        }
         Command::React {
             conversation_id,
             message_id,
@@ -1676,6 +1705,13 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
 
 const EDIT_FAILED: &str = "Could not edit the message";
 const SETTING_FAILED: &str = "Could not save the setting";
+/// When your status is read again after automatic replies were saved: at once, and twice more
+/// while Teams catches up with the mailbox.
+const AUTOMATIC_REPLIES_STATUS_READS: [Duration; 3] = [
+    Duration::ZERO,
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+];
 const DELETE_FAILED: &str = "Could not delete the message";
 const RESTORE_FAILED: &str = "Could not restore the message";
 
