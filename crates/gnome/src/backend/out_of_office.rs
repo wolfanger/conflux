@@ -35,7 +35,12 @@ pub(super) async fn load(graph: &graph::Graph) -> Result<AutomaticReplies, Strin
     })
 }
 
+/// One save at a time, in the order they were asked for (tokio's lock is fair): two dialogs
+/// (Preferences and the status menu) saving at once must not cross on the way to Outlook.
+pub(super) static SAVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(super) async fn save(graph: &graph::Graph, replies: &AutomaticReplies) -> Result<(), String> {
+    let _turn = SAVES.lock().await;
     graph
         .session()
         .request(

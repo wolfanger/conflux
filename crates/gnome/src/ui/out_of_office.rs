@@ -141,6 +141,27 @@ fn message_view(label: &str) -> (gtk::TextView, gtk::Frame) {
     (view, frame)
 }
 
+/// A reply that is needed: the group says so, its box gets the error colour and screen readers
+/// hear it as the box's description.
+fn mark_missing(group: &adw::PreferencesGroup, view: &gtk::TextView, problem: Option<&str>) {
+    group.set_description(problem);
+    let frame = view.parent();
+    match problem {
+        Some(problem) => {
+            if let Some(frame) = &frame {
+                frame.add_css_class("error");
+            }
+            view.update_property(&[gtk::accessible::Property::Description(problem)]);
+        }
+        None => {
+            if let Some(frame) = &frame {
+                frame.remove_css_class("error");
+            }
+            view.reset_property(gtk::AccessibleProperty::Description);
+        }
+    }
+}
+
 fn text_of(view: &gtk::TextView) -> String {
     let buffer = view.buffer();
     buffer
@@ -368,10 +389,10 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
             }
         });
     }
-    {
-        // A reply typed or cleared decides whether replies can be turned on.
+    // A reply typed or cleared decides whether the replies can be saved.
+    for view in [&this.internal, &this.external] {
         let changed = changed.clone();
-        this.internal.buffer().connect_changed(move |_| changed());
+        view.buffer().connect_changed(move |_| changed());
     }
     cancel.connect_clicked({
         let dialog = this.dialog.downgrade();
@@ -510,11 +531,12 @@ impl Dialog {
             Some(Err(problem)) => Some(*problem),
             _ => None,
         };
-        let (message, problem) = match problem {
-            Some(out_of_office::MESSAGE_MISSING) => (Some(out_of_office::MESSAGE_MISSING), None),
-            problem => (None, problem),
-        };
-        self.inside.set_description(message);
+        let missing = |which: &str| problem.filter(|problem| *problem == which);
+        let internal = missing(out_of_office::MESSAGE_MISSING);
+        let external = missing(out_of_office::EXTERNAL_MISSING);
+        mark_missing(&self.inside, &self.internal, internal);
+        mark_missing(&self.external_group, &self.external, external);
+        let problem = problem.filter(|_| internal.is_none() && external.is_none());
         self.end.row.set_subtitle(problem.unwrap_or_default());
         if problem.is_some() {
             self.end.row.add_css_class("error");

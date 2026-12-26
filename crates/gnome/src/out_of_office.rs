@@ -26,6 +26,7 @@ pub const END_MISSING: &str = "That end time does not exist.";
 pub const END_PASSED: &str = "The end must be in the future.";
 /// Teams needs a reply to turn automatic replies on (Microsoft support: "a message is required").
 pub const MESSAGE_MISSING: &str = "Add a reply to turn on automatic replies.";
+pub const EXTERNAL_MISSING: &str = "Add a reply for people outside your organization.";
 
 /// Who outside your organization gets the external reply, in Teams' order and words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -319,6 +320,9 @@ pub fn from_form<Tz: TimeZone>(
     }
     if form.on && form.internal.trim().is_empty() {
         return Err(MESSAGE_MISSING);
+    }
+    if form.on && form.external_on && form.external.trim().is_empty() {
+        return Err(EXTERNAL_MISSING);
     }
     Ok(AutomaticReplies {
         on: form.on,
@@ -898,6 +902,30 @@ mod tests {
         );
         empty.on = false;
         assert!(from_form(empty, &Utc, kept(), before()).is_ok());
+    }
+
+    #[test]
+    fn replies_outside_need_their_reply() {
+        let mut outside = form((2, 9, 0), (6, 17, 30));
+        outside.external_on = true;
+        outside.external = "  ".into();
+        assert_eq!(
+            from_form(outside.clone(), &Utc, kept(), before()),
+            Err(EXTERNAL_MISSING)
+        );
+        // The reply in your organization is said first.
+        outside.internal = String::new();
+        assert_eq!(
+            from_form(outside.clone(), &Utc, kept(), before()),
+            Err(MESSAGE_MISSING)
+        );
+        outside.internal = "Away".into();
+        outside.external = "Away".into();
+        assert!(from_form(outside.clone(), &Utc, kept(), before()).is_ok());
+        // Off, nothing outside is sent, so nothing is needed.
+        outside.external_on = false;
+        outside.external = String::new();
+        assert!(from_form(outside, &Utc, kept(), before()).is_ok());
     }
 
     #[test]

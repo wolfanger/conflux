@@ -587,3 +587,8 @@ button.reaction.mine {
 .receipt.seen {
   color: var(--accent-color);
 }
+
+/* A reply the out of office dialog needs (ui/out_of_office.rs). */
+frame.error {
+  border-color: var(--error-color);
+}

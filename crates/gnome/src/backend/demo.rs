@@ -381,6 +381,7 @@ async fn run(
             Command::SetAutomaticReplies { replies, done } => {
                 let saved_tx = saved_tx.clone();
                 tokio::spawn(async move {
+                    let _turn = super::out_of_office::SAVES.lock().await;
                     // As long as a save takes, so the spinner shows.
                     tokio::time::sleep(AUTOMATIC_REPLIES_SAVE).await;
                     patch_mailbox(&crate::out_of_office::body(&replies));
@@ -2067,5 +2068,41 @@ mod mention_tests {
             _ => true,
         }));
         assert!(found.len() > 1);
+    }
+}
+
+#[cfg(test)]
+mod automatic_replies_tests {
+    use super::*;
+
+    /// The only test that touches the demo mailbox, which lives for the process.
+    #[test]
+    fn the_demo_mailbox_takes_a_save_as_graph_does() {
+        let read = automatic_replies();
+        assert!(!read.on);
+        let mut on = read.clone();
+        on.on = true;
+        on.internal = "Away  until Monday".into();
+        patch_mailbox(&crate::out_of_office::body(&on));
+        let read = automatic_replies();
+        assert!(read.on && read.in_effect(Utc::now()));
+        assert_eq!(read.internal, "Away  until Monday");
+        // Off names no message: the reply stays in the mailbox, as in Outlook.
+        let mut off = read.clone();
+        off.on = false;
+        let body = crate::out_of_office::body(&off);
+        assert!(
+            body["automaticRepliesSetting"]
+                .get("internalReplyMessage")
+                .is_none()
+        );
+        patch_mailbox(&body);
+        let read = automatic_replies();
+        assert!(!read.on);
+        assert_eq!(read.internal, "Away  until Monday");
+        assert_eq!(
+            mailbox()["automaticRepliesSetting"]["internalReplyMessage"],
+            "Away &nbsp;until Monday"
+        );
     }
 }
