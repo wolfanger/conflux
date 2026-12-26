@@ -369,7 +369,7 @@ impl Window {
             let weak = Rc::downgrade(&this);
             this.status.set_toast(move |text| {
                 if let Some(window) = weak.upgrade() {
-                    window.toasts.add_toast(adw::Toast::new(text));
+                    window.toast(text);
                 }
             });
             for (action, button, video) in [
