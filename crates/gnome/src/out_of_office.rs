@@ -75,14 +75,12 @@ pub struct AutomaticReplies {
     pub stored: Stored,
 }
 
-/// The messages (as plain text) and the time period as read from the mailbox. Reading Outlook's
-/// HTML as text loses its formatting, so a message goes back only when it was edited, and the
-/// times only when they were picked anew.
+/// The messages as read from the mailbox, as plain text. Reading Outlook's HTML as text loses its
+/// formatting, so a message goes back only when it was edited.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stored {
     pub internal: Option<String>,
     pub external: Option<String>,
-    pub period: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
 impl AutomaticReplies {
@@ -147,8 +145,13 @@ pub fn parse(body: &Value, now: DateTime<Utc>) -> Option<AutomaticReplies> {
     } else {
         Audience::ContactsOnly
     };
-    replies.internal = html_to_text(text("internalReplyMessage").unwrap_or_default());
-    replies.external = html_to_text(text("externalReplyMessage").unwrap_or_default());
+    // Trimmed as the form trims what it sends, so an untouched reply compares equal.
+    replies.internal = html_to_text(text("internalReplyMessage").unwrap_or_default())
+        .trim()
+        .to_owned();
+    replies.external = html_to_text(text("externalReplyMessage").unwrap_or_default())
+        .trim()
+        .to_owned();
     replies.time_zone = body
         .get("timeZone")
         .and_then(Value::as_str)
@@ -163,7 +166,6 @@ pub fn parse(body: &Value, now: DateTime<Utc>) -> Option<AutomaticReplies> {
     replies.stored = Stored {
         internal: Some(replies.internal.clone()),
         external: Some(replies.external.clone()),
-        period: start.zip(end),
     };
     // Outlook keeps an old period while replies are always on or off: a new one is offered
     // once that has passed.
@@ -178,8 +180,9 @@ pub fn parse(body: &Value, now: DateTime<Utc>) -> Option<AutomaticReplies> {
 }
 
 /// The `PATCH /me/mailboxSettings` body, which changes only what it names: the status and the
-/// audience always, a message when it differs from the one read, the times with a time period
-/// when they differ from the ones read.
+/// audience always, a message when it differs from the one read, and both times whenever the
+/// status is `scheduled` (Graph's documentation sends them with it; times left as shown keep
+/// their instant, so sending them again moves nothing).
 pub fn body(replies: &AutomaticReplies) -> Value {
     let status = match (replies.on, replies.scheduled) {
         (false, _) => "disabled",
@@ -197,7 +200,7 @@ pub fn body(replies: &AutomaticReplies) -> Value {
     if stored.external.as_deref() != Some(replies.external.as_str()) {
         setting["externalReplyMessage"] = json!(text_to_html(&replies.external));
     }
-    if replies.on && replies.scheduled && stored.period != Some((replies.start, replies.end)) {
+    if replies.on && replies.scheduled {
         let zone = replies.time_zone.as_deref();
         setting["scheduledStartDateTime"] = graph_time(replies.start, zone);
         setting["scheduledEndDateTime"] = graph_time(replies.end, zone);
@@ -670,12 +673,18 @@ mod tests {
     }
 
     #[test]
-    fn a_save_without_changes_writes_only_the_status_and_audience() {
+    fn a_save_without_changes_writes_no_message() {
         let read = parse(&answer(), at(1, 0, 0)).unwrap();
         let setting = body(&read)["automaticRepliesSetting"].clone();
+        // Scheduled always names its times, the same instants as read.
         assert_eq!(
             setting,
-            json!({"status": "scheduled", "externalAudience": "all"})
+            json!({
+                "status": "scheduled",
+                "externalAudience": "all",
+                "scheduledStartDateTime": {"dateTime": "2026-10-14T09:00:00", "timeZone": "W. Europe Standard Time"},
+                "scheduledEndDateTime": {"dateTime": "2026-10-19T08:00:00", "timeZone": "W. Europe Standard Time"},
+            })
         );
         // Turned off: Outlook's formatted messages and the period stay as they are.
         let mut off = read.clone();
@@ -694,7 +703,6 @@ mod tests {
         let setting = body(&edited)["automaticRepliesSetting"].clone();
         assert_eq!(setting["externalReplyMessage"], "Back on Monday.");
         assert!(setting.get("internalReplyMessage").is_none());
-        assert!(setting.get("scheduledStartDateTime").is_none());
         let mut moved = read;
         moved.end = at(20, 6, 0);
         let setting = body(&moved)["automaticRepliesSetting"].clone();
@@ -714,6 +722,39 @@ mod tests {
         read.scheduled = true;
         let setting = body(&read)["automaticRepliesSetting"].clone();
         assert!(setting.get("scheduledStartDateTime").is_some());
+    }
+
+    #[test]
+    fn an_untouched_reply_starting_with_a_space_is_not_rewritten() {
+        let mut answer = answer();
+        answer["automaticRepliesSetting"]["internalReplyMessage"] =
+            json!("<p>&nbsp;Hi</p><p><a href=x>y</a></p>");
+        let read = parse(&answer, at(1, 0, 0)).unwrap();
+        assert_eq!(read.internal, "Hi\ny");
+        assert!(
+            body(&read)["automaticRepliesSetting"]
+                .get("internalReplyMessage")
+                .is_none()
+        );
+        // As the form hands it back: trimmed.
+        let form = Form {
+            on: read.on,
+            internal: read.internal.clone(),
+            external_on: read.external_on,
+            audience: read.audience,
+            external: read.external.clone(),
+            scheduled: read.scheduled,
+            start: shown(read.start, &Utc),
+            end: shown(read.end, &Utc),
+            time_zone: read.time_zone.clone(),
+            stored: read.stored.clone(),
+        };
+        let saved = from_form(form, &Utc, (read.start, read.end), at(1, 0, 0)).unwrap();
+        assert!(
+            body(&saved)["automaticRepliesSetting"]
+                .get("internalReplyMessage")
+                .is_none()
+        );
     }
 
     #[test]
