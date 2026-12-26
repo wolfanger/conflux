@@ -282,9 +282,10 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   status message. They are saved to the Teams account, so every Teams client shows them
 - Schedule Out of Office, as in Teams (Microsoft's support page "Schedule an out of office status
   in Microsoft Teams"), in the status menu and Preferences › General: Turn On Automatic Replies,
-  the reply to your organization, Send Replies Outside My Organization to Only My Contacts or
-  All External Senders with its own reply (filled from the first one when turned on), and Send
-  Replies Only During a Time Period with a start and an end (the end must come after it). They
+  the reply to your organization (needed to turn them on, as in Teams), Send Replies Outside My
+  Organization to Only My Contacts or All External Senders with its own reply (Copy Reply copies
+  the first one; Teams leaves that to copy and paste), and Send Replies Only During a Time
+  Period with a start and an end (the end must come after it). They
   are Outlook's automatic replies, read and saved in your mailbox through Graph
   (`/me/mailboxSettings`), the messages as plain text (escaped into Graph's HTML, read back
   without tags). The times are picked in the computer's time zone and written in the

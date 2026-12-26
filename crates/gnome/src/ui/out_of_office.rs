@@ -158,6 +158,7 @@ struct Dialog {
     save: gtk::Button,
     save_content: gtk::Stack,
     on: adw::SwitchRow,
+    inside: adw::PreferencesGroup,
     internal: gtk::TextView,
     external_on: adw::SwitchRow,
     audience: adw::ComboRow,
@@ -242,6 +243,14 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
         .title("Reply Outside Your Organization")
         .build();
     outside_reply.add(&external_frame);
+    // Teams leaves the outside reply to you (copy and paste); this copies it in one click.
+    let copy_reply = gtk::Button::builder()
+        .label("Copy Reply")
+        .tooltip_text("Copy the reply in your organization")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    outside_reply.set_header_suffix(Some(&copy_reply));
 
     let scheduled = adw::SwitchRow::builder()
         .title("Send Replies Only During a Time Period")
@@ -319,6 +328,7 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
         save,
         save_content,
         on,
+        inside: inside.clone(),
         internal,
         external_on,
         audience,
@@ -345,17 +355,21 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
         row.connect_active_notify(move |_| changed());
     }
     {
-        // Teams starts the external reply from the internal one.
+        let changed = changed.clone();
+        this.external_on.connect_active_notify(move |_| changed());
+    }
+    {
         let weak = Rc::downgrade(&this);
-        this.external_on.connect_active_notify(move |row| {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            if row.is_active() && text_of(&this.external).trim().is_empty() {
+        copy_reply.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
                 this.external.buffer().set_text(&text_of(&this.internal));
             }
-            this.refresh();
         });
+    }
+    {
+        // A reply typed or cleared decides whether replies can be turned on.
+        let changed = changed.clone();
+        this.internal.buffer().connect_changed(move |_| changed());
     }
     cancel.connect_clicked({
         let dialog = this.dialog.downgrade();
@@ -483,6 +497,11 @@ impl Dialog {
             Some(Err(problem)) => Some(*problem),
             _ => None,
         };
+        let (message, problem) = match problem {
+            Some(out_of_office::MESSAGE_MISSING) => (Some(out_of_office::MESSAGE_MISSING), None),
+            problem => (None, problem),
+        };
+        self.inside.set_description(message);
         self.end.row.set_subtitle(problem.unwrap_or_default());
         if problem.is_some() {
             self.end.row.add_css_class("error");

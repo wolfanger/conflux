@@ -3,9 +3,11 @@
 //! the reply messages as plain text, and the form's checks.
 //!
 //! Sources: Microsoft support, "Schedule an out of office status in Microsoft Teams" (the
-//! switches, the audience choice and the time period); Microsoft Graph, "automaticRepliesSetting
-//! resource type" and "Update user mailbox settings" (the properties, `disabled`,
-//! `alwaysEnabled`, `scheduled`, `none`, `contactsOnly`, `all`, times as `dateTimeTimeZone`).
+//! switches, a reply being needed, the audience choice and the time period;
+//! <https://support.microsoft.com/en-us/teams/notifications-settings/schedule-an-out-of-office-status-in-microsoft-teams>);
+//! Microsoft Graph, "automaticRepliesSetting resource type" and "Update user mailbox settings"
+//! (the properties, `disabled`, `alwaysEnabled`, `scheduled`, `none`, `contactsOnly`, `all`,
+//! times as `dateTimeTimeZone`, each read in its own `timeZone`).
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use serde_json::{Value, json};
@@ -21,6 +23,8 @@ const DEFAULT_LENGTH: Duration = Duration::days(1);
 pub const END_BEFORE_START: &str = "The end must be after the start.";
 pub const START_MISSING: &str = "That start time does not exist.";
 pub const END_MISSING: &str = "That end time does not exist.";
+/// Teams needs a reply to turn automatic replies on (Microsoft support: "a message is required").
+pub const MESSAGE_MISSING: &str = "Add a reply to turn on automatic replies.";
 
 /// Who outside your organization gets the external reply, in Teams' order and words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -247,7 +251,8 @@ pub struct Form {
 }
 
 /// Checks the form: with a time period both times must exist and the end must come after the
-/// start. Without one the times are kept as they are, unchecked.
+/// start; without one the times are kept as they are, unchecked. Replies that are on need the
+/// reply to your organization.
 pub fn from_form<Tz: TimeZone>(
     form: Form,
     zone: &Tz,
@@ -271,6 +276,9 @@ pub fn from_form<Tz: TimeZone>(
     };
     if form.on && form.scheduled && end <= start {
         return Err(END_BEFORE_START);
+    }
+    if form.on && form.internal.trim().is_empty() {
+        return Err(MESSAGE_MISSING);
     }
     Ok(AutomaticReplies {
         on: form.on,
@@ -732,6 +740,21 @@ mod tests {
             from_form(form((28, 9, 0), (29, 2, 30)), &berlin, kept()),
             Err(END_MISSING)
         );
+    }
+
+    #[test]
+    fn replies_that_are_on_need_a_reply() {
+        let mut empty = form((2, 9, 0), (6, 17, 30));
+        empty.internal = " \n ".into();
+        assert_eq!(from_form(empty.clone(), &Utc, kept()), Err(MESSAGE_MISSING));
+        // A wrong time period is said first.
+        empty.end = empty.start;
+        assert_eq!(
+            from_form(empty.clone(), &Utc, kept()),
+            Err(END_BEFORE_START)
+        );
+        empty.on = false;
+        assert!(from_form(empty, &Utc, kept()).is_ok());
     }
 
     #[test]
