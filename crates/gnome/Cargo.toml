@@ -24,6 +24,9 @@ clap.workspace = true
 env_logger = "0.11"
 # Personal sync runs its requests on lanes (backend/personal_sync.rs), as Rusty Teams.
 futures-util.workspace = true
+# Translations (i18n.rs). `gettext-system` uses the system's libintl (glibc): GNU gettext, whose
+# source the gettext-sys crate carries, is not built into the binary.
+gettext-rs = { version = "0.9", features = ["gettext-system"] }
 graph.workspace = true
 gst = { package = "gstreamer", version = "0.25" }
 # Camera backgrounds: the demo paints its pictures as Rusty Teams' demo does.

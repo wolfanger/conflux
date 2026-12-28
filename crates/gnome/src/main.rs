@@ -10,6 +10,7 @@ mod calendar;
 mod calls;
 mod files;
 mod format;
+mod i18n;
 mod markup;
 mod migrate;
 mod open_link;
@@ -78,6 +79,7 @@ fn main() -> gtk::glib::ExitCode {
         env_logger::Env::default().default_filter_or("conflux=info,warn"),
     )
     .init();
+    i18n::init();
     // Calls probe each VA-API render node in such a child first: a driver that crashes there
     // leaves video to the software codecs instead of taking the app down.
     #[cfg(target_os = "linux")]
