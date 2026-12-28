@@ -343,7 +343,8 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   a real instance
 - Adaptive layout down to 360 px, light and dark style, system accent color
 - A personal account: its chats and messages (synced every eight seconds, as Rusty Teams'
-  personal path), sending, quote replies, reactions, edit, delete and undo, read receipts,
+  personal path; scrolling up loads older ones), sending, quote replies, reactions, edit, delete
+  and undo, read receipts,
   pictures in messages, profile pictures and other people's presence, notifications. Teams Free
   does more, but the personal path has none of it yet, so per `GUARDRAILS.md` its window has no
   Activity, Teams or Calendar tab, no New Chat, no calls, meetings, Join or Recap, no status

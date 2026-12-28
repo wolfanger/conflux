@@ -542,8 +542,21 @@ async fn run_command(
         Command::SetAutomaticReplies { done, .. } => {
             let _ = done.try_send(Err(super::automatic_replies_save_failed()));
         }
+        Command::LoadOlder {
+            conversation_id,
+            loaded,
+        } => match super::personal_sync::load_older(session, store, &conversation_id).await {
+            Ok(written) => {
+                if !written.added.is_empty() || !written.updated.is_empty() {
+                    emit(events, Event::MessagesChanged(conversation_id));
+                }
+                if let Some(loaded) = loaded {
+                    let _ = loaded.try_send(written.added.len());
+                }
+            }
+            Err(error) => log::warn!("older personal messages not loaded: {error}"),
+        },
         Command::OpenThread { .. }
-        | Command::LoadOlder { .. }
         | Command::LoadOlderChats { .. }
         | Command::Typing { .. }
         | Command::MarkActivityRead(_)
@@ -721,24 +734,22 @@ fn edit_html(preserved: &teams_core::EditPreserved, html: &str) -> (String, Opti
     (body, quoted)
 }
 
-/// The conversation's newest messages into the store; whether any came.
+/// The conversation's newest messages into the store, with where older pages go on; whether any
+/// came. Without the latter, the sync would find the newest message stored and never see that the
+/// ones between it and the older cache are missing.
 async fn refresh_conversation(session: &Session, store: &Store, conversation_id: &str) -> bool {
     let transport = chatsvc::personal::PersonalCookieTransport::new(session);
-    let natives = match chatsvc::personal::fetch_messages(&transport, conversation_id).await {
-        Ok(natives) => natives,
+    let page = match chatsvc::personal::fetch_messages_page(&transport, conversation_id, None).await
+    {
+        Ok(page) => page,
         Err(error) => {
             log::debug!("personal conversation not refreshed: {error}");
             return false;
         }
     };
-    let records: Vec<_> = natives
-        .iter()
-        .filter_map(|native| {
-            let graph = teams_core::native::graph_message(conversation_id, native)?;
-            teams_core::message_record(conversation_id, &graph)
-        })
-        .collect();
-    !records.is_empty() && store.upsert_messages(&records).is_ok()
+    let records = super::personal_sync::page_records(conversation_id, &page);
+    !records.is_empty()
+        && super::personal_sync::store_newest_page(store, conversation_id, &page, &records).is_ok()
 }
 
 /// The chat is read here: its unread mark goes, and Teams hears it through the conversation's

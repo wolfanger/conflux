@@ -11,15 +11,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chatsvc::personal::{
-    PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_messages,
-    fetch_thread, fetch_updates, sync_token_from_updates,
+    MessagesPage, PersonalCookieTransport, conversations_page_url, fetch_conversations_page,
+    fetch_messages_page, fetch_thread, fetch_updates, sync_token_from_updates,
 };
 use chrono::{DateTime, Utc};
 use futures_util::{Stream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::{Session, SessionConfig, Transport};
-use store::{MemberRecord, Store, UNKNOWN_USER_NAME};
+use store::{MemberRecord, MessageRecord, Store, SyncState, UNKNOWN_USER_NAME};
 use teams_core::native::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
     graph_member, graph_message,
@@ -35,6 +35,9 @@ const SYNC_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
 const CONVERSATIONS_PAGE_SIZE: usize = 200;
 const MAX_CONVERSATION_PAGES: usize = 10;
+/// Older pages one [`load_older`] reads at most until one brings a message the cache lacks, as the
+/// work engine's `load_older`.
+const MAX_EMPTY_OLDER_PAGES: usize = 5;
 const OWNER_ROLE: &str = "admin";
 /// How many chat rows a pass keeps in its snapshot and retitles. Personal accounts hold far
 /// fewer; anything beyond this still gets a per-chat read instead of being dropped.
@@ -1149,12 +1152,12 @@ async fn fetch_changed_messages(
     wanted.sort_by_key(|chat| std::cmp::Reverse(chat.last_message_at));
     let wanted = wanted.into_iter().map(|chat| chat.id.clone()).collect();
     let mut answers = std::pin::pin!(on_lanes(lanes, wanted, async |lane, chat_id: String| {
-        let messages = fetch_messages(lane, &chat_id).await;
-        (chat_id, messages)
+        let page = fetch_messages_page(lane, &chat_id, None).await;
+        (chat_id, page)
     }));
     while let Some((chat_id, answer)) = answers.next().await {
-        let natives = match answer {
-            Ok(messages) => messages,
+        let page = match answer {
+            Ok(page) => page,
             Err(error) => {
                 log::warn!("personal messages for {chat_id}: {error}");
                 if refused(&error) {
@@ -1163,21 +1166,15 @@ async fn fetch_changed_messages(
                 continue;
             }
         };
-        let records: Vec<_> = natives
-            .iter()
-            .filter_map(|native| {
-                let graph = graph_message(&chat_id, native)?;
-                message_record(&chat_id, &graph)
-            })
-            .collect();
+        let records = page_records(&chat_id, &page);
         if !records.is_empty() {
             let ids: Vec<String> = records
                 .iter()
                 .map(|record| record.message_id.clone())
                 .collect();
             let known = store.messages_by_id(&chat_id, &ids).unwrap_or_default();
-            if let Err(error) = store.upsert_messages(&records) {
-                log::warn!("personal messages for {chat_id} not stored: {error}");
+            if let Err(error) = store_newest_page(store, &chat_id, &page, &records) {
+                log::warn!("personal messages and cursor for {chat_id} not stored: {error}");
                 continue;
             }
             emit(events, Event::MessagesChanged(chat_id.clone()));
@@ -1190,6 +1187,142 @@ async fn fetch_changed_messages(
         read.insert(chat_id);
     }
     read
+}
+
+/// A page's messages as store rows.
+pub(super) fn page_records(chat_id: &str, page: &MessagesPage) -> Vec<MessageRecord> {
+    page.messages
+        .iter()
+        .filter_map(|native| {
+            let graph = graph_message(chat_id, native)?;
+            message_record(chat_id, &graph)
+        })
+        .collect()
+}
+
+/// Stores a read of a chat's newest page, whose [`page_records`] are `records`, with the paging
+/// state it leads to. Returns what the store wrote.
+pub(super) fn store_newest_page(
+    store: &Store,
+    chat_id: &str,
+    page: &MessagesPage,
+    records: &[MessageRecord],
+) -> store::Result<store::MessageChanges> {
+    let newest = records.iter().map(|record| record.created_at).max();
+    let ((), written) = store.upsert_messages_with_sync_state(
+        chat_id,
+        records,
+        false,
+        |state, prior_newest, _prior_oldest| note_newest_page(state, page, newest, prior_newest),
+    )?;
+    Ok(written)
+}
+
+fn covered_from(page: &MessagesPage) -> Option<DateTime<Utc>> {
+    page.covered_from_ms
+        .and_then(DateTime::from_timestamp_millis)
+}
+
+/// Moves the paging state after a read of the newest page, whose newest message is `newest`.
+/// `prior_newest` is the newest stored message before it: only a cache without `newest_seen`
+/// needs it, as a message sent from here is stored without the ones before it being read.
+fn note_newest_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    newest: Option<DateTime<Utc>>,
+    prior_newest: Option<DateTime<Utc>>,
+) {
+    let covered = covered_from(page);
+    let known = state.newest_seen.or(prior_newest);
+    let gap = page.next_url.is_some()
+        && matches!((covered, known), (Some(covered), Some(known)) if covered > known);
+    let first_read = state.older_cursor.is_none() && state.oldest_loaded.is_none();
+    if first_read || gap {
+        state.older_cursor = page.next_url.clone();
+        state.has_more = page.next_url.is_some();
+    }
+    // After a gap the older pages are read again from here, through what was missed to the
+    // stored messages before it. A cache from before paging has no boundary, nor has a page that
+    // holds the whole chat: a reaction moves an old message past `covered`.
+    if gap || (first_read && known.is_none() && state.has_more) {
+        state.oldest_loaded = covered.or(state.oldest_loaded);
+    }
+    state.newest_seen = state.newest_seen.max(newest);
+}
+
+/// Moves the paging state after a read of the older page at `cursor`. `oldest` is the oldest
+/// message stored now. A sync that moved the cursor meanwhile wins.
+fn note_older_page(
+    state: &mut SyncState,
+    page: &MessagesPage,
+    cursor: Option<&str>,
+    oldest: Option<DateTime<Utc>>,
+) {
+    if state.older_cursor.as_deref() != cursor {
+        return;
+    }
+    state.older_cursor = page.next_url.clone();
+    state.has_more = page.next_url.is_some();
+    state.oldest_loaded = if state.has_more {
+        let boundary = state.oldest_loaded.or(oldest);
+        boundary.into_iter().chain(covered_from(page)).min()
+    } else {
+        state.oldest_loaded.into_iter().chain(oldest).min()
+    };
+}
+
+/// Reads the next older page of a personal chat into the store, when the user scrolls up or a
+/// message link leads further back. Pages the cache already has (after a gap, or in a cache from
+/// before paging) are walked past, so one scroll brings something. Returns what the store wrote;
+/// nothing once the chat's start is stored. Rusty Teams first checks that the browser's account
+/// still owns the cache; here the sync itself does not tell accounts apart either.
+pub(super) async fn load_older(
+    session: &Session,
+    store: &Store,
+    chat_id: &str,
+) -> teams_core::Result<store::MessageChanges> {
+    let transport = PersonalCookieTransport::new(session);
+    let mut written = store::MessageChanges::default();
+    for _ in 0..MAX_EMPTY_OLDER_PAGES {
+        let state = store.sync_state(chat_id)?;
+        if let Some(state) = &state
+            && !state.has_more
+            && state.older_cursor.is_none()
+        {
+            break;
+        }
+        let cursor = state.and_then(|state| state.older_cursor);
+        let page = fetch_messages_page(&transport, chat_id, cursor.as_deref()).await?;
+        let page = store_older_page(store, chat_id, &page, cursor.as_deref())?;
+        written.updated.extend(page.updated);
+        if !page.added.is_empty() {
+            written.added = page.added;
+            break;
+        }
+    }
+    Ok(written)
+}
+
+/// Stores a read of the older page at `cursor` with the paging state it leads to. A newer version
+/// of a message stored meanwhile stays. Returns what the store wrote.
+fn store_older_page(
+    store: &Store,
+    chat_id: &str,
+    page: &MessagesPage,
+    cursor: Option<&str>,
+) -> store::Result<store::MessageChanges> {
+    let records = page_records(chat_id, page);
+    let oldest = records.iter().map(|record| record.created_at).min();
+    let ((), written) = store.upsert_messages_with_sync_state(
+        chat_id,
+        &records,
+        true,
+        |state, _prior_newest, prior_oldest| {
+            let oldest = prior_oldest.into_iter().chain(oldest).min();
+            note_older_page(state, page, cursor, oldest);
+        },
+    )?;
+    Ok(written)
 }
 
 /// Backfills `last_message_preview` / `last_message_deleted` from the newest stored message
@@ -2225,5 +2358,156 @@ mod tests {
         assert_eq!(hidden.get("19:hidden@thread.v2"), Some(&1_700_000_005_000));
         assert_eq!(hidden.get("19:cleared@thread.v2"), Some(&1_700_000_009_000));
         assert!(!hidden.contains_key("19:visible@thread.v2"));
+    }
+
+    fn at_ms(ms: i64) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp_millis(ms)
+    }
+
+    fn page(covered_from_ms: i64, next_url: Option<&str>) -> MessagesPage {
+        MessagesPage {
+            messages: Vec::new(),
+            next_url: next_url.map(str::to_owned),
+            covered_from_ms: Some(covered_from_ms),
+        }
+    }
+
+    #[test]
+    fn a_message_sent_from_here_does_not_hide_the_ones_missed_before_it() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // 151 to 201 arrived, 202 was sent from here and stored; the page starts at 153.
+        note_newest_page(
+            &mut state,
+            &page(153, Some("below 153")),
+            at_ms(202),
+            at_ms(202),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 153"));
+        assert_eq!(state.oldest_loaded, at_ms(153));
+        assert_eq!(state.newest_seen, at_ms(202));
+
+        // The next page reaches what was read before.
+        note_older_page(
+            &mut state,
+            &page(103, Some("below 103")),
+            Some("below 153"),
+            at_ms(101),
+        );
+        assert_eq!(state.oldest_loaded, at_ms(103));
+        // A page read for a cursor that a sync replaced changes nothing.
+        let before = state.clone();
+        note_older_page(&mut state, &page(51, None), Some("below 153"), at_ms(1));
+        assert_eq!(state, before);
+        note_older_page(&mut state, &page(3, None), Some("below 103"), at_ms(1));
+        assert_eq!((state.has_more, state.oldest_loaded), (false, at_ms(1)));
+    }
+
+    #[test]
+    fn a_page_with_the_whole_chat_hides_none_of_its_messages() {
+        // Created at 100 and 200; a reaction moved the first one's last change to 300.
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(200, None), at_ms(200), None);
+        assert_eq!((state.oldest_loaded, state.has_more), (None, false));
+
+        // The chat grew past one page: older messages can be read, and none are hidden.
+        note_newest_page(
+            &mut state,
+            &page(150, Some("below 150")),
+            at_ms(400),
+            at_ms(200),
+        );
+        assert_eq!((state.oldest_loaded, state.has_more), (None, true));
+        assert_eq!(state.older_cursor.as_deref(), Some("below 150"));
+    }
+
+    #[test]
+    fn a_page_that_reaches_the_known_messages_keeps_the_older_cursor() {
+        let mut state = SyncState::default();
+        note_newest_page(&mut state, &page(101, Some("below 101")), at_ms(150), None);
+        note_newest_page(
+            &mut state,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(state.older_cursor.as_deref(), Some("below 101"));
+        assert_eq!(state.oldest_loaded, at_ms(101));
+
+        // A cache from before paging keeps showing its messages.
+        let mut upgraded = SyncState::default();
+        note_newest_page(
+            &mut upgraded,
+            &page(120, Some("below 120")),
+            at_ms(170),
+            at_ms(150),
+        );
+        assert_eq!(upgraded.oldest_loaded, None);
+        assert_eq!(upgraded.older_cursor.as_deref(), Some("below 120"));
+    }
+
+    /// A page as Teams Free answers it: messages with `ids` (their times in ms), newest first.
+    fn native_page(ids: &[i64], next_url: Option<&str>) -> MessagesPage {
+        MessagesPage {
+            messages: ids
+                .iter()
+                .map(|id| {
+                    json!({
+                        "id": id.to_string(),
+                        "version": id.to_string(),
+                        "originalarrivaltime": at_ms(*id).unwrap().to_rfc3339(),
+                        "messagetype": "RichText/Html",
+                        "content": format!("<p>{id}</p>"),
+                        "from": "https://teams.live.com/v1/users/ME/contacts/8:live:ana",
+                        "imdisplayname": "Ana",
+                    })
+                })
+                .collect(),
+            next_url: next_url.map(str::to_owned),
+            covered_from_ms: ids.iter().min().copied(),
+        }
+    }
+
+    #[test]
+    fn older_pages_fill_what_a_long_gap_left_out() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = "19:g@thread.v2";
+        let newest = |page: &MessagesPage| {
+            store_newest_page(&store, chat, page, &page_records(chat, page)).unwrap()
+        };
+        let stored = || {
+            let messages = store.messages(chat, None, 50).unwrap();
+            let mut ids: Vec<i64> = messages
+                .iter()
+                .map(|message| message.created_at.timestamp_millis())
+                .collect();
+            ids.sort();
+            ids
+        };
+        let state = || store.sync_state(chat).unwrap().unwrap();
+        let first = newest(&native_page(&[2000, 1000], None));
+        assert_eq!(first.added.len(), 2);
+        assert!(!state().has_more);
+
+        // Long away: the newest page no longer reaches what is stored.
+        newest(&native_page(&[8000, 7000], Some("below 7000")));
+        assert_eq!(stored(), [1000, 2000, 7000, 8000]);
+        assert_eq!(state().older_cursor.as_deref(), Some("below 7000"));
+
+        // Read again unchanged, it writes nothing and paging goes on where it was.
+        let again = newest(&native_page(&[8000, 7000], Some("below 7000")));
+        assert!(again.added.is_empty() && again.updated.is_empty());
+
+        let page = native_page(&[6000, 5000], Some("below 5000"));
+        let written = store_older_page(&store, chat, &page, Some("below 7000")).unwrap();
+        assert_eq!(written.added.len(), 2);
+        assert!(state().has_more);
+        let page = native_page(&[2000, 1000], None);
+        let written = store_older_page(&store, chat, &page, Some("below 5000")).unwrap();
+        assert!(written.added.is_empty());
+        assert_eq!(stored(), [1000, 2000, 5000, 6000, 7000, 8000]);
+        assert!(!state().has_more && state().older_cursor.is_none());
     }
 }
