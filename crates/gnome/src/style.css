@@ -9,6 +9,12 @@
   padding: 0;
   border-radius: 12px;
   background: none;
+  transition: background-color 600ms ease-out;
+}
+
+/* A message opened from search, marked for a moment. */
+.messages > row.found {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
 }
 
 .bubble {
@@ -28,33 +34,11 @@
   box-shadow: inset 3px 0 0 var(--error-color);
 }
 
-.message .sender {
-  font-weight: bold;
-}
-
-.message-body {
-  font-size: 1.02em;
-}
-
-.reaction {
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.9em;
-  background-color: color-mix(in srgb, var(--window-fg-color) 8%, transparent);
-}
-
-.reaction.mine {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 28%, transparent);
-}
-
 .day-separator {
   margin: 18px 0 6px 0;
   padding: 2px 12px;
   border-radius: 999px;
-  font-size: 0.85em;
-  font-weight: bold;
-  color: color-mix(in srgb, var(--window-fg-color) 60%, transparent);
-  background-color: color-mix(in srgb, var(--window-fg-color) 6%, transparent);
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 .event {
@@ -71,7 +55,6 @@
 }
 
 .reply-button {
-  font-size: 0.9em;
   padding: 2px 8px;
   min-height: 24px;
 }
@@ -158,11 +141,6 @@
   color: rgb(255 255 255 / 80%);
 }
 
-.call-controls > button.sharing {
-  color: var(--accent-fg-color);
-  background-color: var(--accent-bg-color);
-}
-
 /* One height for the row: with their own padding on top, the pill (Leave) and the split
    buttons stood taller and the row stretched every control to 60 px. */
 .call-controls > button,
@@ -187,12 +165,6 @@
 
 .call-controls > splitbutton.muted > button:first-child {
   color: var(--error-color);
-}
-
-/* Your hand is up: the button stays lit until you lower it, as in Teams. */
-.call-controls > button.call-hand.raised {
-  color: var(--accent-fg-color);
-  background-color: var(--accent-bg-color);
 }
 
 button.call-reaction {
@@ -226,10 +198,6 @@ button.call-reaction {
   font-size: 1.15em;
 }
 
-.call-captions .caption-speaker {
-  font-weight: bold;
-}
-
 .call-captions .caption-hint {
   opacity: 0.8;
 }
@@ -237,7 +205,6 @@ button.call-reaction {
 /* The meeting is recorded (red) or only transcribed (accent), in the call's header. */
 .call-recording {
   color: var(--error-color);
-  font-weight: bold;
 }
 
 .call-recording.transcribing {
@@ -272,16 +239,7 @@ button.call-reaction {
   margin: 12px 0;
 }
 
-/* Teams' Leave button is solid red. */
-.call-controls > button.leave {
-  background-color: var(--destructive-bg-color);
-  color: var(--destructive-fg-color);
-}
-
-.call-controls > button.leave:hover {
-  background-color: color-mix(in srgb, var(--destructive-bg-color) 88%, black);
-}
-
+/* Solid as the green ones beside it: the native tinted red looks switched off there. */
 .ring-window .ring-button.destructive-action {
   background-color: var(--destructive-bg-color);
   color: var(--destructive-fg-color);
@@ -346,8 +304,6 @@ popover { --behind: var(--popover-bg-color); --tint: 0%; }
   border-radius: 999px;
   padding: 0 6px;
   min-width: 8px;
-  font-size: smaller;
-  font-weight: bold;
 }
 .org-sign-in-badge {
   color: var(--warning-color);
@@ -444,7 +400,7 @@ popover { --behind: var(--popover-bg-color); --tint: 0%; }
       transparent 1px, transparent 56px);
 }
 .calendar-hour { padding: 2px 8px 0 0; }
-.calendar-day-name { padding: 6px 0; font-weight: bold; }
+.calendar-day-name { padding: 6px 0; }
 .calendar-day-name.today, .calendar-month-number.today { color: var(--accent-color); }
 .calendar-all-day { padding: 4px 0; }
 /* A meeting's color: the accent, or its Outlook category's (Rusty Teams' CATEGORY_PRESETS).
@@ -516,7 +472,7 @@ popover { --behind: var(--popover-bg-color); --tint: 0%; }
   border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
 }
 .calendar-month-day.other-month { background-color: color-mix(in srgb, currentColor 4%, transparent); }
-.calendar-month-number { min-height: 0; padding: 0 6px; font-weight: bold; }
+.calendar-month-number { min-height: 0; padding: 0 6px; }
 .calendar-mini { padding: 6px; }
 
 /* Message actions: the hover bar, clickable reactions, Undo, typing, files, New chat. */
@@ -532,7 +488,6 @@ button.reaction {
   min-height: 0;
   padding: 1px 8px;
   border-radius: 999px;
-  font-size: 0.9em;
 }
 button.reaction.mine {
   background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
@@ -564,14 +519,6 @@ button.reaction.mine {
   background-color: color-mix(in srgb, var(--accent-bg-color) 18%, transparent);
 }
 .person-chip button { min-width: 22px; min-height: 22px; padding: 0; }
-
-/* A message opened from search, marked for a moment. */
-.messages > row {
-  transition: background-color 600ms ease-out;
-}
-.messages > row.found {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 15%, transparent);
-}
 
 /* The Recap's recording card: dark like a video, the play sign in a light circle. */
 .recap-card {

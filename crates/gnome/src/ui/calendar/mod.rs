@@ -731,7 +731,7 @@ impl CalendarUi {
             let name = gtk::Label::builder()
                 .label(format::weekday_and_day(day.date))
                 .ellipsize(gtk::pango::EllipsizeMode::End)
-                .css_classes(["calendar-day-name"])
+                .css_classes(["calendar-day-name", "heading"])
                 .build();
             if day.date == today {
                 name.add_css_class("today");
@@ -867,7 +867,7 @@ impl CalendarUi {
                 &gtk::Label::builder()
                     .label(format::weekday_short(*date))
                     .ellipsize(gtk::pango::EllipsizeMode::End)
-                    .css_classes(["calendar-day-name"])
+                    .css_classes(["calendar-day-name", "heading"])
                     .build(),
                 column as i32,
                 0,

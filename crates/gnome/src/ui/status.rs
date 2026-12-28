@@ -638,7 +638,7 @@ fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
             &gtk::Label::builder()
                 .label(row.unread.to_string())
                 .valign(gtk::Align::Center)
-                .css_classes(["org-unread"])
+                .css_classes(["org-unread", "caption-heading"])
                 .build(),
         );
         description.push(tr!("{count} unread", count = row.unread));

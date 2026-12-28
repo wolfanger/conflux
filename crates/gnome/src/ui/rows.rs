@@ -564,7 +564,6 @@ fn text_label() -> gtk::Label {
         .xalign(0.0)
         .selectable(true)
         .max_width_chars(80)
-        .css_classes(["message-body"])
         .build()
 }
 
@@ -679,7 +678,7 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
             })
             .action_name("msg.react")
             .action_target(&(item.id.as_str(), reaction.key.as_str()).to_variant())
-            .css_classes(["reaction"])
+            .css_classes(["reaction", "caption-heading"])
             .build();
         if reaction.mine {
             pill.add_css_class("mine");
@@ -1086,7 +1085,7 @@ fn header(item: &MessageItem, show_name: bool) -> gtk::Box {
     if show_name {
         let name = gtk::Label::builder()
             .label(&item.sender_name)
-            .css_classes(["heading", "sender"])
+            .css_classes(["heading"])
             .ellipsize(pango::EllipsizeMode::End)
             .xalign(0.0)
             .build();
@@ -1209,7 +1208,6 @@ pub fn message_widget(
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
         .margin_top(if item.first { 12 } else { 2 })
-        .css_classes(["message"])
         .build();
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -1400,7 +1398,7 @@ pub fn post_widget(
         .halign(gtk::Align::Start)
         // Its label (after the button's 8 px padding) lines up with the post's text.
         .margin_start(40)
-        .css_classes(["flat", "reply-button"])
+        .css_classes(["flat", "reply-button", "caption-heading"])
         .build();
     let (id, name) = (root.id.clone(), root.sender_name.clone());
     reply.connect_clicked(move |_| on_reply(id.clone(), name.clone()));
@@ -1411,7 +1409,7 @@ pub fn post_widget(
 pub fn day_widget(label: &str) -> gtk::Widget {
     gtk::Label::builder()
         .label(label)
-        .css_classes(["day-separator"])
+        .css_classes(["day-separator", "caption-heading", "dimmed"])
         .halign(gtk::Align::Center)
         .build()
         .upcast()

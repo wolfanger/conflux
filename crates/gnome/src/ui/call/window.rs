@@ -413,7 +413,7 @@ impl CallWindow {
             .spacing(6)
             .valign(gtk::Align::Center)
             .visible(false)
-            .css_classes(["call-recording"])
+            .css_classes(["call-recording", "heading"])
             .build();
         recording.append(
             &gtk::Box::builder()
@@ -536,7 +536,7 @@ impl CallWindow {
             .map(|_| {
                 let speaker = gtk::Label::builder()
                     .valign(gtk::Align::Start)
-                    .css_classes(["caption-speaker"])
+                    .css_classes(["heading"])
                     .build();
                 let text = gtk::Label::builder()
                     .wrap(true)
@@ -677,7 +677,7 @@ impl CallWindow {
             .tooltip_text(gettext("Stop Sharing (Ctrl+Shift+E)"))
             .action_name("call.stop-share")
             .visible(false)
-            .css_classes(["sharing"])
+            .css_classes(["suggested-action"])
             .build();
         let speaker_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         let more_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
@@ -712,7 +712,7 @@ impl CallWindow {
             )
             .action_name("call.hang-up")
             .tooltip_text(gettext("Leave (Ctrl+Shift+H)"))
-            .css_classes(["destructive-action", "pill", "leave"])
+            .css_classes(["destructive-action", "pill"])
             .build();
         // Wraps onto a second line in a narrow window instead of widening it.
         let controls = adw::WrapBox::builder()
@@ -2094,10 +2094,11 @@ impl CallWindow {
 
     fn refresh_hand(&self) {
         let up = self.model.borrow().own_hand;
+        // Your hand is up: the button stays lit until you lower it, as in Teams.
         if up {
-            self.hand_button.add_css_class("raised");
+            self.hand_button.add_css_class("suggested-action");
         } else {
-            self.hand_button.remove_css_class("raised");
+            self.hand_button.remove_css_class("suggested-action");
         }
         self.hand_button
             .update_state(&[gtk::accessible::State::Pressed(if up {
