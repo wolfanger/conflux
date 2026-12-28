@@ -317,6 +317,8 @@ impl CallUi {
             current.end_consult();
             current.hang_up();
         }
+        // The held call's end is not told any more. Nothing changes while the current one runs.
+        self.calls_changed();
     }
 
     pub fn toggle_mute(&self) {
