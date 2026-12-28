@@ -54,8 +54,12 @@ permissive licences or MPL-2.0; none is GPL, LGPL or AGPL, and none lacks a lice
 
 - MIT and/or Apache-2.0 (some with LLVM-exception): 509 crates. Among them the translation
   crates `gettext-rs`, `gettext-sys`, `locale_config` (MIT) and `temp-dir` (Apache-2.0, build).
-  `gettext-sys` ships the GNU gettext source (LGPL), but with the `gettext-system` feature that
-  Conflux uses it builds none of it: Conflux calls the system's libintl.
+  `gettext-sys` also ships the GNU gettext 1.0 source as `gettext-1.0.tar.xz`. Its top-level
+  `COPYING` is the GPL-3.0; `gettext-runtime/COPYING` puts the libintl and libasprintf
+  libraries and their headers under the LGPL (`gettext-runtime/intl/COPYING.LIB`, LGPL-2.1)
+  and the gettext-runtime programs and documentation under that GPL. With the
+  `gettext-system` feature that Conflux uses, `gettext-sys`'s build script builds none of it
+  on Linux with glibc or musl, where Conflux is built: Conflux calls the C library's libintl.
 - Unicode-3.0: the ICU4X crates (`icu_*`, `zerovec`, `yoke`, `tinystr`, …), `unicode-ident`.
 - BSD-2-Clause / BSD-3-Clause: `rav1e`, `av1-grain`, `exr`, `ravif`, `subtle`, `bindgen` (build), …
 - ISC: `rustls-webpki`, `ring` (with Apache-2.0), `aws-lc-rs` / `aws-lc-sys` (ISC, Apache-2.0,
@@ -74,9 +78,9 @@ SQLite is compiled in through `rusqlite` (`bundled`) and is in the public domain
 
 Conflux links dynamically to the system's GTK 4, libadwaita, GLib/GIO, Pango, Cairo,
 GDK-Pixbuf, Graphene, GStreamer and ALSA (LGPL-2.1-or-later, Cairo also MPL-1.1), libdbus
-(AFL-2.1 or GPL-2.0-or-later), libwayland (MIT) and, for translations, libintl (part of glibc,
-LGPL-2.1-or-later; GNU gettext's libintl, also LGPL, on systems without it). It loads ONNX Runtime (MIT) at run time
-when installed. None of them is part of this repository or of Conflux's binary.
+(AFL-2.1 or GPL-2.0-or-later), libwayland (MIT) and, for translations, the libintl functions
+of the C library (glibc: LGPL-2.1-or-later; musl: MIT). It loads ONNX Runtime (MIT) at run
+time when installed. None of them is part of this repository or of Conflux's binary.
 
 ## libwebrtc
 
