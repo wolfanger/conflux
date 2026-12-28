@@ -373,7 +373,9 @@ impl HealthView {
         for (label, (_, value)) in self.values.iter().zip(network_rows(&health.sample)) {
             label.set_label(&value);
         }
-        let lines: Vec<String> = [Some(transport_text(health)), media_text(health, peer_name)]
+        // The subtitle is Pango markup; the peer's name is plain text.
+        let peer_name = gtk::glib::markup_escape_text(peer_name);
+        let lines: Vec<String> = [Some(transport_text(health)), media_text(health, &peer_name)]
             .into_iter()
             .flatten()
             .collect();

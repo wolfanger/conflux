@@ -51,6 +51,7 @@ pub fn show(
         let row = adw::ActionRow::builder()
             .title(&candidate.person.name)
             .title_lines(1)
+            .use_markup(false)
             .build();
         row.add_prefix(&context.avatar(candidate.person.user_id(), &candidate.person.name, 32));
         let consult = gtk::Button::builder()

@@ -591,9 +591,10 @@ fn fatal(app: &adw::Application, detail: &str) {
     let page = adw::StatusPage::builder()
         .icon_name("dialog-error-symbolic")
         .title(gettext("Could Not Start"))
+        // The description is Pango markup; the error is plain text.
         .description(tr!(
             "The message cache could not be opened.\n\n{detail}",
-            detail = detail,
+            detail = glib::markup_escape_text(detail),
         ))
         .build();
     let view = adw::ToolbarView::new();

@@ -809,7 +809,7 @@ impl Window {
                 tr!(
                     "{app} signs in to Teams through a browser that runs in the background. Install Chrome, Chromium, Edge, Brave, Vivaldi or Firefox, then start the app again.\n\n{detail}",
                     app = crate::APP_NAME,
-                    detail = detail,
+                    detail = glib::markup_escape_text(detail),
                 ),
                 false,
                 false,
@@ -817,7 +817,7 @@ impl Window {
             Connection::SignInFailed(detail) => (
                 tr!(
                     "The browser window for the Teams sign-in did not open.\n\n{detail}",
-                    detail = detail,
+                    detail = glib::markup_escape_text(detail),
                 ),
                 false,
                 true,
@@ -834,12 +834,13 @@ impl Window {
             Connection::Offline(detail) => (
                 tr!(
                     "Could not reach Microsoft Teams. Trying again…\n\n{detail}",
-                    detail = detail,
+                    detail = glib::markup_escape_text(detail),
                 ),
                 true,
                 false,
             ),
         };
+        // The description is Pango markup: the errors in it are escaped above.
         self.welcome.set_description(Some(&description));
         self.welcome_spinner.set_visible(spinner);
         // A guest org that has not loaded offers the way home, as Rusty Teams' splash does.

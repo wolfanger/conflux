@@ -352,9 +352,11 @@ fn notifications_group(settings: &Rc<RefCell<Settings>>, calls: bool) -> adw::Pr
 /// Background, then Mirror my video, Auto framing, Adjust brightness and Soft focus, with the
 /// soft focus strength while it is on.
 fn effect_rows(calls: &Rc<CallUi>) -> Vec<gtk::Widget> {
+    // The subtitle names the picture: a file name, not markup.
     let background = adw::ActionRow::builder()
         .title(gettext("Background"))
         .activatable(true)
+        .use_markup(false)
         .build();
     background.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     let name = {

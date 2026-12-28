@@ -330,7 +330,9 @@ impl FolderView {
                 Err(reason) if quiet => log::warn!("library not listed: {reason}"),
                 Err(reason) => {
                     log::warn!("library not listed: {reason}");
-                    view.failed.set_description(Some(&reason));
+                    // The description is Pango markup; the error is plain text.
+                    view.failed
+                        .set_description(Some(&glib::markup_escape_text(&reason)));
                     view.stack.set_visible_child_name("failed");
                 }
             }

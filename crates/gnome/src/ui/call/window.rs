@@ -2068,7 +2068,10 @@ impl CallWindow {
         self.lobby_rows.replace(guests.clone());
         self.lobby_list.remove_all();
         for (mri, name) in &guests {
-            let row = adw::ActionRow::builder().title(name).build();
+            let row = adw::ActionRow::builder()
+                .title(name)
+                .use_markup(false)
+                .build();
             let deny = gtk::Button::builder()
                 .label(gettext("Deny"))
                 .valign(gtk::Align::Center)
