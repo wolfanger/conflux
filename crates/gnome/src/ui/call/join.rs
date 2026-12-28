@@ -209,14 +209,14 @@ impl CallUi {
             let backend = &this.context.backend;
             let running = backend.calls.running_meeting(&chat_id).await;
             let chat = this.store().chat(&chat_id).ok().flatten();
-            let group = chat.filter(crate::calls::has_group_room);
+            let me = this.context.me();
+            let group = chat.filter(|chat| crate::calls::has_group_room(chat, me.as_deref()));
             match (running, group) {
                 (Ok(Running::Yes(target)), _) => {
                     this.prejoin(target, title, Some(chat_id), None);
                     return;
                 }
                 (Ok(Running::Unnamed), Some(chat)) => {
-                    let me = this.context.me();
                     let camera_on = JoinOptions::load(this.store()).camera_on;
                     match crate::calls::chat_call(&chat, me.as_deref(), true, camera_on) {
                         Some(room) => this.start(room),

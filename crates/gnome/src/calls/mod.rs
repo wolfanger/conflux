@@ -212,7 +212,7 @@ pub fn transfer_candidates(
         .iter()
         .filter(|chat| is_one_on_one(chat) && !is_echo_chat(chat))
         .filter_map(|chat| {
-            let info = plan_for_chat(chat, me)?;
+            let info = plan_for_chat(chat, me).filter(|info| info.kind == CallKind::Direct)?;
             let person = info.people.into_iter().next()?;
             (Some(person.mri.as_str()) != peer).then(|| TransferCandidate {
                 person,
@@ -265,32 +265,21 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&str>) -> Option<CallInfo> {
             ..CallInfo::test()
         });
     }
-    let one_on_one = is_one_on_one(chat);
-    if !one_on_one && !chat.kind.eq_ignore_ascii_case(GROUP_KIND) {
+    let group = has_group_room(chat, me);
+    if !group && !is_one_on_one(chat) {
         return None;
     }
-    let people: Vec<Person> = chat
-        .members
-        .iter()
-        .filter(|member| !member.is_bot())
-        .filter_map(|member| {
-            let user_id = member.user_id.as_deref()?;
-            (Some(user_id) != me).then(|| Person {
-                mri: user_mri(user_id),
-                name: member.display_name.clone(),
-            })
-        })
-        .collect();
+    let people = others(chat, me);
     let title = match people.as_slice() {
         [] => return None,
-        [person] if one_on_one => person.name.clone(),
+        [person] if !group => person.name.clone(),
         _ => chat.display_title(),
     };
     Some(CallInfo {
-        kind: if one_on_one {
-            CallKind::Direct
-        } else {
+        kind: if group {
             CallKind::Group
+        } else {
+            CallKind::Direct
         },
         title,
         conversation_id: Some(chat.id.clone()),
@@ -302,10 +291,31 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&str>) -> Option<CallInfo> {
     })
 }
 
-/// Whether the chat has a room of its own that Meet Now opens. It invites nobody, so a group
-/// without anyone else to call has one too.
-pub fn has_group_room(chat: &ChatRecord) -> bool {
-    chat.kind.eq_ignore_ascii_case(GROUP_KIND) && !chat.id.starts_with(NOTES_PREFIX)
+/// The people in the chat a call can ring.
+fn others(chat: &ChatRecord, me: Option<&str>) -> Vec<Person> {
+    let members = chat.members.iter().filter(|member| !member.is_bot());
+    members
+        .filter_map(|member| {
+            let user_id = member.user_id.as_deref()?;
+            (Some(user_id) != me).then(|| Person {
+                mri: user_mri(user_id),
+                name: member.display_name.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Whether the chat is a group's, with a room of its own that Meet Now opens. It invites nobody,
+/// so a group without anyone else to call has one too. A chat stored as 1:1 with several other
+/// people is a group as well: its phone button rings them all.
+pub fn has_group_room(chat: &ChatRecord, me: Option<&str>) -> bool {
+    if chat.id.starts_with(NOTES_PREFIX) || is_echo_chat(chat) {
+        return false;
+    }
+    // Before the account is known you count as one of the others.
+    let direct = if me.is_some() { 1 } else { 2 };
+    chat.kind.eq_ignore_ascii_case(GROUP_KIND)
+        || (is_one_on_one(chat) && others(chat, me).len() > direct)
 }
 
 /// Whether a call or meeting runs in a chat or channel.
@@ -369,7 +379,7 @@ pub fn chat_call(
     video: bool,
     camera_on: bool,
 ) -> Option<CallInfo> {
-    if video && has_group_room(chat) {
+    if video && has_group_room(chat, me) {
         return Some(CallInfo {
             kind: CallKind::Group,
             title: chat.display_title(),
@@ -754,6 +764,41 @@ mod tests {
     }
 
     #[test]
+    fn a_one_on_one_chat_with_several_others_is_a_group() {
+        let several = chat(
+            "g",
+            "oneOnOne",
+            vec![
+                member("me", "Me"),
+                member("ana", "Ana"),
+                member("ben", "Ben"),
+            ],
+        );
+        assert!(has_group_room(&several, Some("me")));
+        // The phone asks first whether a call runs, and Meet Now and Rejoin ring nobody.
+        let phone = chat_call(&several, Some("me"), false, false).expect("callable");
+        assert_eq!(phone.kind, CallKind::Group);
+        assert_eq!(phone.title, "Ana, Ben");
+        let failed = place_group_call(phone.clone(), false, Err("no answer".into()));
+        assert_eq!(rung(&failed), None);
+        let rejoined = place_group_call(phone, true, Ok(Running::No));
+        assert_eq!(rung(&rejoined), Some(Vec::new()));
+        let meet_now = chat_call(&several, Some("me"), true, false).expect("a room");
+        assert!(meet_now.is_group_room());
+        // It is nobody's own chat to write or transfer to.
+        assert!(transfer_candidates(std::slice::from_ref(&several), Some("me"), None).is_empty());
+
+        // Before the account is known, a 1:1 chat has two people and stays one.
+        let ana = chat(
+            "a",
+            "oneOnOne",
+            vec![member("me", "Me"), member("ana", "Ana")],
+        );
+        assert!(!has_group_room(&ana, None) && !has_group_room(&ana, Some("me")));
+        assert!(has_group_room(&several, None));
+    }
+
+    #[test]
     fn a_group_chat_calls_everyone_but_me_and_bots() {
         let chat = chat(
             "19:group@thread.v2",
@@ -917,7 +962,7 @@ mod tests {
         let call = chat_call(&ana, Some("me"), true, false).expect("callable");
         assert!(call.video && call.kind == CallKind::Direct && call.people.len() == 1);
         let meeting = chat("19:meeting_x@thread.v2", "meeting", vec![]);
-        assert!(!has_group_room(&meeting));
+        assert!(!has_group_room(&meeting, Some("me")));
         assert_eq!(chat_call(&meeting, Some("me"), true, false), None);
     }
 

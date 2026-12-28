@@ -1457,7 +1457,7 @@ impl Window {
         chat.map_or((false, false), |chat| {
             (
                 crate::calls::plan_for_chat(&chat, me.as_deref()).is_some(),
-                crate::calls::has_group_room(&chat),
+                crate::calls::has_group_room(&chat, me.as_deref()),
             )
         })
     }
@@ -1582,7 +1582,10 @@ impl Window {
         let meeting_chat = chat
             .as_ref()
             .is_some_and(crate::calls::meeting::is_meeting_chat);
-        let group = chat.as_ref().is_some_and(crate::calls::has_group_room);
+        let me = self.context.me();
+        let group = chat
+            .as_ref()
+            .is_some_and(|chat| crate::calls::has_group_room(chat, me.as_deref()));
         if opened {
             self.meet_button.set_visible(false);
             self.video_button
