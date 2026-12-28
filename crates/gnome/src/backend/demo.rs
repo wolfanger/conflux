@@ -624,8 +624,9 @@ async fn run(
 
 /// The demo's people directory for New chat: (user id, name, email).
 /// What an "@" may name in the demo, after teams-core's `mention_candidates` and Rusty Teams'
-/// demo: a chat's members and Everyone in a group chat; in a channel the directory's people, the
-/// channel, its team and a "Designers" tag.
+/// demo: a chat's members and Everyone in a group chat, and once something is typed the
+/// directory's people who are not in the chat; in a channel the directory's people, the channel,
+/// its team and a "Designers" tag.
 pub fn mention_candidates(
     store: &Store,
     conversation_id: &str,
@@ -693,6 +694,18 @@ pub fn mention_candidates(
         (user_id != ME && !member.is_bot())
             .then(|| person(user_id, &member.display_name, PersonSource::Member))
     }));
+    if !needle.is_empty() {
+        let in_chat = |id: &str| {
+            let mut members = chat.members.iter();
+            id == ME || members.any(|member| member.user_id.as_deref() == Some(id))
+        };
+        found.extend(
+            DIRECTORY
+                .iter()
+                .filter(|(id, ..)| !in_chat(id))
+                .map(|(id, name, _)| person(id, name, PersonSource::NotInChat)),
+        );
+    }
     found.retain(|candidate| matches(candidate.display_name()));
     found
 }
@@ -2070,6 +2083,17 @@ mod mention_tests {
             _ => true,
         }));
         assert!(found.len() > 1);
+        assert!(!found.iter().any(MentionCandidate::is_not_in_chat));
+    }
+
+    #[test]
+    fn a_group_chat_marks_people_who_are_not_in_it() {
+        let (_folder, store) = seeded();
+        let found = |query| mention_candidates(&store, "demo-chat-lunch", query);
+        assert_eq!(names(&found("mei")), ["Mei Lin"]);
+        assert!(!found("mei")[0].is_not_in_chat());
+        assert_eq!(names(&found("ana")), ["Ana Costa"]);
+        assert!(found("ana")[0].is_not_in_chat());
     }
 }
 

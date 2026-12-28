@@ -59,16 +59,24 @@ pub struct MentionChoice {
 
 impl MentionChoice {
     /// After Rusty Teams' list (`crates/app/src/views/composer/mentions.rs`): a person's job title
-    /// or email, "Channel", "Team", "Tag".
+    /// or email, "Channel", "Team", "Tag". Someone who is not in the chat is marked: a mention
+    /// does not reach them.
     pub fn of(candidate: &teams_core::MentionCandidate) -> MentionChoice {
         use teams_core::MentionCandidate;
         let detail = match candidate {
-            MentionCandidate::Person(person) => person
-                .job_title
-                .clone()
-                .filter(|title| !title.trim().is_empty())
-                .or_else(|| person.mail.clone())
-                .unwrap_or_default(),
+            MentionCandidate::Person(person) => {
+                let about = person
+                    .job_title
+                    .clone()
+                    .filter(|title| !title.trim().is_empty())
+                    .or_else(|| person.mail.clone())
+                    .unwrap_or_default();
+                match (candidate.is_not_in_chat(), about.is_empty()) {
+                    (false, _) => about,
+                    (true, true) => gettext("Not in this chat"),
+                    (true, false) => tr!("Not in this chat · {about}", about = about),
+                }
+            }
             MentionCandidate::Channel { .. } => gettext("Channel"),
             MentionCandidate::Team { .. } => gettext("Team"),
             MentionCandidate::Tag {
@@ -1472,6 +1480,20 @@ mod mention_choice_tests {
         let detail = |candidate: MentionCandidate| MentionChoice::of(&candidate).detail;
         assert_eq!(detail(person(Some("Designer"))), "Designer");
         assert_eq!(detail(person(Some(" "))), "mei@demo.example");
+        let outsider = |mail: Option<&str>| {
+            MentionCandidate::Person(PersonCandidate {
+                user_id: "u2".to_owned(),
+                display_name: "Ana Costa".to_owned(),
+                mail: mail.map(str::to_owned),
+                job_title: None,
+                source: PersonSource::NotInChat,
+            })
+        };
+        assert_eq!(
+            detail(outsider(Some("ana@demo.example"))),
+            "Not in this chat · ana@demo.example"
+        );
+        assert_eq!(detail(outsider(None)), "Not in this chat");
         let tag = |member_count| MentionCandidate::Tag {
             tag_id: "t".to_owned(),
             name: "Designers".to_owned(),
