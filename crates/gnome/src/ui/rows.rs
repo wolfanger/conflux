@@ -618,10 +618,10 @@ pub fn focus_after(
             })
     };
     if let Some(now) = stayed {
-        // Older messages of the same day come in between the first day line and the message under
-        // it. The view stays at that message, and the focus with it.
+        // Older messages of the same day come in between the day line and the message under it.
+        // The view stays at that message, and the focus with it.
         return match below.and_then(find) {
-            Some(below) if now == 0 && matches!(shown, Row::Day(_)) && below > 1 => {
+            Some(below) if matches!(shown, Row::Day(_)) && below > now + 1 => {
                 FocusAfter::Row(below)
             }
             _ => FocusAfter::Stays,
@@ -1854,7 +1854,14 @@ mod tests {
             focus_after(Some(0), true, &older, &rows[0], below, 0),
             FocusAfter::Row(3)
         );
-        // Older days came in above: the line moved along with the view.
+        // The same with older days above them.
+        let mut both = older.clone();
+        both.splice(0..0, [Row::Day("Monday".into()), Row::Event("c".into())]);
+        assert_eq!(
+            focus_after(Some(2), true, &both, &rows[0], below, 0),
+            FocusAfter::Row(5)
+        );
+        // Only older days came in above: the line moved along with the view.
         let mut days = rows.clone();
         days.splice(0..0, [Row::Day("Monday".into()), Row::Event("a".into())]);
         assert_eq!(
