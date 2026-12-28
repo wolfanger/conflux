@@ -327,15 +327,16 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   repeat, show as, details; always with a Teams link), also by clicking free time in the grid;
   Meet now. Meetings remind 5 minutes ahead and at the start with a notification that joins.
   The calendar is cached for the next start
-- Settings laid out like Teams': General, Notifications, Devices (speaker, microphone, test
+- Settings laid out like Teams': General (with the notifications), Devices (speaker, microphone, test
   call, audio processing, camera, background, effects and a camera test). Device, microphone and
   camera effect choices are shared with the call menus and saved
   per account, in the Rusty Teams format
-- Runs in the background after the window is closed; auto-start on login
+- Runs in the background after the window is closed (Preferences › Run in Background); Quit is in
+  the main menu while it does. Start on Login, also without a window (Start in Background)
 - A tray icon, as Rusty Teams' on Linux, where the desktop has a tray (KDE Plasma; GNOME with the
   AppIndicator extension): a dot on it while chats have new messages (muted ones left out). Its
   menu has Open, your status (the choices, Duration and Reset Status, saved to Teams like the
-  status menu's), Notifications (Preferences on that page) and Quit, which asks first during a
+  status menu's), Notifications (Preferences) and Quit, which asks first during a
   call, in the main window. Clicking the icon (a double click in GNOME) hides or shows the
   window; closing the window then hides it to the tray. Without a tray nothing changes; the icon
   comes when a tray appears. `--demo` has none, as Rusty Teams' demo, so it does not stand in for

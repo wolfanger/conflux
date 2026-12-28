@@ -1687,15 +1687,13 @@ impl Window {
         }
     }
 
-    /// `page`: the name of the page to open on (`notifications`), else the first.
-    pub fn show_preferences(self: &Rc<Self>, page: Option<&str>) {
+    pub fn show_preferences(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         super::preferences::show(
             &self.window,
             self.context.clone(),
             self.calls.clone(),
             self.settings.clone(),
-            page,
             move || {
                 if let Some(window) = weak.upgrade() {
                     window.apply_settings();

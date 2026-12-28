@@ -39,7 +39,7 @@ pub enum Command {
     SetStatus(ForcedKind),
     SetStatusDuration(StatusDuration),
     ResetStatus,
-    /// Preferences, on the Notifications page.
+    /// Preferences: its first page has the notifications.
     Notifications,
     Quit,
 }

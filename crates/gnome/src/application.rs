@@ -312,7 +312,7 @@ fn tray_command(
         tray::Command::Open => present(),
         tray::Command::Notifications => {
             present();
-            window.show_preferences(Some("notifications"));
+            window.show_preferences();
         }
         tray::Command::Quit => {
             // The app is not in front for a tray click, so the question shows in the main
@@ -904,6 +904,6 @@ fn show_about(state: &State) {
 
 fn show_preferences(state: &Rc<State>) {
     if let Some(window) = state.window.borrow().as_ref() {
-        window.show_preferences(None);
+        window.show_preferences();
     }
 }

@@ -1,4 +1,4 @@
-//! Settings, laid out like Teams' own: General, Notifications and activity, Devices. Texts are
+//! Settings, laid out like Teams' own: General with the notifications, and Devices. Texts are
 //! Teams' where Teams has the setting. Everything saves as soon as it changes.
 
 use std::cell::{Cell, RefCell};
@@ -122,7 +122,6 @@ pub fn show(
     context: Ctx,
     calls: Rc<CallUi>,
     settings: Rc<RefCell<Settings>>,
-    page: Option<&str>,
     on_change: impl Fn() + 'static,
 ) {
     let dialog = adw::PreferencesDialog::builder()
@@ -137,12 +136,8 @@ pub fn show(
         &settings,
         Rc::new(on_change),
     ));
-    dialog.add(&notifications_page(&settings, capabilities));
     if capabilities.calls {
         dialog.add(&devices_page(&context, &calls));
-    }
-    if let Some(page) = page {
-        dialog.set_visible_page_name(page);
     }
     dialog.present(Some(parent));
 }
@@ -155,19 +150,19 @@ fn general_page(
 ) -> adw::PreferencesPage {
     let current = settings.borrow().clone();
     let autostart = switch_row(
-        &tr!("Auto-Start {app}", app = crate::APP_NAME),
-        None,
+        &gettext("Start on Login"),
+        Some(&tr!("Opens {app} when you log in", app = crate::APP_NAME)),
         current.autostart,
     );
     let background = switch_row(
-        &gettext("Open Application in Background"),
-        None,
+        &gettext("Start in Background"),
+        Some(&gettext("Starts at login without opening a window")),
         current.open_in_background,
     );
     background.set_sensitive(current.autostart);
     // With a tray icon this is Rusty Teams' "close to tray" (`close_to_tray_detail`).
     let keep_running = switch_row(
-        &gettext("On Close, Keep the Application Running"),
+        &gettext("Run in Background"),
         Some(&if crate::tray::available() {
             gettext("Closing the window hides it to the tray")
         } else if context.backend.capabilities().calls {
@@ -188,6 +183,10 @@ fn general_page(
         .icon_name("preferences-system-symbolic")
         .build();
     page.add(&application);
+    page.add(&notifications_group(
+        settings,
+        context.backend.capabilities().calls,
+    ));
 
     let save = {
         let settings = settings.clone();
@@ -325,16 +324,13 @@ fn general_page(
     page
 }
 
-fn notifications_page(
-    settings: &Rc<RefCell<Settings>>,
-    capabilities: crate::account::Capabilities,
-) -> adw::PreferencesPage {
+fn notifications_group(settings: &Rc<RefCell<Settings>>, calls: bool) -> adw::PreferencesGroup {
     let notifications = switch_row(
         &gettext("Desktop Notifications"),
-        Some(&if capabilities.calls {
+        Some(&if calls {
             gettext("New chat messages and @mentions in channels. Incoming calls always ring.")
         } else {
-            gettext("New chat messages.")
+            gettext("New chat messages")
         }),
         settings.borrow().notifications,
     );
@@ -346,20 +342,10 @@ fn notifications_page(
         settings.replace(new);
     });
     let group = adw::PreferencesGroup::builder()
-        .title(if capabilities.activity {
-            gettext("Notifications and Activity")
-        } else {
-            gettext("Notifications")
-        })
+        .title(gettext("Notifications"))
         .build();
     group.add(&notifications);
-    let page = adw::PreferencesPage::builder()
-        .title(gettext("Notifications"))
-        .name("notifications")
-        .icon_name("preferences-system-notifications-symbolic")
-        .build();
-    page.add(&group);
-    page
+    group
 }
 
 /// Settings › Devices' camera rows in Rusty Teams (`crates/app/src/settings/devices.rs`):
