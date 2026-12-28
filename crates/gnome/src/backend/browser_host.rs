@@ -52,7 +52,7 @@ struct Host {
     /// sign-in asked for meanwhile is shown as that failure (Rusty Teams keeps its
     /// `BrowserSignInState::Failed` apart from the connection).
     window_failed: Mutex<Option<String>>,
-    /// The email typed at the first start, for a work account's first sign-in.
+    /// The email typed at the first start or for Switch Account, for the first sign-in.
     typed_email: Arc<TypedEmail>,
     /// The browser's loops (supervisor, broker sign-on, hiding after the sign-in); `stop` ends
     /// them, so none outlives the host when the app goes over to the personal path.
@@ -120,7 +120,7 @@ impl BrowserHost {
             login_launch: AtomicU8::new(LoginLaunch::Idle as u8),
             reopened_after_close: AtomicBool::new(false),
             window_failed: Mutex::new(None),
-            typed_email: Arc::new(TypedEmail::new(crate::account::path(), context)),
+            typed_email: Arc::new(TypedEmail::new(crate::account::path())),
             loops: Mutex::default(),
         }))
     }
@@ -511,19 +511,16 @@ fn login_hint(meta: &impl Fn(&str) -> Option<String>, typed_email: &TypedEmail) 
         })
 }
 
-/// The email typed at the first start, for as long as it may name a work account's sign-in
-/// (Rusty Teams' `TypedEmail`). A personal account's sign-in gets none.
+/// The email typed at the first start or for Switch Account, for as long as it may name the
+/// sign-in (Rusty Teams' `TypedEmail`).
 struct TypedEmail {
     email: Mutex<Option<String>>,
-    path: Option<std::path::PathBuf>,
+    path: std::path::PathBuf,
 }
 
 impl TypedEmail {
-    fn new(path: std::path::PathBuf, context: TeamsContext) -> TypedEmail {
-        let path = (context == TeamsContext::Work).then_some(path);
-        let email = path
-            .as_deref()
-            .and_then(|path| AccountContext::load(path).typed_email().map(str::to_owned));
+    fn new(path: std::path::PathBuf) -> TypedEmail {
+        let email = AccountContext::load(&path).typed_email().map(str::to_owned);
         TypedEmail {
             email: Mutex::new(email),
             path,
@@ -542,10 +539,7 @@ impl TypedEmail {
             .ok()
             .and_then(|mut email| email.take())
             .is_some();
-        if had
-            && let Some(path) = &self.path
-            && let Err(error) = AccountContext::forget_typed_email(path)
-        {
+        if had && let Err(error) = AccountContext::forget_typed_email(&self.path) {
             log::warn!("typed email not forgotten: {error}");
         }
     }
@@ -756,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn the_typed_email_names_a_work_sign_in_until_the_cache_knows_its_user() {
+    fn the_typed_email_names_a_sign_in_until_the_cache_knows_its_user() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(crate::account::CONTEXT_FILE);
         AccountContext {
@@ -765,7 +759,7 @@ mod tests {
         }
         .save(&path)
         .unwrap();
-        let work = TypedEmail::new(path.clone(), TeamsContext::Work);
+        let work = TypedEmail::new(path.clone());
         let none = |_: &str| None;
         assert_eq!(
             login_hint(&none, &work).as_deref(),
@@ -787,13 +781,6 @@ mod tests {
         assert_eq!(
             login_hint(&upn, &work).as_deref(),
             Some("alovelace@contoso.example")
-        );
-        assert_eq!(
-            login_hint(
-                &none,
-                &TypedEmail::new(path.clone(), TeamsContext::Personal)
-            ),
-            None
         );
         work.forget();
         assert_eq!(login_hint(&none, &work), None);

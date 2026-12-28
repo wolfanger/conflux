@@ -21,6 +21,7 @@ mod recap;
 mod runtime;
 mod settings;
 mod status;
+mod switch_account;
 mod tray;
 mod typing;
 mod ui;

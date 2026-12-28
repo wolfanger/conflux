@@ -38,6 +38,18 @@ pub const INPUT_KEY: &str = "call_input";
 pub const OUTPUT_KEY: &str = "call_output";
 pub const CAMERA_KEY: &str = "call_camera";
 const MIC_KEY: &str = "call_mic";
+/// The app's own settings in the account's cache: Switch Account keeps them.
+pub const SETTINGS: [&str; 9] = [
+    INPUT_KEY,
+    OUTPUT_KEY,
+    CAMERA_KEY,
+    MIC_KEY,
+    ringer::META_KEY,
+    meeting::OPTIONS_KEY,
+    effects::BACKGROUND_KEY,
+    effects::CUSTOM_BACKGROUNDS_KEY,
+    effects::EFFECTS_KEY,
+];
 const DEFAULT_DEVICE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

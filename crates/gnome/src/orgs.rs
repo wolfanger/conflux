@@ -131,7 +131,7 @@ impl Orgs {
 }
 
 /// Tenant ids are GUIDs; anything else must not end up in a file name.
-fn is_tenant_id(id: &str) -> bool {
+pub fn is_tenant_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .chars()

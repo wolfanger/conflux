@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const CONTEXT_FILE: &str = "account-context.json";
-/// Left by Switch Account (Rusty Teams' `SKIP_PROFILE_DETECTION_FILE`): the next start asks for
-/// the email even though the folder ran the work path; saving a choice removes it.
-const SKIP_DETECTION_FILE: &str = "switch-account-skip-profile-detection";
 /// The folders' name before the app was Conflux (`migrate.rs`).
 const OLD_PREFIX: &str = "teams-rs-gnome";
 /// The personal account's cache, beside the work one (`cache.sqlite3`), as in Rusty Teams.
@@ -45,15 +42,6 @@ impl TeamsContext {
         match self {
             TeamsContext::Work => "",
             TeamsContext::Personal => "-personal",
-        }
-    }
-
-    /// What Microsoft's user realm says about an email: a consumer domain is personal, anything
-    /// else (also no answer) work, as Rusty Teams' `finish_cold_start_email`.
-    pub fn of_realm(realm: session::RealmKind) -> TeamsContext {
-        match realm {
-            session::RealmKind::Personal => TeamsContext::Personal,
-            session::RealmKind::Work | session::RealmKind::Unknown => TeamsContext::Work,
         }
     }
 }
@@ -102,13 +90,13 @@ impl Capabilities {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AccountContext {
     pub context: TeamsContext,
-    /// The email typed at the first start; emptied once a work sign-in finished.
+    /// The email typed at the first start or for Switch Account; emptied once a sign-in finished.
     #[serde(default)]
     pub account_key: String,
 }
 
 impl AccountContext {
-    /// The email typed at the first start. `None` for a key that is no email.
+    /// The typed email. `None` for a key that is no email.
     pub fn typed_email(&self) -> Option<&str> {
         let key = self.account_key.trim();
         key.contains('@').then_some(key)
@@ -126,10 +114,7 @@ impl AccountContext {
             std::fs::create_dir_all(parent)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)?;
-        // A pending Switch Account has served its purpose once a choice is saved.
-        let _ = std::fs::remove_file(skip_marker(path));
-        Ok(())
+        std::fs::write(path, bytes)
     }
 
     /// Empties a typed email in the file and keeps the rest: once a sign-in has finished that
@@ -147,13 +132,6 @@ impl AccountContext {
 /// The account folder's file.
 pub fn path() -> PathBuf {
     crate::paths::data_dir().join(CONTEXT_FILE)
-}
-
-fn skip_marker(context_path: &Path) -> PathBuf {
-    context_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(SKIP_DETECTION_FILE)
 }
 
 /// The kind kept for this account folder. Without one, a folder that already ran the work path
@@ -180,9 +158,6 @@ fn load_or_detect_in(
     let path = data_dir.join(CONTEXT_FILE);
     if path.is_file() {
         return Some(AccountContext::load(&path));
-    }
-    if skip_marker(&path).is_file() {
-        return None;
     }
     if !ran_work_path(data_root, flatpak_apps, scope) {
         // The same folder under its old name, which `migrate.rs` has not moved yet (Teams RS
@@ -216,32 +191,13 @@ fn ran_work_path(data_root: &Path, flatpak_apps: &Path, scope: &str) -> bool {
     })
 }
 
-/// Rusty Teams' Switch account (`clear_and_skip_profile_detection`): forgets the kind, so the
-/// email is asked for again, also on the next start.
-pub fn clear() {
-    clear_in(&path());
-}
-
-fn clear_in(context_path: &Path) {
-    let marker = skip_marker(context_path);
-    if let Some(parent) = marker.parent()
-        && let Err(error) = std::fs::create_dir_all(parent)
-    {
-        log::warn!("switch account: folder not created: {error}");
-        return;
+/// The next start opens this kind of account; its sign-in starts with `email`.
+pub fn keep(context: TeamsContext, email: &str) -> std::io::Result<()> {
+    AccountContext {
+        context,
+        account_key: email.trim().to_owned(),
     }
-    if let Err(error) = std::fs::write(&marker, b"") {
-        log::warn!("switch account: marker not written: {error}");
-        return;
-    }
-    match std::fs::remove_file(context_path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            let _ = std::fs::remove_file(&marker);
-            log::warn!("switch account: {CONTEXT_FILE} not removed: {error}");
-        }
-    }
+    .save(&path())
 }
 
 /// Keeps `context` for this account folder from now on.
@@ -249,16 +205,10 @@ pub fn adopt(context: TeamsContext, account_key: &str) -> AccountContext {
     adopt_in(&path(), context, account_key)
 }
 
-/// A personal account keeps no email: only a work account's first sign-in uses it (Rusty
-/// Teams' `TypedEmail` is work only).
 fn adopt_in(path: &Path, context: TeamsContext, account_key: &str) -> AccountContext {
-    let account_key = match context {
-        TeamsContext::Work => account_key.trim().to_owned(),
-        TeamsContext::Personal => String::new(),
-    };
     let adopted = AccountContext {
         context,
-        account_key,
+        account_key: account_key.trim().to_owned(),
     };
     if let Err(error) = adopted.save(path) {
         log::warn!("{CONTEXT_FILE} not saved: {error}");
@@ -299,28 +249,6 @@ mod tests {
         assert_eq!(found, Some(AccountContext::default()));
         // The move needs the new folder free.
         assert!(!data.exists());
-    }
-
-    #[test]
-    fn switch_account_asks_again_until_a_choice_is_saved() {
-        let folder = tempfile::tempdir().unwrap();
-        let data = folder.path().join("conflux");
-        std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join(crate::orgs::HOME_DATABASE), b"").unwrap();
-        let path = data.join(CONTEXT_FILE);
-        adopt_in(&path, TeamsContext::Personal, "");
-        clear_in(&path);
-        assert!(!path.exists());
-        assert_eq!(
-            load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux"),
-            None
-        );
-        adopt_in(&path, TeamsContext::Work, "");
-        assert!(!skip_marker(&path).exists());
-        assert_eq!(
-            load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux"),
-            Some(AccountContext::default())
-        );
     }
 
     #[test]
@@ -370,8 +298,8 @@ mod tests {
             TeamsContext::Personal,
             " ada@outlook.example ",
         );
-        // Only a work sign-in uses the typed email.
-        assert_eq!(personal.account_key, "");
+        // The sign-in window starts with it.
+        assert_eq!(personal.typed_email(), Some("ada@outlook.example"));
         assert_eq!(
             load_or_detect_in(&data, folder.path(), &no_flatpaks(), "conflux"),
             Some(personal)
@@ -427,15 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn a_consumer_email_is_personal_and_anything_else_work() {
-        assert_eq!(
-            TeamsContext::of_realm(session::RealmKind::Personal),
-            TeamsContext::Personal
-        );
-        assert_eq!(
-            TeamsContext::of_realm(session::RealmKind::Unknown),
-            TeamsContext::Work
-        );
+    fn a_personal_account_has_its_own_browser_profile_and_pictures() {
         assert_eq!(TeamsContext::Personal.profile_suffix(), "-personal");
         assert_ne!(
             TeamsContext::Work.image_directory(),

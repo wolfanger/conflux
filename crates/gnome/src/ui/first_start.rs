@@ -1,21 +1,26 @@
-//! The first start of an account folder that never signed in: asks for the email, so the app can
-//! tell a work or school account from a personal one before any browser opens (Rusty Teams'
-//! `crates/app/src/views/cold_start_email.rs`, ADR 0031). Microsoft's user realm answers; with no
-//! answer the work path starts, as in the Teams web client. A folder that ran the work path
-//! before never shows this page (`account::load_or_detect`).
+//! The first start of an account folder that never signed in, and Switch Account: asks for the
+//! email, so the app can tell a work or school account from a personal one before any browser
+//! opens (Rusty Teams' `crates/app/src/views/cold_start_email.rs`, ADR 0031). Microsoft's user
+//! realm answers; what follows is `switch_account::plan`'s. A folder that ran the work path before
+//! starts without this page (`account::load_or_detect`).
 
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::account::TeamsContext;
+use session::RealmKind;
+
 use crate::i18n::gettext;
 
-/// Opens the page. `chosen` gets the account kind and the typed email once Microsoft answered.
+/// Opens the page, for Switch Account over the window of the account that stays until then.
+/// `chosen` gets the typed email and what Microsoft says about it (`None`: no answer); the page
+/// takes another email unless it is closed. The demo asks nobody: `realm` is its answer.
 pub fn show(
     app: &adw::Application,
-    chosen: impl Fn(TeamsContext, String) + 'static,
+    over: Option<&adw::ApplicationWindow>,
+    realm: Option<RealmKind>,
+    chosen: impl Fn(&adw::ApplicationWindow, Option<RealmKind>, String) + 'static,
 ) -> adw::ApplicationWindow {
     let email = adw::EntryRow::builder()
         .title(gettext("Email Address"))
@@ -45,7 +50,11 @@ pub fn show(
         .build();
     let page = adw::StatusPage::builder()
         .icon_name(crate::APP_ID)
-        .title(gettext("Sign In to Teams"))
+        .title(if over.is_some() {
+            gettext("Switch Account")
+        } else {
+            gettext("Sign In to Teams")
+        })
         .description(gettext(
             "Enter your email so the app can tell a work or school account from a personal one.",
         ))
@@ -63,6 +72,10 @@ pub fn show(
         .content(&view)
         .default_widget(&button)
         .build();
+    if let Some(over) = over {
+        window.set_transient_for(Some(over));
+        window.set_modal(true);
+    }
 
     email.connect_changed({
         let button = button.clone();
@@ -71,6 +84,7 @@ pub fn show(
     let chosen = Rc::new(chosen);
     button.connect_clicked({
         let email = email.clone();
+        let window = window.downgrade();
         move |button| {
             let typed = email.text().trim().to_owned();
             if !looks_like_email(&typed) {
@@ -80,28 +94,33 @@ pub fn show(
             button.set_label(&gettext("Checking…"));
             email.set_sensitive(false);
             let chosen = chosen.clone();
+            let (button, email, window) = (button.clone(), email.clone(), window.clone());
             glib::spawn_future_local(async move {
-                let lookup = typed.clone();
-                let realm =
-                    crate::runtime::run(
-                        async move { session::user_realm::lookup_realm(&lookup).await },
-                    )
-                    .await;
-                // Offline or no answer: the work path, as an `Unknown` realm.
                 let realm = match realm {
-                    Some(Ok(realm)) => realm,
-                    // The error is a string with the request's URL, which names the email:
-                    // never logged.
-                    Some(Err(_)) | None => {
-                        log::info!("user realm not read: starting as a work account");
-                        session::RealmKind::Unknown
-                    }
+                    Some(realm) => Some(realm),
+                    None => ask_microsoft(typed.clone()).await,
                 };
-                chosen(TeamsContext::of_realm(realm), typed);
+                button.set_label(&gettext("Continue"));
+                button.set_sensitive(true);
+                email.set_sensitive(true);
+                // Closed in the meantime: nobody waits for the answer.
+                if let Some(window) = window.upgrade().filter(|window| window.is_visible()) {
+                    chosen(&window, realm, typed);
+                }
             });
         }
     });
     window
+}
+
+async fn ask_microsoft(email: String) -> Option<RealmKind> {
+    let lookup = async move { session::user_realm::lookup_realm(&email).await };
+    let realm = crate::runtime::run(lookup).await.and_then(Result::ok);
+    if realm.is_none() {
+        // The error is a string with the request's URL, which names the email: never logged.
+        log::info!("user realm not read");
+    }
+    realm
 }
 
 /// Enough of an email to ask Microsoft about: something before and after one `@`.

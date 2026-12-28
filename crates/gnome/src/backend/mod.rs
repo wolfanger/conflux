@@ -518,7 +518,7 @@ impl Backend {
                 .join(crate::paths::scope())
                 .join("demo-pictures")
         } else {
-            crate::paths::data_dir().join("opened-pictures")
+            crate::paths::data_dir().join(crate::switch_account::OPENED_PICTURES)
         };
         crate::files::remove_older(&directory, PICTURE_KEEP, std::time::SystemTime::now());
         directory

@@ -29,6 +29,9 @@ use teams_core::{chat_record, message_record};
 use super::browser_host::BrowserHost;
 use super::{Connection, Event, EventSender, emit, incoming_for};
 
+/// Passes that ask the page whose account it shows; a page that never says is left alone.
+const NAME_TRIES: u32 = 5;
+const NAME_TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 /// The longest wait between failed passes.
 const SYNC_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
@@ -217,6 +220,7 @@ pub(super) async fn supervise(
     let mut first_pass = true;
     let mut shown: Option<Connection> = None;
     let mut failures = 0u32;
+    let mut name_tries = NAME_TRIES;
     loop {
         let connection = match sync_once(&lanes, &store, &events, &mut cache, notify_since).await {
             Ok(()) => {
@@ -231,10 +235,18 @@ pub(super) async fn supervise(
                 }
                 failures = 0;
                 host.note_online();
+                if name_tries > 0 {
+                    name_tries -= 1;
+                    if remember_account(&store, transport.as_ref()).await {
+                        name_tries = 0;
+                    }
+                }
                 Connection::Online
             }
             Err(error) => {
                 failures = failures.saturating_add(1);
+                // The next sign-in can be another account's.
+                name_tries = NAME_TRIES;
                 log::warn!("personal sync: {error}");
                 let connection = connection_for(&error);
                 // The teams.live.com session ended: the sign-in window opens, as on the work
@@ -256,6 +268,17 @@ pub(super) async fn supervise(
         } else if super::live_backoff::sleep_or_try_again(wait, &try_again, &events).await {
             shown = Some(Connection::Connecting);
         }
+    }
+}
+
+/// Keeps the email the signed-in page shows: Switch Account compares it with the typed one.
+async fn remember_account(store: &Store, transport: &dyn Transport) -> bool {
+    let name = tokio::time::timeout(NAME_TIMEOUT, transport.personal_account()).await;
+    match name.ok().flatten() {
+        Some(name) => store
+            .set_meta(crate::switch_account::PERSONAL_NAME, &name)
+            .is_ok(),
+        None => false,
     }
 }
 

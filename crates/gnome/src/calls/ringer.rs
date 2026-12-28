@@ -8,7 +8,7 @@ use calling::{DeviceChoice, DeviceEntry};
 use serde::{Deserialize, Serialize};
 use store::Store;
 
-const META_KEY: &str = "call_second_ringer";
+pub const META_KEY: &str = "call_second_ringer";
 
 /// Rusty Teams' `settings.devices.*` texts.
 pub fn title() -> String {

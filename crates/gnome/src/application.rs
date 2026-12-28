@@ -15,6 +15,7 @@ use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::orgs::{self, Orgs};
 use crate::settings::Settings;
+use crate::switch_account::{Kept, Places, Plan};
 use crate::tray::{self, Tray};
 use crate::ui::call::{CallUi, ZoomStep};
 use crate::ui::window::Window;
@@ -38,8 +39,13 @@ struct State {
     tray: RefCell<Option<Rc<Tray>>>,
     /// The unread count on the dock's icon.
     badge: RefCell<Option<LauncherBadge>>,
-    /// The first start's question for the email, until it is answered.
+    /// The question for the email, at the first start or for Switch Account, until it is
+    /// answered.
     first_start: RefCell<Option<adw::ApplicationWindow>>,
+    /// The app starts again once it has quit: another account is opened.
+    restart: Cell<bool>,
+    /// Shown in the first window: a confirmed Switch Account that did not work.
+    notice: RefCell<Option<String>>,
     /// Work Teams refused a personal account and the personal path runs on trial: the folder
     /// keeps it only once its sign-in has worked (the first sync).
     personal_trial: Cell<bool>,
@@ -69,6 +75,8 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         tray: RefCell::default(),
         badge: RefCell::default(),
         first_start: RefCell::default(),
+        restart: Cell::new(false),
+        notice: RefCell::default(),
         personal_trial: Cell::new(false),
     });
 
@@ -80,6 +88,14 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
             crate::calls::sounds::init();
             crate::ui::load_css();
             add_actions(app, &state);
+            // Only the one running instance gets here, before it opens a cache or a browser.
+            if !state.arguments.demo
+                && let Err(error) = Places::current().finish()
+            {
+                log::warn!("switch account: {error}");
+                *state.notice.borrow_mut() =
+                    Some(tr!("Could not switch accounts: {error}", error = error));
+            }
             let state = state.clone();
             Clock::connect_changed(move || {
                 if let Some(window) = state.window.borrow().as_ref() {
@@ -109,7 +125,33 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
     }
     // Options were parsed by clap already; GApplication only gets the program name.
     let program = std::env::args().next().unwrap_or_default();
-    app.run_with_args(&[program])
+    let code = app.run_with_args(&[&program]);
+    if state.restart.get() {
+        let error = start_again(&state.arguments, &program);
+        log::error!("not started again: {error}");
+        return glib::ExitCode::FAILURE;
+    }
+    code
+}
+
+/// Replaces this process, whose application has quit, with a new start of the same account
+/// folder. Returns only when that failed; a start by hand then does the same.
+fn start_again(arguments: &Arguments, program: &str) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    // An update while the app runs leaves no file at the old path.
+    let executable = std::env::current_exe().ok().filter(|path| path.exists());
+    let mut command = std::process::Command::new(executable.unwrap_or_else(|| program.into()));
+    if arguments.demo {
+        command.arg(if arguments.demo_personal {
+            "--demo-personal"
+        } else {
+            "--demo"
+        });
+    }
+    if let Some(account) = &arguments.account {
+        command.args(["--account", account]);
+    }
+    command.exec()
 }
 
 /// The main menu; the window adds Quit where it is needed (`Window::apply_settings`). A personal
@@ -181,28 +223,32 @@ fn activate(app: &adw::Application, state: &Rc<State>) {
     };
     match context {
         Some(context) => open_main(app, state, context, first),
-        None => ask_for_email(app, state),
+        None => ask_for_email(app, state, None),
     }
 }
 
-/// The first start: the email tells work from personal, then the main window opens.
-fn ask_for_email(app: &adw::Application, state: &Rc<State>) {
+/// The email tells work from personal and which account opens: at the first start, or for Switch
+/// Account over the main `window`, which stays as it is until another account is confirmed.
+fn ask_for_email(app: &adw::Application, state: &Rc<State>, window: Option<&Window>) {
     let weak = Rc::downgrade(state);
-    let prompt = crate::ui::first_start::show(app, {
+    let realm = state
+        .arguments
+        .demo
+        .then_some(if state.arguments.demo_personal {
+            session::RealmKind::Personal
+        } else {
+            session::RealmKind::Work
+        });
+    let over = window.map(|window| &window.window);
+    let prompt = crate::ui::first_start::show(app, over, realm, {
         let app = app.clone();
-        move |context, email| {
-            let Some(state) = weak.upgrade() else {
-                return;
-            };
-            account::adopt(context, &email);
-            let prompt = state.first_start.borrow_mut().take();
-            open_main(&app, &state, context, false);
-            if let Some(prompt) = prompt {
-                prompt.destroy();
+        move |prompt, realm, email| {
+            if let Some(state) = weak.upgrade() {
+                email_typed(&app, &state, prompt, realm, email);
             }
         }
     });
-    // Closed unanswered: the next activation asks again.
+    // Closed unanswered: the next activation asks again; Switch Account leaves all as it was.
     let weak = Rc::downgrade(state);
     prompt.connect_close_request(move |_| {
         if let Some(state) = weak.upgrade() {
@@ -213,6 +259,177 @@ fn ask_for_email(app: &adw::Application, state: &Rc<State>) {
     // Shown also on a start in the background: the app cannot sign in without it.
     prompt.present();
     *state.first_start.borrow_mut() = Some(prompt);
+}
+
+fn email_typed(
+    app: &adw::Application,
+    state: &Rc<State>,
+    prompt: &adw::ApplicationWindow,
+    realm: Option<session::RealmKind>,
+    email: String,
+) {
+    let (app, state, prompt) = (app.clone(), state.clone(), prompt.clone());
+    glib::spawn_future_local(async move {
+        let (work, personal) = if state.arguments.demo {
+            let kept = Kept::signed_in(backend::demo::MY_EMAIL);
+            (kept.clone(), kept)
+        } else {
+            let read = || {
+                let places = Places::current();
+                (
+                    places.kept(TeamsContext::Work),
+                    places.kept(TeamsContext::Personal),
+                )
+            };
+            match crate::runtime::run_blocking(read).await {
+                Some(kept) => kept,
+                None => return,
+            }
+        };
+        if !prompt.is_visible() {
+            return;
+        }
+        let open = state
+            .backend
+            .borrow()
+            .as_ref()
+            .map(|backend| backend.context);
+        match crate::switch_account::plan(realm, &work, &personal, &email) {
+            Plan::Open(context) => {
+                let kept = match context {
+                    TeamsContext::Work => &work,
+                    TeamsContext::Personal => &personal,
+                };
+                if open == Some(context) && kept.is_signed_in() {
+                    prompt.close();
+                    if let Some(window) = state.window.borrow().as_ref() {
+                        window.toast(&tr!("{email} is already open", email = email));
+                    }
+                } else if open.is_none() {
+                    account::adopt(context, &email);
+                    state.first_start.borrow_mut().take();
+                    open_main(&app, &state, context, false);
+                    prompt.destroy();
+                } else {
+                    open_other(&app, &state, &prompt, move || {
+                        account::keep(context, &email)
+                    });
+                }
+            }
+            Plan::Ask(context, signed_in) => {
+                ask_to_remove(&app, &state, &prompt, context, signed_in, email)
+            }
+            Plan::NoAnswer => problem(
+                &prompt,
+                &gettext("Could Not Check the Email"),
+                &gettext(
+                    "Microsoft did not answer. Check the internet connection and try again. Nothing was changed.",
+                ),
+            ),
+        }
+    });
+}
+
+/// Another account is signed in on this computer: it goes only after a yes.
+fn ask_to_remove(
+    app: &adw::Application,
+    state: &Rc<State>,
+    prompt: &adw::ApplicationWindow,
+    context: TeamsContext,
+    signed_in: Option<String>,
+    email: String,
+) {
+    let goes = gettext(
+        "This deletes this computer's copy of its chats, its sign-in and unsent drafts. Nothing on Teams is deleted: the chats load again when you sign in again. Preferences and downloaded files stay.",
+    );
+    let question = match &signed_in {
+        Some(old) => tr!(
+            "{old} is signed in on this computer. To sign in as {new}, {app} has to remove {old} first.",
+            old = old,
+            new = email,
+            app = APP_NAME,
+        ),
+        None => tr!(
+            "{app} cannot tell whose account is on this computer. If it is not {new}, it has to be removed first.",
+            new = email,
+            app = APP_NAME,
+        ),
+    };
+    let dialog = adw::AlertDialog::new(
+        Some(&gettext("Remove the Other Account?")),
+        Some(&format!("{question}\n\n{goes}")),
+    );
+    dialog.add_response("cancel", &gettext("Cancel"));
+    if signed_in.is_none() {
+        dialog.add_response("keep", &gettext("Keep Data"));
+    }
+    dialog.add_response("remove", &gettext("Remove and Sign In"));
+    dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (app, state) = (app.clone(), state.clone());
+    let over = prompt.clone();
+    dialog.connect_response(None, move |_, response| {
+        let email = email.clone();
+        match response {
+            "keep" => open_other(&app, &state, &over, move || account::keep(context, &email)),
+            "remove" => {
+                let demo = state.arguments.demo;
+                open_other(&app, &state, &over, move || {
+                    if demo {
+                        return Ok(());
+                    }
+                    Places::current().request(context, &email)
+                })
+            }
+            _ => {}
+        }
+    });
+    dialog.present(Some(prompt));
+}
+
+/// Writes down what opens next and starts the app again: quitting ends the sync and the sign-in
+/// browser, and the start does the rest. During a call, or when `write` fails, all stays.
+fn open_other(
+    app: &adw::Application,
+    state: &Rc<State>,
+    prompt: &adw::ApplicationWindow,
+    write: impl FnOnce() -> std::io::Result<()>,
+) {
+    let window = state.window.borrow().clone();
+    if let Some(window) = window
+        && let Some(call) = in_the_way_of_a_switch(&window)
+    {
+        problem(prompt, &gettext("Could Not Switch Accounts"), &call);
+        return;
+    }
+    if state.switching.get() {
+        return;
+    }
+    if let Err(error) = write() {
+        log::warn!("switch account: {error}");
+        problem(
+            prompt,
+            &gettext("Could Not Switch Accounts"),
+            &error.to_string(),
+        );
+        return;
+    }
+    state.switching.set(true);
+    state.restart.set(true);
+    quit_now(app);
+}
+
+fn in_the_way_of_a_switch(window: &Window) -> Option<String> {
+    let calls = window.calls();
+    (calls.in_call() || calls.latest_ring().is_some())
+        .then(|| gettext("Leave the call to switch accounts"))
+}
+
+fn problem(parent: &adw::ApplicationWindow, heading: &str, detail: &str) {
+    let dialog = adw::AlertDialog::new(Some(heading), Some(detail));
+    dialog.add_response("close", &gettext("Close"));
+    dialog.present(Some(parent));
 }
 
 fn open_main(app: &adw::Application, state: &Rc<State>, context: TeamsContext, first: bool) {
@@ -263,6 +480,9 @@ fn open_main(app: &adw::Application, state: &Rc<State>, context: TeamsContext, f
     }
     if !state.arguments.demo && state.badge.borrow().is_none() {
         *state.badge.borrow_mut() = Some(LauncherBadge::start());
+    }
+    if let Some(notice) = state.notice.borrow_mut().take() {
+        window.toast(&notice);
     }
     *state.window.borrow_mut() = Some(window);
     sync_tray(state);
@@ -535,40 +755,23 @@ fn switch_to_personal(state: &Rc<State>) {
     });
 }
 
-/// Rusty Teams' Switch account (`AppState::switch_account`): forgets whether the folder is work
-/// or personal and asks for the email again. Rusty Teams relaunches for it; here the backend
-/// stops and the email page replaces the window.
+/// Switch Account: asks for the email of the account to open. Nothing changes until then.
 fn switch_account(app: &adw::Application, state: &Rc<State>) {
-    if state.arguments.demo || state.switching.get() {
+    if state.switching.get() {
+        return;
+    }
+    if let Some(prompt) = state.first_start.borrow().as_ref() {
+        prompt.present();
         return;
     }
     let Some(window) = state.window.borrow().clone() else {
         return;
     };
-    let calls = window.calls();
-    if calls.in_call() || calls.latest_ring().is_some() {
-        window.toast(&gettext("Leave the call to switch accounts"));
+    if let Some(call) = in_the_way_of_a_switch(&window) {
+        window.toast(&call);
         return;
     }
-    account::clear();
-    state.switching.set(true);
-    state.personal_trial.set(false);
-    state.generation.set(state.generation.get() + 1);
-    state.open_guest.borrow_mut().take();
-    state.drafts.borrow_mut().clear();
-    window.show_switching(&gettext("another account"));
-    let backend = state.backend.borrow_mut().take();
-    let (app, state) = (app.clone(), state.clone());
-    glib::spawn_future_local(async move {
-        if let Some(backend) = backend {
-            crate::runtime::run_blocking(move || backend.retire()).await;
-        }
-        state.window.borrow_mut().take();
-        ask_for_email(&app, &state);
-        window.window.set_hide_on_close(false);
-        window.window.destroy();
-        state.switching.set(false);
-    });
+    ask_for_email(app, state, Some(&window));
 }
 
 /// Rusty Teams restarts for a switch, which would end a call; a ringing call would lose its

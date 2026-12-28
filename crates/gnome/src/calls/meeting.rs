@@ -43,7 +43,7 @@ pub fn meet_now_failed() -> String {
 }
 
 /// The pre-join choices, under Rusty Teams' key and in its format.
-const OPTIONS_KEY: &str = "prejoin_options";
+pub const OPTIONS_KEY: &str = "prejoin_options";
 const MEETING_KIND: &str = "meeting";
 
 /// Teams offers Join in every meeting chat.

@@ -39,8 +39,17 @@ answer means work); a folder that ran before (its cache, `orgs.json` or its sign
 stays work without asking. `--personal` makes the folder personal, as in Rusty Teams. When work
 Teams refuses the account that signed in (a personal one), the app goes over to the personal path,
 as Rusty Teams' relaunch does; the folder keeps it only once the personal sign-in has worked.
-Switch Account in the account menu (Rusty Teams' "Switch account", not in the demo) forgets the
-choice and asks for the email again, so a folder can go back from personal to work. A personal account has its own browser profile (`conflux-chrome-personal`), cache
+Switch Account in the account menu (Rusty Teams' "Switch account") asks for the email of the
+account to open; closing the page changes nothing. The email of the account that is signed in
+(its address or sign-in name, in any case) keeps everything, also when it is the folder's other
+kind of account. Another email asks first, naming both accounts, and then removes the old one from
+this computer: its caches (`cache.sqlite3`, `cache-<tenant>.sqlite3`, `orgs.json`), `images`,
+`opened-pictures` and its sign-in browser profiles; for a personal account the `-personal` ones.
+Call settings, preferences, downloads and the other kind of account stay, and nothing on Teams is
+deleted. The app restarts for it: `switch_account.rs` removes everything at the start, before a
+cache or browser opens, and goes on with it after a crash. The demo shows it and deletes nothing.
+
+A personal account has its own browser profile (`conflux-chrome-personal`), cache
 (`cache-personal.sqlite3`) and pictures (`images-personal`), so a work and a personal account run
 side by side with `--account`, e.g. `conflux --account home --personal`.
 
@@ -433,8 +442,9 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   `Backend::switch` stops the open org's loops, keeps the sign-in browser and the call engine,
   and a new window replaces the old one.
 - `account.rs` is work or personal for an account folder and what each offers, after
-  `crates/app-base/src/{account_context,capabilities}.rs`; `ui/first_start.rs` is the first
-  start's email question after `crates/app/src/views/cold_start_email.rs`. For a personal
+  `crates/app-base/src/{account_context,capabilities}.rs`; `ui/first_start.rs` is the email
+  question of the first start and Switch Account after `crates/app/src/views/cold_start_email.rs`,
+  and `switch_account.rs` decides what an email opens and removes the old account. For a personal
   account `backend/live.rs` starts `backend/personal_sync.rs` (Rusty Teams'
   `crates/app-state/src/personal_sync.rs` as it is, with Conflux's events) and
   `backend/personal.rs`, the rest of Rusty Teams' personal path (send and quote from

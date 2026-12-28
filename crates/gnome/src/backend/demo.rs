@@ -29,6 +29,7 @@ use crate::orgs::{Org, Orgs};
 
 pub const ME: &str = "demo-me";
 const MY_NAME: &str = "Sam Sample";
+pub const MY_EMAIL: &str = "sam@demo.example";
 const ECHO_CHAT: &str = "demo-chat-echo";
 /// Teams' Echo bot: its chat starts the test call, as in Teams.
 const ECHO_BOT: &str = crate::calls::ECHO_MRI;
