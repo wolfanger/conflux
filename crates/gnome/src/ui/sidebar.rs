@@ -335,7 +335,7 @@ impl Sidebar {
                 .margin_start(12)
                 .margin_top(12)
                 .margin_bottom(6)
-                .css_classes(["heading", "dim-label"])
+                .css_classes(["heading", "dimmed"])
                 .build(),
         );
         found_section.append(&found_list);
@@ -350,7 +350,7 @@ impl Sidebar {
         older_row.append(
             &gtk::Label::builder()
                 .label("Loading older chats")
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .build(),
         );
         let chat_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -685,7 +685,7 @@ impl Sidebar {
             .build();
         let time = gtk::Label::builder()
             .label(format::list_time(hit.created_at, Local::now()))
-            .css_classes(["caption", "dim-label", "numeric"])
+            .css_classes(["caption", "dimmed", "numeric"])
             .build();
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top.append(&sender);
@@ -697,7 +697,7 @@ impl Sidebar {
             .label(place)
             .xalign(0.0)
             .ellipsize(pango::EllipsizeMode::End)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .build();
         let snippet = gtk::Label::builder()
             .label(snippet_markup(&hit.snippet))
@@ -798,7 +798,7 @@ impl Sidebar {
         }
         let time = gtk::Label::builder()
             .label(&item.time)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .build();
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top.append(&title);
@@ -811,7 +811,7 @@ impl Sidebar {
             .css_classes(["caption"])
             .build();
         if !item.unread {
-            preview.add_css_class("dim-label");
+            preview.add_css_class("dimmed");
         }
         let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         bottom.append(&preview);
@@ -820,7 +820,7 @@ impl Sidebar {
                 &gtk::Image::builder()
                     .icon_name("notifications-disabled-symbolic")
                     .tooltip_text("Muted")
-                    .css_classes(["dim-label"])
+                    .css_classes(["dimmed"])
                     .pixel_size(12)
                     .build(),
             );

@@ -96,7 +96,7 @@ impl Conversation {
             .margin_end(12)
             .margin_top(2)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["caption", "dim-label", "typing"])
+            .css_classes(["caption", "dimmed", "typing"])
             .label(" ")
             .build();
         let upload_label = gtk::Label::builder()
@@ -156,7 +156,7 @@ impl Conversation {
         select_box.append(
             &gtk::Image::builder()
                 .icon_name("mail-forward-symbolic")
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .build(),
         );
         select_box.append(&select_count);

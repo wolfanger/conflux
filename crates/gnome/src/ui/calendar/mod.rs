@@ -239,7 +239,7 @@ impl CalendarUi {
             &gtk::Label::builder()
                 .label(calendar::ALL_DAY)
                 .width_request(GUTTER_WIDTH)
-                .css_classes(["caption", "dim-label"])
+                .css_classes(["caption", "dimmed"])
                 .build(),
         );
         all_day_row.append(&all_day);
@@ -254,7 +254,7 @@ impl CalendarUi {
                     .height_request(HOUR_HEIGHT)
                     .valign(gtk::Align::Start)
                     .yalign(0.0)
-                    .css_classes(["caption", "dim-label", "calendar-hour"])
+                    .css_classes(["caption", "dimmed", "calendar-hour"])
                     .build(),
             );
         }
@@ -990,7 +990,7 @@ impl CalendarUi {
                 &gtk::Label::builder()
                     .label("No meetings in the next 7 days")
                     .wrap(true)
-                    .css_classes(["dim-label"])
+                    .css_classes(["dimmed"])
                     .margin_top(12)
                     .build(),
             );

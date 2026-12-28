@@ -436,7 +436,7 @@ impl FolderView {
         let reason = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .visible(false)
             .build();
         let extra = gtk::Box::new(gtk::Orientation::Vertical, 6);

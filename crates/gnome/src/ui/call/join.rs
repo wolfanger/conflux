@@ -608,7 +608,7 @@ impl CallUi {
             &gtk::Label::builder()
                 .label(CHOOSE_AV)
                 .wrap(true)
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .build(),
         );
         column.append(&stage_box);
@@ -809,7 +809,7 @@ impl CallUi {
         let status = gtk::Label::builder()
             .wrap(true)
             .justify(gtk::Justification::Center)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build();
         let stage = gtk::Stack::builder()
             .overflow(gtk::Overflow::Hidden)

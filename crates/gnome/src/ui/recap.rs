@@ -169,7 +169,7 @@ fn dim(text: &str) -> gtk::Widget {
         .label(text)
         .wrap(true)
         .xalign(0.)
-        .css_classes(["dim-label"])
+        .css_classes(["dimmed"])
         .build()
         .upcast()
 }
@@ -380,7 +380,7 @@ impl RecapDialog {
                         if recap::expiry_is_urgent(days) {
                             "warning"
                         } else {
-                            "dim-label"
+                            "dimmed"
                         },
                     ])
                     .build(),
@@ -617,7 +617,7 @@ fn transcript_view(turns: Vec<TranscriptTurn>) -> gtk::Widget {
             .width_chars(5)
             .xalign(0.)
             .valign(gtk::Align::Start)
-            .css_classes(["caption", "dim-label", "numeric"])
+            .css_classes(["caption", "dimmed", "numeric"])
             .build();
         let speaker = gtk::Label::builder()
             .xalign(0.)
@@ -705,7 +705,7 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
         .enumerate()
     {
         grid.attach(
-            &cell(title, &["caption", "dim-label"], column == 0),
+            &cell(title, &["caption", "dimmed"], column == 0),
             column as i32,
             0,
             1,
@@ -722,7 +722,7 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
         ];
         for (column, text) in rest.iter().enumerate() {
             grid.attach(
-                &cell(text, &["dim-label", "numeric"], false),
+                &cell(text, &["dimmed", "numeric"], false),
                 column as i32 + 1,
                 row,
                 1,

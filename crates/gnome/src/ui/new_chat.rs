@@ -130,7 +130,7 @@ impl NewChat {
         to.append(
             &gtk::Label::builder()
                 .label("To:")
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .build(),
         );
         to.append(&chips);

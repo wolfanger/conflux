@@ -79,7 +79,7 @@ fn fill(
             .label(when)
             .wrap(true)
             .xalign(0.0)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build(),
     );
     if let Some(location) = event.location.as_deref().filter(|text| !text.is_empty()) {
@@ -88,7 +88,7 @@ fn fill(
                 .label(location)
                 .wrap(true)
                 .xalign(0.0)
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .build(),
         );
     }

@@ -268,7 +268,7 @@ impl Activity {
         let time = gtk::Label::builder()
             .label(format::list_time(at, Local::now()))
             .valign(gtk::Align::Start)
-            .css_classes(["caption", "dim-label", "numeric"])
+            .css_classes(["caption", "dimmed", "numeric"])
             .build();
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         top.append(&headline);
@@ -289,7 +289,7 @@ impl Activity {
                     .label(place)
                     .xalign(0.0)
                     .ellipsize(pango::EllipsizeMode::End)
-                    .css_classes(["caption", "dim-label"])
+                    .css_classes(["caption", "dimmed"])
                     .build(),
             );
         }
@@ -303,7 +303,7 @@ impl Activity {
                     .wrap_mode(pango::WrapMode::WordChar)
                     .lines(2)
                     .ellipsize(pango::EllipsizeMode::End)
-                    .css_classes(["dim-label"])
+                    .css_classes(["dimmed"])
                     .build(),
             );
         }

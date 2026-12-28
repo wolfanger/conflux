@@ -59,7 +59,7 @@ pub fn show(ui: &Rc<CalendarUi>, parent: &adw::Dialog, event: &CalendarEvent, se
             .label(calendar::subject(event))
             .wrap(true)
             .xalign(0.0)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build(),
     );
     page.add(&summary);

@@ -134,7 +134,7 @@ impl StatusMenu {
             .max_width_chars(30)
             .lines(3)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .visible(false)
             .build();
         let text = gtk::Box::builder()
@@ -467,7 +467,7 @@ impl StatusMenu {
         let frame = gtk::Frame::builder().child(&text).build();
         let count = gtk::Label::builder()
             .xalign(1.0)
-            .css_classes(["caption", "dim-label", "numeric"])
+            .css_classes(["caption", "dimmed", "numeric"])
             .build();
         let update_count = {
             let count = count.clone();
@@ -598,7 +598,7 @@ fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
     if row.live_blocked {
         let sign = gtk::Image::builder()
             .icon_name("notifications-disabled-symbolic")
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .tooltip_text(crate::orgs::LIVE_BLOCKED)
             .build();
         line.append(&sign);

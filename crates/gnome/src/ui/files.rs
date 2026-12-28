@@ -446,7 +446,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
     let detail = gtk::Label::builder()
         .label(&description)
         .xalign(0.0)
-        .css_classes(["caption", "dim-label"])
+        .css_classes(["caption", "dimmed"])
         .build();
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -1035,7 +1035,7 @@ pub(super) fn shared_row(
     row.add_prefix(&gtk::Image::from_icon_name(icon));
     let when = gtk::Label::builder()
         .label(crate::format::list_time(item.created_at, now))
-        .css_classes(["caption", "dim-label"])
+        .css_classes(["caption", "dimmed"])
         .build();
     row.add_suffix(&when);
     match &item.content {

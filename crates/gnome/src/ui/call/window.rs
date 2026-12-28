@@ -249,7 +249,7 @@ fn reason_row(blocked: Blocked, indent: i32) -> gtk::Widget {
         .margin_start(12 + indent)
         .margin_end(12)
         .margin_bottom(6)
-        .css_classes(["dim-label"])
+        .css_classes(["dimmed"])
         .build();
     if blocked.locked {
         row.append(
@@ -478,7 +478,7 @@ impl CallWindow {
             &gtk::Image::builder()
                 .icon_name("document-edit-symbolic")
                 .pixel_size(48)
-                .css_classes(["dim-label"])
+                .css_classes(["dimmed"])
                 .build(),
         );
         whiteboard_page.append(&whiteboard_label);
@@ -772,7 +772,7 @@ impl CallWindow {
         controls.append(&react);
         // Rusty Teams' Pop out, beside More while someone else shares.
         let pop_out = gtk::Button::builder()
-            .icon_name("adw-external-link-symbolic")
+            .icon_name("window-new-symbolic")
             .tooltip_text(share_view::POP_OUT_TOOLTIP)
             .visible(false)
             .build();
@@ -846,7 +846,7 @@ impl CallWindow {
             .margin_top(24)
             .margin_start(24)
             .margin_end(24)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build();
         let transcript_list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -2839,7 +2839,7 @@ impl CallWindow {
                 .build();
             let time = gtk::Label::builder()
                 .label(captions::clock_label(entry.offset))
-                .css_classes(["caption", "dim-label", "numeric"])
+                .css_classes(["caption", "dimmed", "numeric"])
                 .build();
             let head = gtk::Box::builder().spacing(8).build();
             head.append(&speaker);

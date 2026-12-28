@@ -153,7 +153,7 @@ impl Composer {
             .margin_top(9)
             .margin_start(14)
             .can_target(false)
-            .css_classes(["dim-label"])
+            .css_classes(["dimmed"])
             .build();
         // External: a vertical scrollbar's minimum height would make the empty box two lines tall.
         let scroller = gtk::ScrolledWindow::builder()
@@ -278,7 +278,7 @@ impl Composer {
         let context_detail = gtk::Label::builder()
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .build();
         let context_text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -1190,7 +1190,7 @@ impl Composer {
                         .label(&choice.detail)
                         .xalign(0.0)
                         .ellipsize(gtk::pango::EllipsizeMode::End)
-                        .css_classes(["caption", "dim-label"])
+                        .css_classes(["caption", "dimmed"])
                         .build(),
                 );
             }
@@ -1336,7 +1336,7 @@ impl Composer {
                 &gtk::Label::builder()
                     .label(&size)
                     .xalign(0.0)
-                    .css_classes(["caption", "dim-label"])
+                    .css_classes(["caption", "dimmed"])
                     .build(),
             );
             chip.append(&text);

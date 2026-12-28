@@ -403,7 +403,7 @@ pub fn show(
     results.update_property(&[gtk::accessible::Property::Label("Chats and channels")]);
     let nothing_found = gtk::Label::builder()
         .label(NOTHING_FOUND)
-        .css_classes(["dim-label"])
+        .css_classes(["dimmed"])
         .margin_top(6)
         .visible(false)
         .build();
@@ -547,7 +547,7 @@ fn preview_card(item: &Item, lines: i32) -> gtk::Box {
     header.append(
         &gtk::Label::builder()
             .label(&item.time)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .build(),
     );
     card.append(&header);

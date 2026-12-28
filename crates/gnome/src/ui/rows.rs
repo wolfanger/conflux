@@ -496,7 +496,7 @@ fn body_label(item: &MessageItem) -> gtk::Label {
     if item.deleted {
         let label = text_label();
         label.set_text("This message has been deleted.");
-        label.add_css_class("dim-label");
+        label.add_css_class("dimmed");
         label.set_selectable(false);
         return label;
     }
@@ -548,7 +548,7 @@ fn rich_label(markup: &str, plain: &str) -> gtk::Label {
 fn forwarded_label() -> gtk::Box {
     let line = gtk::Box::builder()
         .spacing(4)
-        .css_classes(["forwarded", "caption", "dim-label"])
+        .css_classes(["forwarded", "caption", "dimmed"])
         .build();
     line.append(
         &gtk::Image::builder()
@@ -584,7 +584,7 @@ fn forward_card(forward: &Forward) -> gtk::Box {
         header.append(
             &gtk::Label::builder()
                 .label(time)
-                .css_classes(["caption", "dim-label"])
+                .css_classes(["caption", "dimmed"])
                 .build(),
         );
     }
@@ -593,7 +593,7 @@ fn forward_card(forward: &Forward) -> gtk::Box {
     }
     let text = rich_label(&forward.markup, &forward.plain);
     if forward.state != teams_core::ForwardState::Ready {
-        text.add_css_class("dim-label");
+        text.add_css_class("dimmed");
         text.set_selectable(false);
     }
     card.append(&text);
@@ -841,13 +841,13 @@ fn header(item: &MessageItem, show_name: bool) -> gtk::Box {
     }
     let time = gtk::Label::builder()
         .label(&item.time)
-        .css_classes(["caption", "dim-label"])
+        .css_classes(["caption", "dimmed"])
         .build();
     header.append(&time);
     if item.edited {
         let edited = gtk::Label::builder()
             .label("Edited")
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .build();
         header.append(&edited);
     }
@@ -1052,7 +1052,7 @@ fn receipt_icon(receipt: &Receipt) -> gtk::Widget {
         .tooltip_text(&receipt.label)
         .css_classes(["receipt"])
         .build();
-    icon.add_css_class(if receipt.seen { "seen" } else { "dim-label" });
+    icon.add_css_class(if receipt.seen { "seen" } else { "dimmed" });
     icon.update_property(&[gtk::accessible::Property::Label(&receipt.label)]);
     icon.upcast()
 }
@@ -1157,7 +1157,7 @@ pub fn event_widget(text: &str) -> gtk::Widget {
         .label(text)
         .wrap(true)
         .justify(gtk::Justification::Center)
-        .css_classes(["event", "caption", "dim-label"])
+        .css_classes(["event", "caption", "dimmed"])
         .halign(gtk::Align::Center)
         .build()
         .upcast()
@@ -1175,7 +1175,7 @@ pub fn recording_widget(text: &str, message_id: &str, url: Option<&str>) -> gtk:
     line.append(
         &gtk::Label::builder()
             .label(text)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption", "dimmed"])
             .build(),
     );
     let view = gtk::Button::builder()
