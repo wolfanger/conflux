@@ -393,7 +393,7 @@ impl CallWindow {
         let info = model.info.clone();
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title(&info.shown_title())
+            .title(info.shown_title())
             .icon_name(crate::APP_ID)
             .default_width(760)
             .default_height(580)
