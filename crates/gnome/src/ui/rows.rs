@@ -1093,17 +1093,19 @@ fn show_while_used(
                 hovered.set(false);
                 update();
                 // Opened with the pointer: the focus goes back to the message box, not to this
-                // row, unless what was picked took it somewhere else.
+                // row, unless what was picked took it out of the messages. The row may be gone by
+                // then: a reaction or Delete makes it again.
                 let before = before
                     .take()
                     .and_then(|before| before.upgrade())
                     .filter(|_| !focused.get());
                 let follow = follow.clone();
+                let list = line.ancestor(gtk::ListBox::static_type());
                 glib::idle_add_local_once(move || {
-                    if let Some(before) = before {
-                        let left_here = line.root().is_some_and(|root| {
+                    if let (Some(before), Some(list)) = (before, list) {
+                        let left_here = before.root().is_some_and(|root| {
                             root.focus().is_none_or(|focus| {
-                                focus.is_ancestor(&line) || line.is_ancestor(&focus)
+                                focus.is_ancestor(&list) || list.is_ancestor(&focus)
                             })
                         });
                         if left_here {
