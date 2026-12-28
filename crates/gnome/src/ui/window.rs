@@ -36,6 +36,8 @@ pub struct Window {
     banner: adw::Banner,
     toasts: adw::ToastOverlay,
     connection: RefCell<Connection>,
+    /// The last answer was "offline": connecting again stays in sight until the next one.
+    was_offline: Cell<bool>,
     settings: Rc<RefCell<Settings>>,
     /// The main menu's last section: Quit, while closing the window does not quit.
     quit: gio::Menu,
@@ -344,6 +346,7 @@ impl Window {
             banner,
             toasts,
             connection: RefCell::new(Connection::Connecting),
+            was_offline: Cell::new(false),
             settings,
             quit,
             calls,
@@ -523,6 +526,8 @@ impl Window {
             } else if matches!(connection, Connection::Offline(_))
                 && orgs::back_to_home(&window.orgs.borrow()).is_none()
             {
+                // Also while a try already runs, which the backend does not announce again.
+                window.set_connection(Connection::Connecting);
                 window.context.backend.send(Command::TryAgain);
             } else {
                 window.sign_in_or_go_home();
@@ -627,14 +632,7 @@ impl Window {
                     // service tokens are fetched again (Rusty Teams #1343).
                     chatsvc::forget_skype_tokens();
                 }
-                let came_online = connection == Connection::Online
-                    && *self.connection.borrow() != Connection::Online;
-                *self.connection.borrow_mut() = connection;
-                if came_online {
-                    self.calendar.refresh();
-                }
-                self.update_root();
-                self.update_banner();
+                self.set_connection(connection);
             }
             // Mark All as Read changes every chat it marks: the list reloads once, when it ends.
             Event::SidebarChanged if self.marking_all.get() => {}
@@ -941,9 +939,30 @@ impl Window {
         self.update_root();
     }
 
+    fn set_connection(&self, connection: Connection) {
+        if connection != Connection::Connecting {
+            self.was_offline
+                .set(matches!(connection, Connection::Offline(_)));
+        }
+        let came_online =
+            connection == Connection::Online && *self.connection.borrow() != Connection::Online;
+        *self.connection.borrow_mut() = connection;
+        if came_online {
+            self.calendar.refresh();
+        }
+        self.update_root();
+        self.update_banner();
+    }
+
     fn update_banner(&self) {
         let connection = self.connection.borrow().clone();
         let (title, button) = match connection {
+            Connection::Connecting if self.was_offline.get() => {
+                self.banner.set_title(&gettext("Connecting…"));
+                self.banner.set_button_label(None);
+                self.banner.set_revealed(true);
+                return;
+            }
             Connection::Connecting | Connection::Online => {
                 self.banner.set_revealed(false);
                 return;

@@ -261,8 +261,9 @@ pub(super) async fn supervise(
                 host.shown(connection)
             }
         };
-        // Every eight seconds: only a change goes to the window.
-        if shown.as_ref() != Some(&connection) {
+        // Every eight seconds: only a change goes to the window. "Offline" always does: a Try
+        // Again clicked during this pass waits for its answer.
+        if shown.as_ref() != Some(&connection) || matches!(connection, Connection::Offline(_)) {
             shown = Some(connection.clone());
             emit(&events, Event::Connection(connection));
         }
