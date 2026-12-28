@@ -75,14 +75,18 @@ pub struct Conversation {
 impl Conversation {
     pub fn new(context: Ctx) -> Rc<Conversation> {
         let model = gio::ListStore::new::<glib::BoxedAnyObject>();
+        // The arrow keys go from message to message, Tab through the controls of one and then on
+        // to the box: not through every message on the way.
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
+            .tab_behavior(gtk::ListTabBehavior::Item)
             .css_classes(["messages"])
             .build();
+        let entry = FocusEntry::new(&list);
         let clamp = adw::Clamp::builder()
             .maximum_size(960)
             .tightening_threshold(600)
-            .child(&list)
+            .child(&entry)
             .build();
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -256,6 +260,11 @@ impl Conversation {
         }
         list.set_adjustment(Some(&adjustment));
         let weak = Rc::downgrade(&conversation);
+        entry.set_enter(move |direction| {
+            weak.upgrade()
+                .is_some_and(|conversation| conversation.focus_in_view(direction))
+        });
+        let weak = Rc::downgrade(&conversation);
         adjustment.connect_value_changed(move |adjustment| {
             if let Some(conversation) = weak.upgrade() {
                 conversation.stick.set(conversation.at_rest(adjustment));
@@ -344,6 +353,21 @@ impl Conversation {
         };
         let row = boxed.borrow::<Row>();
         let selecting = self.selection.borrow().is_some();
+        let list_row = gtk::ListBoxRow::builder()
+            .activatable(false)
+            .selectable(false)
+            .build();
+        list_row.update_property(&[gtk::accessible::Property::Label(&rows::spoken(&row))]);
+        // A click beside the text leaves the focus in the message box and the view where it is:
+        // the list would focus the row and scroll all of it into sight. Taken on release, after
+        // the row's own buttons and before the list; on press it would take their clicks away.
+        let click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .build();
+        click.connect_released(|gesture, _, _, _| {
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+        });
+        list_row.add_controller(click);
         let child = match &*row {
             Row::Day(label) => rows::day_widget(label),
             Row::Event(text) => rows::event_widget(text),
@@ -352,14 +376,20 @@ impl Conversation {
                 message_id,
                 url,
             } => rows::recording_widget(text, message_id, url.as_deref()),
-            Row::Message(item) => rows::message_widget(&self.context, item, selecting),
+            Row::Message(item) => rows::message_widget(&self.context, item, &list_row, selecting),
             Row::Post { root, replies } => {
                 let weak = Rc::downgrade(self);
-                rows::post_widget(&self.context, root, replies, move |id, author| {
-                    if let Some(conversation) = weak.upgrade() {
-                        conversation.composer.set_reply(id, &author, "");
-                    }
-                })
+                rows::post_widget(
+                    &self.context,
+                    root,
+                    replies,
+                    &list_row,
+                    move |id, author| {
+                        if let Some(conversation) = weak.upgrade() {
+                            conversation.composer.set_reply(id, &author, "");
+                        }
+                    },
+                )
             }
         };
         let child = match &*row {
@@ -367,13 +397,30 @@ impl Conversation {
             Row::Recording { .. } if selecting => self.checkable(child, None),
             _ => child,
         };
-        let row = gtk::ListBoxRow::builder()
-            .activatable(false)
-            .selectable(false)
-            .focusable(false)
-            .child(&child)
-            .build();
-        row.upcast()
+        list_row.set_child(Some(&child));
+        list_row.upcast()
+    }
+
+    /// The keyboard comes to the messages from outside: onto one in view, the last from the box
+    /// and the first from above, so the view stays. The list alone would take the very first or
+    /// the very last message and scroll there.
+    fn focus_in_view(&self, direction: gtk::DirectionType) -> bool {
+        let height = self.scroller.height() as f32;
+        let rows = self.rows_in_view();
+        let whole = |(row, top): &&(gtk::ListBoxRow, f32)| {
+            *top >= 0.0 && *top + row.height() as f32 <= height
+        };
+        let backward = matches!(
+            direction,
+            gtk::DirectionType::TabBackward | gtk::DirectionType::Up | gtk::DirectionType::Left
+        );
+        let chosen = if backward {
+            rows.iter().rev().find(whole).or(rows.last())
+        } else {
+            rows.iter().find(whole).or(rows.first())
+        };
+        // Forward, so the row itself takes the focus and not a control in it.
+        chosen.is_some_and(|(row, _)| row.child_focus(gtk::DirectionType::TabForward))
     }
 
     /// A channel whose newest posts come first: they are on top, older ones load at the bottom
@@ -703,6 +750,14 @@ impl Conversation {
         let Some((widget, row)) = focus else {
             return;
         };
+        // The list scrolls to a row that takes the focus, but these rows are not laid out yet:
+        // it would take their place for the top of the history. They are where the focus was.
+        self.list.set_adjustment(None::<&gtk::Adjustment>);
+        self.focus_again(&widget, row);
+        self.list.set_adjustment(Some(&self.scroller.vadjustment()));
+    }
+
+    fn focus_again(&self, widget: &gtk::Widget, row: i32) {
         if widget.is_ancestor(&self.list) {
             widget.grab_focus();
             return;
@@ -713,7 +768,6 @@ impl Conversation {
         } else if let Some(row) = self.list.row_at_index(row.min(last))
             && !row.child_focus(gtk::DirectionType::TabForward)
         {
-            // Rows themselves take no focus: the first control in it, else the message box.
             self.composer.focus();
         }
     }
@@ -1307,6 +1361,63 @@ impl Conversation {
     /// Whether the newest message is in view (to decide about marking read).
     pub fn at_bottom(&self) -> bool {
         self.stick.get()
+    }
+}
+
+/// Holds the message list and chooses where the keyboard focus enters it.
+mod focus_entry {
+    use std::cell::RefCell;
+
+    use adw::subclass::prelude::*;
+    use gtk::glib;
+    use gtk::prelude::*;
+
+    type Enter = Box<dyn Fn(gtk::DirectionType) -> bool>;
+
+    #[derive(Default)]
+    pub struct FocusEntry {
+        pub enter: RefCell<Option<Enter>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for FocusEntry {
+        const NAME: &'static str = "ConfluxFocusEntry";
+        type Type = super::FocusEntry;
+        type ParentType = adw::Bin;
+    }
+
+    impl ObjectImpl for FocusEntry {}
+
+    impl WidgetImpl for FocusEntry {
+        fn focus(&self, direction: gtk::DirectionType) -> bool {
+            // Within the list, and out of it, the list decides.
+            if self.obj().focus_child().is_some() {
+                return self.parent_focus(direction);
+            }
+            self.enter
+                .borrow()
+                .as_ref()
+                .is_some_and(|enter| enter(direction))
+        }
+    }
+
+    impl BinImpl for FocusEntry {}
+}
+
+glib::wrapper! {
+    pub struct FocusEntry(ObjectSubclass<focus_entry::FocusEntry>)
+        @extends adw::Bin, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl FocusEntry {
+    fn new(child: &gtk::ListBox) -> Self {
+        glib::Object::builder().property("child", child).build()
+    }
+
+    fn set_enter(&self, enter: impl Fn(gtk::DirectionType) -> bool + 'static) {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        *self.imp().enter.borrow_mut() = Some(Box::new(enter));
     }
 }
 

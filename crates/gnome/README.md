@@ -114,8 +114,11 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   line saying what it is (job title or email, Channel, Team, Tag); arrows, Enter or Tab pick,
   Escape closes
 - Sending, drafts per conversation (formatting kept), failed sends come back
-- On a hovered message: Teams' default reactions (👍 ❤ 😆 😮), More reactions (any emoji, with
-  skin tones, from GTK's emoji picker) and More options (also right-click):
+- By keyboard: Shift+Tab from the box goes to the last message in view, the arrow keys go from
+  message to message, Tab goes through one message's text and buttons
+- On a message under the pointer or with the keyboard on it: Teams' default reactions (👍 ❤ 😆
+  😮), More reactions (any emoji, with skin tones, from GTK's emoji picker) and More options (also
+  right-click, Menu or Shift+F10):
   Reply, Forward, Copy text, and on your own messages Edit and Delete. Reply quotes the message in
   a chat and answers in the thread in a channel. Delete leaves "This message has been deleted."
   with Undo. A click on a reaction under a message adds yours or takes it back

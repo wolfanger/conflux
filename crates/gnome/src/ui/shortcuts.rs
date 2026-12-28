@@ -27,6 +27,13 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        gettext_noop("Messages"),
+        &[
+            (gettext_noop("Previous or Next Message"), "Up Down"),
+            (gettext_noop("Message Menu"), "Menu <Shift>F10"),
+        ],
+    ),
+    (
         gettext_noop("Writing"),
         &[
             (gettext_noop("Send"), "Return"),

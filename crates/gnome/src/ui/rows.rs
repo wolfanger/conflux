@@ -1,7 +1,9 @@
 //! What the message list shows, built from cached records (pure, testable), and the widgets for
 //! each row.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use adw::prelude::*;
 use chrono::{DateTime, Local, NaiveDate, Utc};
@@ -499,6 +501,33 @@ pub fn channel_rows(
     rows
 }
 
+/// What a screen reader says for a message's row: who, when and the text, or its files' names.
+fn spoken_message(item: &MessageItem) -> String {
+    let text = if item.deleted {
+        gettext("This message has been deleted.")
+    } else if item.plain.is_empty() {
+        let names: Vec<&str> = item.files.iter().map(|file| file.name.as_str()).collect();
+        names.join(", ")
+    } else {
+        format::one_line(&item.plain)
+    };
+    tr!(
+        "{name}, {time}: {text}",
+        name = item.sender_name,
+        time = item.time,
+        text = text,
+    )
+}
+
+/// What a screen reader says for a row of the list.
+pub fn spoken(row: &Row) -> String {
+    match row {
+        Row::Day(label) => label.clone(),
+        Row::Event(text) | Row::Recording { text, .. } => text.clone(),
+        Row::Message(item) | Row::Post { root: item, .. } => spoken_message(item),
+    }
+}
+
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
@@ -660,12 +689,14 @@ enum Actions {
     Off,
 }
 
-/// Teams' bar on a hovered message: the quick reactions and More options. Right-click opens
-/// the same menu.
-fn hover_bar(
+/// Teams' bar on a message: the quick reactions and More options. It shows while the pointer is on
+/// the message (`line`) and while the keyboard is in it or on its list row (`row`, none for a
+/// post's replies). Right-click, Menu and Shift+F10 open the same menu.
+fn action_bar(
     context: &Ctx,
     item: &MessageItem,
-    row: &impl IsA<gtk::Widget>,
+    line: &gtk::Overlay,
+    row: Option<&gtk::ListBoxRow>,
     actions: Actions,
 ) -> gtk::Box {
     let bar = gtk::Box::builder()
@@ -749,7 +780,6 @@ fn hover_bar(
         .build();
     bar.append(&more);
 
-    let motion = gtk::EventControllerMotion::new();
     // A click on the bar leaves the focus where it was (the message box): when the bar hides,
     // a focused button in it would make GTK pass the focus to another message, and the view
     // would scroll there. A menu button's click lands on the toggle inside it.
@@ -759,55 +789,8 @@ fn hover_bar(
             toggle.set_focus_on_click(false);
         }
     }
-    let shown = |bar: &gtk::Box, on: bool| {
-        bar.set_opacity(if on { 1.0 } else { 0.0 });
-        bar.set_can_target(on);
-        if !on
-            && let Some(root) = bar.root()
-            && root.focus().is_some_and(|focus| focus.is_ancestor(bar))
-        {
-            root.set_focus(None::<&gtk::Widget>);
-        }
-        // Hidden buttons must not take the keyboard focus and react unseen.
-        bar.set_can_focus(on);
-    };
-    motion.connect_enter(glib::clone!(
-        #[weak]
-        bar,
-        move |_, _, _| shown(&bar, true)
-    ));
-    motion.connect_leave(glib::clone!(
-        #[weak]
-        bar,
-        #[weak]
-        more,
-        #[weak]
-        emoji,
-        move |_| {
-            if !more.is_active() && !emoji.is_active() {
-                shown(&bar, false);
-            }
-        }
-    ));
-    emoji.connect_active_notify(glib::clone!(
-        #[weak]
-        bar,
-        move |emoji| {
-            if !emoji.is_active() {
-                shown(&bar, false);
-            }
-        }
-    ));
-    row.add_controller(motion);
-    more.connect_active_notify(glib::clone!(
-        #[weak]
-        bar,
-        move |more| {
-            if !more.is_active() {
-                shown(&bar, false);
-            }
-        }
-    ));
+    show_while_used(&bar, line, row, [&emoji, &more]);
+
     let click = gtk::GestureClick::builder().button(3).build();
     click.connect_pressed(glib::clone!(
         #[weak]
@@ -816,12 +799,255 @@ fn hover_bar(
         more,
         move |gesture, _, _, _| {
             gesture.set_state(gtk::EventSequenceState::Claimed);
-            shown(&bar, true);
+            show_bar(&bar, true);
             more.popup();
         }
     ));
-    row.add_controller(click);
+    line.add_controller(click);
+    // After the text's own menu (its selection, a link's address), as with a right-click on it.
+    // On the list row only when the row itself has the focus: a post's row also holds its replies.
+    menu_keys(line, gtk::PropagationPhase::Bubble, &bar, [&emoji, &more]);
+    if let Some(row) = row {
+        menu_keys(row, gtk::PropagationPhase::Target, &bar, [&emoji, &more]);
+    }
     bar
+}
+
+/// Menu and Shift+F10 on `widget` open the message's menu, the last of `buttons`; not while one
+/// of the bar's menus is open, which the keys belong to then.
+fn menu_keys(
+    widget: &impl IsA<gtk::Widget>,
+    phase: gtk::PropagationPhase,
+    bar: &gtk::Box,
+    buttons: [&gtk::MenuButton; 2],
+) {
+    let keys = gtk::ShortcutController::new();
+    keys.set_propagation_phase(phase);
+    let [emoji, more] = buttons;
+    let open = gtk::CallbackAction::new(glib::clone!(
+        #[weak]
+        bar,
+        #[weak]
+        emoji,
+        #[weak]
+        more,
+        #[upgrade_or]
+        glib::Propagation::Proceed,
+        move |_, _| {
+            if emoji.is_active() || more.is_active() {
+                return glib::Propagation::Proceed;
+            }
+            show_bar(&bar, true);
+            more.popup();
+            glib::Propagation::Stop
+        }
+    ));
+    keys.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Menu|<Shift>F10"),
+        Some(open),
+    ));
+    widget.add_controller(keys);
+}
+
+fn show_bar(bar: &gtk::Box, on: bool) {
+    bar.set_opacity(if on { 1.0 } else { 0.0 });
+    bar.set_can_target(on);
+    if !on
+        && let Some(root) = bar.root()
+        && root.focus().is_some_and(|focus| focus.is_ancestor(bar))
+    {
+        root.set_focus(None::<&gtk::Widget>);
+    }
+    // Hidden buttons must not take the keyboard focus and react unseen.
+    bar.set_can_focus(on);
+}
+
+/// Whether the keyboard focus is on the message: on its list row, or in its line. The menus of
+/// the bar are in the line.
+fn has_focus(line: &gtk::Overlay, row: Option<&gtk::ListBoxRow>) -> bool {
+    line.root()
+        .and_then(|root| root.focus())
+        .is_some_and(|focus| focus.is_ancestor(line) || row.is_some_and(|row| focus == *row))
+}
+
+/// Whether the keyboard brought the focus here: not a click into the text, which would leave the
+/// bar on a message the pointer has long left, and not a menu the pointer opened.
+fn focused_by_keyboard(line: &gtk::Overlay) -> bool {
+    line.root().is_some_and(|root| {
+        root.downcast_ref::<gtk::Window>()
+            .is_some_and(|window| window.gets_focus_visible())
+            && root
+                .focus()
+                .is_some_and(|focus| focus.ancestor(gtk::Popover::static_type()).is_none())
+    })
+}
+
+/// Shows the bar while the pointer or the keyboard is on its message, or a menu of `buttons` is
+/// open.
+fn show_while_used(
+    bar: &gtk::Box,
+    line: &gtk::Overlay,
+    row: Option<&gtk::ListBoxRow>,
+    buttons: [&gtk::MenuButton; 2],
+) {
+    let hovered = Rc::new(Cell::new(false));
+    let focused = Rc::new(Cell::new(false));
+    let [emoji, more] = buttons;
+    let update = Rc::new(glib::clone!(
+        #[weak]
+        bar,
+        #[weak]
+        emoji,
+        #[weak]
+        more,
+        #[strong]
+        hovered,
+        #[strong]
+        focused,
+        move || show_bar(
+            &bar,
+            hovered.get() || focused.get() || emoji.is_active() || more.is_active()
+        )
+    ));
+
+    let motion = gtk::EventControllerMotion::new();
+    // Not on entering: after a menu of the bar closed, GTK still has the pointer inside and
+    // tells of no second entry.
+    motion.connect_motion(glib::clone!(
+        #[strong]
+        hovered,
+        #[strong]
+        update,
+        move |_, _, _| {
+            if !hovered.replace(true) {
+                update();
+            }
+        }
+    ));
+    motion.connect_leave(glib::clone!(
+        #[strong]
+        hovered,
+        #[strong]
+        update,
+        move |_| {
+            hovered.set(false);
+            update();
+        }
+    ));
+    line.add_controller(motion);
+
+    // Whether the keyboard is on the message now. While a menu opens the focus is nowhere for a
+    // moment, and then in the menu: that changes nothing.
+    let follow = Rc::new(glib::clone!(
+        #[weak]
+        line,
+        #[weak]
+        emoji,
+        #[weak]
+        more,
+        #[strong(rename_to = row)]
+        row.map(|row| row.downgrade()),
+        #[strong]
+        focused,
+        #[strong]
+        update,
+        move || {
+            if emoji.is_active() || more.is_active() {
+                return;
+            }
+            let row = row.as_ref().and_then(glib::WeakRef::upgrade);
+            if !has_focus(&line, row.as_ref()) {
+                focused.set(false);
+            } else if !focused.get() {
+                focused.set(focused_by_keyboard(&line));
+            }
+            update();
+        }
+    ));
+    // At once, so the next Tab finds the bar's buttons, and again when GTK is done moving the
+    // focus: on its way from the row into the bar it is nowhere.
+    let moved = {
+        let follow = follow.clone();
+        move |here: bool| {
+            if here {
+                follow();
+            }
+            let follow = follow.clone();
+            glib::idle_add_local_once(move || follow());
+        }
+    };
+    let inside = gtk::EventControllerFocus::new();
+    inside.connect_contains_focus_notify(glib::clone!(
+        #[strong]
+        moved,
+        move |inside| moved(inside.contains_focus())
+    ));
+    line.add_controller(inside);
+    if let Some(row) = row {
+        let on_row = gtk::EventControllerFocus::new();
+        on_row.connect_is_focus_notify(move |on_row| moved(on_row.is_focus()));
+        row.add_controller(on_row);
+    }
+
+    // Where the keyboard focus was when the pointer was last pressed on the message.
+    let before: Rc<RefCell<Option<glib::WeakRef<gtk::Widget>>>> = Rc::default();
+    let press = gtk::GestureClick::builder()
+        .button(0)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    press.connect_pressed(glib::clone!(
+        #[strong]
+        before,
+        move |press, _, _, _| {
+            let focus = press.widget().and_then(|line| line.root()?.focus());
+            *before.borrow_mut() = focus.map(|focus| focus.downgrade());
+        }
+    ));
+    line.add_controller(press);
+    for button in buttons {
+        button.connect_active_notify(glib::clone!(
+            #[weak]
+            line,
+            #[strong]
+            hovered,
+            #[strong]
+            focused,
+            #[strong]
+            update,
+            #[strong]
+            follow,
+            #[strong]
+            before,
+            move |button| {
+                if button.is_active() {
+                    return;
+                }
+                // The pointer was on the menu: it is on the message again once it moves there.
+                hovered.set(false);
+                update();
+                // Opened with the pointer: the focus goes back to the message box, not to this
+                // row, unless what was picked took it somewhere else.
+                let before = before
+                    .take()
+                    .and_then(|before| before.upgrade())
+                    .filter(|_| !focused.get());
+                let follow = follow.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(before) = before {
+                        let left_here = line.root().is_some_and(|root| {
+                            root.focus().is_none_or(|focus| {
+                                focus.is_ancestor(&line) || line.is_ancestor(&focus)
+                            })
+                        });
+                        if left_here {
+                            before.grab_focus();
+                        }
+                    }
+                    follow();
+                });
+            }
+        ));
+    }
 }
 
 /// Your deleted message: "This message has been deleted." and Undo, as in Teams.
@@ -959,9 +1185,14 @@ fn bubble(context: &Ctx, item: &MessageItem) -> gtk::Box {
     bubble
 }
 
-/// A chat message: others on the left with avatar and name, own messages on the right. No bar
-/// or menu while `selecting` messages to forward.
-pub fn message_widget(context: &Ctx, item: &MessageItem, selecting: bool) -> gtk::Widget {
+/// A chat message in the list row `list_row`: others on the left with avatar and name, own
+/// messages on the right. No bar or menu while `selecting` messages to forward.
+pub fn message_widget(
+    context: &Ctx,
+    item: &MessageItem,
+    list_row: &gtk::ListBoxRow,
+    selecting: bool,
+) -> gtk::Widget {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
@@ -980,7 +1211,7 @@ pub fn message_widget(context: &Ctx, item: &MessageItem, selecting: bool) -> gtk
     } else {
         Actions::Chat
     };
-    let bar = hover_bar(context, item, &line, actions);
+    let bar = action_bar(context, item, &line, Some(list_row), actions);
     line.add_overlay(&bar);
     let (placed_row, own) = (row.downgrade(), item.own);
     line.connect_get_child_position(move |line, bar| {
@@ -1072,7 +1303,12 @@ fn receipt_icon(receipt: &Receipt) -> gtk::Widget {
     icon.upcast()
 }
 
-fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Overlay {
+fn post_message(
+    context: &Ctx,
+    item: &MessageItem,
+    list_row: Option<&gtk::ListBoxRow>,
+    avatar_size: i32,
+) -> gtk::Overlay {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
@@ -1104,17 +1340,19 @@ fn post_message(context: &Ctx, item: &MessageItem, avatar_size: i32) -> gtk::Ove
     // The bar floats over the top corner instead of taking room, as on chat messages, so a
     // narrow list (a channel meeting's thread beside the call) keeps its width.
     let line = gtk::Overlay::builder().child(&row).build();
-    let bar = hover_bar(context, item, &line, Actions::Channel);
+    let bar = action_bar(context, item, &line, list_row, Actions::Channel);
     bar.set_halign(gtk::Align::End);
     line.add_overlay(&bar);
     line
 }
 
-/// A channel post card. `on_reply` gets the post id and author for the composer.
+/// A channel post card in the list row `list_row`. `on_reply` gets the post id and author for
+/// the composer.
 pub fn post_widget(
     context: &Ctx,
     root: &MessageItem,
     replies: &[MessageItem],
+    list_row: &gtk::ListBoxRow,
     on_reply: impl Fn(String, String) + 'static,
 ) -> gtk::Widget {
     let card = gtk::Box::builder()
@@ -1131,7 +1369,7 @@ pub fn post_widget(
             "important"
         });
     }
-    card.append(&post_message(context, root, 36));
+    card.append(&post_message(context, root, Some(list_row), 36));
     if !replies.is_empty() {
         let thread = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -1141,7 +1379,7 @@ pub fn post_widget(
             .css_classes(["replies"])
             .build();
         for reply in replies {
-            thread.append(&post_message(context, reply, 24));
+            thread.append(&post_message(context, reply, None, 24));
         }
         card.append(&thread);
     }
@@ -1314,6 +1552,27 @@ mod tests {
                     message_id: "2".into(),
                     url: Some("https://a.example/sync.mp4".into()),
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_row_says_who_when_and_what() {
+        let start = noon();
+        let mut gone = record("2", "bob", start, None);
+        gone.deleted = true;
+        let rows = chat_rows(
+            &[record("1", "ann", start, None), gone],
+            None,
+            format::local_day(start),
+        );
+        let time = format::clock(start);
+        assert_eq!(
+            rows.iter().map(spoken).collect::<Vec<_>>(),
+            [
+                "Today".to_owned(),
+                format!("ANN, {time}: 1"),
+                format!("BOB, {time}: This message has been deleted."),
             ]
         );
     }
