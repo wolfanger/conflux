@@ -354,8 +354,21 @@ fn event_row(record: &MessageRecord) -> Option<Row> {
     })
 }
 
+/// Who sent each loaded message, by message id: a reply's own copy of the quoted sender's name
+/// can be wrong for a bot.
+fn sender_names(records: &[MessageRecord]) -> HashMap<&str, &str> {
+    records
+        .iter()
+        .filter_map(|record| {
+            let name = record.sender_name.as_deref()?;
+            (!name.trim().is_empty()).then_some((record.message_id.as_str(), name))
+        })
+        .collect()
+}
+
 fn item(
     record: &MessageRecord,
+    senders: &HashMap<&str, &str>,
     me: Option<&str>,
     first: bool,
     today: NaiveDate,
@@ -376,9 +389,9 @@ fn item(
     let markup = if record.deleted {
         String::new()
     } else {
-        let mut markup = markup::spans_to_markup(&teams_core::message_spans(record))
-            .trim_end()
-            .to_owned();
+        let mut spans = teams_core::message_spans(record);
+        teams_core::rename_quoted_senders(&mut spans, |id| senders.get(id).copied());
+        let mut markup = markup::spans_to_markup(&spans).trim_end().to_owned();
         let shown = !files.is_empty() || !images.is_empty() || !forwards.is_empty();
         if markup.is_empty() && !shown && record.attachments_json.len() > 2 {
             markup.push_str(&italic(gettext("[Attachment]")).0);
@@ -435,6 +448,7 @@ pub fn chat_rows(
     let mut rows = Vec::with_capacity(records.len() + 8);
     let mut day: Option<NaiveDate> = None;
     let mut previous: Option<(Option<String>, DateTime<Utc>)> = None;
+    let senders = sender_names(records);
     for record in records {
         let record_day = format::local_day(record.created_at);
         if day != Some(record_day) {
@@ -448,7 +462,9 @@ pub fn chat_rows(
             continue;
         }
         let first = !continues(previous.as_ref(), record);
-        rows.push(Row::Message(item(record, me, first, today, clock)));
+        rows.push(Row::Message(item(
+            record, &senders, me, first, today, clock,
+        )));
         previous = Some((record.sender_id.clone(), record.created_at));
     }
     rows
@@ -494,9 +510,10 @@ pub fn channel_rows(
         }
         ChannelPostOrder::OldestFirst => roots.sort_by_key(|root| activity(root)),
     }
+    let senders = sender_names(records);
     let post_item = |record: &MessageRecord, first: bool| MessageItem {
         time: format::post_time(record.created_at, today, clock),
-        ..item(record, me, first, today, clock)
+        ..item(record, &senders, me, first, today, clock)
     };
     let mut rows = Vec::new();
     for root in roots {
@@ -1974,6 +1991,61 @@ mod tests {
             quick_reactions().map(|(key, _)| key).collect::<Vec<_>>(),
             ["like", "heart", "laugh", "surprised"]
         );
+    }
+
+    /// The markup of the reply `a1` in a chat, and in a channel under the message it quotes.
+    fn reply_markups(
+        quoted: MessageRecord,
+        body_html: &str,
+        attachments_json: &str,
+    ) -> [String; 2] {
+        let mut answer = record("a1", "bob", noon(), None);
+        answer.body_html = body_html.into();
+        answer.attachments_json = attachments_json.into();
+        let today = noon().date_naive();
+        let clock = Clock::Hours24;
+        let chat = chat_rows(&[quoted.clone(), answer.clone()], None, today, clock);
+        answer.reply_to_id = Some(quoted.message_id.clone());
+        let order = ChannelPostOrder::NewestFirst;
+        let channel = channel_rows(&[quoted, answer], None, today, order, clock);
+        [chat, channel].map(|rows| {
+            rows.iter()
+                .find_map(|row| match row {
+                    Row::Message(item) if item.id == "a1" => Some(item.markup.clone()),
+                    Row::Post { replies, .. } => replies.first().map(|item| item.markup.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        })
+    }
+
+    #[test]
+    fn a_quote_names_the_sender_of_the_loaded_message() {
+        let mut poll = record("1792149081221", "", noon(), None);
+        poll.sender_id = None;
+        poll.sender_name = Some("Polls".into());
+        let reference = (
+            "<attachment id=\"1792149081221\"></attachment><p>please respond</p>",
+            r#"[{"content_type":"messageReference","name":null,"url":null,"text":null,"id":"1792149081221","quote":{"message_id":"1792149081221","preview":"","sender_name":"Display Name"}}]"#,
+        );
+        let inline = (
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1792149081221"><strong itemprop="mri" itemid="28:bot-guid">Display Name</strong><span itemprop="time" itemid="1792149081221"></span><p itemprop="preview"></p></blockquote><p>please respond</p>"#,
+            "[]",
+        );
+        for (body, attachments) in [reference, inline] {
+            for markup in reply_markups(poll.clone(), body, attachments) {
+                assert!(markup.contains("Polls"), "{markup}");
+                assert!(!markup.contains("Display Name"), "{markup}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_quote_keeps_its_own_sender_name_when_the_message_is_not_loaded() {
+        let body = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="q1"><strong itemprop="mri">Robin</strong><p itemprop="preview">old</p></blockquote><p>new</p>"#;
+        for markup in reply_markups(record("other", "bob", noon(), None), body, "[]") {
+            assert!(markup.contains("Robin"), "{markup}");
+        }
     }
 
     #[test]
