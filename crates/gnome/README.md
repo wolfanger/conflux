@@ -213,7 +213,7 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Joining meetings: Join in a meeting chat's header (green with a call icon while the meeting
   runs, also in channels), Meet Now in a channel's header while no meeting runs there (as Rusty
   Teams: the call joins the channel and Teams posts "Meeting started"), Teams meeting links in
-  messages, and "Join with a meeting ID" in the
+  messages, and "Join With a Meeting ID" in the
   main menu (the ID field also takes an invitation link). The pre-join screen shows your camera,
   turns camera and microphone on or off and picks the devices before "Join now"; the choices are
   remembered. A meeting with a lobby shows "Waiting in the lobby..." until you are let in
@@ -314,7 +314,7 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   a guest org that refuses you is left to "Back to" rather than left on its own
 - Calendar, a sidebar tab as in Teams: a month to pick a day (in a narrow window the day's view
   opens, with Back to the month) and the meetings of the next seven days with Join from five
-  minutes before the start; Day, Work week, Week and Month views with
+  minutes before the start; Day, Work Week, Week and Month views with
   overlapping meetings side by side, all-day events as bars, the now line, busy, tentative, free
   and out of office looks; meetings in the color of their first Outlook category that has one
   (the mailbox's master categories, read once), in the grid and as a bar in the agenda, as in

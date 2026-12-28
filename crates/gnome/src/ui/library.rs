@@ -161,7 +161,7 @@ impl FolderView {
             .valign(gtk::Align::Center)
             .build();
         let retry = gtk::Button::builder()
-            .label(gettext("Retry"))
+            .label(gettext("Try Again"))
             .halign(gtk::Align::Center)
             .css_classes(["pill"])
             .build();

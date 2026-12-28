@@ -41,7 +41,7 @@ fn camera_in_use() -> String {
 }
 
 fn join_by_id() -> String {
-    gettext("Join with a meeting ID")
+    gettext("Join With a Meeting ID")
 }
 const PREVIEW_WIDTH: u32 = 640;
 const PREVIEW_SIZE: (i32, i32) = (400, 225);

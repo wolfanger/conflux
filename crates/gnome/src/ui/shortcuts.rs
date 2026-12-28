@@ -23,7 +23,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             (gettext_noop("Audio Call"), "<Alt><Shift>a"),
             (gettext_noop("Video Call"), "<Alt><Shift>v"),
-            (gettext_noop("Shared Files and Media"), "<Alt><Shift>s"),
+            (gettext_noop("Shared Files and Links"), "<Alt><Shift>s"),
         ],
     ),
     (
@@ -87,7 +87,7 @@ const WORK_ONLY: &[&str] = &[
     "New Chat",
     "Audio Call",
     "Video Call",
-    "Shared Files and Media",
+    "Shared Files and Links",
 ];
 const WORK_ONLY_GROUPS: &[&str] = &["Calls"];
 

@@ -1076,7 +1076,7 @@ impl CalendarUi {
             let join = gtk::Button::builder()
                 .label(gettext("Join"))
                 .valign(gtk::Align::Center)
-                .css_classes(["suggested-action", "pill", "join-button"])
+                .css_classes(["suggested-action"])
                 .build();
             let (weak, event) = (Rc::downgrade(self), event.clone());
             join.connect_clicked(move |_| {

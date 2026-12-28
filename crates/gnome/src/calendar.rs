@@ -66,7 +66,7 @@ impl Span {
     pub fn label(self) -> String {
         match self {
             Span::Day => gettext("Day"),
-            Span::WorkWeek => gettext("Work week"),
+            Span::WorkWeek => gettext("Work Week"),
             Span::Week => gettext("Week"),
             Span::Month => gettext("Month"),
         }

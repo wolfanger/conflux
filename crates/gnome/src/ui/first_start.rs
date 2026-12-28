@@ -45,7 +45,7 @@ pub fn show(
         .build();
     let page = adw::StatusPage::builder()
         .icon_name(crate::APP_ID)
-        .title(gettext("Sign in to Teams"))
+        .title(gettext("Sign In to Teams"))
         .description(gettext(
             "Enter your email so the app can tell a work or school account from a personal one.",
         ))

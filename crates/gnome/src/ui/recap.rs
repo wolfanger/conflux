@@ -341,14 +341,14 @@ impl RecapDialog {
         group.add(&widget);
     }
 
-    /// Why a part did not load, with Retry.
+    /// Why a part did not load, with Try Again.
     fn failure(self: &Rc<Self>, text: String) -> gtk::Widget {
         let row = gtk::Box::builder().spacing(12).build();
         let label = dim(&text);
         label.set_hexpand(true);
         row.append(&label);
         let retry = gtk::Button::builder()
-            .label(gettext("Retry"))
+            .label(gettext("Try Again"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
