@@ -207,9 +207,11 @@ impl CallUi {
         let (chat_id, title) = (chat_id.to_owned(), title.to_owned());
         glib::spawn_future_local(async move {
             let backend = &this.context.backend;
-            let running = backend.calls.running_meeting(&chat_id).await;
-            let chat = this.store().chat(&chat_id).ok().flatten();
+            let Some(running) = this.running_call(&chat_id).await else {
+                return;
+            };
             let me = this.context.me();
+            let chat = this.store().chat(&chat_id).ok().flatten();
             let group = chat.filter(|chat| crate::calls::has_group_room(chat, me.as_deref()));
             match (running, group) {
                 (Ok(Running::Yes(target)), _) => {

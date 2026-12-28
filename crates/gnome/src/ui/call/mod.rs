@@ -32,7 +32,7 @@ use self::ring::RingWindow;
 pub use self::share_stage::ZoomStep;
 use self::window::CallWindow;
 use crate::calls::sounds::{Player, Tone};
-use crate::calls::{self, CAMERA_KEY, CallInfo, INPUT_KEY, OUTPUT_KEY};
+use crate::calls::{self, CAMERA_KEY, CallInfo, INPUT_KEY, OUTPUT_KEY, Running};
 use crate::ui::Ctx;
 
 /// Teams' texts.
@@ -66,6 +66,22 @@ const RUNNING_CALL_WAIT: Duration = Duration::from_secs(5);
 pub(crate) type Toast = Box<dyn Fn(&str)>;
 /// Shows a toast the call UI built, so it can carry a button.
 type ShowToast = Box<dyn Fn(adw::Toast)>;
+
+/// Set until it is dropped, also with a lookup that is given up half way.
+struct Pending<'a>(&'a Cell<bool>);
+
+impl<'a> Pending<'a> {
+    fn new(flag: &'a Cell<bool>) -> Pending<'a> {
+        flag.set(true);
+        Pending(flag)
+    }
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
 
 pub fn ring_notification_id(ring_id: u64) -> String {
     crate::paths::notification_id(&format!("ring-{ring_id}"))
@@ -488,20 +504,27 @@ impl CallUi {
             .map(|entry| entry.ring.ring_id)
     }
 
-    /// The chat's call buttons ([`calls::chat_call`]); the Echo chat starts the test call.
-    pub async fn call_chat(self: &Rc<Self>, conversation_id: &str, video: bool) {
+    /// Where the chat's call buttons lead ([`calls::chat_call`]); the Echo chat's to the test
+    /// call. `None` when nothing is to be done. Dropped before it is done, nobody is called.
+    pub async fn look_up_chat(
+        self: &Rc<Self>,
+        conversation_id: &str,
+        video: bool,
+    ) -> Option<(calls::Place, CallInfo)> {
         let chat = self.store().chat(conversation_id).ok().flatten();
         let me = self.context.me();
         let camera_on = calls::meeting::JoinOptions::load(self.store()).camera_on;
         let info = chat.and_then(|chat| calls::chat_call(&chat, me.as_deref(), video, camera_on));
         let Some(info) = info else {
             self.notice(&not_callable());
-            return;
+            return None;
         };
         match self.look_up(&info, false).await {
-            Ok(Some(place)) => self.place(place, &info),
-            Ok(None) => {}
-            Err(notice) => self.notice(&notice),
+            Ok(place) => place.map(|place| (place, info)),
+            Err(notice) => {
+                self.notice(&notice);
+                None
+            }
         }
     }
 
@@ -521,26 +544,34 @@ impl CallUi {
             return Ok(Some(calls::Place::Start(info.clone())));
         }
         let chat_id = info.conversation_id.as_deref().ok_or_else(not_callable)?;
-        if self.meet_now_pending.replace(true) {
+        let Some(running) = self.running_call(chat_id).await else {
             return Ok(None);
-        }
-        let generation = self.staged.get();
-        let backend = &self.context.backend.calls;
-        let running = glib::future_with_timeout(RUNNING_CALL_WAIT, async {
-            backend.ready().await?;
-            backend.running_meeting(chat_id).await
-        })
-        .await
-        .unwrap_or_else(|_| Err(calls::lookup_failed()));
-        self.meet_now_pending.set(false);
-        // A call or pre-join that opened meanwhile wins, also a call that already ended.
-        if self.in_call() || self.staged.get() != generation {
-            return Ok(None);
-        }
+        };
         calls::place_group_call(info.clone(), again, running).map(Some)
     }
 
-    pub(super) fn place(self: &Rc<Self>, place: calls::Place, info: &CallInfo) {
+    /// Whether a call runs in a chat or channel; no answer in time is an error. `None` when
+    /// another lookup is on or a call or pre-join opened meanwhile: that one wins, also when the
+    /// call already ended.
+    pub(super) async fn running_call(&self, chat_id: &str) -> Option<Result<Running, String>> {
+        if self.meet_now_pending.get() {
+            return None;
+        }
+        let generation = self.staged.get();
+        let backend = &self.context.backend.calls;
+        let running = {
+            let _pending = Pending::new(&self.meet_now_pending);
+            glib::future_with_timeout(RUNNING_CALL_WAIT, async {
+                backend.ready().await?;
+                backend.running_meeting(chat_id).await
+            })
+            .await
+        };
+        let same = !self.in_call() && self.staged.get() == generation;
+        same.then(|| running.unwrap_or_else(|_| Err(calls::lookup_failed())))
+    }
+
+    pub fn place(self: &Rc<Self>, place: calls::Place, info: &CallInfo) {
         match place {
             calls::Place::Join(target) => self.prejoin(
                 target,

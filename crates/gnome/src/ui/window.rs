@@ -38,6 +38,8 @@ pub struct Window {
     connection: RefCell<Connection>,
     /// The last answer was "offline": connecting again stays in sight until the next one.
     was_offline: Cell<bool>,
+    /// The chat whose call buttons wait for Teams, and the wait.
+    lookup: RefCell<Option<(String, glib::JoinHandle<()>)>>,
     settings: Rc<RefCell<Settings>>,
     /// The main menu's last section: Quit, while closing the window does not quit.
     quit: gio::Menu,
@@ -347,6 +349,7 @@ impl Window {
             toasts,
             connection: RefCell::new(Connection::Connecting),
             was_offline: Cell::new(false),
+            lookup: RefCell::default(),
             settings,
             quit,
             calls,
@@ -937,6 +940,7 @@ impl Window {
 
     /// Progress while the window switches to `name`.
     pub fn show_switching(&self, name: &str) {
+        self.cancel_lookup();
         self.switching
             .set_title(&tr!("Switching to {name}…", name = name));
         self.root_stack.set_visible_child_name("switching");
@@ -1031,12 +1035,17 @@ impl Window {
         if self.conversation.target().as_ref() == Some(&target) && !from_new_chat {
             return;
         }
+        let elsewhere = |(id, _): &(String, _)| *id != target.id;
+        if self.lookup.borrow().as_ref().is_some_and(elsewhere) {
+            self.cancel_lookup();
+        }
         self.title.set_title(&target.title);
         self.title.set_subtitle(&target.subtitle);
         self.show_presence(&target);
         let (callable, room) = self.callable(&target);
         self.call_action.set_enabled(callable);
         self.video_action.set_enabled(callable || room);
+        self.enable_calls();
         self.show_video_button(room);
         name_audio_call(&self.call_button, room, false);
         self.enable_shared();
@@ -1386,6 +1395,7 @@ impl Window {
     fn show_new_chat(&self) {
         self.sidebar.show_page("chat");
         self.content_root.set_visible_child_name("chat");
+        self.cancel_lookup();
         self.title.set_title(&gettext("New Chat"));
         self.title.set_subtitle("");
         self.call_action.set_enabled(false);
@@ -1775,25 +1785,49 @@ impl Window {
 
     /// The call buttons: with a call running, its window comes up instead. They wait while Teams
     /// is asked whether a call runs in the group.
-    fn call_open_chat(&self, video: bool) {
+    fn call_open_chat(self: &Rc<Self>, video: bool) {
         if self.calls.in_call() {
             self.calls.present();
             return;
         }
-        let target = self.conversation.target();
-        // The shortcut works also while the buttons wait.
-        let Some(target) = target.filter(|_| self.call_button.get_sensitive()) else {
+        // The shortcuts work also while the buttons wait.
+        let waiting = self.lookup.borrow().is_some();
+        let Some(target) = self.conversation.target().filter(|_| !waiting) else {
             return;
         };
-        let calls = self.calls.clone();
-        let buttons = [self.call_button.clone(), self.video_button.clone()];
-        glib::spawn_future_local(async move {
-            buttons
-                .iter()
-                .for_each(|button| button.set_sensitive(false));
-            calls.call_chat(&target.id, video).await;
-            buttons.iter().for_each(|button| button.set_sensitive(true));
+        let (weak, calls, id) = (Rc::downgrade(self), self.calls.clone(), target.id.clone());
+        let wait = glib::spawn_future_local(async move {
+            let found = calls.look_up_chat(&id, video).await;
+            let Some(window) = weak.upgrade() else {
+                return;
+            };
+            window.lookup.take();
+            window.enable_calls();
+            if let Some((place, info)) = found {
+                calls.place(place, &info);
+            }
         });
+        self.lookup.replace(Some((target.id, wait)));
+        self.enable_calls();
+    }
+
+    /// The user left the chat whose call was being looked up: nobody there is called any more,
+    /// and the buttons are the next chat's.
+    fn cancel_lookup(&self) {
+        if let Some((_, wait)) = self.lookup.take() {
+            wait.abort();
+        }
+        self.enable_calls();
+    }
+
+    fn enable_calls(&self) {
+        let free = self.lookup.borrow().is_none();
+        for (button, action) in [
+            (&self.call_button, &self.call_action),
+            (&self.video_button, &self.video_action),
+        ] {
+            button.set_sensitive(free && action.is_enabled());
+        }
     }
 
     pub fn show_preferences(self: &Rc<Self>) {
