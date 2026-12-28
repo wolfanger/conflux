@@ -2,6 +2,7 @@
 //! `prejoin.rs`): from a meeting chat, a meeting link or a meeting ID, through the pre-join
 //! screen.
 
+use crate::i18n::gettext;
 use calling::{CallCommand, MeetingTarget, MuteCommand};
 use store::{ChatRecord, Store};
 use teams_core::{
@@ -11,13 +12,31 @@ use teams_core::{
 
 use super::{CallInfo, CallKind};
 
-pub const MEETING_TITLE: &str = "Meeting";
-pub const NOT_FOUND: &str = "Could not find that meeting";
-pub const BAD_ID: &str = "Enter the meeting ID from the invitation.";
-pub const UNAVAILABLE: &str = "This meeting cannot be joined";
+pub fn meeting_title() -> String {
+    gettext("Meeting")
+}
+
+pub fn not_found() -> String {
+    gettext("Could not find that meeting")
+}
+
+pub fn bad_id() -> String {
+    gettext("Enter the meeting ID from the invitation.")
+}
+
+pub fn unavailable() -> String {
+    gettext("This meeting cannot be joined")
+}
+
 /// Rusty Teams' `calls.notice.not_connected` and `meet_now_failed`.
-pub const NOT_CONNECTED: &str = "Not connected to Teams yet";
-pub const MEET_NOW_FAILED: &str = "Could not start the meeting";
+pub fn not_connected() -> String {
+    gettext("Not connected to Teams yet")
+}
+
+pub fn meet_now_failed() -> String {
+    gettext("Could not start the meeting")
+}
+
 /// The pre-join choices, under Rusty Teams' key and in its format.
 const OPTIONS_KEY: &str = "prejoin_options";
 const MEETING_KIND: &str = "meeting";
@@ -70,13 +89,13 @@ pub fn thread_root(link: &str) -> Option<String> {
 }
 
 /// "Join with a meeting ID": the ID field also takes a whole invitation link.
-pub fn from_id(meeting_id: &str, passcode: &str) -> Result<Join, &'static str> {
+pub fn from_id(meeting_id: &str, passcode: &str) -> Result<Join, String> {
     if let Some((_, link)) = find_meeting_link(meeting_id) {
         return Ok(from_meeting_link(link));
     }
     meeting_code_from_id(meeting_id, passcode)
         .map(Join::Code)
-        .ok_or(BAD_ID)
+        .ok_or_else(bad_id)
 }
 
 /// Camera and microphone as you join; Teams remembers them for the next meeting.
@@ -281,8 +300,8 @@ mod tests {
             Ok(Join::Code(_))
         ));
         assert!(matches!(from_id(THREAD_LINK, ""), Ok(Join::Target(_))));
-        assert_eq!(from_id("not an id", ""), Err(BAD_ID));
-        assert_eq!(from_id("", ""), Err(BAD_ID));
+        assert_eq!(from_id("not an id", ""), Err(bad_id()));
+        assert_eq!(from_id("", ""), Err(bad_id()));
     }
 
     #[test]

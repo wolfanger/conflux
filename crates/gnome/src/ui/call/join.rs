@@ -20,14 +20,29 @@ use super::CallUi;
 use super::window::{sized, texture};
 use crate::calls::effects::BackgroundApplier;
 use crate::calls::meeting::{self, Join, JoinOptions};
+use crate::i18n::{gettext, tr};
 use crate::ui::device_row::DeviceRow;
 
-const CHOOSE_AV: &str = "Choose your video and audio settings, then join";
-const CAMERA_OFF: &str = "Your camera is off";
-const STARTING_CAMERA: &str = "Starting camera…";
+fn choose_av() -> String {
+    gettext("Choose your video and audio settings, then join")
+}
+
+fn camera_off() -> String {
+    gettext("Your camera is off")
+}
+
+fn starting_camera() -> String {
+    gettext("Starting camera…")
+}
+
 /// Rusty Teams' `settings.devices.camera_in_use`.
-const CAMERA_IN_USE: &str = "Camera is in use by the call";
-const JOIN_BY_ID: &str = "Join with a meeting ID";
+fn camera_in_use() -> String {
+    gettext("Camera is in use by the call")
+}
+
+fn join_by_id() -> String {
+    gettext("Join with a meeting ID")
+}
 const PREVIEW_WIDTH: u32 = 640;
 const PREVIEW_SIZE: (i32, i32) = (400, 225);
 /// The preview in a narrow window, down to GNOME's 360 px.
@@ -201,7 +216,7 @@ impl CallUi {
                     target: Some(target),
                     ..
                 }) => this.prejoin(meeting::target_of(&target), title, Some(chat_id), None),
-                _ => this.notice(meeting::UNAVAILABLE),
+                _ => this.notice(&meeting::unavailable()),
             }
         });
     }
@@ -233,7 +248,7 @@ impl CallUi {
             return;
         }
         let Some(organizer_id) = backend.me() else {
-            self.notice(meeting::NOT_CONNECTED);
+            self.notice(&meeting::not_connected());
             return;
         };
         self.meet_now_pending.set(true);
@@ -252,7 +267,7 @@ impl CallUi {
                     Some(channel_id),
                     None,
                 ),
-                None => this.notice(meeting::MEET_NOW_FAILED),
+                None => this.notice(&meeting::meet_now_failed()),
             }
         });
     }
@@ -296,7 +311,7 @@ impl CallUi {
             .as_ref()
             .map(|chat| chat.title.clone())
             .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| meeting::MEETING_TITLE.to_owned());
+            .unwrap_or_else(meeting::meeting_title);
         let conversation_id = chat
             .map(|chat| chat.id)
             .or_else(|| thread_root.is_some().then(|| target.thread_id.clone()));
@@ -325,9 +340,11 @@ impl CallUi {
 
     /// "Join with a meeting ID": the ID (or a whole invitation link) and the passcode.
     pub fn show_join_by_id(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>) {
-        let id = adw::EntryRow::builder().title("Meeting ID").build();
+        let id = adw::EntryRow::builder()
+            .title(gettext("Meeting ID"))
+            .build();
         let passcode = adw::EntryRow::builder()
-            .title("Passcode (if the invitation has one)")
+            .title(gettext("Passcode (if the invitation has one)"))
             .build();
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -336,7 +353,7 @@ impl CallUi {
         list.append(&id);
         list.append(&passcode);
         let hint = gtk::Label::builder()
-            .label(meeting::BAD_ID)
+            .label(meeting::bad_id())
             .css_classes(["caption", "error"])
             .xalign(0.0)
             .wrap(true)
@@ -349,13 +366,13 @@ impl CallUi {
         content.append(&list);
         content.append(&hint);
         let dialog = adw::AlertDialog::builder()
-            .heading(JOIN_BY_ID)
+            .heading(join_by_id())
             .extra_child(&content)
             .close_response("cancel")
             .default_response("join")
             .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("join", "Join");
+        dialog.add_response("cancel", &gettext("Cancel"));
+        dialog.add_response("join", &gettext("Join"));
         dialog.set_response_appearance("join", adw::ResponseAppearance::Suggested);
         dialog.set_response_enabled("join", false);
         let check = {
@@ -443,7 +460,7 @@ impl CallUi {
         off_page.append(&self.context.avatar(me.as_deref(), &name, 96));
         off_page.append(
             &gtk::Label::builder()
-                .label(CAMERA_OFF)
+                .label(camera_off())
                 .css_classes(["screen-label"])
                 .build(),
         );
@@ -455,7 +472,7 @@ impl CallUi {
         starting.append(&adw::Spinner::builder().height_request(32).build());
         starting.append(
             &gtk::Label::builder()
-                .label(STARTING_CAMERA)
+                .label(starting_camera())
                 .css_classes(["screen-label"])
                 .build(),
         );
@@ -501,7 +518,7 @@ impl CallUi {
         // Rusty Teams' pre-join background menu: here the picker of the call's camera menu.
         let background = gtk::Button::builder()
             .icon_name("image-x-generic-symbolic")
-            .tooltip_text("Background")
+            .tooltip_text(gettext("Background"))
             .css_classes(["circular"])
             .build();
         {
@@ -517,7 +534,7 @@ impl CallUi {
         let calls = self.clone();
         let camera_row = {
             let (calls, preview, options) = (calls.clone(), preview.clone(), options.clone());
-            DeviceRow::new("Camera", move |choice| {
+            DeviceRow::new(&gettext("Camera"), move |choice| {
                 calls.set_camera(choice.clone());
                 if options.get().camera_on {
                     preview.start(&choice);
@@ -526,11 +543,13 @@ impl CallUi {
         };
         let mic_row = {
             let calls = calls.clone();
-            DeviceRow::new("Microphone", move |choice| calls.set_input(choice))
+            DeviceRow::new(&gettext("Microphone"), move |choice| {
+                calls.set_input(choice)
+            })
         };
         let speaker_row = {
             let calls = calls.clone();
-            DeviceRow::new("Speaker", move |choice| calls.set_output(choice))
+            DeviceRow::new(&gettext("Speaker"), move |choice| calls.set_output(choice))
         };
         camera_row.fill(
             calling::camera::camera_entries(&[]),
@@ -582,11 +601,11 @@ impl CallUi {
         }
 
         let cancel = gtk::Button::builder()
-            .label("Cancel")
+            .label(gettext("Cancel"))
             .css_classes(["pill"])
             .build();
         let join = gtk::Button::builder()
-            .label("Join Now")
+            .label(gettext("Join Now"))
             .css_classes(["pill", "suggested-action"])
             .build();
         let buttons = gtk::Box::builder()
@@ -606,7 +625,7 @@ impl CallUi {
             .build();
         column.append(
             &gtk::Label::builder()
-                .label(CHOOSE_AV)
+                .label(choose_av())
                 .wrap(true)
                 .css_classes(["dimmed"])
                 .build(),
@@ -651,10 +670,10 @@ impl CallUi {
                 } else {
                     "camera-disabled-symbolic"
                 });
-                camera.set_tooltip_text(Some(if current.camera_on {
-                    "Turn Camera Off"
+                camera.set_tooltip_text(Some(&if current.camera_on {
+                    gettext("Turn Camera Off")
                 } else {
-                    "Turn Camera On"
+                    gettext("Turn Camera On")
                 }));
                 mic.set_active(current.mic_on);
                 mic.set_icon_name(if current.mic_on {
@@ -662,7 +681,11 @@ impl CallUi {
                 } else {
                     "microphone-disabled-symbolic"
                 });
-                mic.set_tooltip_text(Some(if current.mic_on { "Mute" } else { "Unmute" }));
+                mic.set_tooltip_text(Some(&if current.mic_on {
+                    gettext("Mute")
+                } else {
+                    gettext("Unmute")
+                }));
                 if !restart {
                     return;
                 }
@@ -714,7 +737,7 @@ impl CallUi {
                     preview.sync(&calls);
                 }
                 if let Some(detail) = preview.failure() {
-                    failed.set_label(&format!("Camera could not start: {detail}"));
+                    failed.set_label(&tr!("Camera could not start: {detail}", detail = detail));
                     stage.set_visible_child_name("failed");
                 } else if preview.background_failed() {
                     failed.set_label(&background_failed_text());
@@ -817,7 +840,7 @@ impl CallUi {
             .build();
         stage.add_named(&picture, Some("video"));
         stage.add_named(&status, Some("status"));
-        stage.update_property(&[gtk::accessible::Property::Label("Camera preview")]);
+        stage.update_property(&[gtk::accessible::Property::Label(&gettext("Camera preview"))]);
         let painter: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
         // Whether the shown state is "Camera is in use by the call".
         let blocked = Rc::new(Cell::new(false));
@@ -846,10 +869,10 @@ impl CallUi {
                 stage.set_visible_child_name("status");
                 blocked.set(this.in_call());
                 if blocked.get() {
-                    status.set_label(CAMERA_IN_USE);
+                    status.set_label(&camera_in_use());
                     return;
                 }
-                status.set_label(STARTING_CAMERA);
+                status.set_label(&starting_camera());
                 preview.applied.set(None);
                 preview.start(&this.camera());
                 let (calls, preview, stage, status, picture) = (
@@ -864,7 +887,7 @@ impl CallUi {
                         preview.sync(&calls);
                     }
                     if let Some(detail) = preview.failure() {
-                        status.set_label(&format!("Camera could not start: {detail}"));
+                        status.set_label(&tr!("Camera could not start: {detail}", detail = detail));
                         stage.set_visible_child_name("status");
                     } else if preview.background_failed() {
                         status.set_label(&background_failed_text());

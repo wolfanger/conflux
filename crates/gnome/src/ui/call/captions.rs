@@ -3,6 +3,7 @@
 //! `crates/app-call-model/src/model.rs`, the transcript in `transcript.rs` there, and the texts of
 //! `crates/app/src/views/call_organizer.rs` and `call_transcript.rs`.
 
+use crate::i18n::gettext;
 use std::time::{Duration, Instant};
 
 use calling::{CaptionEntry, CaptionState};
@@ -16,13 +17,33 @@ const LINES: usize = 2;
 /// A growing partial result updates its entry while it is among the newest ones.
 const RECENT_WINDOW: usize = 16;
 
-pub const TURN_ON: &str = "Turn On Live Captions";
-pub const TURN_OFF: &str = "Turn Off Live Captions";
-pub const STARTING: &str = "Starting live captions…";
-pub const FAILED: &str = "Live captions could not start";
-pub const TRANSCRIPT_EMPTY: &str = "Nothing said yet. Spoken words appear here.";
-pub const NO_MATCH: &str = "No entry matches the search.";
-const SOMEONE: &str = "Someone";
+pub fn turn_on() -> String {
+    gettext("Turn On Live Captions")
+}
+
+pub fn turn_off() -> String {
+    gettext("Turn Off Live Captions")
+}
+
+pub fn starting() -> String {
+    gettext("Starting live captions…")
+}
+
+pub fn failed() -> String {
+    gettext("Live captions could not start")
+}
+
+pub fn transcript_empty() -> String {
+    gettext("Nothing said yet. Spoken words appear here.")
+}
+
+pub fn no_match() -> String {
+    gettext("No entry matches the search.")
+}
+
+fn someone() -> String {
+    gettext("Someone")
+}
 
 /// One line of the band: what someone is saying, partial results replacing it as they grow.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +114,7 @@ impl Captions {
             return None;
         }
         let speaker = if entry.display_name.trim().is_empty() {
-            SOMEONE.to_owned()
+            someone()
         } else {
             entry.display_name
         };
@@ -185,9 +206,36 @@ pub fn clock_label(offset: Duration) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// A language of `calling::SPOKEN_LANGUAGES` by its tag, translated; another tag keeps the
+/// engine's name.
+pub fn language_name(tag: &str, name: &str) -> String {
+    match tag {
+        "en-US" => gettext("English (US)"),
+        "en-GB" => gettext("English (UK)"),
+        "de-DE" => gettext("German"),
+        "fr-FR" => gettext("French"),
+        "es-ES" => gettext("Spanish"),
+        "it-IT" => gettext("Italian"),
+        "nl-NL" => gettext("Dutch"),
+        "pt-BR" => gettext("Portuguese (Brazil)"),
+        "ja-JP" => gettext("Japanese"),
+        "zh-CN" => gettext("Chinese (Simplified)"),
+        "sv-SE" => gettext("Swedish"),
+        "pl-PL" => gettext("Polish"),
+        _ => name.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn untranslated_language_names_are_the_engines() {
+        for (tag, name) in calling::SPOKEN_LANGUAGES {
+            assert_eq!(language_name(tag, name), name);
+        }
+    }
 
     fn caption(id: &str, speaker: &str, text: &str, is_final: bool) -> CaptionEntry {
         CaptionEntry {

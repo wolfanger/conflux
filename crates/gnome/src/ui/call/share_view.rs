@@ -5,6 +5,8 @@
 //! (`share_stage_size_changed` in `crates/app/src/views/call_stage.rs`). The pop-out window's
 //! size is `open_pop_out` in `crates/app/src/call/overlay.rs`.
 
+use crate::i18n::gettext;
+
 pub const ZOOM_MIN: f64 = 1.;
 pub const ZOOM_MAX: f64 = 4.;
 const ZOOM_STEP: f64 = 1.25;
@@ -18,11 +20,25 @@ const POP_OUT_SCREEN_SHARE: f64 = 0.9;
 /// The shape a pop-out takes before the first picture of the share came.
 const DEFAULT_SHAPE: (f64, f64) = (16., 9.);
 
-pub const POP_OUT_TITLE: &str = "Shared Content";
-pub const POP_OUT_TOOLTIP: &str = "Pop Out";
-pub const POPPED_TEXT: &str = "Shared content is open in its own window";
-pub const BRING_BACK: &str = "Bring Back";
-pub const RESET_ZOOM: &str = "Reset Zoom";
+pub fn pop_out_title() -> String {
+    gettext("Shared Content")
+}
+
+pub fn pop_out_tooltip() -> String {
+    gettext("Pop Out")
+}
+
+pub fn popped_text() -> String {
+    gettext("Shared content is open in its own window")
+}
+
+pub fn bring_back() -> String {
+    gettext("Bring Back")
+}
+
+pub fn reset_zoom() -> String {
+    gettext("Reset Zoom")
+}
 
 /// How far the shared screen is zoomed and where it is panned to; the offset is where the
 /// zoomed screen's top left corner sits on the stage (zero or less).

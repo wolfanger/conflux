@@ -4,6 +4,7 @@
 //! typing in a text field. Wayland gives apps no global key grab, so it works only while a
 //! Conflux window has focus.
 
+use crate::i18n::gettext;
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
@@ -14,7 +15,9 @@ use gtk::{gdk, glib};
 use super::CallUi;
 
 /// Rusty Teams' chip on the stage while the keys are held.
-pub const HINT: &str = "Unmuted – release Ctrl+Space to mute";
+pub fn hint() -> String {
+    gettext("Unmuted – release Ctrl+Space to mute")
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PushToTalk {

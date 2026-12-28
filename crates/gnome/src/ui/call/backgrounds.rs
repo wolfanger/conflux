@@ -15,10 +15,19 @@ use gtk::{gdk, gio, glib};
 
 use super::CallUi;
 use crate::calls::effects::{self, BackgroundPick, Library};
+use crate::i18n::gettext;
 
-const TITLE: &str = "Background";
-const ADD_IMAGE: &str = "Add Image…";
-const BACKGROUND_FAILED: &str = "That background image could not be used";
+fn title() -> String {
+    gettext("Background")
+}
+
+fn add_image() -> String {
+    gettext("Add Image…")
+}
+
+fn background_failed() -> String {
+    gettext("That background image could not be used")
+}
 const THUMBNAIL: (i32, i32) = (128, 72);
 
 /// What the camera looks like: the background, the effects, your own pictures and Microsoft's.
@@ -43,8 +52,8 @@ impl Look {
     /// The tiles of the picker, in Rusty Teams' order: None, Blur, Microsoft's, your own.
     fn tiles(&self) -> Vec<(BackgroundPick, String, Option<PathBuf>)> {
         let mut tiles = vec![
-            (BackgroundPick::None, effects::NONE.to_owned(), None),
-            (BackgroundPick::Blur, effects::BLUR.to_owned(), None),
+            (BackgroundPick::None, effects::none(), None),
+            (BackgroundPick::Blur, effects::blur(), None),
         ];
         for image in self.library.shown() {
             tiles.push((
@@ -168,7 +177,7 @@ impl CallUi {
                     this.send_to_call(CallCommand::SetBackground(BackgroundChoice::Image(path)));
                     this.look_changed();
                 }
-                None => this.notice(BACKGROUND_FAILED),
+                None => this.notice(&background_failed()),
             }
         });
     }
@@ -207,7 +216,7 @@ impl CallUi {
     /// the list (newest first, six at most).
     pub fn add_background_image(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Pictures"));
+        filter.set_name(Some(&gettext("Pictures")));
         for mime in ["image/png", "image/jpeg"] {
             filter.add_mime_type(mime);
         }
@@ -217,7 +226,7 @@ impl CallUi {
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         let dialog = gtk::FileDialog::builder()
-            .title("Add Image")
+            .title(gettext("Add Image"))
             .modal(true)
             .filters(&filters)
             .default_filter(&filter)
@@ -229,7 +238,7 @@ impl CallUi {
                 return;
             };
             if !effects::is_image_file(&path) {
-                this.notice(effects::PICK_IMAGE);
+                this.notice(&effects::pick_image());
                 return;
             }
             let customs = {
@@ -255,7 +264,7 @@ impl CallUi {
             .row_spacing(12)
             .valign(gtk::Align::Start)
             .build();
-        grid.update_property(&[gtk::accessible::Property::Label(TITLE)]);
+        grid.update_property(&[gtk::accessible::Property::Label(&title())]);
         let shown: Rc<RefCell<Vec<Tile>>> = Rc::default();
         self.fill_picker(&grid, &shown);
         {
@@ -283,7 +292,7 @@ impl CallUi {
             });
         }
         let add = gtk::Button::builder()
-            .label(ADD_IMAGE)
+            .label(add_image())
             .halign(gtk::Align::Center)
             .css_classes(["pill"])
             .build();
@@ -314,7 +323,7 @@ impl CallUi {
         view.add_top_bar(&adw::HeaderBar::new());
         view.set_content(Some(&scroller));
         let dialog = adw::Dialog::builder()
-            .title(TITLE)
+            .title(title())
             .content_width(600)
             .content_height(520)
             .child(&view)

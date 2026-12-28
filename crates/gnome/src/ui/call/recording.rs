@@ -1,18 +1,26 @@
 //! Starting and stopping a call's recording and transcription, without GTK. After Rusty Teams'
 //! `crates/app-call-model/src/record_rights.rs` (who may, checked in Teams' order, and the
 //! reasons it gives) and `recording_menu.rs` (the menu's entries and which of them ask first),
-//! with the menu texts in GNOME's title case.
+//! with the menu texts in GNOME's title case. Labels and reasons are English, marked for
+//! translation: the call window translates them where it shows them.
 
 use calling::{MeetingRole, RecorderOption, RecordingKind, StopScope};
 
 use super::model::CallModel;
 use crate::calls::CallKind;
+use crate::i18n::{gettext, gettext_noop};
 
 /// The More menu's entry, as Rusty Teams' "Record and transcribe".
-pub const MENU_LABEL: &str = "Record and Transcribe";
+pub fn menu_label() -> String {
+    gettext("Record and Transcribe")
+}
+
 /// What the stop dialogs say, as in Rusty Teams.
-pub const STOP_DETAIL: &str =
-    "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat.";
+pub fn stop_detail() -> String {
+    gettext(
+        "The file is saved to the organizer's OneDrive and the link arrives in the meeting chat.",
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordFeature {
@@ -43,32 +51,34 @@ impl RecordBlock {
     pub fn reason(self, feature: RecordFeature) -> &'static str {
         match (self, feature) {
             (RecordBlock::Role, RecordFeature::Recording) => {
-                "Only meeting organisers and presenters can control recording"
+                gettext_noop("Only meeting organisers and presenters can control recording")
             }
             (RecordBlock::Role, RecordFeature::Transcription) => {
-                "Only meeting organisers and presenters can control transcription"
+                gettext_noop("Only meeting organisers and presenters can control transcription")
             }
-            (RecordBlock::OrganizerOff, _) => {
-                "Unavailable because the meeting organiser has disabled recording for this meeting"
-            }
-            (RecordBlock::OrganizerOnly, _) => {
-                "Only meeting organiser and co-organiser can control recording for this meeting"
-            }
-            (RecordBlock::Busy, _) => "Starting…",
+            (RecordBlock::OrganizerOff, _) => gettext_noop(
+                "Unavailable because the meeting organiser has disabled recording for this meeting",
+            ),
+            (RecordBlock::OrganizerOnly, _) => gettext_noop(
+                "Only meeting organiser and co-organiser can control recording for this meeting",
+            ),
+            (RecordBlock::Busy, _) => gettext_noop("Starting…"),
             (RecordBlock::External, _) => {
-                "Unavailable to people in a different org from the organiser"
+                gettext_noop("Unavailable to people in a different org from the organiser")
             }
-            (RecordBlock::CallPolicy, RecordFeature::Recording) => {
-                "Unavailable for this call due to organisation policy. Reach out to your IT admin to get access."
-            }
-            (RecordBlock::MeetingPolicy, RecordFeature::Recording) => {
-                "Unavailable for this meeting due to organisation policy. Reach out to your IT admin to get access."
-            }
+            (RecordBlock::CallPolicy, RecordFeature::Recording) => gettext_noop(
+                "Unavailable for this call due to organisation policy. Reach out to your IT admin to get access.",
+            ),
+            (RecordBlock::MeetingPolicy, RecordFeature::Recording) => gettext_noop(
+                "Unavailable for this meeting due to organisation policy. Reach out to your IT admin to get access.",
+            ),
             (
                 RecordBlock::CallPolicy | RecordBlock::MeetingPolicy,
                 RecordFeature::Transcription,
-            ) => "Unavailable due to org policy. Reach out to your IT admin to get access.",
-            (RecordBlock::Capability, _) => "Unavailable in this meeting",
+            ) => gettext_noop(
+                "Unavailable due to org policy. Reach out to your IT admin to get access.",
+            ),
+            (RecordBlock::Capability, _) => gettext_noop("Unavailable in this meeting"),
         }
     }
 }
@@ -82,11 +92,15 @@ pub enum RecordAction {
 impl RecordAction {
     pub fn label(self) -> &'static str {
         match self {
-            RecordAction::Start(RecordingKind::Video) => "Start Recording",
-            RecordAction::Start(RecordingKind::AudioOnly) => "Record Audio Only",
-            RecordAction::Start(RecordingKind::TranscriptOnly) => "Start Transcription Only",
-            RecordAction::Stop(StopScope::Both | StopScope::RecordingOnly) => "Stop Recording",
-            RecordAction::Stop(StopScope::TranscriptionOnly) => "Stop Transcription",
+            RecordAction::Start(RecordingKind::Video) => gettext_noop("Start Recording"),
+            RecordAction::Start(RecordingKind::AudioOnly) => gettext_noop("Record Audio Only"),
+            RecordAction::Start(RecordingKind::TranscriptOnly) => {
+                gettext_noop("Start Transcription Only")
+            }
+            RecordAction::Stop(StopScope::Both | StopScope::RecordingOnly) => {
+                gettext_noop("Stop Recording")
+            }
+            RecordAction::Stop(StopScope::TranscriptionOnly) => gettext_noop("Stop Transcription"),
         }
     }
 
@@ -94,9 +108,13 @@ impl RecordAction {
     pub fn confirm_title(self) -> Option<&'static str> {
         match self {
             RecordAction::Start(_) => None,
-            RecordAction::Stop(StopScope::Both) => Some("Stop Recording and Transcription?"),
-            RecordAction::Stop(StopScope::RecordingOnly) => Some("Stop Recording?"),
-            RecordAction::Stop(StopScope::TranscriptionOnly) => Some("Stop Transcription?"),
+            RecordAction::Stop(StopScope::Both) => {
+                Some(gettext_noop("Stop Recording and Transcription?"))
+            }
+            RecordAction::Stop(StopScope::RecordingOnly) => Some(gettext_noop("Stop Recording?")),
+            RecordAction::Stop(StopScope::TranscriptionOnly) => {
+                Some(gettext_noop("Stop Transcription?"))
+            }
         }
     }
 
@@ -137,7 +155,10 @@ pub fn record_actions(recording: bool, transcribing: bool) -> Vec<(RecordAction,
         (true, true) => vec![
             labelled(RecordAction::Stop(StopScope::RecordingOnly)),
             labelled(RecordAction::Stop(StopScope::TranscriptionOnly)),
-            (RecordAction::Stop(StopScope::Both), "Stop Both"),
+            (
+                RecordAction::Stop(StopScope::Both),
+                gettext_noop("Stop Both"),
+            ),
         ],
         (true, false) => vec![labelled(RecordAction::Stop(StopScope::Both))],
         (false, true) => vec![labelled(RecordAction::Stop(StopScope::TranscriptionOnly))],

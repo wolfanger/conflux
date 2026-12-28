@@ -6,23 +6,30 @@ use adw::prelude::*;
 use calling::IncomingRing;
 
 use crate::calls::Person;
+use crate::i18n::{gettext, pgettext};
 use crate::ui::Ctx;
 
 /// Teams' texts.
-pub fn subtitle(ring: &IncomingRing) -> &'static str {
+pub fn subtitle(ring: &IncomingRing) -> String {
     match (ring.video, ring.is_group) {
-        (true, _) => "Incoming video call",
-        (false, true) => "Incoming group audio call",
-        (false, false) => "Incoming audio call",
+        (true, _) => gettext("Incoming video call"),
+        (false, true) => gettext("Incoming group audio call"),
+        (false, false) => gettext("Incoming audio call"),
     }
 }
 
 /// A video ring offers Audio and Video, as Teams labels them; an audio ring just Accept.
-pub fn accept_label(ring: &IncomingRing) -> &'static str {
-    if ring.video { "Audio" } else { "Accept" }
+pub fn accept_label(ring: &IncomingRing) -> String {
+    if ring.video {
+        pgettext("accept a call with", "Audio")
+    } else {
+        gettext("Accept")
+    }
 }
 
-pub const ACCEPT_VIDEO: &str = "Video";
+pub fn accept_video() -> String {
+    pgettext("accept a call with", "Video")
+}
 
 pub struct RingWindow {
     pub window: adw::Window,
@@ -77,14 +84,14 @@ impl RingWindow {
             .build();
         buttons.append(&round_button(
             "call-stop-symbolic",
-            "Decline",
+            &gettext("Decline"),
             "destructive-action",
             "app.decline-call",
             ring.ring_id,
         ));
         buttons.append(&round_button(
             "call-start-symbolic",
-            accept_label(ring),
+            &accept_label(ring),
             "success",
             "app.accept-call",
             ring.ring_id,
@@ -92,7 +99,7 @@ impl RingWindow {
         if ring.video {
             buttons.append(&round_button(
                 "camera-web-symbolic",
-                ACCEPT_VIDEO,
+                &accept_video(),
                 "success",
                 "app.accept-video-call",
                 ring.ring_id,

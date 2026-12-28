@@ -8,20 +8,54 @@
 //! seconds). Rusty's second banner says the computer is overloaded and offers to turn off video
 //! effects, while a background is on (`calls::effects::effects_on`).
 
+use crate::i18n::{gettext, tr};
 use adw::prelude::*;
 use calling::{CallHealth, HealthSample, MediaPath, NetworkLevel};
 
-pub const TITLE: &str = "Call health";
-const NETWORK: &str = "Network";
-const ENCRYPTION: &str = "Encryption";
-const QUALITY: &str = "Quality";
-const SECURED: &str = "Secured by Teams encryption";
-const NETWORK_BANNER: &str = "Your network is unstable. Turning off incoming video may help.";
-const TURN_OFF_INCOMING: &str = "Turn Off Incoming Video";
-const CPU_BANNER: &str = "Your computer is overloaded. Turning off video effects may help.";
-const TURN_OFF_EFFECTS: &str = "Turn Off Effects";
-pub const TURN_ON_INCOMING: &str = "Turn On Incoming Video";
-const CLOSE: &str = "Close";
+pub fn title() -> String {
+    gettext("Call health")
+}
+
+fn network() -> String {
+    gettext("Network")
+}
+
+fn encryption() -> String {
+    gettext("Encryption")
+}
+
+fn quality() -> String {
+    gettext("Quality")
+}
+
+fn secured() -> String {
+    gettext("Secured by Teams encryption")
+}
+
+fn network_banner() -> String {
+    gettext("Your network is unstable. Turning off incoming video may help.")
+}
+
+fn turn_off_incoming() -> String {
+    gettext("Turn Off Incoming Video")
+}
+
+fn cpu_banner() -> String {
+    gettext("Your computer is overloaded. Turning off video effects may help.")
+}
+
+fn turn_off_effects() -> String {
+    gettext("Turn Off Effects")
+}
+
+pub fn turn_on_incoming() -> String {
+    gettext("Turn On Incoming Video")
+}
+
+fn close() -> String {
+    gettext("Close")
+}
+
 /// The heights of the three signal bars, in pixels, as in Rusty Teams.
 const BAR_HEIGHTS: [i32; 3] = [6, 10, 14];
 const POPOVER_WIDTH: i32 = 320;
@@ -94,37 +128,47 @@ impl HealthState {
     }
 }
 
-pub fn level_text(level: NetworkLevel) -> &'static str {
+pub fn level_text(level: NetworkLevel) -> String {
     match level {
-        NetworkLevel::Good => "Good",
-        NetworkLevel::Poor => "Poor",
-        NetworkLevel::Bad => "Bad",
+        NetworkLevel::Good => gettext("Good"),
+        NetworkLevel::Poor => gettext("Poor"),
+        NetworkLevel::Bad => gettext("Bad"),
     }
 }
 
 fn rate_text(kilobits_per_second: f64) -> String {
     if kilobits_per_second >= 1000. {
-        format!("{:.1} Mbps", kilobits_per_second / 1000.)
+        tr!(
+            "{rate} Mbps",
+            rate = format!("{:.1}", kilobits_per_second / 1000.),
+        )
     } else {
-        format!("{kilobits_per_second:.0} kbps")
+        tr!("{rate} kbps", rate = format!("{kilobits_per_second:.0}"))
     }
 }
 
 /// The network figures under Quality, in Rusty Teams' order.
-pub fn network_rows(sample: &HealthSample) -> [(&'static str, String); 5] {
+pub fn network_rows(sample: &HealthSample) -> [(String, String); 5] {
+    let milliseconds = |value: f64| tr!("{value} ms", value = format!("{value:.0}"));
     [
-        ("Packet loss", format!("{:.1}%", sample.loss_percent)),
-        ("Round trip", format!("{:.0} ms", sample.round_trip_ms)),
-        ("Jitter", format!("{:.0} ms", sample.jitter_ms)),
-        ("Sent", rate_text(sample.sent_kbps)),
-        ("Received", rate_text(sample.received_kbps)),
+        (
+            gettext("Packet loss"),
+            tr!(
+                "{percent}%",
+                percent = format!("{:.1}", sample.loss_percent),
+            ),
+        ),
+        (gettext("Round trip"), milliseconds(sample.round_trip_ms)),
+        (gettext("Jitter"), milliseconds(sample.jitter_ms)),
+        (gettext("Sent"), rate_text(sample.sent_kbps)),
+        (gettext("Received"), rate_text(sample.received_kbps)),
     ]
 }
 
 pub fn transport_text(health: &CallHealth) -> String {
     match health.transport.srtp_cipher.as_str() {
-        "" => "Transport: DTLS-SRTP".to_owned(),
-        cipher => format!("Transport: DTLS-SRTP ({cipher})"),
+        "" => gettext("Transport: DTLS-SRTP"),
+        cipher => tr!("Transport: DTLS-SRTP ({cipher})", cipher = cipher),
     }
 }
 
@@ -132,8 +176,8 @@ pub fn transport_text(health: &CallHealth) -> String {
 /// while the engine does not know yet.
 pub fn media_text(health: &CallHealth, peer_name: &str) -> Option<String> {
     match health.path {
-        MediaPath::Direct => Some(format!("Media: direct to {peer_name}")),
-        MediaPath::Mixer => Some("Media: via Microsoft media server".to_owned()),
+        MediaPath::Direct => Some(tr!("Media: direct to {name}", name = peer_name)),
+        MediaPath::Mixer => Some(gettext("Media: via Microsoft media server")),
         MediaPath::Pending => None,
     }
 }
@@ -200,15 +244,15 @@ impl HealthView {
         content.append(&bars);
         content.append(&gtk::Image::from_icon_name("security-high-symbolic"));
 
-        let network = adw::PreferencesGroup::builder().title(NETWORK).build();
-        let quality = value_row(&network, QUALITY);
+        let network = adw::PreferencesGroup::builder().title(network()).build();
+        let quality = value_row(&network, &quality());
         let values = network_rows(&HealthSample::default())
             .iter()
             .map(|(title, _)| value_row(&network, title))
             .collect();
-        let security = adw::PreferencesGroup::builder().title(ENCRYPTION).build();
+        let security = adw::PreferencesGroup::builder().title(encryption()).build();
         let encryption = adw::ActionRow::builder()
-            .title(SECURED)
+            .title(secured())
             .subtitle_lines(0)
             .subtitle_selectable(true)
             .build();
@@ -225,7 +269,7 @@ impl HealthView {
             .build();
         body.append(
             &gtk::Label::builder()
-                .label(TITLE)
+                .label(title())
                 .xalign(0.0)
                 .css_classes(["title-4"])
                 .build(),
@@ -236,7 +280,7 @@ impl HealthView {
         let button = gtk::MenuButton::builder()
             .child(&content)
             .popover(&popover)
-            .tooltip_text(TITLE)
+            .tooltip_text(title())
             .visible(false)
             .build();
 
@@ -246,14 +290,14 @@ impl HealthView {
             .css_classes(["call-health-banner"])
             .build();
         let banner_text = gtk::Label::builder()
-            .label(NETWORK_BANNER)
+            .label(network_banner())
             .wrap(true)
             .xalign(0.0)
             .hexpand(true)
             .build();
         banner.append(&banner_text);
         let banner_action = gtk::Button::builder()
-            .label(TURN_OFF_INCOMING)
+            .label(turn_off_incoming())
             .valign(gtk::Align::Center)
             .action_name("call.incoming-video")
             .action_target(&false.to_variant())
@@ -262,7 +306,7 @@ impl HealthView {
         banner.append(
             &gtk::Button::builder()
                 .icon_name("window-close-symbolic")
-                .tooltip_text(CLOSE)
+                .tooltip_text(close())
                 .valign(gtk::Align::Center)
                 .action_name("call.close-health-banner")
                 .css_classes(["flat", "circular"])
@@ -288,11 +332,11 @@ impl HealthView {
         if let Some(banner) = banner {
             let cpu = banner == HealthBanner::Cpu;
             self.banner_text
-                .set_label(if cpu { CPU_BANNER } else { NETWORK_BANNER });
-            self.banner_action.set_label(if cpu {
-                TURN_OFF_EFFECTS
+                .set_label(&if cpu { cpu_banner() } else { network_banner() });
+            self.banner_action.set_label(&if cpu {
+                turn_off_effects()
             } else {
-                TURN_OFF_INCOMING
+                turn_off_incoming()
             });
             if cpu {
                 self.banner_action
@@ -318,11 +362,11 @@ impl HealthView {
             });
         }
         self.button
-            .update_property(&[gtk::accessible::Property::Label(&format!(
-                "{TITLE}: {}",
-                level_text(level)
+            .update_property(&[gtk::accessible::Property::Label(&tr!(
+                "Call health: {level}",
+                level = level_text(level),
             ))]);
-        self.quality.set_label(level_text(level));
+        self.quality.set_label(&level_text(level));
         for (label, (_, value)) in self.values.iter().zip(network_rows(&health.sample)) {
             label.set_label(&value);
         }

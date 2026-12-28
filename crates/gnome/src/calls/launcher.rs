@@ -18,6 +18,7 @@ use tokio::sync::{Notify, OnceCell, watch};
 use tokio::time::Instant;
 
 use crate::backend::{Event, EventSender};
+use crate::i18n::gettext;
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -28,12 +29,15 @@ const START_RETRY_STEADY: Duration = Duration::from_secs(10);
 const READY_WAIT: Duration = Duration::from_secs(30);
 const STOP_WAIT: Duration = Duration::from_secs(3);
 /// Teams' text when the call service cannot be reached.
-pub const NOT_READY: &str =
-    "Could not reach the Teams calling service. Check your connection and try again.";
+pub fn not_ready() -> String {
+    gettext("Could not reach the Teams calling service. Check your connection and try again.")
+}
+
 /// Rusty Teams' `calls.notice.sign_in_needed`: Microsoft refuses the session, so waiting cannot
 /// help, a sign-in can.
-pub const SIGN_IN_NEEDED: &str =
-    "Microsoft asks you to sign in again before you can use calls and meetings.";
+pub fn sign_in_needed() -> String {
+    gettext("Microsoft asks you to sign in again before you can use calls and meetings.")
+}
 
 /// Why a call cannot start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,8 +49,8 @@ enum NotReady {
 impl NotReady {
     fn text(self) -> String {
         match self {
-            NotReady::Unreachable => NOT_READY,
-            NotReady::SignInNeeded => SIGN_IN_NEEDED,
+            NotReady::Unreachable => not_ready(),
+            NotReady::SignInNeeded => sign_in_needed(),
         }
         .to_owned()
     }
@@ -477,7 +481,7 @@ mod tests {
         assert_eq!(
             handle.updates.recv().await,
             Some(CallUpdate::State(CallState::Ended {
-                reason: EndReason::Failed(NOT_READY.to_owned())
+                reason: EndReason::Failed(not_ready())
             }))
         );
     }

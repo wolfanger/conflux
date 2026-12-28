@@ -42,7 +42,11 @@ impl DeviceRow {
 
     pub fn fill(&self, entries: Vec<DeviceEntry>, selected: &DeviceChoice) {
         self.filling.set(true);
-        let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+        let labels: Vec<String> = entries
+            .iter()
+            .map(|entry| crate::calls::device_label(&entry.label))
+            .collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         self.row.set_model(Some(&gtk::StringList::new(&labels)));
         let index = entries
             .iter()

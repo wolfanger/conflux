@@ -30,20 +30,20 @@ use crate::backend::Command;
 use crate::calls::effects;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
+use crate::i18n::{gettext, gettext_noop, tr};
 use crate::ui::conversation::Conversation;
 use crate::ui::{Ctx, Target};
 
 /// A reaction floats this long, as in Teams.
 const REACTION_SECONDS: u32 = 3;
 const LEVEL_CHILD: &str = "level";
-/// Rusty Teams' `calls.model.whiteboard`.
-const WHITEBOARD: &str = "Whiteboard";
-/// The camera menu's Effects, in Rusty Teams' order and words (`calls.chrome.*`).
+/// The camera menu's Effects, in Rusty Teams' order and words (`calls.chrome.*`), in English:
+/// the menu translates them.
 const EFFECT_ITEMS: [(&str, &str); 4] = [
-    ("Mirror My Video", "effect-mirror"),
-    ("Auto Framing", "effect-framing"),
-    ("Adjust Brightness", "effect-brightness"),
-    ("Soft Focus", "effect-soft-focus"),
+    (gettext_noop("Mirror My Video"), "effect-mirror"),
+    (gettext_noop("Auto Framing"), "effect-framing"),
+    (gettext_noop("Adjust Brightness"), "effect-brightness"),
+    (gettext_noop("Soft Focus"), "effect-soft-focus"),
 ];
 /// A channel's newest messages searched for its meeting's post.
 /// How often the caption band looks again while its lines fade.
@@ -88,7 +88,7 @@ impl LevelMeter {
             .margin_bottom(6)
             .margin_start(12)
             .margin_end(12)
-            .tooltip_text("Microphone level")
+            .tooltip_text(gettext("Microphone level"))
             .css_classes(["level-meter"])
             .build();
         let segments = (0..model::SEGMENTS)
@@ -216,7 +216,7 @@ fn append_record(
     match record {
         RecordMenu::Hidden => {}
         RecordMenu::Blocked(blocked) => {
-            menu.append(Some(recording::MENU_LABEL), Some("call.record-blocked"));
+            menu.append(Some(&recording::menu_label()), Some("call.record-blocked"));
             reason(menu, *blocked, true);
         }
         RecordMenu::Entries(entries) => {
@@ -224,11 +224,11 @@ fn append_record(
             for entry in entries {
                 match entry.blocked {
                     Some(blocked) => {
-                        submenu.append(Some(entry.label), Some("call.record-blocked"));
+                        submenu.append(Some(&gettext(entry.label)), Some("call.record-blocked"));
                         reason(&submenu, blocked, false);
                     }
                     None => {
-                        let item = gio::MenuItem::new(Some(entry.label), None);
+                        let item = gio::MenuItem::new(Some(&gettext(entry.label)), None);
                         item.set_action_and_target_value(
                             Some("call.record"),
                             Some(&entry.action.key().to_variant()),
@@ -237,7 +237,7 @@ fn append_record(
                     }
                 }
             }
-            menu.append_submenu(Some(recording::MENU_LABEL), &submenu);
+            menu.append_submenu(Some(&recording::menu_label()), &submenu);
         }
     }
 }
@@ -262,7 +262,7 @@ fn reason_row(blocked: Blocked, indent: i32) -> gtk::Widget {
     }
     row.append(
         &gtk::Label::builder()
-            .label(blocked.reason)
+            .label(gettext(blocked.reason))
             .wrap(true)
             .max_width_chars(30)
             .xalign(0.)
@@ -455,7 +455,7 @@ impl CallWindow {
         // A shared whiteboard opens in the browser: the stage says who shares it, as Rusty
         // Teams' `whiteboard_stage`.
         let whiteboard_open = gtk::Button::builder()
-            .label("Open in Browser")
+            .label(gettext("Open in Browser"))
             .action_name("call.whiteboard")
             .halign(gtk::Align::Center)
             .css_classes(["pill"])
@@ -486,7 +486,7 @@ impl CallWindow {
         stage.append(&whiteboard_page);
         // "Mute Everyone" above the people, for organizers.
         let mute_everyone = gtk::Button::builder()
-            .label("Mute Everyone")
+            .label(gettext("Mute Everyone"))
             .action_name("call.mute-all")
             .halign(gtk::Align::End)
             .margin_top(12)
@@ -503,7 +503,7 @@ impl CallWindow {
             .height_request(108)
             .visible(false)
             .overflow(gtk::Overflow::Hidden)
-            .tooltip_text("Your video")
+            .tooltip_text(gettext("Your video"))
             .css_classes(["self-view"])
             .build();
         let stage_overlay = gtk::Overlay::builder().child(&stage).build();
@@ -521,7 +521,7 @@ impl CallWindow {
             .build();
         // Live captions: a dark band over the bottom of the stage, readable over video.
         let caption_hint = gtk::Label::builder()
-            .label(captions::STARTING)
+            .label(captions::starting())
             .xalign(0.0)
             .css_classes(["caption-hint"])
             .build();
@@ -570,7 +570,7 @@ impl CallWindow {
         stage_bottom.append(&captions_band);
         stage_overlay.add_overlay(&stage_bottom);
         let push_to_talk_hint = gtk::Label::builder()
-            .label(push_to_talk::HINT)
+            .label(push_to_talk::hint())
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Start)
             .margin_top(12)
@@ -581,19 +581,19 @@ impl CallWindow {
         stage_overlay.add_overlay(&push_to_talk_hint);
         // "You are sharing: <window title>", as written.
         let share_banner = adw::Banner::builder()
-            .button_label("Stop Sharing")
+            .button_label(gettext("Stop Sharing"))
             .use_markup(false)
             .build();
         // On hold the stage says so, with Resume when you held the call.
         let resume = gtk::Button::builder()
-            .label("Resume")
+            .label(gettext("Resume"))
             .action_name("call.hold")
             .halign(gtk::Align::Center)
             .css_classes(["pill", "suggested-action"])
             .build();
         let held_page = adw::StatusPage::builder()
             .icon_name("media-playback-pause-symbolic")
-            .title(model::ON_HOLD)
+            .title(model::on_hold())
             .child(&resume)
             .build();
         let stage_stack = gtk::Stack::builder()
@@ -601,7 +601,7 @@ impl CallWindow {
             .build();
         stage_stack.add_named(&stage_overlay, Some("call"));
         stage_stack.add_named(&held_page, Some("held"));
-        let lobby_page = adw::StatusPage::builder().title(model::LOBBY).build();
+        let lobby_page = adw::StatusPage::builder().title(model::lobby()).build();
         lobby_page.set_paintable(Some(&adw::SpinnerPaintable::new(Some(&lobby_page))));
         stage_stack.add_named(&lobby_page, Some("lobby"));
         // A consult call: the first call waits on hold until it is transferred or resumed.
@@ -615,7 +615,7 @@ impl CallWindow {
             .action_name("call.consult-resume")
             .build();
         let consult_transfer = gtk::Button::builder()
-            .label("Transfer")
+            .label(gettext("Transfer"))
             .action_name("call.consult-transfer")
             .css_classes(["suggested-action"])
             .build();
@@ -634,7 +634,7 @@ impl CallWindow {
             .css_classes(["heading"])
             .build();
         let lobby_admit_all = gtk::Button::builder()
-            .label("Admit All")
+            .label(gettext("Admit All"))
             .action_name("call.admit-all")
             .css_classes(["pill", "suggested-action"])
             .build();
@@ -660,20 +660,20 @@ impl CallWindow {
             .icon_name("camera-disabled-symbolic")
             .action_name("call.camera-toggle")
             .popover(&camera_popover)
-            .dropdown_tooltip("Camera")
+            .dropdown_tooltip(gettext("Camera"))
             .direction(gtk::ArrowType::Up)
             .build();
         let mic_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         let share_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         let share = gtk::MenuButton::builder()
             .icon_name("screen-shared-symbolic")
-            .tooltip_text("Share (Ctrl+Shift+E)")
+            .tooltip_text(gettext("Share (Ctrl+Shift+E)"))
             .direction(gtk::ArrowType::Up)
             .popover(&share_popover)
             .build();
         let stop_share = gtk::Button::builder()
             .icon_name("screen-shared-symbolic")
-            .tooltip_text("Stop Sharing (Ctrl+Shift+E)")
+            .tooltip_text(gettext("Stop Sharing (Ctrl+Shift+E)"))
             .action_name("call.stop-share")
             .visible(false)
             .css_classes(["sharing"])
@@ -682,7 +682,7 @@ impl CallWindow {
         let more_popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
         let more = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
-            .tooltip_text("More")
+            .tooltip_text(gettext("More"))
             .direction(gtk::ArrowType::Up)
             .popover(&more_popover)
             .visible(matches!(info.kind, CallKind::Direct | CallKind::Meeting))
@@ -691,13 +691,13 @@ impl CallWindow {
             .icon_name("microphone-sensitivity-high-symbolic")
             .action_name("call.mute")
             .popover(&mic_popover)
-            .dropdown_tooltip("Microphone")
+            .dropdown_tooltip(gettext("Microphone"))
             // The controls sit at the bottom: their menus open upwards.
             .direction(gtk::ArrowType::Up)
             .build();
         let speaker = gtk::MenuButton::builder()
             .icon_name("audio-speakers-symbolic")
-            .tooltip_text("Speaker")
+            .tooltip_text(gettext("Speaker"))
             .always_show_arrow(true)
             .direction(gtk::ArrowType::Up)
             .popover(&speaker_popover)
@@ -706,11 +706,11 @@ impl CallWindow {
             .child(
                 &adw::ButtonContent::builder()
                     .icon_name("call-stop-symbolic")
-                    .label("Leave")
+                    .label(gettext("Leave"))
                     .build(),
             )
             .action_name("call.hang-up")
-            .tooltip_text("Leave (Ctrl+Shift+H)")
+            .tooltip_text(gettext("Leave (Ctrl+Shift+H)"))
             .css_classes(["destructive-action", "pill", "leave"])
             .build();
         // Wraps onto a second line in a narrow window instead of widening it.
@@ -734,7 +734,7 @@ impl CallWindow {
         let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
         let hand_button = gtk::Button::builder()
             .label("\u{270B}")
-            .tooltip_text("Raise Your Hand (Ctrl+Shift+K)")
+            .tooltip_text(gettext("Raise Your Hand (Ctrl+Shift+K)"))
             .action_name("call.raise-hand")
             .visible(meeting)
             .css_classes(["call-hand"])
@@ -742,7 +742,9 @@ impl CallWindow {
         // Screen readers say what the button does, not the emoji on it (the button's label
         // would name it otherwise).
         hand_button.reset_relation(gtk::AccessibleRelation::LabelledBy);
-        hand_button.update_property(&[gtk::accessible::Property::Label("Raise Your Hand")]);
+        hand_button.update_property(&[gtk::accessible::Property::Label(&gettext(
+            "Raise Your Hand",
+        ))]);
         let reactions = gtk::Box::builder().spacing(4).build();
         for reaction in calling::Reaction::ALL {
             let button = gtk::Button::builder()
@@ -758,14 +760,14 @@ impl CallWindow {
         }
         let react = gtk::MenuButton::builder()
             .icon_name("face-smile-symbolic")
-            .tooltip_text("React")
+            .tooltip_text(gettext("React"))
             .direction(gtk::ArrowType::Up)
             .popover(&gtk::Popover::builder().child(&reactions).build())
             .visible(meeting)
             .build();
         let chat_button = gtk::ToggleButton::builder()
             .icon_name(format!("{}-chat-symbolic", crate::APP_ID))
-            .tooltip_text("Chat")
+            .tooltip_text(gettext("Chat"))
             .build();
         controls.append(&chat_button);
         controls.append(&hand_button);
@@ -773,11 +775,11 @@ impl CallWindow {
         // Rusty Teams' Pop out, beside More while someone else shares.
         let pop_out = gtk::Button::builder()
             .icon_name("window-new-symbolic")
-            .tooltip_text(share_view::POP_OUT_TOOLTIP)
+            .tooltip_text(share_view::pop_out_tooltip())
             .visible(false)
             .build();
         pop_out.update_property(&[gtk::accessible::Property::Label(
-            share_view::POP_OUT_TOOLTIP,
+            &share_view::pop_out_tooltip(),
         )]);
         controls.append(&pop_out);
         controls.append(&more);
@@ -798,7 +800,7 @@ impl CallWindow {
             .css_classes(["pill", "suggested-action"])
             .build();
         let dismiss = gtk::Button::builder()
-            .label("Dismiss")
+            .label(gettext("Dismiss"))
             .halign(gtk::Align::Center)
             .css_classes(["pill"])
             .build();
@@ -820,7 +822,7 @@ impl CallWindow {
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();
-        let chat_title = adw::WindowTitle::new("Chat", &info.title);
+        let chat_title = adw::WindowTitle::new(&gettext("Chat"), &info.title);
         let chat_header = adw::HeaderBar::builder()
             .title_widget(&chat_title)
             .show_start_title_buttons(false)
@@ -829,18 +831,18 @@ impl CallWindow {
         chat_view.add_top_bar(&chat_header);
         // The live transcript, as Rusty Teams' Transcript panel: who said what and when.
         let transcript_header = adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new("Transcript", &info.title))
+            .title_widget(&adw::WindowTitle::new(&gettext("Transcript"), &info.title))
             .show_start_title_buttons(false)
             .build();
         let transcript_search = gtk::SearchEntry::builder()
-            .placeholder_text("Search transcript")
+            .placeholder_text(gettext("Search transcript"))
             .hexpand(true)
             .margin_start(12)
             .margin_end(12)
             .margin_bottom(6)
             .build();
         let transcript_placeholder = gtk::Label::builder()
-            .label(captions::TRANSCRIPT_EMPTY)
+            .label(captions::transcript_empty())
             .wrap(true)
             .justify(gtk::Justification::Center)
             .margin_top(24)
@@ -862,7 +864,7 @@ impl CallWindow {
             .child(
                 &adw::ButtonContent::builder()
                     .icon_name("go-bottom-symbolic")
-                    .label("Jump to Latest")
+                    .label(gettext("Jump to Latest"))
                     .build(),
             )
             .halign(gtk::Align::Center)
@@ -902,7 +904,7 @@ impl CallWindow {
         for panel_header in [&chat_header, &transcript_header] {
             let back = gtk::Button::builder()
                 .icon_name("go-previous-symbolic")
-                .tooltip_text("Back")
+                .tooltip_text(gettext("Back"))
                 .build();
             chat_split
                 .bind_property("collapsed", &back, "visible")
@@ -1812,7 +1814,7 @@ impl CallWindow {
             Changed::Captions => {
                 let failed = matches!(self.model.borrow().captions.state, CaptionState::Failed(_));
                 if failed {
-                    self.toasts.add_toast(adw::Toast::new(captions::FAILED));
+                    self.toasts.add_toast(adw::Toast::new(&captions::failed()));
                 }
                 self.send_ready_caption_language();
                 self.refresh_more();
@@ -1905,7 +1907,7 @@ impl CallWindow {
         self.chat_button.set_active(true);
         self.toasts.add_toast(
             adw::Toast::builder()
-                .title(format!("Message not sent: {error}"))
+                .title(tr!("Message not sent: {error}", error = error))
                 .use_markup(false)
                 .timeout(6)
                 .build(),
@@ -2051,7 +2053,7 @@ impl CallWindow {
         for (mri, name) in &guests {
             if !seen.iter().any(|(known, _)| known == mri) {
                 let toast = adw::Toast::builder()
-                    .title(format!("{name} is waiting in the lobby"))
+                    .title(tr!("{name} is waiting in the lobby", name = name))
                     .use_markup(false)
                     .build();
                 self.toasts.add_toast(toast.clone());
@@ -2067,13 +2069,13 @@ impl CallWindow {
         for (mri, name) in &guests {
             let row = adw::ActionRow::builder().title(name).build();
             let deny = gtk::Button::builder()
-                .label("Deny")
+                .label(gettext("Deny"))
                 .valign(gtk::Align::Center)
                 .action_name("call.deny")
                 .action_target(&mri.to_variant())
                 .build();
             let admit = gtk::Button::builder()
-                .label("Admit")
+                .label(gettext("Admit"))
                 .valign(gtk::Align::Center)
                 .action_name("call.admit")
                 .action_target(&mri.to_variant())
@@ -2084,7 +2086,7 @@ impl CallWindow {
             self.lobby_list.append(&row);
         }
         self.lobby_title
-            .set_label(&format!("Waiting in the lobby ({})", guests.len()));
+            .set_label(&tr!("Waiting in the lobby ({count})", count = guests.len()));
         self.lobby_admit_all.set_visible(guests.len() > 1);
         self.lobby_bar.set_visible(!guests.is_empty());
     }
@@ -2103,13 +2105,19 @@ impl CallWindow {
                 gtk::AccessibleTristate::False
             })]);
         let (label, tooltip) = if up {
-            ("Lower Your Hand", "Lower Your Hand (Ctrl+Shift+K)")
+            (
+                gettext("Lower Your Hand"),
+                gettext("Lower Your Hand (Ctrl+Shift+K)"),
+            )
         } else {
-            ("Raise Your Hand", "Raise Your Hand (Ctrl+Shift+K)")
+            (
+                gettext("Raise Your Hand"),
+                gettext("Raise Your Hand (Ctrl+Shift+K)"),
+            )
         };
-        self.hand_button.set_tooltip_text(Some(tooltip));
+        self.hand_button.set_tooltip_text(Some(&tooltip));
         self.hand_button
-            .update_property(&[gtk::accessible::Property::Label(label)]);
+            .update_property(&[gtk::accessible::Property::Label(&label)]);
     }
 
     /// "👏 Mei Lin" over the stage for a few seconds.
@@ -2179,11 +2187,13 @@ impl CallWindow {
         let name = model.name_of(&mri);
         drop(model);
         let alert = adw::AlertDialog::new(
-            Some(&format!("Remove {name} From the Meeting?")),
-            Some("They leave the call and can only come back if they join again."),
+            Some(&tr!("Remove {name} From the Meeting?", name = name)),
+            Some(&gettext(
+                "They leave the call and can only come back if they join again.",
+            )),
         );
-        alert.add_response("cancel", "Cancel");
-        alert.add_response("remove", "Remove");
+        alert.add_response("cancel", &gettext("Cancel"));
+        alert.add_response("remove", &gettext("Remove"));
         alert.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
@@ -2284,12 +2294,12 @@ impl CallWindow {
         // The name plate, as in Teams: microphone and sharing state next to the name.
         let muted = gtk::Image::builder()
             .icon_name("microphone-disabled-symbolic")
-            .tooltip_text("Muted")
+            .tooltip_text(gettext("Muted"))
             .css_classes(["tile-state"])
             .build();
         let sharing = gtk::Image::builder()
             .icon_name("screen-shared-symbolic")
-            .tooltip_text("Sharing")
+            .tooltip_text(gettext("Sharing"))
             .css_classes(["tile-state"])
             .build();
         let name = gtk::Label::builder()
@@ -2314,7 +2324,7 @@ impl CallWindow {
         // Moderation sits in the corner of the picture, only for those who may.
         let menu = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
-            .tooltip_text("Options")
+            .tooltip_text(gettext("Options"))
             .halign(gtk::Align::End)
             .valign(gtk::Align::Start)
             .margin_top(6)
@@ -2364,12 +2374,12 @@ impl CallWindow {
             let menu = gio::Menu::new();
             let mri = tile.mri.to_variant();
             if tile.can_mute {
-                let item = gio::MenuItem::new(Some("Mute"), None);
+                let item = gio::MenuItem::new(Some(gettext("Mute").as_str()), None);
                 item.set_action_and_target_value(Some("call.mute-person"), Some(&mri));
                 menu.append_item(&item);
             }
             if tile.can_remove {
-                let item = gio::MenuItem::new(Some("Remove From Meeting…"), None);
+                let item = gio::MenuItem::new(Some(gettext("Remove From Meeting…").as_str()), None);
                 item.set_action_and_target_value(Some("call.remove-person"), Some(&mri));
                 menu.append_item(&item);
             }
@@ -2380,7 +2390,7 @@ impl CallWindow {
         // A raised hand shows under the name with its place in the queue, as in Teams.
         let caption = tile
             .caption
-            .map(str::to_owned)
+            .clone()
             .or_else(|| tile.hand.map(|place| format!("\u{270B} {place}")));
         widgets
             .caption
@@ -2461,16 +2471,22 @@ impl CallWindow {
         let model = self.model.borrow();
         let on = model.camera_on;
         let (icon, tooltip) = if on {
-            ("camera-web-symbolic", "Turn Camera Off (Ctrl+Shift+O)")
+            (
+                "camera-web-symbolic",
+                gettext("Turn Camera Off (Ctrl+Shift+O)"),
+            )
         } else {
-            ("camera-disabled-symbolic", "Turn Camera On (Ctrl+Shift+O)")
+            (
+                "camera-disabled-symbolic",
+                gettext("Turn Camera On (Ctrl+Shift+O)"),
+            )
         };
         self.camera.set_icon_name(icon);
-        self.camera.set_tooltip_text(Some(tooltip));
+        self.camera.set_tooltip_text(Some(&tooltip));
         // The split button's own name is its arrow's ("Camera") otherwise.
         self.camera
             .upcast_ref::<gtk::Widget>()
-            .update_property(&[gtk::accessible::Property::Label(tooltip)]);
+            .update_property(&[gtk::accessible::Property::Label(&tooltip)]);
         if !on {
             self.self_view.set_visible(false);
             self.self_view.set_paintable(None::<&gdk::Paintable>);
@@ -2484,10 +2500,10 @@ impl CallWindow {
             HoldState::Active if model.lobby => self.stage_stack.set_visible_child_name("lobby"),
             HoldState::Active => self.stage_stack.set_visible_child_name("call"),
             HoldState::Local | HoldState::Remote => {
-                self.held_page.set_title(if local {
-                    model::ON_HOLD
+                self.held_page.set_title(&if local {
+                    model::on_hold()
                 } else {
-                    model::YOU_ON_HOLD
+                    model::you_on_hold()
                 });
                 self.resume.set_visible(local);
                 self.stage_stack.set_visible_child_name("held");
@@ -2552,40 +2568,48 @@ impl CallWindow {
         match shown.kind {
             CallKind::Direct => {
                 section.append(
-                    Some(if shown.held { "Resume" } else { "Hold" }),
+                    Some(&if shown.held {
+                        gettext("Resume")
+                    } else {
+                        gettext("Hold")
+                    }),
                     Some("call.hold"),
                 );
                 append_record(&section, &shown.record, &mut reasons);
-                section.append(Some("Transfer…"), Some("call.transfer"));
+                section.append(Some(gettext("Transfer…").as_str()), Some("call.transfer"));
             }
             CallKind::Meeting => {
                 append_record(&section, &shown.record, &mut reasons);
                 let label = if shown.captions_on {
-                    captions::TURN_OFF
+                    captions::turn_off()
                 } else {
-                    captions::TURN_ON
+                    captions::turn_on()
                 };
-                section.append(Some(label), Some("call.captions"));
+                section.append(Some(&label), Some("call.captions"));
                 let languages = gio::Menu::new();
                 for (tag, name) in SPOKEN_LANGUAGES {
-                    let item = gio::MenuItem::new(Some(name), None);
+                    let item = gio::MenuItem::new(Some(&captions::language_name(tag, name)), None);
                     item.set_action_and_target_value(
                         Some("call.caption-language"),
                         Some(&tag.to_variant()),
                     );
                     languages.append_item(&item);
                 }
-                section.append_submenu(Some("Spoken Language"), &languages);
-                section.append(Some("Show Transcript"), Some("call.transcript"));
+                section.append_submenu(Some(&gettext("Spoken Language")), &languages);
+                section.append(
+                    Some(gettext("Show Transcript").as_str()),
+                    Some("call.transcript"),
+                );
                 if shown.whiteboard {
-                    section.append(Some(WHITEBOARD), Some("call.whiteboard"));
+                    // Rusty Teams' `calls.model.whiteboard`.
+                    section.append(Some(&gettext("Whiteboard")), Some("call.whiteboard"));
                 }
             }
             CallKind::Group => append_record(&section, &shown.record, &mut reasons),
             CallKind::Test => {}
         }
         if shown.incoming_off {
-            let item = gio::MenuItem::new(Some(health::TURN_ON_INCOMING), None);
+            let item = gio::MenuItem::new(Some(&health::turn_on_incoming()), None);
             item.set_action_and_target_value(Some("call.incoming-video"), Some(&true.to_variant()));
             section.append_item(&item);
         }
@@ -2629,9 +2653,9 @@ impl CallWindow {
             self.send_record(action);
             return;
         };
-        let alert = adw::AlertDialog::new(Some(title), Some(recording::STOP_DETAIL));
-        alert.add_response("cancel", "Cancel");
-        alert.add_response("stop", "Stop");
+        let alert = adw::AlertDialog::new(Some(&gettext(title)), Some(&recording::stop_detail()));
+        alert.add_response("cancel", &gettext("Cancel"));
+        alert.add_response("stop", &gettext("Stop"));
         alert.set_response_appearance("stop", adw::ResponseAppearance::Destructive);
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
@@ -2876,10 +2900,10 @@ impl CallWindow {
 
     fn refresh_transcript_placeholder(&self) {
         let empty = self.model.borrow().captions.transcript().is_empty();
-        self.transcript_placeholder.set_label(if empty {
-            captions::TRANSCRIPT_EMPTY
+        self.transcript_placeholder.set_label(&if empty {
+            captions::transcript_empty()
         } else {
-            captions::NO_MATCH
+            captions::no_match()
         });
     }
 
@@ -2887,7 +2911,7 @@ impl CallWindow {
         let label = self.model.borrow().recording_label();
         self.recording.set_visible(label.is_some());
         if let Some((text, transcribing)) = label {
-            self.recording_label.set_label(text);
+            self.recording_label.set_label(&text);
             if transcribing {
                 self.recording.add_css_class("transcribing");
             } else {
@@ -2910,10 +2934,12 @@ impl CallWindow {
             return;
         }
         let dialog = adw::AlertDialog::new(
-            Some("This Meeting Is Being Recorded"),
-            Some("Your microphone and camera stay off until you accept."),
+            Some(&gettext("This Meeting Is Being Recorded")),
+            Some(&gettext(
+                "Your microphone and camera stay off until you accept.",
+            )),
         );
-        dialog.add_response("accept", "Accept");
+        dialog.add_response("accept", &gettext("Accept"));
         dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
         // Accept takes a click, as Rusty Teams' notice: no default response, and no focus on
         // it when the dialog opens, so a Space or Enter meant for something else (typing in
@@ -2958,7 +2984,7 @@ impl CallWindow {
         self.consult_bar.set_visible(true);
         self.consult_label.set_label(&consult.banner_text());
         self.consult_resume
-            .set_label(&format!("Resume {}", consult.held_name));
+            .set_label(&tr!("Resume {name}", name = consult.held_name));
         let idle = consult.transfer == ConsultTransfer::Idle;
         self.consult_resume.set_visible(idle);
         if let Some(action) = self.action("consult-transfer") {
@@ -2976,8 +3002,10 @@ impl CallWindow {
         self.stop_share.set_visible(sharing.is_some());
         match &sharing {
             Some(source) => {
-                self.share_banner
-                    .set_title(&format!("You are sharing: {}", source.label()));
+                self.share_banner.set_title(&tr!(
+                    "You are sharing: {source}",
+                    source = crate::calls::share_label(source),
+                ));
                 self.share_banner.set_revealed(true);
             }
             None => self.share_banner.set_revealed(false),
@@ -2990,8 +3018,9 @@ impl CallWindow {
                 .find(|tile| Some(&tile.mri) == model.sharer.as_ref())
                 .map(|tile| tile.name)
                 .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| "Someone".to_owned());
-            self.share_stage.show(Some(&format!("{name} is sharing")));
+                .unwrap_or_else(|| gettext("Someone"));
+            self.share_stage
+                .show(Some(&tr!("{name} is sharing", name = name)));
         } else {
             self.share_stage.show(None);
         }
@@ -3027,24 +3056,27 @@ impl CallWindow {
         let model = self.model.borrow();
         // Not muted, but nobody hears you yet: dimmed, saying why, still a mute button.
         let unheard = model.unheard();
-        let (icon, tooltip) = if let Some(hint) = unheard {
+        let (icon, tooltip) = if let Some(hint) = unheard.clone() {
             ("microphone-sensitivity-high-symbolic", hint)
         } else if model.mic_on() {
             (
                 "microphone-sensitivity-high-symbolic",
-                "Mute (Ctrl+Shift+M)",
+                gettext("Mute (Ctrl+Shift+M)"),
             )
         } else if model.listen_only {
-            ("microphone-disabled-symbolic", model::NO_MICROPHONE)
+            ("microphone-disabled-symbolic", model::no_microphone())
         } else {
-            ("microphone-disabled-symbolic", "Unmute (Ctrl+Shift+M)")
+            (
+                "microphone-disabled-symbolic",
+                gettext("Unmute (Ctrl+Shift+M)"),
+            )
         };
         self.mic.set_icon_name(icon);
-        self.mic.set_tooltip_text(Some(tooltip));
+        self.mic.set_tooltip_text(Some(&tooltip));
         // The split button's own name is its arrow's ("Microphone") otherwise.
         self.mic
             .upcast_ref::<gtk::Widget>()
-            .update_property(&[gtk::accessible::Property::Label(tooltip)]);
+            .update_property(&[gtk::accessible::Property::Label(&tooltip)]);
         if model.mic_on() {
             self.mic.remove_css_class("muted");
         } else {
@@ -3094,11 +3126,12 @@ impl CallWindow {
 
         let devices = gio::Menu::new();
         if model.listen_only {
-            let item = gio::MenuItem::new(Some(model::NO_MICROPHONE), Some("call.none"));
+            let item = gio::MenuItem::new(Some(&model::no_microphone()), Some("call.none"));
             devices.append_item(&item);
         } else {
             for entry in model.input_entries() {
-                let item = gio::MenuItem::new(Some(&entry.label), None);
+                let item =
+                    gio::MenuItem::new(Some(&crate::calls::device_label(&entry.label)), None);
                 item.set_action_and_target_value(
                     Some("call.input"),
                     Some(&choice_key(&entry.choice).to_variant()),
@@ -3111,20 +3144,26 @@ impl CallWindow {
         item.set_attribute_value("custom", Some(&LEVEL_CHILD.to_variant()));
         level.append_item(&item);
         let processing = gio::Menu::new();
-        processing.append(Some("Noise Suppression"), Some("call.noise-suppression"));
         processing.append(
-            Some("Automatically Adjust Mic Sensitivity"),
+            Some(gettext("Noise Suppression").as_str()),
+            Some("call.noise-suppression"),
+        );
+        processing.append(
+            Some(&gettext("Automatically Adjust Mic Sensitivity")),
             Some("call.auto-gain"),
         );
-        processing.append(Some("Music Mode"), Some("call.music-mode"));
+        processing.append(
+            Some(gettext("Music Mode").as_str()),
+            Some("call.music-mode"),
+        );
         let mic_menu = gio::Menu::new();
-        mic_menu.append_section(Some("Microphone"), &devices);
+        mic_menu.append_section(Some(&gettext("Microphone")), &devices);
         mic_menu.append_section(None, &level);
         mic_menu.append_section(None, &processing);
 
         let outputs = gio::Menu::new();
         for entry in model.output_entries() {
-            let item = gio::MenuItem::new(Some(&entry.label), None);
+            let item = gio::MenuItem::new(Some(&crate::calls::device_label(&entry.label)), None);
             item.set_action_and_target_value(
                 Some("call.output"),
                 Some(&choice_key(&entry.choice).to_variant()),
@@ -3132,14 +3171,15 @@ impl CallWindow {
             outputs.append_item(&item);
         }
         let speaker_menu = gio::Menu::new();
-        speaker_menu.append_section(Some("Speaker"), &outputs);
+        speaker_menu.append_section(Some(&gettext("Speaker")), &outputs);
 
         let cameras = gio::Menu::new();
         if model.cameras.is_empty() {
-            cameras.append(Some(model::NO_CAMERA), Some("call.none"));
+            cameras.append(Some(&model::no_camera()), Some("call.none"));
         } else {
             for entry in model.camera_entries() {
-                let item = gio::MenuItem::new(Some(&entry.label), None);
+                let item =
+                    gio::MenuItem::new(Some(&crate::calls::device_label(&entry.label)), None);
                 item.set_action_and_target_value(
                     Some("call.camera"),
                     Some(&choice_key(&entry.choice).to_variant()),
@@ -3148,35 +3188,44 @@ impl CallWindow {
             }
         }
         let camera_menu = gio::Menu::new();
-        camera_menu.append_section(Some("Camera"), &cameras);
+        camera_menu.append_section(Some(&gettext("Camera")), &cameras);
         // Rusty Teams' camera menu: Effects, then Background.
         let effects = gio::Menu::new();
         for (label, name) in EFFECT_ITEMS {
-            effects.append(Some(label), Some(&format!("call.{name}")));
+            effects.append(Some(&gettext(label)), Some(&format!("call.{name}")));
         }
-        camera_menu.append_section(Some("Effects"), &effects);
+        camera_menu.append_section(Some(&gettext("Effects")), &effects);
         let background = gio::Menu::new();
-        background.append(Some(effects::NONE), Some("call.background::none"));
-        background.append(Some(effects::BLUR), Some("call.background::blur"));
-        background.append(Some("Choose Background…"), Some("call.choose-background"));
-        camera_menu.append_section(Some("Background"), &background);
+        background.append(Some(&effects::none()), Some("call.background::none"));
+        background.append(Some(&effects::blur()), Some("call.background::blur"));
+        background.append(
+            Some(gettext("Choose Background…").as_str()),
+            Some("call.choose-background"),
+        );
+        camera_menu.append_section(Some(&gettext("Background")), &background);
 
         let share_menu = gio::Menu::new();
         let sources = gio::Menu::new();
         match model.share_picker {
             SharePicker::Portal => {
                 sources.append(
-                    Some("Share Entire Screen"),
+                    Some(&gettext("Share Entire Screen")),
                     Some("call.share-portal::screen"),
                 );
-                sources.append(Some("Share a Window…"), Some("call.share-portal::window"));
+                sources.append(
+                    Some(gettext("Share a Window…").as_str()),
+                    Some("call.share-portal::window"),
+                );
             }
             SharePicker::List if model.share_sources.is_empty() => {
-                sources.append(Some("No windows found"), Some("call.none"));
+                sources.append(
+                    Some(gettext("No windows found").as_str()),
+                    Some("call.none"),
+                );
             }
             SharePicker::List => {
                 for source in &model.share_sources {
-                    let item = gio::MenuItem::new(Some(&source.label()), None);
+                    let item = gio::MenuItem::new(Some(&crate::calls::share_label(source)), None);
                     item.set_action_and_target_value(
                         Some("call.share-source"),
                         Some(&source.id.to_variant()),
@@ -3185,7 +3234,7 @@ impl CallWindow {
                 }
             }
         }
-        share_menu.append_section(Some("Share content"), &sources);
+        share_menu.append_section(Some(&gettext("Share content")), &sources);
         drop(model);
         self.camera_popover.set_menu_model(Some(&camera_menu));
         self.share_popover.set_menu_model(Some(&share_menu));
@@ -3235,8 +3284,8 @@ impl CallWindow {
         let consulting = self.consult.borrow().is_some();
         match model::end_screen(&reason, kind) {
             Some((heading, description)) if self.window.is_visible() && !consulting => {
-                self.end_page.set_title(heading);
-                self.end_page.set_description(Some(description));
+                self.end_page.set_title(&heading);
+                self.end_page.set_description(Some(&description));
                 let can_retry =
                     kind == CallKind::Test || self.model.borrow().info.conversation_id.is_some();
                 self.retry.set_visible(can_retry);

@@ -17,6 +17,7 @@ pub mod window;
 use std::cell::{Cell, RefCell};
 
 use crate::backend::{Body, Command};
+use crate::i18n::{gettext, tr};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -35,12 +36,29 @@ use crate::calls::{self, CAMERA_KEY, CallInfo, INPUT_KEY, OUTPUT_KEY};
 use crate::ui::Ctx;
 
 /// Teams' texts.
-const NOT_CALLABLE: &str = "This chat cannot be called";
-const ANSWER_FAILED: &str = "Could not answer the call";
-const CALL_MISSED: &str = "Call missed";
-const CALL_TRANSFERRED: &str = "Call transferred";
-const TRANSFER_FAILED: &str = "The transfer did not go through";
-const CONSULT_ENDED: &str = "The consultation ended";
+fn not_callable() -> String {
+    gettext("This chat cannot be called")
+}
+
+fn answer_failed() -> String {
+    gettext("Could not answer the call")
+}
+
+fn call_missed() -> String {
+    gettext("Call missed")
+}
+
+fn call_transferred() -> String {
+    gettext("Call transferred")
+}
+
+fn transfer_failed() -> String {
+    gettext("The transfer did not go through")
+}
+
+fn consult_ended() -> String {
+    gettext("The consultation ended")
+}
 const RING_TICK: Duration = Duration::from_secs(1);
 
 pub(crate) type Toast = Box<dyn Fn(&str)>;
@@ -181,10 +199,10 @@ impl CallUi {
     fn notice(&self, text: &str) {
         // Names and the server's words, as written.
         let toast = adw::Toast::builder().title(text).use_markup(false).build();
-        if text == calls::launcher::SIGN_IN_NEEDED
+        if text == calls::launcher::sign_in_needed()
             && self.context.backend.calls.teams_asks_for_sign_in()
         {
-            toast.set_button_label(Some("Sign In"));
+            toast.set_button_label(Some(gettext("Sign In").as_str()));
             let backend = self.context.backend.clone();
             toast.connect_button_clicked(move |_| backend.send(Command::ShowSignIn));
         }
@@ -419,7 +437,7 @@ impl CallUi {
         let me = self.context.me();
         match chat.and_then(|chat| calls::plan_for_chat(&chat, me.as_deref())) {
             Some(info) => self.start(CallInfo { video, ..info }),
-            None => self.notice(NOT_CALLABLE),
+            None => self.notice(&not_callable()),
         }
     }
 
@@ -544,7 +562,7 @@ impl CallUi {
                 && let Some(consult) = consult
             {
                 if consult.transfer != ConsultTransfer::Done {
-                    current.notice(&format!("{} hung up", consult.held_name));
+                    current.notice(&tr!("{name} hung up", name = consult.held_name));
                 }
                 current.end_consult();
             }
@@ -558,7 +576,7 @@ impl CallUi {
             let held = self.held.borrow_mut().take();
             if let Some(held) = held {
                 held.window.present();
-                held.notice(CONSULT_ENDED);
+                held.notice(&consult_ended());
                 self.current.replace(Some(held));
             }
         }
@@ -584,7 +602,10 @@ impl CallUi {
             };
             match choice {
                 transfer::Choice::Now(candidate) => {
-                    call.notice(&format!("Transferring to {}…", candidate.person.name));
+                    call.notice(&tr!(
+                        "Transferring to {name}…",
+                        name = candidate.person.name,
+                    ));
                     call.send(calling::CallCommand::Transfer {
                         target: calling::Callee {
                             mri: candidate.person.mri,
@@ -662,9 +683,9 @@ impl CallUi {
         if !from_held {
             // A blind transfer: on success the engine ends the call.
             if succeeded {
-                self.notice(CALL_TRANSFERRED);
+                self.notice(&call_transferred());
             } else {
-                window.notice(TRANSFER_FAILED);
+                window.notice(&transfer_failed());
             }
             return;
         }
@@ -676,12 +697,12 @@ impl CallUi {
             current.update_consult(|consult| consult.transfer = ConsultTransfer::Done);
             current.hang_up();
             self.notice(&match target {
-                Some(name) => format!("Call transferred to {name}"),
-                None => CALL_TRANSFERRED.to_owned(),
+                Some(name) => tr!("Call transferred to {name}", name = name),
+                None => call_transferred(),
             });
         } else {
             current.update_consult(|consult| consult.transfer = ConsultTransfer::Idle);
-            current.notice(TRANSFER_FAILED);
+            current.notice(&transfer_failed());
         }
     }
 
@@ -741,23 +762,23 @@ impl CallUi {
         let info = CallInfo::incoming(&ring);
         let subtitle = ring::subtitle(&ring);
         let notification = gio::Notification::new(&info.title);
-        notification.set_body(Some(subtitle));
+        notification.set_body(Some(&subtitle));
         notification.set_priority(gio::NotificationPriority::Urgent);
         notification
             .set_default_action_and_target_value("app.show-ring", Some(&ring_id.to_variant()));
         notification.add_button_with_target_value(
-            "Decline",
+            &gettext("Decline"),
             "app.decline-call",
             Some(&ring_id.to_variant()),
         );
         notification.add_button_with_target_value(
-            ring::accept_label(&ring),
+            &ring::accept_label(&ring),
             "app.accept-call",
             Some(&ring_id.to_variant()),
         );
         if ring.video {
             notification.add_button_with_target_value(
-                ring::ACCEPT_VIDEO,
+                &ring::accept_video(),
                 "app.accept-video-call",
                 Some(&ring_id.to_variant()),
             );
@@ -860,7 +881,7 @@ impl CallUi {
             self.second_ringtone.borrow_mut().take();
         }
         if state.is_missed() {
-            let notification = gio::Notification::new(CALL_MISSED);
+            let notification = gio::Notification::new(&call_missed());
             notification.set_body(Some(&entry.ring.caller.display_name));
             if let Some(thread) = &entry.ring.thread_id {
                 notification.set_default_action_and_target_value(
@@ -893,7 +914,7 @@ impl CallUi {
         glib::spawn_future_local(async move {
             match calls.accept(ring_id, info.clone(), mode).await {
                 Some(handle) => this.open(info, handle),
-                None => this.notice(ANSWER_FAILED),
+                None => this.notice(&answer_failed()),
             }
         });
     }

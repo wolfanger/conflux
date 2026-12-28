@@ -5,6 +5,7 @@
 //! level resets it. Pop Out moves the share into a window of its own; the stage says so and
 //! offers Bring Back. Closing that window, or the share ending, brings it back.
 
+use crate::i18n::gettext;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -79,7 +80,7 @@ impl ShareStage {
             .build();
         let chip = gtk::Button::builder()
             .child(&chip_content)
-            .tooltip_text(format!("{} (Alt+Shift+0)", share_view::RESET_ZOOM))
+            .tooltip_text(gettext("Reset Zoom (Alt+Shift+0)"))
             .halign(gtk::Align::End)
             .valign(gtk::Align::Start)
             .margin_end(CHIP_MARGIN)
@@ -95,7 +96,7 @@ impl ShareStage {
         stage.add_overlay(&chip);
         let docked = adw::Bin::builder().child(&stage).build();
         let bring_back = gtk::Button::builder()
-            .label(share_view::BRING_BACK)
+            .label(share_view::bring_back())
             .halign(gtk::Align::Center)
             .css_classes(["pill", "suggested-action"])
             .build();
@@ -110,7 +111,7 @@ impl ShareStage {
             .build();
         popped.append(
             &gtk::Label::builder()
-                .label(share_view::POPPED_TEXT)
+                .label(share_view::popped_text())
                 .wrap(true)
                 .justify(gtk::Justification::Center)
                 .build(),
@@ -306,7 +307,7 @@ impl ShareStage {
         self.chip
             .reset_relation(gtk::AccessibleRelation::LabelledBy);
         self.chip.update_property(&[
-            gtk::accessible::Property::Label(share_view::RESET_ZOOM),
+            gtk::accessible::Property::Label(&share_view::reset_zoom()),
             gtk::accessible::Property::Description(&percent),
         ]);
         self.chip.set_visible(view.is_zoomed());
@@ -394,7 +395,7 @@ impl ShareStage {
         view.add_top_bar(&header);
         let window = adw::Window::builder()
             .application(app)
-            .title(share_view::POP_OUT_TITLE)
+            .title(share_view::pop_out_title())
             .icon_name(crate::APP_ID)
             .default_width(width.round() as i32)
             .default_height(height.round() as i32 + header_height)

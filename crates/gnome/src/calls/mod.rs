@@ -10,6 +10,7 @@ pub mod meeting;
 pub mod ringer;
 pub mod sounds;
 
+use crate::i18n::gettext;
 use std::sync::Arc;
 
 use calling::{
@@ -20,8 +21,13 @@ use store::{ChatRecord, Store};
 pub const ORGID_PREFIX: &str = "8:orgid:";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 /// Teams' names for the Echo test call.
-pub const TEST_CALL_TITLE: &str = "Test call";
-pub const ECHO_NAME: &str = "Teams echo";
+pub fn test_call_title() -> String {
+    gettext("Test call")
+}
+
+pub fn echo_name() -> String {
+    gettext("Teams echo")
+}
 
 const ONE_ON_ONE_KIND: &str = "oneOnOne";
 const GROUP_KIND: &str = "group";
@@ -84,11 +90,11 @@ impl CallInfo {
     pub fn test() -> CallInfo {
         CallInfo {
             kind: CallKind::Test,
-            title: TEST_CALL_TITLE.to_owned(),
+            title: test_call_title(),
             conversation_id: None,
             people: vec![Person {
                 mri: ECHO_MRI.to_owned(),
-                name: ECHO_NAME.to_owned(),
+                name: echo_name(),
             }],
             incoming: false,
             video: false,
@@ -397,10 +403,10 @@ impl Calls {
                     .await
                     .unwrap_or_else(|| Err(String::new()));
                 resolved.map_err(|message| {
-                    if message == launcher::NOT_READY || message == launcher::SIGN_IN_NEEDED {
+                    if message == launcher::not_ready() || message == launcher::sign_in_needed() {
                         message
                     } else {
-                        meeting::NOT_FOUND.to_owned()
+                        meeting::not_found()
                     }
                 })
             }
@@ -499,10 +505,51 @@ impl Calls {
     }
 }
 
+/// A device entry's label: the call engine names its default entries in English.
+pub fn device_label(label: &str) -> String {
+    match label {
+        calling::devices::DEFAULT_DEVICE_LABEL => gettext("Default device"),
+        calling::camera::DEFAULT_CAMERA_LABEL => gettext("Default camera"),
+        other => other.to_owned(),
+    }
+}
+
+/// `calling::ShareSource::label`, translated: a screen or window without a title gets a name.
+pub fn share_label(source: &calling::ShareSource) -> String {
+    match (source.kind, source.title.trim()) {
+        (calling::ShareKind::Screen, "") => gettext("Entire screen"),
+        (_, "") => gettext("Window"),
+        (_, title) => title.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use store::MemberRecord;
+
+    #[test]
+    fn untranslated_engine_labels_are_the_engines() {
+        for label in [
+            calling::devices::DEFAULT_DEVICE_LABEL,
+            calling::camera::DEFAULT_CAMERA_LABEL,
+            "USB Audio",
+        ] {
+            assert_eq!(device_label(label), label);
+        }
+        for (kind, title) in [
+            (calling::ShareKind::Screen, ""),
+            (calling::ShareKind::Window, " "),
+            (calling::ShareKind::Window, "Notes"),
+        ] {
+            let source = calling::ShareSource {
+                id: 1,
+                kind,
+                title: title.to_owned(),
+            };
+            assert_eq!(share_label(&source), source.label());
+        }
+    }
 
     fn member(id: &str, name: &str) -> MemberRecord {
         MemberRecord {

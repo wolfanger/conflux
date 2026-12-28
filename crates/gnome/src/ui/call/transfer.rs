@@ -7,6 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::calls::TransferCandidate;
+use crate::i18n::gettext;
 use crate::ui::Ctx;
 
 pub enum Choice {
@@ -21,13 +22,13 @@ pub fn show(
     chosen: impl Fn(Choice) + 'static,
 ) {
     let dialog = adw::Dialog::builder()
-        .title("Transfer Call")
+        .title(gettext("Transfer Call"))
         .content_width(420)
         .content_height(480)
         .build();
     let chosen = Rc::new(chosen);
     let search = gtk::SearchEntry::builder()
-        .placeholder_text("Search people")
+        .placeholder_text(gettext("Search people"))
         .margin_start(12)
         .margin_end(12)
         .margin_top(6)
@@ -53,12 +54,12 @@ pub fn show(
             .build();
         row.add_prefix(&context.avatar(candidate.person.user_id(), &candidate.person.name, 32));
         let consult = gtk::Button::builder()
-            .label("Consult First")
+            .label(gettext("Consult First"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
         let now = gtk::Button::builder()
-            .label("Transfer Now")
+            .label(gettext("Transfer Now"))
             .valign(gtk::Align::Center)
             .css_classes(["suggested-action"])
             .build();

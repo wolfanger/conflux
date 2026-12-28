@@ -5,6 +5,7 @@
 //! with the app) and up to six pictures of your own; Mirror my video, Auto framing, Adjust
 //! brightness and Soft focus. The choices are kept in the account's cache under Rusty Teams' keys.
 
+use crate::i18n::{gettext, gettext_noop};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,10 +26,23 @@ const DEFAULT_PREFIX: &str = "default:";
 const FILE_PREFIX: &str = "file:";
 const CACHE_DIR: &str = "call-backgrounds";
 /// Settings › Devices › Soft focus strength, as Rusty Teams' `SOFT_FOCUS_LEVELS`.
-pub const SOFT_FOCUS_LEVELS: [(&str, u8); 3] = [("Low", 25), ("Medium", 50), ("High", 75)];
-pub const NONE: &str = "None";
-pub const BLUR: &str = "Blur";
-pub const PICK_IMAGE: &str = "Pick a JPG or PNG picture";
+/// Labels in English: Preferences translates them.
+pub const SOFT_FOCUS_LEVELS: [(&str, u8); 3] = [
+    (gettext_noop("Low"), 25),
+    (gettext_noop("Medium"), 50),
+    (gettext_noop("High"), 75),
+];
+pub fn none() -> String {
+    gettext("None")
+}
+
+pub fn blur() -> String {
+    gettext("Blur")
+}
+
+pub fn pick_image() -> String {
+    gettext("Pick a JPG or PNG picture")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum BackgroundPick {
@@ -234,11 +248,11 @@ impl Library {
     /// The pick as menus and Settings name it.
     pub fn name(&self, pick: &BackgroundPick) -> String {
         match pick {
-            BackgroundPick::None => NONE.to_owned(),
-            BackgroundPick::Blur => BLUR.to_owned(),
+            BackgroundPick::None => none(),
+            BackgroundPick::Blur => blur(),
             BackgroundPick::Default(id) => self
                 .find(id)
-                .map_or_else(|| "Picture".to_owned(), |image| image.name.clone()),
+                .map_or_else(|| gettext("Picture"), |image| image.name.clone()),
             BackgroundPick::Custom(path) => file_name(path),
         }
     }
