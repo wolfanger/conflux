@@ -339,7 +339,7 @@ impl Sidebar {
             .css_classes(["navigation-sidebar"])
             .build();
         let chat_placeholder = adw::StatusPage::builder()
-            .icon_name("chat-message-new-symbolic")
+            .icon_name(super::chat_icon())
             .title(gettext("No Chats"))
             .css_classes(["compact"])
             .build();
@@ -412,7 +412,7 @@ impl Sidebar {
             &chat_scroller,
             Some("chat"),
             &gettext("Chat"),
-            "chat-message-new-symbolic",
+            &super::chat_icon(),
         );
         stack
             .add_titled_with_icon(
@@ -453,14 +453,7 @@ impl Sidebar {
             .tooltip_text(gettext("Search (Ctrl+F)"))
             .build();
         header.pack_start(&search_button);
-        header.pack_end(
-            &gtk::MenuButton::builder()
-                .icon_name("open-menu-symbolic")
-                .menu_model(menu)
-                .tooltip_text(gettext("Main Menu"))
-                .primary(true)
-                .build(),
-        );
+        header.pack_end(&super::menu_button(menu));
         header.pack_end(
             &gtk::Button::builder()
                 .icon_name("document-edit-symbolic")
@@ -569,11 +562,12 @@ impl Sidebar {
             if let Some(sidebar) = weak.upgrade() {
                 *sidebar.query.borrow_mut() = entry.text().trim().to_lowercase();
                 let searching = !sidebar.query.borrow().is_empty();
-                chat_placeholder.set_icon_name(Some(if searching {
-                    "system-search-symbolic"
+                let icon = if searching {
+                    "system-search-symbolic".to_owned()
                 } else {
-                    "chat-message-new-symbolic"
-                }));
+                    super::chat_icon()
+                };
+                chat_placeholder.set_icon_name(Some(&icon));
                 chat_placeholder.set_title(&if searching {
                     gettext("No Results")
                 } else {

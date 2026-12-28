@@ -26,6 +26,7 @@ use std::rc::Rc;
 use gtk::{gdk, gio, glib};
 
 use crate::backend::{Backend, Command};
+use crate::i18n::gettext;
 
 /// An open chat or channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +53,21 @@ pub struct Context {
     /// The open organization is one where you are a guest: your mailbox, and so your automatic
     /// replies, belong to the home organization.
     pub guest_org: bool,
+}
+
+/// The app's own chat icon.
+fn chat_icon() -> String {
+    format!("{}-chat-symbolic", crate::APP_ID)
+}
+
+/// The button of the main menu, the same in every header bar that has it.
+fn menu_button(menu: &gio::Menu) -> gtk::MenuButton {
+    gtk::MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .menu_model(menu)
+        .tooltip_text(gettext("Main Menu"))
+        .primary(true)
+        .build()
 }
 
 pub type Ctx = Rc<Context>;

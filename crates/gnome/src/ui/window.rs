@@ -221,7 +221,7 @@ impl Window {
         window.add_action(&video_action);
         let banner = adw::Banner::new("");
         let empty = adw::StatusPage::builder()
-            .icon_name("chat-message-new-symbolic")
+            .icon_name(super::chat_icon())
             .title(gettext("No Conversation Selected"))
             .description(if context.backend.capabilities().teams_and_channels {
                 gettext("Pick a chat or a channel from the list")
@@ -284,8 +284,11 @@ impl Window {
             .description(gettext("Connecting to Microsoft Teams…"))
             .child(&welcome_box)
             .build();
+        // Preferences, About and Quit are there before the first chat is.
+        let welcome_header = adw::HeaderBar::builder().show_title(false).build();
+        welcome_header.pack_end(&super::menu_button(menu));
         let welcome_view = adw::ToolbarView::new();
-        welcome_view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+        welcome_view.add_top_bar(&welcome_header);
         welcome_view.set_content(Some(&welcome));
 
         let root_stack = gtk::Stack::builder()
@@ -302,7 +305,10 @@ impl Window {
                     .build(),
             )
             .build();
-        root_stack.add_named(&switching, Some("switching"));
+        let switching_view = adw::ToolbarView::new();
+        switching_view.add_top_bar(&adw::HeaderBar::builder().show_title(false).build());
+        switching_view.set_content(Some(&switching));
+        root_stack.add_named(&switching_view, Some("switching"));
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&root_stack));
         window.set_content(Some(&toasts));

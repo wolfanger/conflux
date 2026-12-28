@@ -767,7 +767,7 @@ impl CallWindow {
             .visible(meeting)
             .build();
         let chat_button = gtk::ToggleButton::builder()
-            .icon_name(format!("{}-chat-symbolic", crate::APP_ID))
+            .icon_name(crate::ui::chat_icon())
             .tooltip_text(gettext("Chat"))
             .build();
         controls.append(&chat_button);
