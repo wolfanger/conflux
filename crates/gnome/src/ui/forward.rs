@@ -585,7 +585,7 @@ fn preview_card(item: &Item, lines: i32) -> gtk::Box {
         .spacing(2)
         .css_classes(["forward-card"])
         .build();
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     header.append(
         &gtk::Label::builder()
             .label(&item.author)

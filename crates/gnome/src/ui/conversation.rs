@@ -152,7 +152,7 @@ impl Conversation {
             .css_classes(["suggested-action"])
             .build();
         let select_box = gtk::Box::builder()
-            .spacing(8)
+            .spacing(6)
             .margin_start(12)
             .margin_end(12)
             .margin_top(6)

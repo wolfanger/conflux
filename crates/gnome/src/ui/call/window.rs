@@ -518,7 +518,7 @@ impl CallWindow {
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
             .halign(gtk::Align::Start)
-            .margin_start(16)
+            .margin_start(18)
             .build();
         // Live captions: a dark band over the bottom of the stage, readable over video.
         let caption_hint = gtk::Label::builder()
@@ -544,7 +544,7 @@ impl CallWindow {
                     .xalign(0.0)
                     .hexpand(true)
                     .build();
-                let row = gtk::Box::builder().spacing(8).build();
+                let row = gtk::Box::builder().spacing(6).build();
                 row.append(&speaker);
                 row.append(&text);
                 caption_column.append(&row);
@@ -562,9 +562,9 @@ impl CallWindow {
         // Reactions float above the captions, so neither hides the other.
         let stage_bottom = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
+            .spacing(6)
             .valign(gtk::Align::End)
-            .margin_bottom(16)
+            .margin_bottom(18)
             .can_target(false)
             .build();
         stage_bottom.append(&floating);
@@ -648,7 +648,7 @@ impl CallWindow {
             .build();
         let lobby_bar = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
+            .spacing(12)
             .visible(false)
             .css_classes(["lobby-bar"])
             .build();
@@ -2880,7 +2880,7 @@ impl CallWindow {
                 .label(captions::clock_label(entry.offset))
                 .css_classes(["caption", "dimmed", "numeric"])
                 .build();
-            let head = gtk::Box::builder().spacing(8).build();
+            let head = gtk::Box::builder().spacing(6).build();
             head.append(&speaker);
             head.append(&time);
             let text = gtk::Label::builder()

@@ -471,7 +471,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
         .build();
     text.append(&name);
     text.append(&detail);
-    let content = gtk::Box::builder().spacing(10).build();
+    let content = gtk::Box::builder().spacing(12).build();
     content.append(&icon);
     content.append(&text);
     let main = gtk::Button::builder()

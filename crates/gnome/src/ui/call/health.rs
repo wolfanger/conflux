@@ -240,7 +240,7 @@ impl HealthView {
                 bar
             })
             .collect();
-        let content = gtk::Box::builder().spacing(8).build();
+        let content = gtk::Box::builder().spacing(6).build();
         content.append(&bars);
         content.append(&gtk::Image::from_icon_name("security-high-symbolic"));
 

@@ -617,7 +617,7 @@ impl CallUi {
 
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(14)
+            .spacing(12)
             .margin_top(6)
             .margin_bottom(18)
             .margin_start(24)

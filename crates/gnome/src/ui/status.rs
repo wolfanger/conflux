@@ -592,7 +592,7 @@ impl StatusMenu {
 /// count.
 fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
     let line = gtk::Box::builder()
-        .spacing(8)
+        .spacing(6)
         .margin_start(6)
         .margin_end(6)
         .margin_top(6)

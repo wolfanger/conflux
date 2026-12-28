@@ -1056,7 +1056,7 @@ impl Composer {
             .map(|(start, end)| (start.offset(), end.offset()));
         let fields = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(8)
+            .spacing(12)
             .build();
         let shown = gtk::Entry::builder()
             .placeholder_text(gettext("Text to display"))
@@ -1203,8 +1203,8 @@ impl Composer {
                 .orientation(gtk::Orientation::Vertical)
                 .margin_top(6)
                 .margin_bottom(6)
-                .margin_start(10)
-                .margin_end(10)
+                .margin_start(12)
+                .margin_end(12)
                 .build();
             row.append(
                 &gtk::Label::builder()

@@ -165,10 +165,10 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .build();
     let details = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
-        .top_margin(8)
-        .bottom_margin(8)
-        .left_margin(8)
-        .right_margin(8)
+        .top_margin(12)
+        .bottom_margin(12)
+        .left_margin(12)
+        .right_margin(12)
         .height_request(100)
         .css_classes(["card"])
         .build();

@@ -131,10 +131,10 @@ pub(super) fn message_view(label: &str) -> (gtk::TextView, gtk::Frame) {
     let view = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .accepts_tab(false)
-        .top_margin(8)
-        .bottom_margin(8)
-        .left_margin(8)
-        .right_margin(8)
+        .top_margin(12)
+        .bottom_margin(12)
+        .left_margin(12)
+        .right_margin(12)
         .height_request(96)
         .build();
     view.update_property(&[gtk::accessible::Property::Label(label)]);

@@ -42,11 +42,11 @@
 }
 
 .event {
-  margin: 8px 24px;
+  margin: 6px 24px;
 }
 
 .post {
-  padding: 10px 14px 6px 14px;
+  padding: 12px 12px 6px 12px;
 }
 
 .post .replies {
@@ -124,7 +124,7 @@
 }
 
 .share-stage .screen-label {
-  padding: 4px 10px;
+  padding: 6px 12px;
   border-radius: 6px;
 }
 
@@ -182,7 +182,7 @@ button.call-reaction {
 }
 
 .call-floating-reaction {
-  padding: 6px 14px;
+  padding: 6px 12px;
   border-radius: 999px;
   color: white;
   background-color: rgb(0 0 0 / 60%);
@@ -191,8 +191,8 @@ button.call-reaction {
 
 /* Live captions: readable over video, as Rusty Teams' band (black at 72 %). */
 .call-captions {
-  padding: 8px 16px;
-  border-radius: 10px;
+  padding: 6px 12px;
+  border-radius: 12px;
   color: white;
   background-color: rgb(0 0 0 / 72%);
   font-size: 1.15em;
@@ -318,7 +318,7 @@ popover { --behind: var(--popover-bg-color); --tint: 0%; }
 
 /* Who waits in a meeting's lobby, for those who may admit them. */
 .lobby-bar {
-  padding: 8px 12px 12px;
+  padding: 12px;
   background-color: color-mix(in srgb, var(--accent-bg-color) 12%, transparent);
 }
 
@@ -377,7 +377,7 @@ popover { --behind: var(--popover-bg-color); --tint: 0%; }
 }
 
 .file-card .file-card-main {
-  padding: 6px 8px;
+  padding: 6px;
 }
 
 .message-image {
@@ -496,21 +496,21 @@ button.reaction.mine {
 .undo-delete { padding: 0 4px; min-height: 0; }
 /* A forwarded original in its message: a quote frame in the accent color, as Rusty Teams'. */
 .forward-card {
-  padding: 4px 10px 6px 10px;
+  padding: 6px 12px;
   border-left: 3px solid var(--accent-bg-color);
   border-radius: 0 6px 6px 0;
   background-color: color-mix(in srgb, currentColor 5%, transparent);
 }
 /* Forward › Multiple messages: the count, Cancel and Next in place of the box. */
-.forward-select { padding: 6px 6px 6px 14px; }
+.forward-select { padding: 6px 6px 6px 12px; }
 .typing { min-height: 18px; }
 .composer-context {
-  padding: 4px 4px 4px 10px;
+  padding: 6px 6px 6px 12px;
   border-left: 3px solid var(--accent-bg-color);
   border-radius: 6px;
   background-color: color-mix(in srgb, currentColor 5%, transparent);
 }
-.attachment-chip { padding: 6px 4px 6px 10px; }
+.attachment-chip { padding: 6px 6px 6px 12px; }
 .new-chat-to { padding: 4px 6px 4px 12px; }
 .new-chat-to entry { min-height: 34px; }
 .person-chip {

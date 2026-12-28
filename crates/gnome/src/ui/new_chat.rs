@@ -125,7 +125,7 @@ impl NewChat {
             .build();
         entry.update_property(&[gtk::accessible::Property::Label(&gettext("To"))]);
         let to = gtk::Box::builder()
-            .spacing(8)
+            .spacing(6)
             .css_classes(["card", "new-chat-to"])
             .build();
         to.append(

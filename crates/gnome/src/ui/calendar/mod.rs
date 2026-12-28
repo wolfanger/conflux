@@ -1065,8 +1065,8 @@ impl CalendarUi {
             row.add_prefix(
                 &gtk::Box::builder()
                     .width_request(4)
-                    .margin_top(10)
-                    .margin_bottom(10)
+                    .margin_top(12)
+                    .margin_bottom(12)
                     .accessible_role(gtk::AccessibleRole::Presentation)
                     .css_classes(["calendar-category", class])
                     .build(),

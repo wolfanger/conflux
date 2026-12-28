@@ -218,7 +218,7 @@ fn card(details: &RecordingDetails) -> gtk::Widget {
         .valign(gtk::Align::End)
         .margin_start(12)
         .margin_end(12)
-        .margin_bottom(10)
+        .margin_bottom(12)
         .css_classes(["caption"])
         .build();
     labels.append(
@@ -387,7 +387,7 @@ impl RecapDialog {
                 &gtk::Label::builder()
                     .label(recap::expiry_label(days))
                     .xalign(0.)
-                    .margin_start(10)
+                    .margin_start(12)
                     .css_classes([
                         "caption",
                         if recap::expiry_is_urgent(days) {
@@ -660,8 +660,8 @@ fn transcript_view(turns: Vec<TranscriptTurn>) -> gtk::Widget {
         words.append(&text);
         let content = gtk::Box::builder()
             .spacing(12)
-            .margin_top(8)
-            .margin_bottom(8)
+            .margin_top(6)
+            .margin_bottom(6)
             .margin_start(12)
             .margin_end(12)
             .build();
@@ -705,7 +705,7 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
     let offset = Local::now().offset().fix();
     let grid = gtk::Grid::builder()
         .column_spacing(12)
-        .row_spacing(8)
+        .row_spacing(6)
         .margin_top(12)
         .margin_bottom(12)
         .margin_start(12)

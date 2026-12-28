@@ -622,7 +622,7 @@ fn forward_card(forward: &Forward) -> gtk::Box {
         .spacing(2)
         .css_classes(["forward-card"])
         .build();
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     if let Some(name) = &forward.sender_name {
         header.append(
             &gtk::Label::builder()
@@ -1081,7 +1081,7 @@ fn deleted_line(item: &MessageItem) -> gtk::Box {
 }
 
 fn header(item: &MessageItem, show_name: bool) -> gtk::Box {
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     if show_name {
         let name = gtk::Label::builder()
             .label(&item.sender_name)
@@ -1368,7 +1368,7 @@ pub fn post_widget(
     let card = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
-        .margin_top(8)
+        .margin_top(6)
         .margin_bottom(4)
         .css_classes(["card", "post"])
         .build();
