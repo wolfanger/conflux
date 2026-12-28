@@ -45,8 +45,15 @@ pub fn browser_profile(engine: &str, context: crate::account::TeamsContext) -> S
 }
 
 /// The account's folder holds its chats: nobody else on this computer may read it. A folder that
-/// is there loses the others' rights; its parents stay as they are.
-pub fn make_private(folder: &Path) -> io::Result<()> {
+/// is there loses the others' rights; its parents stay as they are. Some file systems know no
+/// rights and the folder may be somebody else's: the app works there too.
+pub fn make_private(folder: &Path) {
+    if let Err(error) = try_make_private(folder) {
+        log::warn!("{} is not for this user only: {error}", folder.display());
+    }
+}
+
+fn try_make_private(folder: &Path) -> io::Result<()> {
     if let Some(parent) = folder.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -89,11 +96,11 @@ mod tests {
         std::fs::create_dir(&shared).unwrap();
         std::fs::set_permissions(&shared, PermissionsExt::from_mode(0o755)).unwrap();
         let folder = shared.join("conflux");
-        make_private(&folder).unwrap();
+        make_private(&folder);
         assert_eq!(mode(&folder), 0o700);
         for (before, after) in [(0o755, 0o700), (0o555, 0o500), (0o700, 0o700)] {
             std::fs::set_permissions(&folder, PermissionsExt::from_mode(before)).unwrap();
-            make_private(&folder).unwrap();
+            make_private(&folder);
             assert_eq!(mode(&folder), after);
         }
         assert_eq!(mode(&shared), 0o755);

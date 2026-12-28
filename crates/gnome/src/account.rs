@@ -111,7 +111,7 @@ impl AccountContext {
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            crate::paths::make_private(parent)?;
+            crate::paths::make_private(parent);
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         crate::paths::write_private(path, &bytes)
