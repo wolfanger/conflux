@@ -21,7 +21,7 @@
 
 ```sh
 cargo run -p conflux -- --demo    # made-up data, no account needed
-cargo run -p conflux              # your work or school account
+cargo run -p conflux              # your Teams account
 crates/gnome/install.sh           # install to ~/.local with a menu entry
 ```
 
@@ -42,6 +42,107 @@ All screenshots show the made-up `--demo` data.
     <td align="center"><img src="crates/gnome/data/screenshots/channel.png" alt="A team channel with an important post and threaded replies" width="420"><br>Team channels with posts and replies</td>
   </tr>
 </table>
+
+## Using Conflux
+
+A short tour for your first day. The pictures show the `--demo` data, so you can try all of this
+without an account. With a personal Microsoft account (the free Teams), Conflux has chats only:
+no **Activity**, **Teams** or **Calendar**, no **New Chat**, no files to attach, no calls and no
+status.
+
+### Signing in
+
+At the first start, Conflux asks for your email address to tell a work or school account from a
+personal one. Choose **Continue**, then sign in on Microsoft's page in the browser window that
+opens. To use another account later, click your picture at the top left and choose
+**Switch Account…**. Conflux asks first, then removes the old account's chats, sign-in and unsent
+drafts from this computer; nothing on Teams is deleted.
+
+<img src="crates/gnome/data/screenshots/usage/sign-in.png" alt="The Switch Account page with an email address typed in and the Continue button; the first start shows the same page as Sign In to Teams" width="380">
+
+### Chats
+
+The buttons above the list switch between **Activity**, **Chat**, **Teams** and **Calendar**; the
+pencil next to the menu is **New Chat**. Beside the message box are **Format** for bold text and
+lists, **Attach** for files, and **Emoji**. Point at a message to react to it, or open its
+**More Options** (⋮) to reply, forward or copy, and to edit or delete your own.
+
+With the keyboard, press Shift+Tab in the message box until a message has a frame, and Up or Down
+for the others. Menu or Shift+F10 then opens the same menu, and Tab goes on to the message's text
+and buttons.
+
+<img src="crates/gnome/data/screenshots/usage/message-actions.png" alt="A chat with the reaction bar over one of your own messages and its menu open: Reply, Forward, Copy Text, Edit and Delete" width="760">
+
+### Teams and channels
+
+Choose **Teams** above the list and then a channel. Write a new post in **Start a post**, or
+answer one with **Reply** below it. **Shared Files and Links**, the page symbol at the top right,
+opens the channel's files: **In Library** has its folders and documents, **In Messages** what was
+shared in posts. Word, Excel and PowerPoint files open in your browser; **Download** in a file's
+menu (⋮) saves a copy.
+
+<img src="crates/gnome/data/screenshots/usage/channel-files.png" alt="A channel's files with two folders and three Office documents, and one document's menu open: Open in Browser, Download and Copy Link" width="760">
+
+### Calls and meetings
+
+What rings, and what does not:
+
+- In a chat with one person, the phone (**Audio Call**) and the camera (**Video Call**) ring them.
+- In a group chat, the phone rings everyone. **Meet Now** starts a call that rings nobody; the
+  others see it in the chat and can join.
+- **Join** takes you into a meeting or a running call, and **Rejoin** back into one that dropped.
+  Neither rings anyone.
+
+If you only have a meeting ID, choose **Join With a Meeting ID…** in the main menu (☰). Before a
+meeting you can pick camera, microphone and speaker. The bar at the bottom of the call then has
+these again, and **Share** for your screen or a window, **Raise Your Hand** and **React**.
+**More** (⋮), next to **Leave**, has **Turn On Live Captions**.
+
+<img src="crates/gnome/data/screenshots/usage/call-controls.png" alt="A meeting with six people and live captions; above the row of call buttons the More menu is open with Record and Transcribe, Turn Off Live Captions, Spoken Language, Show Transcript and Whiteboard" width="760">
+
+### Calendar
+
+**Calendar** shows your meetings by **Day**, **Work Week**, **Week** or **Month**, with the coming
+days in a list on the left. **Join** appears there five minutes before a meeting starts. Click a
+meeting for its details and to answer with **Accept**, **Tentative** or **Decline**. For your own,
+choose **New Meeting**, give it a title, people and a time, then **Send** (or **Save**, if you
+invite nobody); the Teams link is added for you.
+
+<img src="crates/gnome/data/screenshots/usage/new-meeting.png" alt="The New Meeting dialog with a title, one invited person, date, start, end, repeat and the Send button" width="380">
+
+### Status
+
+Click your picture at the top left to choose what others see, from **Available** to **Appear
+offline**. **Duration** limits your choice to a time, and **Reset Status** undoes it.
+**Set Status Message…** adds a short text, and **Schedule Out of Office…** turns on automatic
+replies, for a set period if you like.
+
+<img src="crates/gnome/data/screenshots/usage/account-menu.png" alt="The account menu with the organizations, the six status choices, Duration, Reset Status, Set Status Message, Schedule Out of Office and Switch Account" width="280">
+
+### Preferences and running in the background
+
+**Preferences** is in the main menu (☰). With **Run in Background** on, closing the window leaves
+Conflux running, so messages and calls still reach you: start it again to bring the window back,
+or choose **Quit** in the main menu to end it. **Desktop Notifications** switches the ones for
+messages; calls always ring. The **Devices** page has your speaker, microphone and camera, and
+**Make a Test Call** to try them.
+
+<img src="crates/gnome/data/screenshots/usage/preferences.png" alt="The General page of Preferences with Start on Login, Run in Background, Desktop Notifications, Read Receipts, Channel Posts and Schedule Out of Office" width="460">
+
+### Keyboard shortcuts
+
+**Keyboard Shortcuts** in the main menu (Ctrl+?) lists them all. The main ones:
+
+| Everywhere | | In a chat or channel | | In a call | |
+|---|---|---|---|---|---|
+| Search | Ctrl+F | Send | Enter, or Ctrl+Enter with formatting shown | Mute or unmute | Ctrl+Shift+M |
+| New chat | Ctrl+N | New line | Shift+Enter | Talk while muted | hold Ctrl+Space |
+| Mark all as read | Shift+Escape | Show formatting | Ctrl+Shift+X | Camera on or off | Ctrl+Shift+O |
+| Preferences | Ctrl+, | Cancel a reply or edit | Escape | Share your screen | Ctrl+Shift+E |
+| Close the window | Ctrl+W | Audio call | Alt+Shift+A | Raise or lower your hand | Ctrl+Shift+K |
+| Quit | Ctrl+Q | Video call or Meet Now | Alt+Shift+V | Live captions | Alt+Shift+C |
+| Accept a call | Ctrl+Shift+S | Shared files and links | Alt+Shift+S | Leave or hang up | Ctrl+Shift+H |
+| Decline a call | Ctrl+Shift+D | Message menu | Menu or Shift+F10 | | |
 
 ## Building
 
