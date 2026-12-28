@@ -101,6 +101,9 @@ impl Shared {
 pub fn start(orgs: &Orgs, context: TeamsContext) -> std::io::Result<(Backend, Events)> {
     // The account selected in `paths::set_account`: its name gives the sign-in browser's ports.
     let account = store::account::process().clone();
+    if let Err(error) = crate::paths::make_private(&crate::paths::data_dir()) {
+        log::warn!("the data folder's rights were not changed: {error}");
+    }
     let store = match context {
         TeamsContext::Work => open_store(orgs)?,
         TeamsContext::Personal => {

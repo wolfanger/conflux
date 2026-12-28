@@ -2,7 +2,9 @@
 //! The backend's own folder scheme (`rusty-teams-*`) is not used, so this app never shares a
 //! cache or sign-in profile with an installed Rusty Teams.
 
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::PROJECT;
@@ -40,4 +42,68 @@ pub fn config_dir() -> PathBuf {
 /// personal account's ends in `-personal`, as Rusty Teams' `rusty-teams-chrome-personal`.
 pub fn browser_profile(engine: &str, context: crate::account::TeamsContext) -> String {
     format!("{}-{engine}{}", scope(), context.profile_suffix())
+}
+
+/// The account's folder holds its chats: nobody else on this computer may read it. A folder that
+/// is there loses the others' rights; its parents stay as they are.
+pub fn make_private(folder: &Path) -> io::Result<()> {
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let mode = std::fs::metadata(folder)?.permissions().mode();
+            if mode & 0o077 == 0 {
+                return Ok(());
+            }
+            std::fs::set_permissions(folder, PermissionsExt::from_mode(mode & 0o700))
+        }
+        result => result,
+    }
+}
+
+/// Writes a file that only the user may read, also one that others could read before.
+pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(PermissionsExt::from_mode(0o600))?;
+    file.write_all(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_accounts_folder_and_files_are_for_the_user_only() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("share");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, PermissionsExt::from_mode(0o755)).unwrap();
+        let folder = shared.join("conflux");
+        make_private(&folder).unwrap();
+        assert_eq!(mode(&folder), 0o700);
+        for (before, after) in [(0o755, 0o700), (0o555, 0o500), (0o700, 0o700)] {
+            std::fs::set_permissions(&folder, PermissionsExt::from_mode(before)).unwrap();
+            make_private(&folder).unwrap();
+            assert_eq!(mode(&folder), after);
+        }
+        assert_eq!(mode(&shared), 0o755);
+
+        let file = folder.join("account-context.json");
+        write_private(&file, b"new").unwrap();
+        assert_eq!(mode(&file), 0o600);
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
+        write_private(&file, b"{}").unwrap();
+        assert_eq!(mode(&file), 0o600);
+        assert_eq!(std::fs::read(&file).unwrap(), b"{}");
+    }
 }

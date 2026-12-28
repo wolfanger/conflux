@@ -501,7 +501,8 @@ fn profile_config(config: browser::Config, context: TeamsContext) -> browser::Co
 /// signed in as, by its user principal name, which Microsoft's sign-in matches and which can
 /// differ from the mail address; until the first sign-in the email typed at the first start, so
 /// Microsoft does not ask for it again. A cache that knows its user has signed in, perhaps as
-/// another account, so the typed email no longer names it.
+/// another account, so the typed email no longer names it. It is part of the start URL on the
+/// browser's command line, which the computer's other users can see while the browser runs.
 fn login_hint(meta: &impl Fn(&str) -> Option<String>, typed_email: &TypedEmail) -> Option<String> {
     meta(META_UPN)
         .or_else(|| meta(META_EMAIL))

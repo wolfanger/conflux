@@ -111,10 +111,10 @@ impl AccountContext {
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            crate::paths::make_private(parent)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)
+        crate::paths::write_private(path, &bytes)
     }
 
     /// Empties a typed email in the file and keeps the rest: once a sign-in has finished that
