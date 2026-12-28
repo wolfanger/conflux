@@ -24,7 +24,9 @@ use crate::i18n::{gettext, gettext_noop, tr};
 const IMAGE_MAX: (i32, i32) = (360, 270);
 /// Pictures whose size the message does not say.
 const IMAGE_DEFAULT: (i32, i32) = (320, 180);
-const FILE_CARD_WIDTH: i32 = 280;
+/// The least width of a file card, and of a picture that would be wider: with the avatar beside
+/// it, it fits a window of 360 px.
+const LEAST_WIDTH: i32 = 256;
 /// A link of a kind that is not opened (`open_link`); own text.
 fn link_refused() -> String {
     gettext("This link can't be opened")
@@ -495,7 +497,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
     let card_box = gtk::Box::builder()
         .spacing(2)
         .halign(gtk::Align::Start)
-        .width_request(FILE_CARD_WIDTH)
+        .width_request(LEAST_WIDTH)
         .css_classes(["card", "file-card"])
         .build();
     let more = link_menu(
@@ -524,6 +526,81 @@ fn shown_size(image: &ImageRef) -> (i32, i32) {
         ((width as f64 * scale).round() as i32).max(1),
         ((height as f64 * scale).round() as i32).max(1),
     )
+}
+
+/// Gives its child the size a picture shows at, less where there is no room for its width.
+mod picture_layout {
+    use std::cell::Cell;
+
+    use gtk::glib;
+    use gtk::prelude::*;
+    use gtk::subclass::prelude::*;
+
+    #[derive(Default)]
+    pub struct PictureLayout {
+        pub size: Cell<(i32, i32)>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for PictureLayout {
+        const NAME: &'static str = "ConfluxPictureLayout";
+        type Type = super::PictureLayout;
+        type ParentType = gtk::LayoutManager;
+    }
+
+    impl ObjectImpl for PictureLayout {}
+
+    impl LayoutManagerImpl for PictureLayout {
+        fn request_mode(&self, _: &gtk::Widget) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(
+            &self,
+            _: &gtk::Widget,
+            orientation: gtk::Orientation,
+            for_size: i32,
+        ) -> (i32, i32, i32, i32) {
+            let (width, height) = self.size.get();
+            let least = width.min(super::LEAST_WIDTH);
+            if orientation == gtk::Orientation::Horizontal {
+                return (least, width, -1, -1);
+            }
+            let at = |available| super::scaled_height((width, height), available);
+            // For any width: the height at the least one is enough.
+            let min = at(if for_size < 0 { least } else { for_size });
+            (min, at(for_size), -1, -1)
+        }
+
+        fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = widget.first_child() {
+                child.allocate(width, height, baseline, None);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct PictureLayout(ObjectSubclass<picture_layout::PictureLayout>)
+        @extends gtk::LayoutManager;
+}
+
+impl PictureLayout {
+    fn new(width: i32, height: i32) -> Self {
+        use gtk::subclass::prelude::ObjectSubclassIsExt;
+        let layout: Self = glib::Object::new();
+        layout.imp().size.set((width, height));
+        layout
+    }
+}
+
+/// The height of a picture of this size when only `available` px (-1: any) are there for its width.
+fn scaled_height((width, height): (i32, i32), available: i32) -> i32 {
+    if (0..width).contains(&available) {
+        (f64::from(height) * f64::from(available) / f64::from(width)).round() as i32
+    } else {
+        height
+    }
 }
 
 /// The demo's pictures: a made-up whiteboard, drawn once into the temp folder.
@@ -715,8 +792,6 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
         .valign(gtk::Align::Center)
         .build();
     let stack = gtk::Stack::builder()
-        .width_request(width)
-        .height_request(height)
         .css_classes(["message-image"])
         .overflow(gtk::Overflow::Hidden)
         .build();
@@ -726,8 +801,11 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
         stack.update_property(&[gtk::accessible::Property::Label(alt)]);
         stack.set_tooltip_text(Some(alt));
     }
+    // The size is kept while the picture loads; in a narrow window it shrinks in proportion.
+    let frame = adw::Bin::builder().child(&stack).build();
+    frame.set_layout_manager(Some(PictureLayout::new(width, height)));
     let button = gtk::Button::builder()
-        .child(&stack)
+        .child(&frame)
         .halign(gtk::Align::Start)
         .css_classes(["flat", "image-button"])
         .sensitive(false)
@@ -1167,4 +1245,18 @@ pub(super) fn library_file_row(
         &card.open_url,
         download,
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_shrinks_in_proportion_and_never_grows() {
+        assert_eq!(scaled_height((360, 270), -1), 270);
+        assert_eq!(scaled_height((360, 270), 360), 270);
+        assert_eq!(scaled_height((360, 270), 900), 270);
+        assert_eq!(scaled_height((360, 270), 256), 192);
+        assert_eq!(scaled_height((360, 203), 180), 102);
+    }
 }

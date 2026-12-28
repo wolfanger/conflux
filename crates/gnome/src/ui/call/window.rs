@@ -169,16 +169,29 @@ pub(super) fn sized(child: &gtk::Widget, width: i32, height: i32) -> adw::Clamp 
     )
 }
 
-/// Sizes of a tile's picture area and avatar for how many people the stage holds.
-fn tile_size(count: usize, content: bool) -> (i32, i32, i32) {
+/// Sizes of a tile's picture area and avatar for how many people the stage holds. `tight`: the
+/// window has no room for a large one.
+fn tile_size(count: usize, content: bool, tight: bool) -> (i32, i32, i32) {
     match (content, count) {
         (true, _) => (160, 90, 48),
+        (false, 0..=2) if tight => (288, 162, 96),
         (false, 0 | 1) => (480, 270, 128),
         (false, 2) => (320, 180, 96),
         // Two rows of two still fit the stage of the default window.
         (false, 3..=4) => (272, 153, 88),
         (false, _) => (240, 135, 72),
     }
+}
+
+const LEAST_WINDOW_WIDTH: i32 = 360;
+
+/// Holds in a window up to this many pixels wide.
+fn up_to(width: i32) -> adw::BreakpointCondition {
+    adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        f64::from(width),
+        adw::LengthUnit::Px,
+    )
 }
 
 /// What the More menu shows: it is built again only when this changes.
@@ -303,7 +316,12 @@ pub struct CallWindow {
     whiteboard_label: gtk::Label,
     whiteboard_open: gtk::Button,
     tiles: RefCell<Vec<(Tile, TileWidgets)>>,
-    tiles_content: Cell<bool>,
+    tile_size: Cell<(i32, i32, i32)>,
+    /// The call beside the panel does not fit: the panel covers it.
+    narrow: adw::Breakpoint,
+    /// Nor do large tiles fit the window: they are smaller.
+    tight: adw::Breakpoint,
+    is_tight: Cell<bool>,
     video: Arc<VideoHub>,
     sent_wants: RefCell<Vec<VideoWant>>,
     self_view: gtk::Picture,
@@ -399,7 +417,7 @@ impl CallWindow {
             .icon_name(crate::APP_ID)
             .default_width(760)
             .default_height(580)
-            .width_request(360)
+            .width_request(LEAST_WINDOW_WIDTH)
             .height_request(400)
             .build();
         window.add_css_class("call-window");
@@ -933,18 +951,19 @@ impl CallWindow {
             panel_header.pack_start(&back);
         }
         stack.add_named(&chat_split, Some("call"));
-        // In a narrow window the chat covers the call instead of squeezing it.
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxWidth,
-            720.0,
-            adw::LengthUnit::Sp,
-        ));
-        narrow.add_setter(&chat_split, "collapsed", Some(&true.to_value()));
+        // In a narrow window the chat covers the call instead of squeezing it. `fit_width` sets
+        // how narrow; the last breakpoint that holds counts.
+        let [narrow, tight] = [(); 2].map(|()| {
+            let breakpoint = adw::Breakpoint::new(up_to(0));
+            breakpoint.add_setter(&chat_split, "collapsed", Some(&true.to_value()));
+            breakpoint
+        });
         stack.add_named(&end_view, Some("ended"));
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&stack));
         window.set_content(Some(&toasts));
-        window.add_breakpoint(narrow);
+        window.add_breakpoint(narrow.clone());
+        window.add_breakpoint(tight.clone());
 
         let CallHandle {
             commands,
@@ -966,7 +985,10 @@ impl CallWindow {
             whiteboard_label,
             whiteboard_open,
             tiles: RefCell::default(),
-            tiles_content: Cell::new(false),
+            tile_size: Cell::default(),
+            narrow,
+            tight,
+            is_tight: Cell::new(false),
             video,
             sent_wants: RefCell::default(),
             self_view,
@@ -1033,6 +1055,7 @@ impl CallWindow {
         });
         this.add_actions();
         this.window.insert_action_group("call", Some(&this.actions));
+        this.follow_width();
         push_to_talk::connect(&this.window, this.calls.clone());
         let weak = Rc::downgrade(&this);
         this.chat_button.connect_active_notify(move |button| {
@@ -2260,6 +2283,77 @@ impl CallWindow {
         alert.present(Some(&self.window));
     }
 
+    /// Measures before every layout how much room the call and the panel need: names, files in
+    /// the chat, the text size and the language change it.
+    fn follow_width(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.window.connect_realize(move |window| {
+            let (weak, Some(clock)) = (weak.clone(), window.frame_clock()) else {
+                return;
+            };
+            clock.connect_before_paint(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.fit_width();
+                }
+            });
+        });
+        let weak = Rc::downgrade(self);
+        self.tight.connect_apply(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.is_tight.set(true);
+                this.refresh_people();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.tight.connect_unapply(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.is_tight.set(false);
+                this.refresh_people();
+            }
+        });
+    }
+
+    fn fit_width(&self) {
+        let least = |widget: &gtk::Widget| widget.measure(gtk::Orientation::Horizontal, -1).0;
+        let count = self.tiles.borrow().len();
+        let content = self.model.borrow().content_on_stage();
+        // The people with large tiles, where there is room for them, and with small ones.
+        let people = least(self.scroller.upcast_ref());
+        let [large, small] = [false, true].map(|tight| match count {
+            0 => people,
+            _ => people - self.tile_size.get().0 + tile_size(count, content, tight).0,
+        });
+        // What the bars around the people need shows only when it is more than the people do.
+        let call = self.chat_split.content().map_or(0, |call| least(&call));
+        let bars = if call > people { call } else { 0 };
+        let panel = adw::LengthUnit::Sp.to_px(
+            self.chat_split.min_sidebar_width(),
+            Some(&self.window.settings()),
+        );
+        let panel = least(self.panel_stack.upcast_ref()).max(panel.ceil() as i32);
+        for (breakpoint, needed) in [
+            (&self.narrow, large.max(bars) + panel),
+            (&self.tight, large),
+        ] {
+            let condition = up_to(needed - 1);
+            if breakpoint.condition().map(|old| old.to_str()) != Some(condition.to_str()) {
+                breakpoint.set_condition(Some(&condition));
+            }
+        }
+        // Larger text or longer words need more than a phone's width. The window's width includes
+        // the frame it draws where nothing draws shadows.
+        let frame = self
+            .window
+            .compute_bounds(&self.window)
+            .map_or(0, |bounds| {
+                bounds.width().ceil() as i32 - self.window.width()
+            });
+        let width = (small.max(bars).max(panel) + frame).max(LEAST_WINDOW_WIDTH);
+        if self.window.width_request() != width {
+            self.window.set_width_request(width);
+        }
+    }
+
     fn refresh_people(&self) {
         let model = self.model.borrow();
         self.mute_everyone.set_visible(model.can_mute_everyone());
@@ -2269,7 +2363,8 @@ impl CallWindow {
             .set_visible(model.info.is_group_room() && tiles.is_empty());
         drop(model);
         let mut shown = self.tiles.borrow_mut();
-        let same_people = self.tiles_content.get() == content
+        let size = tile_size(tiles.len(), content, self.is_tight.get());
+        let same_people = self.tile_size.get() == size
             && shown.len() == tiles.len()
             && shown
                 .iter()
@@ -2289,13 +2384,12 @@ impl CallWindow {
             while let Some(child) = self.people.first_child() {
                 self.people.remove(&child);
             }
-            let size = tile_size(tiles.len(), content);
             // As many columns as people, up to four (a strip of up to six under a shared
             // screen), so a single person sits in the middle.
             let columns = if content { 6 } else { 4 };
             self.people
                 .set_max_children_per_line(tiles.len().clamp(1, columns) as u32);
-            self.tiles_content.set(content);
+            self.tile_size.set(size);
             *shown = tiles
                 .into_iter()
                 .map(|tile| {

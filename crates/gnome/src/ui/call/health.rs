@@ -212,6 +212,7 @@ pub struct HealthView {
     pub banner: gtk::Box,
     banner_text: gtk::Label,
     banner_action: gtk::Button,
+    banner_action_text: gtk::Label,
 }
 
 fn value_row(group: &adw::PreferencesGroup, title: &str) -> gtk::Label {
@@ -299,8 +300,15 @@ impl HealthView {
             .hexpand(true)
             .build();
         banner.append(&banner_text);
-        let banner_action = gtk::Button::builder()
+        // Wraps in a narrow window, as the text beside it.
+        let banner_action_text = gtk::Label::builder()
             .label(turn_off_incoming())
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .build();
+        let banner_action = gtk::Button::builder()
+            .child(&banner_action_text)
+            .css_classes(["text-button"])
             .valign(gtk::Align::Center)
             .action_name("call.incoming-video")
             .action_target(&false.to_variant())
@@ -325,6 +333,7 @@ impl HealthView {
             banner,
             banner_text,
             banner_action,
+            banner_action_text,
         }
     }
 
@@ -336,7 +345,7 @@ impl HealthView {
             let cpu = banner == HealthBanner::Cpu;
             self.banner_text
                 .set_label(&if cpu { cpu_banner() } else { network_banner() });
-            self.banner_action.set_label(&if cpu {
+            self.banner_action_text.set_label(&if cpu {
                 turn_off_effects()
             } else {
                 turn_off_incoming()
