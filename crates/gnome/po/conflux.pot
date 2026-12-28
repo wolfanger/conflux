@@ -1,0 +1,3537 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the conflux package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: conflux 0.1.0\n"
+"Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
+"POT-Creation-Date: 2026-12-28 16:04+0100\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: data/io.github.wolfanger.Conflux.desktop:2
+#: data/io.github.wolfanger.Conflux.metainfo.xml:6
+msgid "Conflux"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.desktop:3
+#: data/io.github.wolfanger.Conflux.metainfo.xml:7
+msgid "An unofficial Microsoft Teams client"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.desktop:9
+msgid "Teams;Microsoft;Chat;Channels;Office;"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:9
+msgid ""
+"Many voices. One workspace. Conflux brings Microsoft Teams chats and channel "
+"posts to the GNOME desktop in a native app built with Rust, GTK 4 and "
+"libadwaita. It starts from a local cache, syncs live, and shows desktop "
+"notifications."
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:14
+msgid ""
+"Conflux is an independent community project and is not affiliated with, "
+"endorsed by, or sponsored by Microsoft. Microsoft Teams is a trademark of "
+"the Microsoft group of companies."
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:18
+msgid "Built on the Teams backend of Rusty Teams."
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:49
+msgid "A group chat with formatting, a file and reactions"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:53
+msgid "A reply with a quote, in the dark style"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:57
+msgid "A meeting with live captions, a raised hand and a reaction"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:61
+msgid "The calendar with the week's meetings and a Join button"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:65
+msgid "A team channel with posts and replies"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:69
+msgid "The files library of a team channel"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:76
+msgid "The first Conflux release, based on Rusty Teams 0.10.0."
+msgstr ""
+
+#: src/application.rs:109
+msgid "_Mark All as Read"
+msgstr ""
+
+#: src/application.rs:117
+msgid "Simulate Incoming Call"
+msgstr ""
+
+#: src/application.rs:120
+msgid "Demo"
+msgstr ""
+
+#: src/application.rs:125
+msgid "_Join With a Meeting ID…"
+msgstr ""
+
+#: src/application.rs:132
+msgid "_Preferences"
+msgstr ""
+
+#: src/application.rs:136
+msgid "_Keyboard Shortcuts"
+msgstr ""
+
+#: src/application.rs:140
+#, rust-format
+msgid "_About {app}"
+msgstr ""
+
+#: src/application.rs:145
+msgid "_Quit"
+msgstr ""
+
+#: src/application.rs:397
+#, rust-format
+msgid "Something went wrong: {file} not saved"
+msgstr ""
+
+#: src/application.rs:412
+msgid "no backend"
+msgstr ""
+
+#: src/application.rs:424
+#, rust-format
+msgid "Could not switch: {error}"
+msgstr ""
+
+#: src/application.rs:491
+msgid "your personal account"
+msgstr ""
+
+#: src/application.rs:541
+msgid "Leave the call to switch accounts"
+msgstr ""
+
+#: src/application.rs:550
+msgid "another account"
+msgstr ""
+
+#: src/application.rs:570
+msgid "Leave the call to switch organizations"
+msgstr ""
+
+#: src/application.rs:573
+msgid "Answer or decline the call to switch organizations"
+msgstr ""
+
+#: src/application.rs:584
+msgid "Could Not Start"
+msgstr ""
+
+#: src/application.rs:586
+#, rust-format
+msgid ""
+"The message cache could not be opened.\n"
+"\n"
+"{detail}"
+msgstr ""
+
+#: src/application.rs:618
+#, rust-format
+msgid "Quit {app}?"
+msgstr ""
+
+#: src/application.rs:619
+msgid "You are still in a call. Quitting hangs up."
+msgstr ""
+
+#: src/application.rs:622 src/ui/calendar/forward.rs:45
+#: src/ui/calendar/new_meeting.rs:38 src/ui/call/join.rs:374
+#: src/ui/call/join.rs:604 src/ui/call/window.rs:2195
+#: src/ui/call/window.rs:2657 src/ui/composer.rs:306 src/ui/composer.rs:1064
+#: src/ui/conversation.rs:144 src/ui/forward.rs:422 src/ui/library.rs:450
+#: src/ui/out_of_office.rs:226 src/ui/recap.rs:546 src/ui/status.rs:532
+msgid "Cancel"
+msgstr ""
+
+#: src/application.rs:623
+msgid "Hang Up and Quit"
+msgstr ""
+
+#: src/application.rs:872
+msgid "© 2026 wolfanger and Conflux contributors"
+msgstr ""
+
+#: src/application.rs:874
+msgid ""
+"An unofficial Microsoft Teams client.\n"
+"\n"
+"Conflux is an independent community project and is not affiliated with, "
+"endorsed by, or sponsored by Microsoft. Microsoft Teams is a trademark of "
+"the Microsoft group of companies."
+msgstr ""
+
+#. Translators: your name (and email), one translator per line; the About dialog lists them.
+#: src/application.rs:879
+msgid "translator-credits"
+msgstr ""
+
+#: src/application.rs:884
+msgid "Based on"
+msgstr ""
+
+#: src/application.rs:888
+#, rust-format
+msgid "{project} by Daniel Däschle and contributors"
+msgstr ""
+
+#: src/backend/calendar.rs:17
+msgid "We couldn't load your calendar."
+msgstr ""
+
+#: src/backend/calendar.rs:21
+msgid "Could not send your response"
+msgstr ""
+
+#: src/backend/calendar.rs:25
+msgid "Could not delete the meeting"
+msgstr ""
+
+#: src/backend/calendar.rs:29 src/calls/meeting.rs:37
+msgid "Could not start the meeting"
+msgstr ""
+
+#: src/backend/calendar.rs:33 src/backend/mod.rs:546 src/calls/meeting.rs:33
+msgid "Not connected to Teams yet"
+msgstr ""
+
+#: src/backend/calendar.rs:184 src/backend/calendar.rs:211
+msgid "The request was cancelled."
+msgstr ""
+
+#: src/backend/calendar.rs:625
+#, rust-format
+msgid "No email address found for {name}."
+msgstr ""
+
+#: src/backend/demo.rs:586
+msgid "the message is gone"
+msgstr ""
+
+#: src/backend/library.rs:22
+msgid "The request stopped"
+msgstr ""
+
+#: src/backend/library.rs:166
+msgid "Files over 250 MB can't be uploaded here yet; use Open in Browser"
+msgstr ""
+
+#: src/backend/live.rs:1353 src/backend/live.rs:1375
+#: src/backend/personal.rs:303 src/backend/personal.rs:311
+#, rust-format
+msgid "Not done: {reason}"
+msgstr ""
+
+#: src/backend/live.rs:1395 src/backend/personal.rs:38
+msgid "not connected to Teams yet"
+msgstr ""
+
+#: src/backend/live.rs:1547 src/backend/personal.rs:532
+msgid "Status"
+msgstr ""
+
+#: src/backend/live.rs:1554 src/backend/personal.rs:534
+msgid "Status message"
+msgstr ""
+
+#: src/backend/live.rs:1720 src/backend/personal.rs:58
+msgid "Could not edit the message"
+msgstr ""
+
+#: src/backend/live.rs:1724
+msgid "Could not save the setting"
+msgstr ""
+
+#: src/backend/live.rs:1735 src/backend/personal.rs:62
+msgid "Could not delete the message"
+msgstr ""
+
+#: src/backend/live.rs:1739 src/backend/personal.rs:66
+msgid "Could not restore the message"
+msgstr ""
+
+#: src/backend/live.rs:1833
+msgid "the upload has no id"
+msgstr ""
+
+#: src/backend/mod.rs:347
+msgid "Mark all as read failed"
+msgstr ""
+
+#: src/backend/mod.rs:755 src/backend/personal.rs:54 src/ui/call/model.rs:120
+msgid "Could not send the reaction"
+msgstr ""
+
+#: src/backend/mod.rs:808 src/typing.rs:97 src/ui/activity.rs:67
+#: src/ui/call/captions.rs:45 src/ui/call/model.rs:660 src/ui/call/model.rs:851
+#: src/ui/call/window.rs:3021 src/ui/rows.rs:319
+msgid "Someone"
+msgstr ""
+
+#: src/backend/mod.rs:811
+msgid "Sent a message"
+msgstr ""
+
+#: src/backend/mod.rs:831
+#, rust-format
+msgid "{sender}: {text}"
+msgstr ""
+
+#: src/backend/mod.rs:855
+#, rust-format
+msgid "{sender} mentioned you in {team} > {channel}"
+msgstr ""
+
+#: src/backend/out_of_office.rs:13
+msgid "Automatic replies could not be read"
+msgstr ""
+
+#: src/backend/out_of_office.rs:17
+msgid "Automatic replies were not saved"
+msgstr ""
+
+#: src/backend/personal.rs:42
+msgid "files cannot be sent from a personal account yet"
+msgstr ""
+
+#: src/backend/personal.rs:46
+msgid "a personal account only sends chat messages"
+msgstr ""
+
+#: src/backend/personal.rs:50
+msgid "a personal account cannot forward messages yet"
+msgstr ""
+
+#: src/backend/personal.rs:406
+msgid "a personal account cannot start new chats yet"
+msgstr ""
+
+#: src/backend/personal.rs:602
+msgid "Me"
+msgstr ""
+
+#: src/backend/recap.rs:18
+msgid "The request did not finish"
+msgstr ""
+
+#: src/backend/recap.rs:146
+msgid "Another download is saving this file"
+msgstr ""
+
+#: src/calendar.rs:35
+msgid "(No title)"
+msgstr ""
+
+#: src/calendar.rs:39
+msgid "All day"
+msgstr ""
+
+#: src/calendar.rs:67
+msgid "Day"
+msgstr ""
+
+#: src/calendar.rs:68
+msgid "Work week"
+msgstr ""
+
+#: src/calendar.rs:69
+msgid "Week"
+msgstr ""
+
+#: src/calendar.rs:70
+msgid "Month"
+msgstr ""
+
+#: src/calendar.rs:90
+msgid "Go to previous day"
+msgstr ""
+
+#: src/calendar.rs:91
+msgid "Go to previous week"
+msgstr ""
+
+#: src/calendar.rs:92
+msgid "Go to previous month"
+msgstr ""
+
+#: src/calendar.rs:98
+msgid "Go to next day"
+msgstr ""
+
+#: src/calendar.rs:99
+msgid "Go to next week"
+msgstr ""
+
+#: src/calendar.rs:100
+msgid "Go to next month"
+msgstr ""
+
+#: src/calendar.rs:497
+msgid "Forward meeting"
+msgstr ""
+
+#: src/calendar.rs:501
+msgid "Forward series"
+msgstr ""
+
+#: src/calendar.rs:505
+msgid "Add a note (optional)"
+msgstr ""
+
+#: src/calendar.rs:509
+msgid "Add at least one person."
+msgstr ""
+
+#: src/calendar.rs:527
+msgid "Forward Occurrence"
+msgstr ""
+
+#: src/calendar.rs:528
+msgid "Forward Series"
+msgstr ""
+
+#: src/calendar.rs:531 src/ui/calendar/forward.rs:47 src/ui/forward.rs:43
+msgid "Forward"
+msgstr ""
+
+#: src/calendar.rs:551
+#, rust-format
+msgid "Canceled: {subject}"
+msgstr ""
+
+#: src/calendar.rs:589 src/calendar.rs:591
+#, rust-format
+msgid "{date} · All day"
+msgstr ""
+
+#: src/calendar.rs:612 src/ui/calendar/event.rs:224
+msgid "Organizer"
+msgstr ""
+
+#: src/calendar.rs:613
+msgid "Accepted"
+msgstr ""
+
+#: src/calendar.rs:614 src/calendar.rs:634 src/ui/calendar/event.rs:165
+msgid "Tentative"
+msgstr ""
+
+#: src/calendar.rs:615
+msgid "Declined"
+msgstr ""
+
+#: src/calendar.rs:616
+msgid "Didn't respond"
+msgstr ""
+
+#: src/calendar.rs:623
+msgid "Does not repeat"
+msgstr ""
+
+#: src/calendar.rs:624
+msgid "Daily"
+msgstr ""
+
+#: src/calendar.rs:625
+msgid "Weekdays"
+msgstr ""
+
+#: src/calendar.rs:626
+msgid "Weekly"
+msgstr ""
+
+#: src/calendar.rs:632
+msgid "Free"
+msgstr ""
+
+#: src/calendar.rs:633
+msgid "Working elsewhere"
+msgstr ""
+
+#: src/calendar.rs:635 src/status.rs:84 src/status.rs:118 src/status.rs:233
+msgid "Busy"
+msgstr ""
+
+#: src/calendar.rs:636 src/status.rs:121 src/status.rs:167 src/status.rs:231
+msgid "Out of office"
+msgstr ""
+
+#: src/calendar.rs:663 src/format.rs:44 src/status.rs:289 src/status.rs:330
+#: src/ui/calendar/mod.rs:162
+msgid "Today"
+msgstr ""
+
+#: src/calendar.rs:665
+msgid "Tomorrow"
+msgstr ""
+
+#: src/calendar.rs:779
+msgid "Add a title."
+msgstr ""
+
+#: src/calendar.rs:789 src/out_of_office.rs:26
+msgid "That start time does not exist."
+msgstr ""
+
+#: src/calendar.rs:790 src/out_of_office.rs:27
+msgid "That end time does not exist."
+msgstr ""
+
+#: src/calendar.rs:792 src/out_of_office.rs:25
+msgid "The end must be after the start."
+msgstr ""
+
+#: src/calendar.rs:824 src/recap.rs:107
+#, rust-format
+msgid "{minutes} min"
+msgstr ""
+
+#: src/calendar.rs:826 src/calendar.rs:828 src/recap.rs:108
+#, rust-format
+msgid "{hours} h"
+msgstr ""
+
+#: src/calendar.rs:869
+#, rust-format
+msgid "{clock} - started"
+msgstr ""
+
+#: src/calendar.rs:871
+#, rust-format
+msgid "{clock} - starting now"
+msgstr ""
+
+#: src/calendar.rs:873
+#, rust-format
+msgid "{clock} - starts in {minutes} min"
+msgid_plural "{clock} - starts in {minutes} min"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/calls/effects.rs:31
+msgid "Low"
+msgstr ""
+
+#: src/calls/effects.rs:32
+msgid "Medium"
+msgstr ""
+
+#: src/calls/effects.rs:33
+msgid "High"
+msgstr ""
+
+#: src/calls/effects.rs:36 src/calls/ringer.rs:23
+msgid "None"
+msgstr ""
+
+#: src/calls/effects.rs:40
+msgid "Blur"
+msgstr ""
+
+#: src/calls/effects.rs:44
+msgid "Pick a JPG or PNG picture"
+msgstr ""
+
+#: src/calls/effects.rs:255
+msgid "Picture"
+msgstr ""
+
+#: src/calls/launcher.rs:33
+msgid ""
+"Could not reach the Teams calling service. Check your connection and try "
+"again."
+msgstr ""
+
+#: src/calls/launcher.rs:39
+msgid ""
+"Microsoft asks you to sign in again before you can use calls and meetings."
+msgstr ""
+
+#: src/calls/meeting.rs:16 src/ui/recap.rs:76
+msgid "Meeting"
+msgstr ""
+
+#: src/calls/meeting.rs:20
+msgid "Could not find that meeting"
+msgstr ""
+
+#: src/calls/meeting.rs:24
+msgid "Enter the meeting ID from the invitation."
+msgstr ""
+
+#: src/calls/meeting.rs:28
+msgid "This meeting cannot be joined"
+msgstr ""
+
+#: src/calls/mod.rs:25
+msgid "Test call"
+msgstr ""
+
+#: src/calls/mod.rs:29
+msgid "Teams echo"
+msgstr ""
+
+#: src/calls/mod.rs:511
+msgid "Default device"
+msgstr ""
+
+#: src/calls/mod.rs:512
+msgid "Default camera"
+msgstr ""
+
+#: src/calls/mod.rs:520
+msgid "Entire screen"
+msgstr ""
+
+#: src/calls/mod.rs:521
+msgid "Window"
+msgstr ""
+
+#: src/calls/ringer.rs:15
+msgid "Secondary ringer"
+msgstr ""
+
+#: src/calls/ringer.rs:19
+msgid "Also rings here when someone calls you"
+msgstr ""
+
+#: src/calls/ringer.rs:116
+#, rust-format
+msgid "{name} (not connected)"
+msgstr ""
+
+#: src/files.rs:82
+#, rust-format
+msgid "{size} B"
+msgstr ""
+
+#: src/files.rs:84
+#, rust-format
+msgid "{size} KB"
+msgstr ""
+
+#: src/files.rs:87
+#, rust-format
+msgid "{size} MB"
+msgstr ""
+
+#: src/files.rs:108
+msgid "Word document"
+msgstr ""
+
+#: src/files.rs:109
+msgid "Excel spreadsheet"
+msgstr ""
+
+#: src/files.rs:110
+msgid "PowerPoint"
+msgstr ""
+
+#: src/files.rs:111
+msgid "PDF document"
+msgstr ""
+
+#: src/files.rs:112
+msgid "Image"
+msgstr ""
+
+#: src/files.rs:113 src/ui/preferences.rs:598
+msgid "Video"
+msgstr ""
+
+#: src/files.rs:114
+msgid "Archive"
+msgstr ""
+
+#: src/files.rs:115
+msgid "Loop component"
+msgstr ""
+
+#: src/files.rs:116
+msgid "File"
+msgstr ""
+
+#: src/files.rs:459 src/status.rs:290 src/status.rs:331
+msgid "This week"
+msgstr ""
+
+#: src/files.rs:461
+msgid "Earlier"
+msgstr ""
+
+#: src/files.rs:492
+msgid "Enter a name"
+msgstr ""
+
+#: src/files.rs:495
+msgid "A name can't contain \" * : < > ? / \\ |"
+msgstr ""
+
+#: src/files.rs:498
+msgid "A name can't start or end with a space"
+msgstr ""
+
+#: src/files.rs:501
+msgid "A name can't end with a period"
+msgstr ""
+
+#: src/files.rs:518
+msgid "SharePoint doesn't allow this name"
+msgstr ""
+
+#: src/files.rs:525
+#, rust-format
+msgid "{count} item"
+msgid_plural "{count} items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/files.rs:552
+#, rust-format
+msgid "{time} by {name}"
+msgstr ""
+
+#: src/format.rs:13 src/format.rs:45
+msgid "Yesterday"
+msgstr ""
+
+#: src/format.rs:34
+#, rust-format
+msgid "Yesterday {clock}"
+msgstr ""
+
+#: src/orgs.rs:18
+msgid "There was a problem with this organization. Switch to learn more."
+msgstr ""
+
+#: src/orgs.rs:26
+msgid ""
+"New messages from this organization are not counted. Your organization's "
+"network blocks them. Switch to see new messages."
+msgstr ""
+
+#: src/orgs.rs:144
+#, rust-format
+msgid "{name} (Guest)"
+msgstr ""
+
+#: src/orgs.rs:154
+#, rust-format
+msgid "Back to {name}"
+msgstr ""
+
+#: src/out_of_office.rs:28
+msgid "The end must be in the future."
+msgstr ""
+
+#: src/out_of_office.rs:30
+msgid "Add a reply to turn on automatic replies."
+msgstr ""
+
+#: src/out_of_office.rs:32
+msgid "Add a reply for people outside your organization."
+msgstr ""
+
+#: src/out_of_office.rs:47
+msgid "Only My Contacts"
+msgstr ""
+
+#: src/out_of_office.rs:48
+msgid "All External Senders"
+msgstr ""
+
+#: src/recap.rs:15
+msgid "Recap"
+msgstr ""
+
+#: src/recap.rs:20
+msgid "View Recap"
+msgstr ""
+
+#: src/recap.rs:24
+msgid "No transcript for this recording."
+msgstr ""
+
+#: src/recap.rs:28
+msgid "No lines match."
+msgstr ""
+
+#: src/recap.rs:32
+msgid "No attendees recorded."
+msgstr ""
+
+#: src/recap.rs:36
+msgid "Attendance reports are turned off for your organization."
+msgstr ""
+
+#: src/recap.rs:40
+msgid "Attendance could not be loaded."
+msgstr ""
+
+#: src/recap.rs:44
+msgid "Delete This Recording for Everyone?"
+msgstr ""
+
+#: src/recap.rs:48 src/ui/call/window.rs:838
+msgid "Search transcript"
+msgstr ""
+
+#: src/recap.rs:52
+msgid "Audio only"
+msgstr ""
+
+#: src/recap.rs:76
+msgid "Expires today"
+msgstr ""
+
+#: src/recap.rs:78
+#, rust-format
+msgid "Expires in {days} day"
+msgid_plural "Expires in {days} days"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/recap.rs:106
+msgid "< 1 min"
+msgstr ""
+
+#: src/recap.rs:109
+#, rust-format
+msgid "{hours} h {minutes} min"
+msgstr ""
+
+#: src/recap.rs:229
+#, rust-format
+msgid "{label} - {percent}%"
+msgstr ""
+
+#: src/recap.rs:231
+#, rust-format
+msgid "{label} - Saved"
+msgstr ""
+
+#: src/recap.rs:232
+#, rust-format
+msgid "{label} - Failed, click to retry"
+msgstr ""
+
+#: src/recap.rs:246
+msgid "Meeting recording"
+msgstr ""
+
+#: src/status.rs:74
+msgid "Appear away"
+msgstr ""
+
+#: src/status.rs:75
+msgid "Appear offline"
+msgstr ""
+
+#: src/status.rs:83 src/status.rs:117 src/status.rs:232
+msgid "Available"
+msgstr ""
+
+#: src/status.rs:85 src/status.rs:119 src/status.rs:234
+msgid "Do not disturb"
+msgstr ""
+
+#: src/status.rs:86 src/status.rs:235
+msgid "Be right back"
+msgstr ""
+
+#: src/status.rs:87 src/status.rs:120 src/status.rs:236
+msgid "Away"
+msgstr ""
+
+#: src/status.rs:88 src/status.rs:122 src/status.rs:237
+msgid "Offline"
+msgstr ""
+
+#: src/status.rs:164 src/status.rs:226
+msgid "In a call"
+msgstr ""
+
+#: src/status.rs:165 src/status.rs:228
+msgid "In a meeting"
+msgstr ""
+
+#: src/status.rs:166 src/status.rs:230
+msgid "Presenting"
+msgstr ""
+
+#: src/status.rs:238
+msgid "Set status"
+msgstr ""
+
+#: src/status.rs:255
+#, rust-format
+msgid "until {clock}"
+msgstr ""
+
+#: src/status.rs:258
+#, rust-format
+msgid "until {day} {clock}"
+msgstr ""
+
+#: src/status.rs:286
+msgid "30 minutes"
+msgstr ""
+
+#: src/status.rs:287 src/status.rs:328
+msgid "1 hour"
+msgstr ""
+
+#: src/status.rs:288
+msgid "2 hours"
+msgstr ""
+
+#: src/status.rs:327
+msgid "Never"
+msgstr ""
+
+#: src/status.rs:329
+msgid "4 hours"
+msgstr ""
+
+#: src/tray.rs:70 src/ui/status.rs:422
+#, rust-format
+msgid "{status} · {until}"
+msgstr ""
+
+#: src/tray.rs:143 src/ui/conversation.rs:1135
+msgid "Open"
+msgstr ""
+
+#: src/tray.rs:148 src/ui/preferences.rs:352 src/ui/preferences.rs:357
+msgid "Notifications"
+msgstr ""
+
+#: src/tray.rs:150 src/ui/shortcuts.rs:18
+msgid "Quit"
+msgstr ""
+
+#: src/tray.rs:190 src/ui/recap.rs:725 src/ui/status.rs:52
+msgid "Duration"
+msgstr ""
+
+#: src/tray.rs:197 src/ui/status.rs:203
+msgid "Reset Status"
+msgstr ""
+
+#: src/typing.rs:125
+#, rust-format
+msgid "{name} is typing…"
+msgstr ""
+
+#: src/typing.rs:127
+#, rust-format
+msgid "{count} person is typing…"
+msgid_plural "{count} people are typing…"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/activity.rs:73
+#, rust-format
+msgid "{actor} and {n} other"
+msgid_plural "{actor} and {n} others"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/activity.rs:81
+#, rust-format
+msgid "{names} mentioned you"
+msgstr ""
+
+#: src/ui/activity.rs:83
+#, rust-format
+msgid "{names} replied to your message"
+msgstr ""
+
+#: src/ui/activity.rs:85
+#, rust-format
+msgid "{names} replied to your post"
+msgstr ""
+
+#: src/ui/activity.rs:86
+#, rust-format
+msgid "{names} reacted to your message"
+msgstr ""
+
+#: src/ui/activity.rs:87
+#, rust-format
+msgid "Missed call from {actor}"
+msgstr ""
+
+#: src/ui/activity.rs:88
+#, rust-format
+msgid "Voicemail from {actor}"
+msgstr ""
+
+#: src/ui/activity.rs:90
+#, rust-format
+msgid "{actor} asked you to join a meeting"
+msgstr ""
+
+#: src/ui/activity.rs:92
+#, rust-format
+msgid "{names} replied"
+msgstr ""
+
+#: src/ui/activity.rs:93
+#, rust-format
+msgid "{names} posted a new message"
+msgstr ""
+
+#: src/ui/activity.rs:94
+#, rust-format
+msgid "{actor} added you to a team"
+msgstr ""
+
+#: src/ui/activity.rs:137 src/ui/sidebar.rs:377
+msgid "Activity"
+msgstr ""
+
+#: src/ui/activity.rs:141
+msgid "No Activity"
+msgstr ""
+
+#: src/ui/activity.rs:142
+msgid "Mentions, replies and reactions show up here"
+msgstr ""
+
+#: src/ui/activity.rs:147 src/ui/shortcuts.rs:14
+msgid "Mark All as Read"
+msgstr ""
+
+#: src/ui/activity.rs:330
+msgid "Unread"
+msgstr ""
+
+#: src/ui/calendar/event.rs:20
+msgid "Meeting Details"
+msgstr ""
+
+#: src/ui/calendar/event.rs:76
+#, rust-format
+msgid "{when} · Series"
+msgstr ""
+
+#: src/ui/calendar/event.rs:99 src/ui/calendar/mod.rs:1056
+#: src/ui/calendar/mod.rs:1137 src/ui/call/join.rs:375 src/ui/window.rs:164
+#: src/ui/window.rs:1770 src/ui/window.rs:1775
+msgid "Join"
+msgstr ""
+
+#: src/ui/calendar/event.rs:114
+msgid "Copy Join Info"
+msgstr ""
+
+#: src/ui/calendar/event.rs:124
+msgid "Join info copied"
+msgstr ""
+
+#: src/ui/calendar/event.rs:135
+msgid "Chat With Participants"
+msgstr ""
+
+#: src/ui/calendar/event.rs:158
+msgid "RSVP"
+msgstr ""
+
+#: src/ui/calendar/event.rs:164 src/ui/call/ring.rs:26
+#: src/ui/call/window.rs:2942
+msgid "Accept"
+msgstr ""
+
+#: src/ui/calendar/event.rs:166 src/ui/call/mod.rs:770 src/ui/call/ring.rs:87
+msgid "Decline"
+msgstr ""
+
+#: src/ui/calendar/event.rs:219
+msgid "Attendees"
+msgstr ""
+
+#: src/ui/calendar/event.rs:241
+#, rust-format
+msgid "{accepted} of {total} accepted"
+msgstr ""
+
+#: src/ui/calendar/event.rs:250
+#, rust-format
+msgid "{response} · {attendance}"
+msgstr ""
+
+#: src/ui/calendar/event.rs:253
+msgid "Required"
+msgstr ""
+
+#: src/ui/calendar/event.rs:255
+msgid "Optional"
+msgstr ""
+
+#: src/ui/calendar/event.rs:278 src/ui/calendar/new_meeting.rs:165
+msgid "Details"
+msgstr ""
+
+#: src/ui/calendar/event.rs:364
+msgid "Cancel Meeting"
+msgstr ""
+
+#: src/ui/calendar/event.rs:366 src/ui/recap.rs:414 src/ui/recap.rs:547
+#: src/ui/rows.rs:720
+msgid "Delete"
+msgstr ""
+
+#: src/ui/calendar/event.rs:378
+msgid "Cancel Meeting?"
+msgstr ""
+
+#: src/ui/calendar/event.rs:379
+msgid "Everyone invited gets a cancellation."
+msgstr ""
+
+#: src/ui/calendar/event.rs:383
+msgid "Delete?"
+msgstr ""
+
+#: src/ui/calendar/event.rs:384
+msgid "It is removed from your calendar."
+msgstr ""
+
+#: src/ui/calendar/event.rs:388
+msgid "Keep"
+msgstr ""
+
+#: src/ui/calendar/forward.rs:68 src/ui/calendar/new_meeting.rs:71
+#: src/ui/new_chat.rs:345
+msgid "People"
+msgstr ""
+
+#: src/ui/calendar/forward.rs:71
+msgid "Add People"
+msgstr ""
+
+#: src/ui/calendar/forward.rs:85
+msgid "Suggestions"
+msgstr ""
+
+#: src/ui/calendar/forward.rs:93
+msgid "Forward To"
+msgstr ""
+
+#: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:272
+#: src/ui/call/window.rs:2196
+msgid "Remove"
+msgstr ""
+
+#: src/ui/calendar/forward.rs:323
+msgid "Series forwarded"
+msgstr ""
+
+#: src/ui/calendar/forward.rs:325
+msgid "Meeting forwarded"
+msgstr ""
+
+#: src/ui/calendar/mod.rs:167
+msgid "Previous"
+msgstr ""
+
+#: src/ui/calendar/mod.rs:172 src/ui/forward.rs:69
+msgid "Next"
+msgstr ""
+
+#: src/ui/calendar/mod.rs:191 src/ui/calendar/mod.rs:197
+#: src/ui/calendar/new_meeting.rs:34
+msgid "New Meeting"
+msgstr ""
+
+#: src/ui/calendar/mod.rs:207 src/ui/window.rs:175
+msgid "Meet Now"
+msgstr ""
+
+#: src/ui/calendar/mod.rs:896
+#, rust-format
+msgid "+{count} more"
+msgid_plural "+{count} more"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/calendar/mod.rs:997
+msgid "No meetings in the next 7 days"
+msgstr ""
+
+#: src/ui/calendar/mod.rs:1032
+#, rust-format
+msgid "{time} · {detail}"
+msgstr ""
+
+#: src/ui/calendar/mod.rs:1080
+msgid "This meeting can't be joined from here"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:40 src/ui/calendar/new_meeting.rs:290
+#: src/ui/out_of_office.rs:230 src/ui/out_of_office.rs:609
+msgid "Save"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:61
+msgid "Teams meeting link is added"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:64
+msgid "Add a Title"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:74
+msgid "Invite People"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:116
+msgid "Date"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:125 src/ui/out_of_office.rs:347
+msgid "Start"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:131 src/ui/out_of_office.rs:348
+msgid "End"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:142
+msgid "Repeat"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:152
+msgid "Show as"
+msgstr ""
+
+#: src/ui/calendar/new_meeting.rs:292 src/ui/composer.rs:183
+#: src/ui/shortcuts.rs:32
+msgid "Send"
+msgstr ""
+
+#: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:521
+#: src/ui/call/window.rs:3205 src/ui/preferences.rs:370
+msgid "Background"
+msgstr ""
+
+#: src/ui/call/backgrounds.rs:25
+msgid "Add Image…"
+msgstr ""
+
+#: src/ui/call/backgrounds.rs:29 src/ui/call/model.rs:126
+msgid "That background image could not be used"
+msgstr ""
+
+#: src/ui/call/backgrounds.rs:219
+msgid "Pictures"
+msgstr ""
+
+#: src/ui/call/backgrounds.rs:229
+msgid "Add Image"
+msgstr ""
+
+#: src/ui/call/captions.rs:21
+msgid "Turn On Live Captions"
+msgstr ""
+
+#: src/ui/call/captions.rs:25
+msgid "Turn Off Live Captions"
+msgstr ""
+
+#: src/ui/call/captions.rs:29
+msgid "Starting live captions…"
+msgstr ""
+
+#: src/ui/call/captions.rs:33
+msgid "Live captions could not start"
+msgstr ""
+
+#: src/ui/call/captions.rs:37
+msgid "Nothing said yet. Spoken words appear here."
+msgstr ""
+
+#: src/ui/call/captions.rs:41
+msgid "No entry matches the search."
+msgstr ""
+
+#: src/ui/call/captions.rs:213
+msgid "English (US)"
+msgstr ""
+
+#: src/ui/call/captions.rs:214
+msgid "English (UK)"
+msgstr ""
+
+#: src/ui/call/captions.rs:215
+msgid "German"
+msgstr ""
+
+#: src/ui/call/captions.rs:216
+msgid "French"
+msgstr ""
+
+#: src/ui/call/captions.rs:217
+msgid "Spanish"
+msgstr ""
+
+#: src/ui/call/captions.rs:218
+msgid "Italian"
+msgstr ""
+
+#: src/ui/call/captions.rs:219
+msgid "Dutch"
+msgstr ""
+
+#: src/ui/call/captions.rs:220
+msgid "Portuguese (Brazil)"
+msgstr ""
+
+#: src/ui/call/captions.rs:221
+msgid "Japanese"
+msgstr ""
+
+#: src/ui/call/captions.rs:222
+msgid "Chinese (Simplified)"
+msgstr ""
+
+#: src/ui/call/captions.rs:223
+msgid "Swedish"
+msgstr ""
+
+#: src/ui/call/captions.rs:224
+msgid "Polish"
+msgstr ""
+
+#: src/ui/call/health.rs:16
+msgid "Call health"
+msgstr ""
+
+#: src/ui/call/health.rs:20
+msgid "Network"
+msgstr ""
+
+#: src/ui/call/health.rs:24
+msgid "Encryption"
+msgstr ""
+
+#: src/ui/call/health.rs:28
+msgid "Quality"
+msgstr ""
+
+#: src/ui/call/health.rs:32
+msgid "Secured by Teams encryption"
+msgstr ""
+
+#: src/ui/call/health.rs:36
+msgid "Your network is unstable. Turning off incoming video may help."
+msgstr ""
+
+#: src/ui/call/health.rs:40
+msgid "Turn Off Incoming Video"
+msgstr ""
+
+#: src/ui/call/health.rs:44
+msgid "Your computer is overloaded. Turning off video effects may help."
+msgstr ""
+
+#: src/ui/call/health.rs:48
+msgid "Turn Off Effects"
+msgstr ""
+
+#: src/ui/call/health.rs:52
+msgid "Turn On Incoming Video"
+msgstr ""
+
+#: src/ui/call/health.rs:56
+msgid "Close"
+msgstr ""
+
+#: src/ui/call/health.rs:133
+msgid "Good"
+msgstr ""
+
+#: src/ui/call/health.rs:134
+msgid "Poor"
+msgstr ""
+
+#: src/ui/call/health.rs:135
+msgid "Bad"
+msgstr ""
+
+#: src/ui/call/health.rs:142
+#, rust-format
+msgid "{rate} Mbps"
+msgstr ""
+
+#: src/ui/call/health.rs:146
+#, rust-format
+msgid "{rate} kbps"
+msgstr ""
+
+#: src/ui/call/health.rs:152
+#, rust-format
+msgid "{value} ms"
+msgstr ""
+
+#: src/ui/call/health.rs:155
+msgid "Packet loss"
+msgstr ""
+
+#: src/ui/call/health.rs:157
+#, rust-format
+msgid "{percent}%"
+msgstr ""
+
+#: src/ui/call/health.rs:161
+msgid "Round trip"
+msgstr ""
+
+#: src/ui/call/health.rs:162
+msgid "Jitter"
+msgstr ""
+
+#: src/ui/call/health.rs:163 src/ui/rows.rs:166
+msgid "Sent"
+msgstr ""
+
+#: src/ui/call/health.rs:164
+msgid "Received"
+msgstr ""
+
+#: src/ui/call/health.rs:170
+msgid "Transport: DTLS-SRTP"
+msgstr ""
+
+#: src/ui/call/health.rs:171
+#, rust-format
+msgid "Transport: DTLS-SRTP ({cipher})"
+msgstr ""
+
+#: src/ui/call/health.rs:179
+#, rust-format
+msgid "Media: direct to {name}"
+msgstr ""
+
+#: src/ui/call/health.rs:180
+msgid "Media: via Microsoft media server"
+msgstr ""
+
+#: src/ui/call/health.rs:366
+#, rust-format
+msgid "Call health: {level}"
+msgstr ""
+
+#: src/ui/call/join.rs:27
+msgid "Choose your video and audio settings, then join"
+msgstr ""
+
+#: src/ui/call/join.rs:31
+msgid "Your camera is off"
+msgstr ""
+
+#: src/ui/call/join.rs:35
+msgid "Starting camera…"
+msgstr ""
+
+#: src/ui/call/join.rs:40
+msgid "Camera is in use by the call"
+msgstr ""
+
+#: src/ui/call/join.rs:44
+msgid "Join with a meeting ID"
+msgstr ""
+
+#: src/ui/call/join.rs:344
+msgid "Meeting ID"
+msgstr ""
+
+#: src/ui/call/join.rs:347
+msgid "Passcode (if the invitation has one)"
+msgstr ""
+
+#: src/ui/call/join.rs:537 src/ui/call/window.rs:663 src/ui/call/window.rs:3191
+#: src/ui/preferences.rs:588
+msgid "Camera"
+msgstr ""
+
+#: src/ui/call/join.rs:546 src/ui/call/window.rs:694 src/ui/call/window.rs:3160
+#: src/ui/preferences.rs:507
+msgid "Microphone"
+msgstr ""
+
+#: src/ui/call/join.rs:552 src/ui/call/window.rs:700 src/ui/call/window.rs:3174
+#: src/ui/preferences.rs:503
+msgid "Speaker"
+msgstr ""
+
+#: src/ui/call/join.rs:608
+msgid "Join Now"
+msgstr ""
+
+#: src/ui/call/join.rs:674
+msgid "Turn Camera Off"
+msgstr ""
+
+#: src/ui/call/join.rs:676
+msgid "Turn Camera On"
+msgstr ""
+
+#: src/ui/call/join.rs:685 src/ui/call/window.rs:2377
+msgid "Mute"
+msgstr ""
+
+#: src/ui/call/join.rs:687
+msgid "Unmute"
+msgstr ""
+
+#: src/ui/call/join.rs:740 src/ui/call/join.rs:890
+#, rust-format
+msgid "Camera could not start: {detail}"
+msgstr ""
+
+#: src/ui/call/join.rs:843
+msgid "Camera preview"
+msgstr ""
+
+#: src/ui/call/mod.rs:40
+msgid "This chat cannot be called"
+msgstr ""
+
+#: src/ui/call/mod.rs:44
+msgid "Could not answer the call"
+msgstr ""
+
+#: src/ui/call/mod.rs:48
+msgid "Call missed"
+msgstr ""
+
+#: src/ui/call/mod.rs:52 src/ui/call/model.rs:99
+msgid "Call transferred"
+msgstr ""
+
+#: src/ui/call/mod.rs:56 src/ui/call/model.rs:100
+msgid "The transfer did not go through"
+msgstr ""
+
+#: src/ui/call/mod.rs:60
+msgid "The consultation ended"
+msgstr ""
+
+#: src/ui/call/mod.rs:205 src/ui/window.rs:912 src/ui/window.rs:916
+msgid "Sign In"
+msgstr ""
+
+#: src/ui/call/mod.rs:565
+#, rust-format
+msgid "{name} hung up"
+msgstr ""
+
+#: src/ui/call/mod.rs:606
+#, rust-format
+msgid "Transferring to {name}…"
+msgstr ""
+
+#: src/ui/call/mod.rs:700
+#, rust-format
+msgid "Call transferred to {name}"
+msgstr ""
+
+#: src/ui/call/model.rs:20
+msgid "Calling…"
+msgstr ""
+
+#: src/ui/call/model.rs:24
+msgid "Ringing"
+msgstr ""
+
+#: src/ui/call/model.rs:28
+msgid "Connecting…"
+msgstr ""
+
+#: src/ui/call/model.rs:32
+msgid "Reconnecting…"
+msgstr ""
+
+#: src/ui/call/model.rs:36
+msgid "On hold"
+msgstr ""
+
+#: src/ui/call/model.rs:40
+msgid "You're on hold"
+msgstr ""
+
+#: src/ui/call/model.rs:44
+msgid "Waiting in the lobby…"
+msgstr ""
+
+#: src/ui/call/model.rs:48
+msgid "No microphone found"
+msgstr ""
+
+#: src/ui/call/model.rs:52
+msgid "No camera found"
+msgstr ""
+
+#: src/ui/call/model.rs:82
+msgid "Something went wrong in the call"
+msgstr ""
+
+#: src/ui/call/model.rs:88
+msgid "Accept the recording notice first"
+msgstr ""
+
+#: src/ui/call/model.rs:89
+msgid "Resume the call first"
+msgstr ""
+
+#: src/ui/call/model.rs:90
+msgid "Another change is still running, try again in a moment"
+msgstr ""
+
+#: src/ui/call/model.rs:91
+msgid "Video could not start, the call stays audio only"
+msgstr ""
+
+#: src/ui/call/model.rs:92
+msgid "Sharing starts in a moment"
+msgstr ""
+
+#: src/ui/call/model.rs:93
+msgid "The other side did not accept the screen share"
+msgstr ""
+
+#: src/ui/call/model.rs:94
+msgid "Video starts once the call is connected"
+msgstr ""
+
+#: src/ui/call/model.rs:96
+msgid "Screen sharing needs a desktop portal on this system"
+msgstr ""
+
+#: src/ui/call/model.rs:98
+msgid "The shared source is no longer available"
+msgstr ""
+
+#: src/ui/call/model.rs:101
+msgid "The recording service could not join"
+msgstr ""
+
+#: src/ui/call/model.rs:102
+msgid "The test call could not start"
+msgstr ""
+
+#: src/ui/call/model.rs:103
+msgid "The captions service could not join"
+msgstr ""
+
+#: src/ui/call/model.rs:104
+msgid "Could not change the spoken language"
+msgstr ""
+
+#: src/ui/call/model.rs:105
+#, rust-format
+msgid "Camera could not start: %{detail}"
+msgstr ""
+
+#: src/ui/call/model.rs:106
+#, rust-format
+msgid "Camera could not restart: %{detail}"
+msgstr ""
+
+#: src/ui/call/model.rs:107
+#, rust-format
+msgid "Sharing could not start: %{detail}"
+msgstr ""
+
+#: src/ui/call/model.rs:108
+msgid "Could not raise your hand"
+msgstr ""
+
+#: src/ui/call/model.rs:109
+msgid "Could not lower your hand"
+msgstr ""
+
+#: src/ui/call/model.rs:110
+msgid "Could not lower that hand"
+msgstr ""
+
+#: src/ui/call/model.rs:111
+msgid "Could not lower all hands"
+msgstr ""
+
+#: src/ui/call/model.rs:112
+msgid "Could not confirm the recording notice"
+msgstr ""
+
+#: src/ui/call/model.rs:113
+msgid "Could not put the call on hold"
+msgstr ""
+
+#: src/ui/call/model.rs:114
+msgid "Could not resume the call"
+msgstr ""
+
+#: src/ui/call/model.rs:115
+msgid "This call cannot be transferred"
+msgstr ""
+
+#: src/ui/call/model.rs:116
+msgid "Could not transfer the call"
+msgstr ""
+
+#: src/ui/call/model.rs:117
+#, rust-format
+msgid "Transferring to %{detail}..."
+msgstr ""
+
+#: src/ui/call/model.rs:118
+msgid "Whiteboards belong to meetings"
+msgstr ""
+
+#: src/ui/call/model.rs:119
+msgid "The whiteboard could not be opened"
+msgstr ""
+
+#: src/ui/call/model.rs:121
+msgid "The recording did not start"
+msgstr ""
+
+#: src/ui/call/model.rs:122
+msgid "The recording could not start"
+msgstr ""
+
+#: src/ui/call/model.rs:123
+msgid "Captions could not start"
+msgstr ""
+
+#: src/ui/call/model.rs:124
+msgid "The hold did not go through"
+msgstr ""
+
+#: src/ui/call/model.rs:125
+msgid "The recording could not be stopped"
+msgstr ""
+
+#: src/ui/call/model.rs:128
+msgid ""
+"Camera effects couldn’t start. Your video stays hidden while a background is "
+"selected."
+msgstr ""
+
+#: src/ui/call/model.rs:130
+#, rust-format
+msgid "Camera stopped: %{detail}"
+msgstr ""
+
+#: src/ui/call/model.rs:131
+#, rust-format
+msgid "Screen share stopped: %{detail}"
+msgstr ""
+
+#: src/ui/call/model.rs:133
+msgid "Screen sharing stopped when the call became a group call"
+msgstr ""
+
+#: src/ui/call/model.rs:135
+msgid "Could not admit that person"
+msgstr ""
+
+#: src/ui/call/model.rs:136
+msgid "Could not admit everyone"
+msgstr ""
+
+#: src/ui/call/model.rs:137
+msgid "Could not deny that person"
+msgstr ""
+
+#: src/ui/call/model.rs:138
+msgid "Could not remove that person"
+msgstr ""
+
+#: src/ui/call/model.rs:139
+msgid "Could not mute that person"
+msgstr ""
+
+#: src/ui/call/model.rs:140
+msgid "Could not mute everyone"
+msgstr ""
+
+#: src/ui/call/model.rs:141
+msgid "Could not change the meeting lock"
+msgstr ""
+
+#: src/ui/call/model.rs:142
+msgid "Could not change that role"
+msgstr ""
+
+#: src/ui/call/model.rs:143
+msgid "Could not change that microphone setting"
+msgstr ""
+
+#: src/ui/call/model.rs:144
+msgid "Could not change that camera setting"
+msgstr ""
+
+#: src/ui/call/model.rs:145
+msgid "Could not change the attendee settings"
+msgstr ""
+
+#: src/ui/call/model.rs:146
+msgid "Could not invite that person"
+msgstr ""
+
+#: src/ui/call/model.rs:147
+msgid "Could not spotlight that person"
+msgstr ""
+
+#: src/ui/call/model.rs:148
+msgid "Could not stop the spotlight"
+msgstr ""
+
+#: src/ui/call/model.rs:150
+msgid "This call has no chat for the captions and the recording"
+msgstr ""
+
+#: src/ui/call/model.rs:153
+msgid ""
+"The picked microphone could not be captured while sharing sound, using the "
+"default one"
+msgstr ""
+
+#: src/ui/call/model.rs:156
+msgid ""
+"The microphone could not be captured while sharing sound, others cannot hear "
+"you"
+msgstr ""
+
+#: src/ui/call/model.rs:159
+msgid "Computer sound could not start, sharing without it"
+msgstr ""
+
+#: src/ui/call/model.rs:162
+msgid "Microphone processing could not start, using the standard microphone"
+msgstr ""
+
+#: src/ui/call/model.rs:165
+msgid "Your microphone is still starting, others cannot hear you yet"
+msgstr ""
+
+#: src/ui/call/model.rs:168
+msgid ""
+"Your microphone could not start, others cannot hear you. Mute and unmute to "
+"try again, or pick another microphone."
+msgstr ""
+
+#: src/ui/call/model.rs:170
+#, rust-format
+msgid "%{detail} disconnected."
+msgstr ""
+
+#: src/ui/call/model.rs:171
+#, rust-format
+msgid "%{detail} disconnected. Using %{detail2}."
+msgstr ""
+
+#: src/ui/call/model.rs:172
+msgid "macOS stopped the capture"
+msgstr ""
+
+#: src/ui/call/model.rs:173
+msgid "the system stopped the capture"
+msgstr ""
+
+#: src/ui/call/model.rs:638 src/ui/call/model.rs:646
+msgid "You"
+msgstr ""
+
+#: src/ui/call/model.rs:852
+#, rust-format
+msgid "{name} is sharing a whiteboard"
+msgstr ""
+
+#: src/ui/call/model.rs:905
+msgid "Recording audio"
+msgstr ""
+
+#: src/ui/call/model.rs:906 src/ui/recap.rs:80
+msgid "Recording"
+msgstr ""
+
+#: src/ui/call/model.rs:907
+msgid "Transcribing"
+msgstr ""
+
+#: src/ui/call/model.rs:948
+#, rust-format
+msgid "{name} is on hold"
+msgstr ""
+
+#: src/ui/call/model.rs:951
+#, rust-format
+msgid "Transferring {name} to {target}…"
+msgstr ""
+
+#: src/ui/call/model.rs:1025 src/ui/call/model.rs:1031
+msgid "Call dropped"
+msgstr ""
+
+#: src/ui/call/model.rs:1027
+msgid ""
+"Sorry we couldn't reconnect your call. Make sure you have an internet "
+"connection and try calling back."
+msgstr ""
+
+#: src/ui/call/model.rs:1033
+msgid ""
+"Sorry we couldn't get you back into the meeting. Make sure you have an "
+"internet connection and try to rejoin."
+msgstr ""
+
+#: src/ui/call/model.rs:1037
+msgid "Removed from the call"
+msgstr ""
+
+#: src/ui/call/model.rs:1038
+msgid "Someone just removed you from the call. You can try to rejoin."
+msgstr ""
+
+#: src/ui/call/model.rs:1046
+msgid "Call Back"
+msgstr ""
+
+#: src/ui/call/model.rs:1047
+msgid "Rejoin"
+msgstr ""
+
+#: src/ui/call/push_to_talk.rs:19
+msgid "Unmuted – release Ctrl+Space to mute"
+msgstr ""
+
+#: src/ui/call/recording.rs:15
+msgid "Record and Transcribe"
+msgstr ""
+
+#: src/ui/call/recording.rs:21
+msgid ""
+"The file is saved to the organizer's OneDrive and the link arrives in the "
+"meeting chat."
+msgstr ""
+
+#: src/ui/call/recording.rs:54
+msgid "Only meeting organisers and presenters can control recording"
+msgstr ""
+
+#: src/ui/call/recording.rs:57
+msgid "Only meeting organisers and presenters can control transcription"
+msgstr ""
+
+#: src/ui/call/recording.rs:60
+msgid ""
+"Unavailable because the meeting organiser has disabled recording for this "
+"meeting"
+msgstr ""
+
+#: src/ui/call/recording.rs:63
+msgid ""
+"Only meeting organiser and co-organiser can control recording for this "
+"meeting"
+msgstr ""
+
+#: src/ui/call/recording.rs:65
+msgid "Starting…"
+msgstr ""
+
+#: src/ui/call/recording.rs:67
+msgid "Unavailable to people in a different org from the organiser"
+msgstr ""
+
+#: src/ui/call/recording.rs:70
+msgid ""
+"Unavailable for this call due to organisation policy. Reach out to your IT "
+"admin to get access."
+msgstr ""
+
+#: src/ui/call/recording.rs:73
+msgid ""
+"Unavailable for this meeting due to organisation policy. Reach out to your "
+"IT admin to get access."
+msgstr ""
+
+#: src/ui/call/recording.rs:79
+msgid ""
+"Unavailable due to org policy. Reach out to your IT admin to get access."
+msgstr ""
+
+#: src/ui/call/recording.rs:81
+msgid "Unavailable in this meeting"
+msgstr ""
+
+#: src/ui/call/recording.rs:95
+msgid "Start Recording"
+msgstr ""
+
+#: src/ui/call/recording.rs:96
+msgid "Record Audio Only"
+msgstr ""
+
+#: src/ui/call/recording.rs:98
+msgid "Start Transcription Only"
+msgstr ""
+
+#: src/ui/call/recording.rs:101
+msgid "Stop Recording"
+msgstr ""
+
+#: src/ui/call/recording.rs:103
+msgid "Stop Transcription"
+msgstr ""
+
+#: src/ui/call/recording.rs:112
+msgid "Stop Recording and Transcription?"
+msgstr ""
+
+#: src/ui/call/recording.rs:114
+msgid "Stop Recording?"
+msgstr ""
+
+#: src/ui/call/recording.rs:116
+msgid "Stop Transcription?"
+msgstr ""
+
+#: src/ui/call/recording.rs:160
+msgid "Stop Both"
+msgstr ""
+
+#: src/ui/call/ring.rs:15
+msgid "Incoming video call"
+msgstr ""
+
+#: src/ui/call/ring.rs:16
+msgid "Incoming group audio call"
+msgstr ""
+
+#: src/ui/call/ring.rs:17
+msgid "Incoming audio call"
+msgstr ""
+
+#: src/ui/call/ring.rs:24
+msgctxt "accept a call with"
+msgid "Audio"
+msgstr ""
+
+#: src/ui/call/ring.rs:31
+msgctxt "accept a call with"
+msgid "Video"
+msgstr ""
+
+#: src/ui/call/share_stage.rs:83
+msgid "Reset Zoom (Alt+Shift+0)"
+msgstr ""
+
+#: src/ui/call/share_view.rs:24
+msgid "Shared Content"
+msgstr ""
+
+#: src/ui/call/share_view.rs:28
+msgid "Pop Out"
+msgstr ""
+
+#: src/ui/call/share_view.rs:32
+msgid "Shared content is open in its own window"
+msgstr ""
+
+#: src/ui/call/share_view.rs:36
+msgid "Bring Back"
+msgstr ""
+
+#: src/ui/call/share_view.rs:40
+msgid "Reset Zoom"
+msgstr ""
+
+#: src/ui/call/transfer.rs:25
+msgid "Transfer Call"
+msgstr ""
+
+#: src/ui/call/transfer.rs:31
+msgid "Search people"
+msgstr ""
+
+#: src/ui/call/transfer.rs:57
+msgid "Consult First"
+msgstr ""
+
+#: src/ui/call/transfer.rs:62
+msgid "Transfer Now"
+msgstr ""
+
+#: src/ui/call/window.rs:43 src/ui/preferences.rs:390
+msgid "Mirror My Video"
+msgstr ""
+
+#: src/ui/call/window.rs:44 src/ui/preferences.rs:394
+msgid "Auto Framing"
+msgstr ""
+
+#: src/ui/call/window.rs:45 src/ui/preferences.rs:396
+msgid "Adjust Brightness"
+msgstr ""
+
+#: src/ui/call/window.rs:46 src/ui/preferences.rs:400
+msgid "Soft Focus"
+msgstr ""
+
+#: src/ui/call/window.rs:91
+msgid "Microphone level"
+msgstr ""
+
+#: src/ui/call/window.rs:458 src/ui/files.rs:52 src/ui/files.rs:430
+#: src/ui/library.rs:218 src/ui/library.rs:625
+msgid "Open in Browser"
+msgstr ""
+
+#: src/ui/call/window.rs:489
+msgid "Mute Everyone"
+msgstr ""
+
+#: src/ui/call/window.rs:506
+msgid "Your video"
+msgstr ""
+
+#: src/ui/call/window.rs:584
+msgid "Stop Sharing"
+msgstr ""
+
+#: src/ui/call/window.rs:589 src/ui/call/window.rs:2572
+msgid "Resume"
+msgstr ""
+
+#: src/ui/call/window.rs:618
+msgid "Transfer"
+msgstr ""
+
+#: src/ui/call/window.rs:637
+msgid "Admit All"
+msgstr ""
+
+#: src/ui/call/window.rs:670
+msgid "Share (Ctrl+Shift+E)"
+msgstr ""
+
+#: src/ui/call/window.rs:676
+msgid "Stop Sharing (Ctrl+Shift+E)"
+msgstr ""
+
+#: src/ui/call/window.rs:685
+msgid "More"
+msgstr ""
+
+#: src/ui/call/window.rs:709
+msgid "Leave"
+msgstr ""
+
+#: src/ui/call/window.rs:713
+msgid "Leave (Ctrl+Shift+H)"
+msgstr ""
+
+#: src/ui/call/window.rs:737 src/ui/call/window.rs:2115
+msgid "Raise Your Hand (Ctrl+Shift+K)"
+msgstr ""
+
+#: src/ui/call/window.rs:746 src/ui/call/window.rs:2114
+msgid "Raise Your Hand"
+msgstr ""
+
+#: src/ui/call/window.rs:763 src/ui/rows.rs:637
+msgid "React"
+msgstr ""
+
+#: src/ui/call/window.rs:770 src/ui/call/window.rs:825 src/ui/sidebar.rs:60
+#: src/ui/sidebar.rs:151 src/ui/sidebar.rs:384 src/ui/window.rs:247
+msgid "Chat"
+msgstr ""
+
+#: src/ui/call/window.rs:803
+msgid "Dismiss"
+msgstr ""
+
+#: src/ui/call/window.rs:834 src/ui/recap.rs:83
+msgid "Transcript"
+msgstr ""
+
+#: src/ui/call/window.rs:867
+msgid "Jump to Latest"
+msgstr ""
+
+#: src/ui/call/window.rs:907
+msgid "Back"
+msgstr ""
+
+#: src/ui/call/window.rs:1910 src/ui/window.rs:746
+#, rust-format
+msgid "Message not sent: {error}"
+msgstr ""
+
+#: src/ui/call/window.rs:2056
+#, rust-format
+msgid "{name} is waiting in the lobby"
+msgstr ""
+
+#: src/ui/call/window.rs:2072
+msgid "Deny"
+msgstr ""
+
+#: src/ui/call/window.rs:2078
+msgid "Admit"
+msgstr ""
+
+#: src/ui/call/window.rs:2089
+#, rust-format
+msgid "Waiting in the lobby ({count})"
+msgstr ""
+
+#: src/ui/call/window.rs:2109
+msgid "Lower Your Hand"
+msgstr ""
+
+#: src/ui/call/window.rs:2110
+msgid "Lower Your Hand (Ctrl+Shift+K)"
+msgstr ""
+
+#: src/ui/call/window.rs:2190
+#, rust-format
+msgid "Remove {name} From the Meeting?"
+msgstr ""
+
+#: src/ui/call/window.rs:2192
+msgid "They leave the call and can only come back if they join again."
+msgstr ""
+
+#: src/ui/call/window.rs:2297 src/ui/sidebar.rs:835
+msgid "Muted"
+msgstr ""
+
+#: src/ui/call/window.rs:2302
+msgid "Sharing"
+msgstr ""
+
+#: src/ui/call/window.rs:2327
+msgid "Options"
+msgstr ""
+
+#: src/ui/call/window.rs:2382
+msgid "Remove From Meeting…"
+msgstr ""
+
+#: src/ui/call/window.rs:2476
+msgid "Turn Camera Off (Ctrl+Shift+O)"
+msgstr ""
+
+#: src/ui/call/window.rs:2481
+msgid "Turn Camera On (Ctrl+Shift+O)"
+msgstr ""
+
+#: src/ui/call/window.rs:2574
+msgid "Hold"
+msgstr ""
+
+#: src/ui/call/window.rs:2579
+msgid "Transfer…"
+msgstr ""
+
+#: src/ui/call/window.rs:2598
+msgid "Spoken Language"
+msgstr ""
+
+#: src/ui/call/window.rs:2600
+msgid "Show Transcript"
+msgstr ""
+
+#: src/ui/call/window.rs:2605
+msgid "Whiteboard"
+msgstr ""
+
+#: src/ui/call/window.rs:2658
+msgid "Stop"
+msgstr ""
+
+#: src/ui/call/window.rs:2937
+msgid "This Meeting Is Being Recorded"
+msgstr ""
+
+#: src/ui/call/window.rs:2939
+msgid "Your microphone and camera stay off until you accept."
+msgstr ""
+
+#: src/ui/call/window.rs:2987
+#, rust-format
+msgid "Resume {name}"
+msgstr ""
+
+#: src/ui/call/window.rs:3006
+#, rust-format
+msgid "You are sharing: {source}"
+msgstr ""
+
+#: src/ui/call/window.rs:3023
+#, rust-format
+msgid "{name} is sharing"
+msgstr ""
+
+#: src/ui/call/window.rs:3064
+msgid "Mute (Ctrl+Shift+M)"
+msgstr ""
+
+#: src/ui/call/window.rs:3071
+msgid "Unmute (Ctrl+Shift+M)"
+msgstr ""
+
+#: src/ui/call/window.rs:3148 src/ui/preferences.rs:534
+msgid "Noise Suppression"
+msgstr ""
+
+#: src/ui/call/window.rs:3152 src/ui/preferences.rs:539
+msgid "Automatically Adjust Mic Sensitivity"
+msgstr ""
+
+#: src/ui/call/window.rs:3156 src/ui/preferences.rs:543
+msgid "Music Mode"
+msgstr ""
+
+#: src/ui/call/window.rs:3197
+msgid "Effects"
+msgstr ""
+
+#: src/ui/call/window.rs:3202
+msgid "Choose Background…"
+msgstr ""
+
+#: src/ui/call/window.rs:3212
+msgid "Share Entire Screen"
+msgstr ""
+
+#: src/ui/call/window.rs:3216
+msgid "Share a Window…"
+msgstr ""
+
+#: src/ui/call/window.rs:3222
+msgid "No windows found"
+msgstr ""
+
+#: src/ui/call/window.rs:3237
+msgid "Share content"
+msgstr ""
+
+#: src/ui/composer.rs:72
+msgid "Channel"
+msgstr ""
+
+#: src/ui/composer.rs:73
+msgid "Team"
+msgstr ""
+
+#: src/ui/composer.rs:78
+#, rust-format
+msgid "Tag · {count} person"
+msgid_plural "Tag · {count} people"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/composer.rs:83
+msgid "Tag"
+msgstr ""
+
+#: src/ui/composer.rs:84
+msgid "Everyone in this chat"
+msgstr ""
+
+#: src/ui/composer.rs:149
+msgid "Message"
+msgstr ""
+
+#: src/ui/composer.rs:152 src/ui/conversation.rs:519 src/ui/new_chat.rs:94
+msgid "Type a message"
+msgstr ""
+
+#: src/ui/composer.rs:177 src/ui/composer.rs:1406
+msgid "Attach"
+msgstr ""
+
+#: src/ui/composer.rs:191
+msgid "Emoji"
+msgstr ""
+
+#: src/ui/composer.rs:199
+msgid "Format (Ctrl+Shift+X)"
+msgstr ""
+
+#: src/ui/composer.rs:214
+msgid "Bold (Ctrl+B)"
+msgstr ""
+
+#: src/ui/composer.rs:219
+msgid "Italic (Ctrl+I)"
+msgstr ""
+
+#: src/ui/composer.rs:224
+msgid "Underline (Ctrl+U)"
+msgstr ""
+
+#: src/ui/composer.rs:229
+msgid "Strikethrough"
+msgstr ""
+
+#: src/ui/composer.rs:242
+msgid "Code"
+msgstr ""
+
+#: src/ui/composer.rs:263
+msgid "Bulleted List"
+msgstr ""
+
+#: src/ui/composer.rs:268
+msgid "Numbered List"
+msgstr ""
+
+#: src/ui/composer.rs:270
+msgid "Quote"
+msgstr ""
+
+#: src/ui/composer.rs:271 src/ui/composer.rs:1061
+msgid "Insert Link"
+msgstr ""
+
+#: src/ui/composer.rs:757
+#, rust-format
+msgid "Replying to {author}"
+msgstr ""
+
+#: src/ui/composer.rs:771
+msgid "Editing message"
+msgstr ""
+
+#: src/ui/composer.rs:1051
+msgid "Text to display"
+msgstr ""
+
+#: src/ui/composer.rs:1054
+msgid "Address"
+msgstr ""
+
+#: src/ui/composer.rs:1065
+msgid "Insert"
+msgstr ""
+
+#: src/ui/composer.rs:1128
+msgid "Ctrl+Enter saves, Escape cancels"
+msgstr ""
+
+#: src/ui/composer.rs:1130
+msgid "Enter saves, Escape cancels"
+msgstr ""
+
+#: src/ui/composer.rs:1362 src/ui/forward.rs:779 src/ui/new_chat.rs:471
+#, rust-format
+msgid "Remove {name}"
+msgstr ""
+
+#: src/ui/conversation.rs:517 src/ui/rows.rs:702 src/ui/rows.rs:1149
+msgid "Reply"
+msgstr ""
+
+#: src/ui/conversation.rs:518
+msgid "Start a post"
+msgstr ""
+
+#: src/ui/conversation.rs:724
+#, rust-format
+msgid "Uploading “{file}”…"
+msgstr ""
+
+#: src/ui/conversation.rs:1055
+msgid "Teams has no reaction for that emoji"
+msgstr ""
+
+#: src/ui/conversation.rs:1083 src/ui/forward.rs:270 src/ui/rows.rs:377
+#: src/ui/sidebar.rs:692
+msgid "Unknown"
+msgstr ""
+
+#: src/ui/files.rs:29
+msgid "This link can't be opened"
+msgstr ""
+
+#: src/ui/files.rs:53
+msgid "Open in Image Viewer"
+msgstr ""
+
+#: src/ui/files.rs:62 src/ui/files.rs:437 src/ui/recap.rs:408
+msgid "Download"
+msgstr ""
+
+#: src/ui/files.rs:64 src/ui/files.rs:72
+#, rust-format
+msgid "Saving {percent} %"
+msgstr ""
+
+#: src/ui/files.rs:66
+#, rust-format
+msgid "{opens} (saving {percent} %)"
+msgstr ""
+
+#: src/ui/files.rs:73 src/ui/out_of_office.rs:585
+msgid "Saving"
+msgstr ""
+
+#: src/ui/files.rs:77
+msgid "Saved"
+msgstr ""
+
+#: src/ui/files.rs:79
+#, rust-format
+msgid "Open in Image Viewer (saved to {path})"
+msgstr ""
+
+#: src/ui/files.rs:84
+msgid "Show in folder"
+msgstr ""
+
+#: src/ui/files.rs:85
+#, rust-format
+msgid "Show in folder: {path}"
+msgstr ""
+
+#: src/ui/files.rs:88 src/ui/files.rs:96
+msgid "Save failed"
+msgstr ""
+
+#: src/ui/files.rs:90
+#, rust-format
+msgid "{opens} (save failed: {reason})"
+msgstr ""
+
+#: src/ui/files.rs:97
+#, rust-format
+msgid "Save failed: {reason}. Click to retry"
+msgstr ""
+
+#: src/ui/files.rs:325
+msgid "the download stopped"
+msgstr ""
+
+#: src/ui/files.rs:338
+#, rust-format
+msgid "{name} was saved to Downloads"
+msgstr ""
+
+#: src/ui/files.rs:346
+msgid "The picture could not be opened"
+msgstr ""
+
+#: src/ui/files.rs:439 src/ui/library.rs:628
+msgid "Copy Link"
+msgstr ""
+
+#: src/ui/files.rs:442 src/ui/library.rs:631 src/ui/rows.rs:746
+msgid "More Options"
+msgstr ""
+
+#: src/ui/files.rs:771
+msgid "No files or links shared here yet."
+msgstr ""
+
+#: src/ui/files.rs:779
+msgid "Search files and links"
+msgstr ""
+
+#: src/ui/files.rs:783
+msgid "No Results Found"
+msgstr ""
+
+#: src/ui/files.rs:787
+msgid "Try a different search"
+msgstr ""
+
+#: src/ui/files.rs:803 src/ui/sidebar.rs:423
+msgid "Search (Ctrl+F)"
+msgstr ""
+
+#: src/ui/files.rs:805 src/ui/shortcuts.rs:12
+msgid "Search"
+msgstr ""
+
+#: src/ui/files.rs:921 src/ui/library.rs:642
+#, rust-format
+msgid "Shared in {name}"
+msgstr ""
+
+#: src/ui/files.rs:952
+msgid "All"
+msgstr ""
+
+#: src/ui/files.rs:953 src/ui/recap.rs:167
+msgid "Files"
+msgstr ""
+
+#: src/ui/files.rs:954
+msgid "Links"
+msgstr ""
+
+#: src/ui/files.rs:1052
+#, rust-format
+msgid "{author} in “{post}”"
+msgstr ""
+
+#: src/ui/first_start.rs:21
+msgid "Email Address"
+msgstr ""
+
+#: src/ui/first_start.rs:31
+msgid "Continue"
+msgstr ""
+
+#: src/ui/first_start.rs:48
+msgid "Sign in to Teams"
+msgstr ""
+
+#: src/ui/first_start.rs:50
+msgid ""
+"Enter your email so the app can tell a work or school account from a "
+"personal one."
+msgstr ""
+
+#: src/ui/first_start.rs:80
+msgid "Checking…"
+msgstr ""
+
+#: src/ui/forward.rs:27
+msgid "Forward this message"
+msgstr ""
+
+#: src/ui/forward.rs:31
+msgid "You can forward to any chat or channel."
+msgstr ""
+
+#: src/ui/forward.rs:35 src/ui/sidebar.rs:444
+msgid "Search chats and channels"
+msgstr ""
+
+#: src/ui/forward.rs:39
+msgid "Add a message (optional)"
+msgstr ""
+
+#: src/ui/forward.rs:48
+msgid "Attachment"
+msgstr ""
+
+#: src/ui/forward.rs:52
+msgid "No chats or channels found"
+msgstr ""
+
+#: src/ui/forward.rs:57
+msgid "This message"
+msgstr ""
+
+#: src/ui/forward.rs:61
+msgid "Multiple messages"
+msgstr ""
+
+#: src/ui/forward.rs:65
+msgid "Select message"
+msgstr ""
+
+#: src/ui/forward.rs:77
+msgid "You can only forward up to 5 messages at a time."
+msgstr ""
+
+#: src/ui/forward.rs:81
+msgid "Messages with more than 5 images can't be forwarded."
+msgstr ""
+
+#: src/ui/forward.rs:86
+msgid "This message can't be forwarded."
+msgstr ""
+
+#: src/ui/forward.rs:91
+#, rust-format
+msgid "{count} selected"
+msgid_plural "{count} selected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/forward.rs:96
+#, rust-format
+msgid "Forwarded to {title}"
+msgstr ""
+
+#: src/ui/forward.rs:101
+#, rust-format
+msgid "To: {title}"
+msgstr ""
+
+#: src/ui/forward.rs:106
+#, rust-format
+msgid "Not forwarded: {reason}"
+msgstr ""
+
+#: src/ui/forward.rs:112
+#, rust-format
+msgid "Select message from {author}, {time}"
+msgstr ""
+
+#: src/ui/forward.rs:449
+msgid "Chats and channels"
+msgstr ""
+
+#: src/ui/forward.rs:477
+msgid "Messages to forward"
+msgstr ""
+
+#: src/ui/forward.rs:479
+msgid "Message to forward"
+msgstr ""
+
+#: src/ui/library.rs:27
+msgid "Search this folder"
+msgstr ""
+
+#: src/ui/library.rs:163 src/ui/recap.rs:349
+msgid "Retry"
+msgstr ""
+
+#: src/ui/library.rs:169
+msgid "Could Not Load Files"
+msgstr ""
+
+#: src/ui/library.rs:175
+msgid "No Files"
+msgstr ""
+
+#: src/ui/library.rs:176
+msgid "Upload files to share them here"
+msgstr ""
+
+#: src/ui/library.rs:216
+msgid "New Folder…"
+msgstr ""
+
+#: src/ui/library.rs:217
+msgid "Upload…"
+msgstr ""
+
+#: src/ui/library.rs:435
+msgid "Folder Name"
+msgstr ""
+
+#: src/ui/library.rs:438
+msgid "New Folder"
+msgstr ""
+
+#: src/ui/library.rs:451
+msgid "Create"
+msgstr ""
+
+#: src/ui/library.rs:507
+#, rust-format
+msgid "Could not create the folder: {reason}"
+msgstr ""
+
+#: src/ui/library.rs:518 src/ui/library.rs:519
+msgid "Upload"
+msgstr ""
+
+#: src/ui/library.rs:537
+#, rust-format
+msgid "Uploading “{name}”…"
+msgstr ""
+
+#: src/ui/library.rs:570
+msgid "the upload stopped"
+msgstr ""
+
+#: src/ui/library.rs:585
+#, rust-format
+msgid "Could not upload “{name}”: {reason}"
+msgstr ""
+
+#: src/ui/library.rs:661
+msgid "In Library"
+msgstr ""
+
+#: src/ui/library.rs:667
+msgid "In Messages"
+msgstr ""
+
+#: src/ui/new_chat.rs:93 src/ui/new_chat.rs:95
+#, rust-format
+msgid "Message {name}"
+msgstr ""
+
+#: src/ui/new_chat.rs:122 src/ui/new_chat.rs:481
+msgid "Enter name or email"
+msgstr ""
+
+#: src/ui/new_chat.rs:126
+msgid "To"
+msgstr ""
+
+#: src/ui/new_chat.rs:133
+msgid "To:"
+msgstr ""
+
+#: src/ui/new_chat.rs:140
+msgid "Group name (optional)"
+msgstr ""
+
+#: src/ui/new_chat.rs:159
+msgid "You're Starting a New Conversation"
+msgstr ""
+
+#: src/ui/new_chat.rs:160
+msgid "Type your first message below."
+msgstr ""
+
+#: src/ui/new_chat.rs:347
+msgid "Suggested"
+msgstr ""
+
+#: src/ui/new_chat.rs:372
+msgid "No one found"
+msgstr ""
+
+#: src/ui/new_chat.rs:483
+msgid "Add more people"
+msgstr ""
+
+#: src/ui/out_of_office.rs:21
+msgid "Schedule Out of Office"
+msgstr ""
+
+#: src/ui/out_of_office.rs:25
+msgid "Automatic replies saved"
+msgstr ""
+
+#: src/ui/out_of_office.rs:49
+#, rust-format
+msgid "{title} Date"
+msgstr ""
+
+#: src/ui/out_of_office.rs:53
+#, rust-format
+msgid "{title} Time"
+msgstr ""
+
+#: src/ui/out_of_office.rs:247
+msgid "Turn On Automatic Replies"
+msgstr ""
+
+#: src/ui/out_of_office.rs:250
+msgid ""
+"Replies go to people who message or email you, and Teams shows you as out of "
+"office while they are on."
+msgstr ""
+
+#: src/ui/out_of_office.rs:254 src/ui/out_of_office.rs:256
+msgid "Reply in Your Organization"
+msgstr ""
+
+#: src/ui/out_of_office.rs:261
+msgid "Send Replies Outside My Organization"
+msgstr ""
+
+#: src/ui/out_of_office.rs:264
+msgid "Send To"
+msgstr ""
+
+#: src/ui/out_of_office.rs:272 src/ui/out_of_office.rs:279
+msgid "Reply Outside Your Organization"
+msgstr ""
+
+#: src/ui/out_of_office.rs:274
+msgid "Outside Your Organization"
+msgstr ""
+
+#: src/ui/out_of_office.rs:284
+msgid "Copy Reply"
+msgstr ""
+
+#: src/ui/out_of_office.rs:285
+msgid "Copy the reply in your organization"
+msgstr ""
+
+#: src/ui/out_of_office.rs:292
+msgid "Send Replies Only During a Time Period"
+msgstr ""
+
+#: src/ui/out_of_office.rs:295
+msgid "Time Period"
+msgstr ""
+
+#: src/ui/out_of_office.rs:307
+msgid "Reading Automatic Replies…"
+msgstr ""
+
+#: src/ui/out_of_office.rs:316 src/ui/window.rs:924
+msgid "Try Again"
+msgstr ""
+
+#: src/ui/out_of_office.rs:322
+msgid "Automatic Replies Could Not Be Read"
+msgstr ""
+
+#: src/ui/preferences.rs:20
+msgid "Off while music mode is on"
+msgstr ""
+
+#: src/ui/preferences.rs:24
+msgid "Removes background noise from your microphone"
+msgstr ""
+
+#: src/ui/preferences.rs:30
+msgid "Newest Activity First"
+msgstr ""
+
+#: src/ui/preferences.rs:33
+msgid "Oldest First"
+msgstr ""
+
+#: src/ui/preferences.rs:129 src/ui/shortcuts.rs:15
+msgid "Preferences"
+msgstr ""
+
+#: src/ui/preferences.rs:158
+#, rust-format
+msgid "Auto-Start {app}"
+msgstr ""
+
+#: src/ui/preferences.rs:163
+msgid "Open Application in Background"
+msgstr ""
+
+#: src/ui/preferences.rs:170
+msgid "On Close, Keep the Application Running"
+msgstr ""
+
+#: src/ui/preferences.rs:172
+msgid "Closing the window hides it to the tray"
+msgstr ""
+
+#: src/ui/preferences.rs:174
+msgid "Closing the window keeps chats and calls coming in"
+msgstr ""
+
+#: src/ui/preferences.rs:176
+msgid "Closing the window keeps chats coming in"
+msgstr ""
+
+#: src/ui/preferences.rs:181
+msgid "Application"
+msgstr ""
+
+#: src/ui/preferences.rs:187 src/ui/shortcuts.rs:10
+msgid "General"
+msgstr ""
+
+#: src/ui/preferences.rs:217
+msgid "Channel Posts"
+msgstr ""
+
+#: src/ui/preferences.rs:218
+msgid "Order of posts in a channel's Posts feed"
+msgstr ""
+
+#: src/ui/preferences.rs:244
+msgid "Read Receipts"
+msgstr ""
+
+#: src/ui/preferences.rs:247
+msgid ""
+"Let people know when you've seen their messages and know when they've seen "
+"yours"
+msgstr ""
+
+#: src/ui/preferences.rs:263
+msgid "Chats and Channels"
+msgstr ""
+
+#: src/ui/preferences.rs:275
+msgid ""
+"Automatic replies are set in your home organization. Switch to it to change "
+"them."
+msgstr ""
+
+#: src/ui/preferences.rs:278
+msgid "Automatic replies, and Teams shows you as out of office"
+msgstr ""
+
+#: src/ui/preferences.rs:306
+msgid "Out of Office"
+msgstr ""
+
+#: src/ui/preferences.rs:314 src/ui/window.rs:265 src/ui/window.rs:830
+msgid "Show Sign-In Window"
+msgstr ""
+
+#: src/ui/preferences.rs:319 src/ui/status.rs:431
+msgid "Account"
+msgstr ""
+
+#: src/ui/preferences.rs:320
+msgid ""
+"Teams runs in a separate browser profile in the background. Its window opens "
+"when Microsoft asks you to sign in."
+msgstr ""
+
+#: src/ui/preferences.rs:333
+msgid "Desktop Notifications"
+msgstr ""
+
+#: src/ui/preferences.rs:335
+msgid ""
+"New chat messages and @mentions in channels. Incoming calls always ring."
+msgstr ""
+
+#: src/ui/preferences.rs:337
+msgid "New chat messages."
+msgstr ""
+
+#: src/ui/preferences.rs:350
+msgid "Notifications and Activity"
+msgstr ""
+
+#: src/ui/preferences.rs:391
+msgid "Only in your own view; others see you as you are"
+msgstr ""
+
+#: src/ui/preferences.rs:408
+msgid "Soft Focus Strength"
+msgstr ""
+
+#: src/ui/preferences.rs:517
+msgid "Make a Test Call"
+msgstr ""
+
+#: src/ui/preferences.rs:525
+msgid "Audio Devices"
+msgstr ""
+
+#: src/ui/preferences.rs:545
+msgid "Audio Settings"
+msgstr ""
+
+#: src/ui/preferences.rs:582
+msgid "Devices"
+msgstr ""
+
+#: src/ui/recap.rs:86
+msgid "Attendance"
+msgstr ""
+
+#: src/ui/recap.rs:104
+#, rust-format
+msgid "Recap of {name}"
+msgstr ""
+
+#: src/ui/recap.rs:365
+msgid "Loading recording…"
+msgstr ""
+
+#: src/ui/recap.rs:367
+#, rust-format
+msgid "Recording not available: {reason}"
+msgstr ""
+
+#: src/ui/recap.rs:400
+msgid "Play"
+msgstr ""
+
+#: src/ui/recap.rs:454
+msgid "Download .vtt"
+msgstr ""
+
+#: src/ui/recap.rs:458
+msgid "Download .docx"
+msgstr ""
+
+#: src/ui/recap.rs:574
+#, rust-format
+msgid "Recording not deleted: {reason}"
+msgstr ""
+
+#: src/ui/recap.rs:596
+msgid "Loading transcript…"
+msgstr ""
+
+#: src/ui/recap.rs:598
+#, rust-format
+msgid "Transcript not available: {reason}"
+msgstr ""
+
+#: src/ui/recap.rs:608
+msgid "Loading attendance…"
+msgstr ""
+
+#: src/ui/recap.rs:722
+msgid "Name"
+msgstr ""
+
+#: src/ui/recap.rs:723
+msgid "Joined"
+msgstr ""
+
+#: src/ui/recap.rs:724
+msgid "Left"
+msgstr ""
+
+#: src/ui/rows.rs:63
+msgid "Loading forwarded message"
+msgstr ""
+
+#: src/ui/rows.rs:68
+msgid "Original message not available"
+msgstr ""
+
+#: src/ui/rows.rs:174
+msgid "Seen by everyone"
+msgstr ""
+
+#: src/ui/rows.rs:177
+#, rust-format
+msgid "Seen by {names}"
+msgstr ""
+
+#: src/ui/rows.rs:180
+msgid "Seen"
+msgstr ""
+
+#: src/ui/rows.rs:365
+msgid "[Attachment]"
+msgstr ""
+
+#: src/ui/rows.rs:511 src/ui/sidebar.rs:69
+msgid "This message has been deleted."
+msgstr ""
+
+#: src/ui/rows.rs:618
+msgid "Forwarded"
+msgstr ""
+
+#: src/ui/rows.rs:635
+msgid "Remove your reaction"
+msgstr ""
+
+#: src/ui/rows.rs:715
+msgid "Copy Text"
+msgstr ""
+
+#: src/ui/rows.rs:718
+msgid "Edit"
+msgstr ""
+
+#: src/ui/rows.rs:726
+msgid "More Reactions"
+msgstr ""
+
+#: src/ui/rows.rs:834
+msgid "Undo"
+msgstr ""
+
+#: src/ui/rows.rs:864
+msgid "Edited"
+msgstr ""
+
+#: src/ui/shortcuts.rs:13 src/ui/window.rs:1288
+msgid "New Chat"
+msgstr ""
+
+#: src/ui/shortcuts.rs:16
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+#: src/ui/shortcuts.rs:17
+msgid "Close Window"
+msgstr ""
+
+#: src/ui/shortcuts.rs:22
+msgid "Conversation"
+msgstr ""
+
+#: src/ui/shortcuts.rs:24
+msgid "Audio Call"
+msgstr ""
+
+#: src/ui/shortcuts.rs:25
+msgid "Video Call"
+msgstr ""
+
+#: src/ui/shortcuts.rs:26
+msgid "Shared Files and Media"
+msgstr ""
+
+#: src/ui/shortcuts.rs:30
+msgid "Writing"
+msgstr ""
+
+#: src/ui/shortcuts.rs:33
+msgid "New Line"
+msgstr ""
+
+#: src/ui/shortcuts.rs:34
+msgid "Show Formatting"
+msgstr ""
+
+#: src/ui/shortcuts.rs:36
+msgid "Send With Formatting Shown"
+msgstr ""
+
+#: src/ui/shortcuts.rs:39
+msgid "Bold"
+msgstr ""
+
+#: src/ui/shortcuts.rs:40
+msgid "Italic"
+msgstr ""
+
+#: src/ui/shortcuts.rs:41
+msgid "Underline"
+msgstr ""
+
+#: src/ui/shortcuts.rs:42
+msgid "Cancel Reply or Edit"
+msgstr ""
+
+#: src/ui/shortcuts.rs:46
+msgid "Calls"
+msgstr ""
+
+#: src/ui/shortcuts.rs:48
+msgid "Mute or Unmute"
+msgstr ""
+
+#: src/ui/shortcuts.rs:49
+msgid "Hold to Talk While Muted"
+msgstr ""
+
+#: src/ui/shortcuts.rs:50
+msgid "Camera On or Off"
+msgstr ""
+
+#: src/ui/shortcuts.rs:52
+msgid "Background Blur On or Off"
+msgstr ""
+
+#: src/ui/shortcuts.rs:55
+msgid "Share Screen"
+msgstr ""
+
+#: src/ui/shortcuts.rs:56
+msgid "Raise or Lower Hand"
+msgstr ""
+
+#: src/ui/shortcuts.rs:57
+msgid "Live Captions On or Off"
+msgstr ""
+
+#: src/ui/shortcuts.rs:59
+msgid "Zoom In on Shared Content"
+msgstr ""
+
+#: src/ui/shortcuts.rs:63
+msgid "Zoom Out on Shared Content"
+msgstr ""
+
+#: src/ui/shortcuts.rs:67
+msgid "Reset Zoom on Shared Content"
+msgstr ""
+
+#: src/ui/shortcuts.rs:70
+msgid "Leave or Hang Up"
+msgstr ""
+
+#: src/ui/shortcuts.rs:71
+msgid "Accept Call"
+msgstr ""
+
+#: src/ui/shortcuts.rs:72
+msgid "Accept With Video"
+msgstr ""
+
+#: src/ui/shortcuts.rs:73
+msgid "Decline Call"
+msgstr ""
+
+#: src/ui/sidebar.rs:73
+#, rust-format
+msgid "You: {text}"
+msgstr ""
+
+#: src/ui/sidebar.rs:78
+#, rust-format
+msgid "{first}: {text}"
+msgstr ""
+
+#: src/ui/sidebar.rs:154
+#, rust-format
+msgid "Group chat, {count} participant"
+msgid_plural "Group chat, {count} participants"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/ui/sidebar.rs:313 src/ui/sidebar.rs:550
+msgid "No Chats"
+msgstr ""
+
+#: src/ui/sidebar.rs:323
+msgid "No Teams"
+msgstr ""
+
+#: src/ui/sidebar.rs:331 src/ui/sidebar.rs:338
+msgid "Messages"
+msgstr ""
+
+#: src/ui/sidebar.rs:357
+msgid "Loading older chats"
+msgstr ""
+
+#: src/ui/sidebar.rs:394
+msgid "Teams"
+msgstr ""
+
+#: src/ui/sidebar.rs:401 src/ui/window.rs:417
+msgid "Calendar"
+msgstr ""
+
+#: src/ui/sidebar.rs:430
+msgid "Main Menu"
+msgstr ""
+
+#: src/ui/sidebar.rs:437
+msgid "New Chat (Ctrl+N)"
+msgstr ""
+
+#: src/ui/sidebar.rs:446
+msgid "Search chats"
+msgstr ""
+
+#: src/ui/sidebar.rs:548
+msgid "No Results"
+msgstr ""
+
+#: src/ui/status.rs:55
+msgid "Duration (Set a Status First)"
+msgstr ""
+
+#: src/ui/status.rs:114
+msgid "Set Status"
+msgstr ""
+
+#: src/ui/status.rs:162
+msgid "Organizations"
+msgstr ""
+
+#: src/ui/status.rs:207 src/ui/status.rs:529
+msgid "Set Status Message"
+msgstr ""
+
+#: src/ui/status.rs:214
+msgid "Schedule Out of Office…"
+msgstr ""
+
+#: src/ui/status.rs:225
+msgid "Switch Account"
+msgstr ""
+
+#: src/ui/status.rs:374
+#, rust-format
+msgid "{label} failed"
+msgstr ""
+
+#: src/ui/status.rs:428
+#, rust-format
+msgid "Your status: {state}"
+msgstr ""
+
+#: src/ui/status.rs:473
+msgid "What's your status message?"
+msgstr ""
+
+#: src/ui/status.rs:496
+msgid "Show when people message me"
+msgstr ""
+
+#: src/ui/status.rs:513
+msgid "Clear Status Message After"
+msgstr ""
+
+#: src/ui/status.rs:534
+msgid "Clear Message"
+msgstr ""
+
+#: src/ui/status.rs:537
+msgid "Done"
+msgstr ""
+
+#: src/ui/status.rs:598
+msgid "Current organization"
+msgstr ""
+
+#: src/ui/status.rs:628
+#, rust-format
+msgid "{count} unread"
+msgstr ""
+
+#: src/ui/window.rs:92
+msgid "Could not find the message"
+msgstr ""
+
+#: src/ui/window.rs:151
+msgid "Audio Call (Alt+Shift+A)"
+msgstr ""
+
+#: src/ui/window.rs:157
+msgid "Video Call (Alt+Shift+V)"
+msgstr ""
+
+#: src/ui/window.rs:179
+msgid "Start a Meeting in This Channel"
+msgstr ""
+
+#: src/ui/window.rs:186
+msgid "Shared Files and Links (Alt+Shift+S)"
+msgstr ""
+
+#: src/ui/window.rs:220
+msgid "No Conversation Selected"
+msgstr ""
+
+#: src/ui/window.rs:222
+msgid "Pick a chat or a channel from the list"
+msgstr ""
+
+#: src/ui/window.rs:224
+msgid "Pick a chat from the list"
+msgstr ""
+
+#: src/ui/window.rs:278
+#, rust-format
+msgid "Welcome to {app}"
+msgstr ""
+
+#: src/ui/window.rs:279 src/ui/window.rs:770
+msgid "Connecting to Microsoft Teams…"
+msgstr ""
+
+#: src/ui/window.rs:704
+#, rust-format
+msgid "Chat not created: {error}"
+msgstr ""
+
+#: src/ui/window.rs:771
+msgid "Loading your chats…"
+msgstr ""
+
+#: src/ui/window.rs:775
+msgid ""
+"Sign in with your personal Microsoft account in the browser window that "
+"opened."
+msgstr ""
+
+#: src/ui/window.rs:779
+msgid ""
+"Sign in with your work or school account in the browser window that opened."
+msgstr ""
+
+#: src/ui/window.rs:787
+#, rust-format
+msgid ""
+"{app} signs in to Teams through a browser that runs in the background. "
+"Install Chrome, Chromium, Edge, Brave, Vivaldi or Firefox, then start the "
+"app again.\n"
+"\n"
+"{detail}"
+msgstr ""
+
+#: src/ui/window.rs:796
+#, rust-format
+msgid ""
+"The browser window for the Teams sign-in did not open.\n"
+"\n"
+"{detail}"
+msgstr ""
+
+#: src/ui/window.rs:806
+msgid ""
+"Work Teams does not take this personal Microsoft account. Sign in with a "
+"work or school account, or choose Switch Account in the account menu to use "
+"it as a personal account."
+msgstr ""
+
+#: src/ui/window.rs:813
+#, rust-format
+msgid ""
+"Could not reach Microsoft Teams. Trying again…\n"
+"\n"
+"{detail}"
+msgstr ""
+
+#: src/ui/window.rs:893
+#, rust-format
+msgid "Switching to {name}…"
+msgstr ""
+
+#: src/ui/window.rs:911
+msgid "Sign in to Teams to keep receiving messages"
+msgstr ""
+
+#: src/ui/window.rs:915
+msgid "Work Teams does not take personal Microsoft accounts"
+msgstr ""
+
+#: src/ui/window.rs:918
+msgid "Offline. Showing saved messages"
+msgstr ""
+
+#: src/ui/window.rs:920
+msgid "No browser for the Teams sign-in was found"
+msgstr ""
+
+#: src/ui/window.rs:923
+msgid "The sign-in window did not open"
+msgstr ""
+
+#: src/ui/window.rs:1027
+msgid "Conversation not found"
+msgstr ""

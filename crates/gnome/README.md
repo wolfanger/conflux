@@ -478,6 +478,37 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
 - App settings live in `~/.config/conflux/settings.json` (no GSettings schema to
   install for `cargo run`). They are app-only settings, never stored in the Teams account.
   Call devices and microphone settings are kept in the account's cache, like Rusty Teams does.
+- Texts go through gettext (`src/i18n.rs`, text domain `conflux`): `gettext("…")`,
+  `pgettext("context", "…")` for a short word that could mean two things, `tr!("Hello, {name}",
+  name = …)` for named placeholders that are filled after translation, and `trn!(one, many, n, …)`
+  for plurals. A `const` text is a function or a `gettext_noop("…")` key translated where it is
+  shown. Demo content, log messages and Teams protocol values stay English.
+
+## Translating
+
+The texts are in `po/conflux.pot`, made from the sources, the desktop file and the metainfo.
+After changing texts, regenerate it (needs an xgettext that reads Rust; tested with GNU
+gettext 1.0):
+
+```sh
+crates/gnome/po/update-pot.sh
+```
+
+To add a language, e.g. Italian:
+
+```sh
+cd crates/gnome/po
+msginit -l it_IT.UTF-8 -i conflux.pot -o it.po   # then translate it.po
+echo it >> LINGUAS
+msgmerge -U it.po conflux.pot                    # later, after update-pot.sh
+```
+
+Keep `{name}` placeholders as they are; their order may change. `install.sh` compiles every
+language in `LINGUAS` to `share/locale/<language>/LC_MESSAGES/conflux.mo` and merges the
+translations into the installed desktop file and metainfo. The app finds them next to its
+`bin` folder, so `cargo run` shows English; to try a translation, install it into a prefix or
+copy the binary to `<prefix>/bin` beside `<prefix>/share/locale`, and run it with e.g.
+`LANGUAGE=it`.
 
 ## Keeping up with upstream
 
