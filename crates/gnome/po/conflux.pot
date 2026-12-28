@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-28 21:38+0100\n"
+"POT-Creation-Date: 2026-12-28 22:01+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -175,9 +175,9 @@ msgstr ""
 
 #: src/application.rs:348 src/application.rs:394 src/application.rs:452
 #: src/application.rs:910 src/ui/calendar/forward.rs:45
-#: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:395
-#: src/ui/call/join.rs:630 src/ui/call/window.rs:2241
-#: src/ui/call/window.rs:2718 src/ui/composer.rs:325 src/ui/composer.rs:1090
+#: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
+#: src/ui/call/join.rs:632 src/ui/call/window.rs:2241
+#: src/ui/call/window.rs:2718 src/ui/composer.rs:325 src/ui/composer.rs:1094
 #: src/ui/conversation.rs:151 src/ui/forward.rs:423 src/ui/library.rs:453
 #: src/ui/out_of_office.rs:234 src/ui/recap.rs:548 src/ui/status.rs:458
 msgid "Cancel"
@@ -371,41 +371,41 @@ msgstr ""
 msgid "Files over 250 MB can't be uploaded here yet; use Open in Browser"
 msgstr ""
 
-#: src/backend/live.rs:1415 src/backend/live.rs:1437
+#: src/backend/live.rs:1413 src/backend/live.rs:1435
 #: src/backend/personal.rs:316 src/backend/personal.rs:324
 #, rust-format
 msgid "Not done: {reason}"
 msgstr ""
 
-#: src/backend/live.rs:1457 src/backend/personal.rs:39
+#: src/backend/live.rs:1455 src/backend/personal.rs:39
 msgid "not connected to Teams yet"
 msgstr ""
 
-#: src/backend/live.rs:1623 src/backend/personal.rs:561
+#: src/backend/live.rs:1621 src/backend/personal.rs:561
 msgid "Status failed"
 msgstr ""
 
-#: src/backend/live.rs:1632 src/backend/personal.rs:565
+#: src/backend/live.rs:1630 src/backend/personal.rs:565
 msgid "Status message failed"
 msgstr ""
 
-#: src/backend/live.rs:1801 src/backend/personal.rs:59
+#: src/backend/live.rs:1799 src/backend/personal.rs:59
 msgid "Could not edit the message"
 msgstr ""
 
-#: src/backend/live.rs:1805
+#: src/backend/live.rs:1803
 msgid "Could not save the setting"
 msgstr ""
 
-#: src/backend/live.rs:1816 src/backend/personal.rs:63
+#: src/backend/live.rs:1814 src/backend/personal.rs:63
 msgid "Could not delete the message"
 msgstr ""
 
-#: src/backend/live.rs:1820 src/backend/personal.rs:67
+#: src/backend/live.rs:1818 src/backend/personal.rs:67
 msgid "Could not restore the message"
 msgstr ""
 
-#: src/backend/live.rs:1914
+#: src/backend/live.rs:1912
 msgid "the upload has no id"
 msgstr ""
 
@@ -729,23 +729,23 @@ msgstr ""
 msgid "Teams echo"
 msgstr ""
 
-#: src/calls/mod.rs:340
+#: src/calls/mod.rs:350
 msgid "Could not check whether a call is running here. Nobody was called."
 msgstr ""
 
-#: src/calls/mod.rs:654
+#: src/calls/mod.rs:664
 msgid "Default device"
 msgstr ""
 
-#: src/calls/mod.rs:655
+#: src/calls/mod.rs:665
 msgid "Default camera"
 msgstr ""
 
-#: src/calls/mod.rs:663
+#: src/calls/mod.rs:673
 msgid "Entire screen"
 msgstr ""
 
-#: src/calls/mod.rs:664
+#: src/calls/mod.rs:674
 msgid "Window"
 msgstr ""
 
@@ -1141,13 +1141,31 @@ msgstr ""
 msgid "4 hours"
 msgstr ""
 
-#: src/switch_account.rs:309
+#: src/switch_account.rs:295
+msgid "An earlier switch did not finish"
+msgstr ""
+
+#: src/switch_account.rs:341
+msgid "Some files of the account could not be put back"
+msgstr ""
+
+#: src/switch_account.rs:404
 msgid "the account on this computer is not the one you chose to remove"
 msgstr ""
 
-#: src/switch_account.rs:376
+#: src/switch_account.rs:429
+#, rust-format
+msgid "could not check whose account is on this computer: {error}"
+msgstr ""
+
+#: src/switch_account.rs:448
 #, rust-format
 msgid "{error}. {app} will try again at the next start."
+msgstr ""
+
+#: src/switch_account.rs:661
+#, rust-format
+msgid "{error}. Quit {app} and start it again to get the account back."
 msgstr ""
 
 #: src/tray.rs:72 src/ui/status.rs:421
@@ -1155,7 +1173,7 @@ msgstr ""
 msgid "{status} · {until}"
 msgstr ""
 
-#: src/tray.rs:145 src/ui/conversation.rs:1248
+#: src/tray.rs:145 src/ui/conversation.rs:1257
 msgid "Open"
 msgstr ""
 
@@ -1274,8 +1292,8 @@ msgid "{when} · Series"
 msgstr ""
 
 #: src/ui/calendar/event.rs:100 src/ui/calendar/mod.rs:1081
-#: src/ui/calendar/mod.rs:1168 src/ui/call/join.rs:396 src/ui/window.rs:170
-#: src/ui/window.rs:1924 src/ui/window.rs:1929
+#: src/ui/calendar/mod.rs:1168 src/ui/call/join.rs:398 src/ui/window.rs:181
+#: src/ui/window.rs:1981 src/ui/window.rs:1986
 msgid "Join"
 msgstr ""
 
@@ -1300,7 +1318,7 @@ msgstr ""
 msgid "Accept"
 msgstr ""
 
-#: src/ui/calendar/event.rs:167 src/ui/call/mod.rs:870 src/ui/call/ring.rs:87
+#: src/ui/calendar/event.rs:167 src/ui/call/mod.rs:901 src/ui/call/ring.rs:87
 msgid "Decline"
 msgstr ""
 
@@ -1402,7 +1420,7 @@ msgstr ""
 msgid "New Meeting"
 msgstr ""
 
-#: src/ui/calendar/mod.rs:214 src/ui/window.rs:181 src/ui/window.rs:1903
+#: src/ui/calendar/mod.rs:214 src/ui/window.rs:192 src/ui/window.rs:1960
 msgid "Meet Now"
 msgstr ""
 
@@ -1468,7 +1486,7 @@ msgstr ""
 msgid "Send"
 msgstr ""
 
-#: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:547
+#: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:549
 #: src/ui/call/window.rs:3266 src/ui/preferences.rs:357
 msgid "Background"
 msgstr ""
@@ -1698,55 +1716,55 @@ msgstr ""
 msgid "Join With a Meeting ID"
 msgstr ""
 
-#: src/ui/call/join.rs:365
+#: src/ui/call/join.rs:367
 msgid "Meeting ID"
 msgstr ""
 
-#: src/ui/call/join.rs:368
+#: src/ui/call/join.rs:370
 msgid "Passcode (if the invitation has one)"
 msgstr ""
 
-#: src/ui/call/join.rs:563 src/ui/call/window.rs:674 src/ui/call/window.rs:3252
+#: src/ui/call/join.rs:565 src/ui/call/window.rs:674 src/ui/call/window.rs:3252
 #: src/ui/preferences.rs:576
 msgid "Camera"
 msgstr ""
 
-#: src/ui/call/join.rs:572 src/ui/call/window.rs:705 src/ui/call/window.rs:3221
+#: src/ui/call/join.rs:574 src/ui/call/window.rs:705 src/ui/call/window.rs:3221
 #: src/ui/preferences.rs:495
 msgid "Microphone"
 msgstr ""
 
-#: src/ui/call/join.rs:578 src/ui/call/window.rs:711 src/ui/call/window.rs:3235
+#: src/ui/call/join.rs:580 src/ui/call/window.rs:711 src/ui/call/window.rs:3235
 #: src/ui/preferences.rs:491
 msgid "Speaker"
 msgstr ""
 
-#: src/ui/call/join.rs:634
+#: src/ui/call/join.rs:636
 msgid "Join Now"
 msgstr ""
 
-#: src/ui/call/join.rs:700
+#: src/ui/call/join.rs:702
 msgid "Turn Camera Off"
 msgstr ""
 
-#: src/ui/call/join.rs:702
+#: src/ui/call/join.rs:704
 msgid "Turn Camera On"
 msgstr ""
 
-#: src/ui/call/join.rs:711 src/ui/call/window.rs:2438
+#: src/ui/call/join.rs:713 src/ui/call/window.rs:2438
 msgid "Mute"
 msgstr ""
 
-#: src/ui/call/join.rs:713
+#: src/ui/call/join.rs:715
 msgid "Unmute"
 msgstr ""
 
-#: src/ui/call/join.rs:766 src/ui/call/join.rs:916
+#: src/ui/call/join.rs:768 src/ui/call/join.rs:918
 #, rust-format
 msgid "Camera could not start: {detail}"
 msgstr ""
 
-#: src/ui/call/join.rs:869
+#: src/ui/call/join.rs:871
 msgid "Camera preview"
 msgstr ""
 
@@ -1774,25 +1792,25 @@ msgstr ""
 msgid "The consultation ended"
 msgstr ""
 
-#: src/ui/call/mod.rs:229 src/ui/window.rs:971 src/ui/window.rs:975
+#: src/ui/call/mod.rs:245 src/ui/window.rs:995 src/ui/window.rs:999
 msgid "Sign In"
 msgstr ""
 
-#: src/ui/call/mod.rs:288
+#: src/ui/call/mod.rs:304
 msgid "A call is in progress"
 msgstr ""
 
-#: src/ui/call/mod.rs:665
+#: src/ui/call/mod.rs:696
 #, rust-format
 msgid "{name} hung up"
 msgstr ""
 
-#: src/ui/call/mod.rs:706
+#: src/ui/call/mod.rs:737
 #, rust-format
 msgid "Transferring to {name}…"
 msgstr ""
 
-#: src/ui/call/mod.rs:800
+#: src/ui/call/mod.rs:831
 #, rust-format
 msgid "Call transferred to {name}"
 msgstr ""
@@ -1809,7 +1827,7 @@ msgstr ""
 msgid "Ringing"
 msgstr ""
 
-#: src/ui/call/model.rs:33 src/ui/window.rs:960
+#: src/ui/call/model.rs:33 src/ui/window.rs:984
 msgid "Connecting…"
 msgstr ""
 
@@ -2420,7 +2438,7 @@ msgid "React"
 msgstr ""
 
 #: src/ui/call/window.rs:781 src/ui/call/window.rs:836 src/ui/sidebar.rs:60
-#: src/ui/sidebar.rs:181 src/ui/sidebar.rs:414 src/ui/window.rs:253
+#: src/ui/sidebar.rs:181 src/ui/sidebar.rs:414 src/ui/window.rs:264
 msgid "Chat"
 msgstr ""
 
@@ -2440,7 +2458,7 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: src/ui/call/window.rs:1952 src/ui/window.rs:783
+#: src/ui/call/window.rs:1952 src/ui/window.rs:795
 #, rust-format
 msgid "Message not sent: {error}"
 msgstr ""
@@ -2636,7 +2654,7 @@ msgstr ""
 msgid "Type a message"
 msgstr ""
 
-#: src/ui/composer.rs:192 src/ui/composer.rs:1432
+#: src/ui/composer.rs:192 src/ui/composer.rs:1436
 msgid "Attach"
 msgstr ""
 
@@ -2680,40 +2698,40 @@ msgstr ""
 msgid "Quote"
 msgstr ""
 
-#: src/ui/composer.rs:290 src/ui/composer.rs:1087
+#: src/ui/composer.rs:290 src/ui/composer.rs:1091
 msgid "Insert Link"
 msgstr ""
 
-#: src/ui/composer.rs:783
+#: src/ui/composer.rs:787
 #, rust-format
 msgid "Replying to {author}"
 msgstr ""
 
-#: src/ui/composer.rs:797
+#: src/ui/composer.rs:801
 msgid "Editing message"
 msgstr ""
 
-#: src/ui/composer.rs:1077
+#: src/ui/composer.rs:1081
 msgid "Text to display"
 msgstr ""
 
-#: src/ui/composer.rs:1080
+#: src/ui/composer.rs:1084
 msgid "Address"
 msgstr ""
 
-#: src/ui/composer.rs:1091
+#: src/ui/composer.rs:1095
 msgid "Insert"
 msgstr ""
 
-#: src/ui/composer.rs:1154
+#: src/ui/composer.rs:1158
 msgid "Ctrl+Enter saves, Escape cancels"
 msgstr ""
 
-#: src/ui/composer.rs:1156
+#: src/ui/composer.rs:1160
 msgid "Enter saves, Escape cancels"
 msgstr ""
 
-#: src/ui/composer.rs:1388 src/ui/forward.rs:780 src/ui/new_chat.rs:471
+#: src/ui/composer.rs:1392 src/ui/forward.rs:780 src/ui/new_chat.rs:471
 #, rust-format
 msgid "Remove {name}"
 msgstr ""
@@ -2726,16 +2744,16 @@ msgstr ""
 msgid "Start a post"
 msgstr ""
 
-#: src/ui/conversation.rs:835
+#: src/ui/conversation.rs:844
 #, rust-format
 msgid "Uploading “{file}”…"
 msgstr ""
 
-#: src/ui/conversation.rs:1166
+#: src/ui/conversation.rs:1175
 msgid "Teams has no reaction for that emoji"
 msgstr ""
 
-#: src/ui/conversation.rs:1194 src/ui/forward.rs:271 src/ui/rows.rs:398
+#: src/ui/conversation.rs:1203 src/ui/forward.rs:271 src/ui/rows.rs:398
 #: src/ui/sidebar.rs:717
 msgid "Unknown"
 msgstr ""
@@ -2987,7 +3005,7 @@ msgid "Search this folder"
 msgstr ""
 
 #: src/ui/library.rs:164 src/ui/out_of_office.rs:324 src/ui/recap.rs:351
-#: src/ui/window.rs:982 src/ui/window.rs:989
+#: src/ui/window.rs:1006 src/ui/window.rs:1013
 msgid "Try Again"
 msgstr ""
 
@@ -3274,7 +3292,7 @@ msgstr ""
 msgid "Out of Office"
 msgstr ""
 
-#: src/ui/preferences.rs:313 src/ui/window.rs:271 src/ui/window.rs:868
+#: src/ui/preferences.rs:313 src/ui/window.rs:282 src/ui/window.rs:880
 msgid "Show Sign-In Window"
 msgstr ""
 
@@ -3467,7 +3485,7 @@ msgstr ""
 msgid "IMPORTANT!"
 msgstr ""
 
-#: src/ui/shortcuts.rs:13 src/ui/window.rs:1379
+#: src/ui/shortcuts.rs:13 src/ui/window.rs:1409
 msgid "New Chat"
 msgstr ""
 
@@ -3483,7 +3501,7 @@ msgstr ""
 msgid "Conversation"
 msgstr ""
 
-#: src/ui/shortcuts.rs:24 src/ui/window.rs:1890
+#: src/ui/shortcuts.rs:24 src/ui/window.rs:1947
 msgid "Audio Call"
 msgstr ""
 
@@ -3637,7 +3655,7 @@ msgstr ""
 msgid "Teams"
 msgstr ""
 
-#: src/ui/sidebar.rs:431 src/ui/window.rs:433
+#: src/ui/sidebar.rs:431 src/ui/window.rs:445
 msgid "Calendar"
 msgstr ""
 
@@ -3713,64 +3731,68 @@ msgid_plural "{count} unread"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/ui/window.rs:100
+#: src/ui/window.rs:102
 msgid "Could not find the message"
 msgstr ""
 
-#: src/ui/window.rs:185
+#: src/ui/window.rs:110
+msgid "Could not load older messages. This needs a connection to Teams."
+msgstr ""
+
+#: src/ui/window.rs:196
 msgid "Start a Meeting in This Channel"
 msgstr ""
 
-#: src/ui/window.rs:192
+#: src/ui/window.rs:203
 msgid "Shared Files and Links (Alt+Shift+S)"
 msgstr ""
 
-#: src/ui/window.rs:226
+#: src/ui/window.rs:237
 msgid "No Conversation Selected"
 msgstr ""
 
-#: src/ui/window.rs:228
+#: src/ui/window.rs:239
 msgid "Pick a chat or a channel from the list"
 msgstr ""
 
-#: src/ui/window.rs:230
+#: src/ui/window.rs:241
 msgid "Pick a chat from the list"
 msgstr ""
 
-#: src/ui/window.rs:284
+#: src/ui/window.rs:295
 #, rust-format
 msgid "Welcome to {app}"
 msgstr ""
 
-#: src/ui/window.rs:285 src/ui/window.rs:807
+#: src/ui/window.rs:296 src/ui/window.rs:819
 msgid "Connecting to Microsoft Teams…"
 msgstr ""
 
-#: src/ui/window.rs:561
+#: src/ui/window.rs:573
 msgid "_Quit"
 msgstr ""
 
-#: src/ui/window.rs:741
+#: src/ui/window.rs:753
 #, rust-format
 msgid "Chat not created: {error}"
 msgstr ""
 
-#: src/ui/window.rs:808
+#: src/ui/window.rs:820
 msgid "Loading your chats…"
 msgstr ""
 
-#: src/ui/window.rs:812
+#: src/ui/window.rs:824
 msgid ""
 "Sign in with your personal Microsoft account in the browser window that "
 "opened."
 msgstr ""
 
-#: src/ui/window.rs:816
+#: src/ui/window.rs:828
 msgid ""
 "Sign in with your work or school account in the browser window that opened."
 msgstr ""
 
-#: src/ui/window.rs:824
+#: src/ui/window.rs:836
 #, rust-format
 msgid ""
 "{app} signs in to Teams through a browser that runs in the background. "
@@ -3780,7 +3802,7 @@ msgid ""
 "{detail}"
 msgstr ""
 
-#: src/ui/window.rs:833
+#: src/ui/window.rs:845
 #, rust-format
 msgid ""
 "The browser window for the Teams sign-in did not open.\n"
@@ -3788,14 +3810,14 @@ msgid ""
 "{detail}"
 msgstr ""
 
-#: src/ui/window.rs:843
+#: src/ui/window.rs:855
 msgid ""
 "Work Teams does not take this personal Microsoft account. Sign in with a "
 "work or school account, or choose Switch Account in the account menu to use "
 "it as a personal account."
 msgstr ""
 
-#: src/ui/window.rs:850
+#: src/ui/window.rs:862
 #, rust-format
 msgid ""
 "Could not reach Microsoft Teams. Trying again…\n"
@@ -3803,47 +3825,47 @@ msgid ""
 "{detail}"
 msgstr ""
 
-#: src/ui/window.rs:931
+#: src/ui/window.rs:953
 #, rust-format
 msgid "Switching to {name}…"
 msgstr ""
 
-#: src/ui/window.rs:970
+#: src/ui/window.rs:994
 msgid "Sign in to Teams to keep receiving messages"
 msgstr ""
 
-#: src/ui/window.rs:974
+#: src/ui/window.rs:998
 msgid "Work Teams does not take personal Microsoft accounts"
 msgstr ""
 
-#: src/ui/window.rs:979
+#: src/ui/window.rs:1003
 msgid "Offline. Showing saved messages"
 msgstr ""
 
-#: src/ui/window.rs:985
+#: src/ui/window.rs:1009
 msgid "No browser for the Teams sign-in was found"
 msgstr ""
 
-#: src/ui/window.rs:988
+#: src/ui/window.rs:1012
 msgid "The sign-in window did not open"
 msgstr ""
 
-#: src/ui/window.rs:1101
+#: src/ui/window.rs:1130
 msgid "Conversation not found"
 msgstr ""
 
-#: src/ui/window.rs:1888
+#: src/ui/window.rs:1945
 msgid "Ring Everyone in This Group"
 msgstr ""
 
-#: src/ui/window.rs:1889
+#: src/ui/window.rs:1946
 msgid "Join the Running Call"
 msgstr ""
 
-#: src/ui/window.rs:1911
+#: src/ui/window.rs:1968
 msgid "Meet in This Chat Without Ringing Anyone (Alt+Shift+V)"
 msgstr ""
 
-#: src/ui/window.rs:1913
+#: src/ui/window.rs:1970
 msgid "Video Call (Alt+Shift+V)"
 msgstr ""
