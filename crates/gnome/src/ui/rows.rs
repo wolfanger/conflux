@@ -524,15 +524,31 @@ pub fn channel_rows(
     rows
 }
 
-/// What a screen reader says for a message's row: who, when and the text, or its files' names.
+/// What a screen reader says for a message's row: who, when and the text. Without a text it is
+/// what the message shows instead: the forwarded messages, the files' names or "Picture".
 fn spoken_message(item: &MessageItem) -> String {
-    let text = if item.deleted {
-        gettext("This message has been deleted.")
-    } else if item.plain.is_empty() {
+    let forwards = || {
+        let texts: Vec<&str> = item.forwards.iter().map(|one| one.plain.as_str()).collect();
+        format::one_line(&texts.join(" "))
+    };
+    let files = || {
         let names: Vec<&str> = item.files.iter().map(|file| file.name.as_str()).collect();
         names.join(", ")
+    };
+    let picture = || {
+        if item.images.is_empty() {
+            String::new()
+        } else {
+            gettext("Picture")
+        }
+    };
+    let text = if item.deleted {
+        gettext("This message has been deleted.")
     } else {
-        format::one_line(&item.plain)
+        [format::one_line(&item.plain), forwards(), files()]
+            .into_iter()
+            .find(|text| !text.is_empty())
+            .unwrap_or_else(picture)
     };
     tr!(
         "{name}, {time}: {text}",
@@ -1752,6 +1768,59 @@ mod tests {
             focus_after(false, false, &rows, &Row::Day("Today".into()), 3),
             FocusAfter::Row(0)
         );
+    }
+
+    #[test]
+    fn a_message_without_text_is_spoken_by_what_it_shows() {
+        let Row::Message(message) = four_rows().remove(1) else {
+            panic!("a message");
+        };
+        let after_name = |item: &MessageItem| {
+            let spoken = spoken(&Row::Message(item.clone()));
+            spoken.strip_prefix("ANN, 12:01: ").map(str::to_owned)
+        };
+        assert_eq!(after_name(&message).as_deref(), Some("1"));
+        let empty = MessageItem {
+            plain: String::new(),
+            ..message
+        };
+        let picture = teams_core::ImageRef {
+            id: "p".into(),
+            url: "https://example.org/p.png".into(),
+            width: None,
+            height: None,
+            alt: None,
+        };
+        let pictures = MessageItem {
+            images: vec![picture],
+            ..empty.clone()
+        };
+        assert_eq!(after_name(&pictures).as_deref(), Some("Picture"));
+        let file = |name: &str| teams_core::FileCard {
+            name: name.into(),
+            kind: teams_core::FileKind::Image,
+            content_type: None,
+            size: None,
+            open_url: String::new(),
+        };
+        let files = MessageItem {
+            files: vec![file("a.png"), file("b.png")],
+            ..pictures
+        };
+        assert_eq!(after_name(&files).as_deref(), Some("a.png, b.png"));
+        // A forward without a comment: the forwarded text.
+        let forward = MessageItem {
+            forwards: vec![Forward {
+                sender_id: None,
+                sender_name: None,
+                time: None,
+                markup: String::new(),
+                plain: "original\nwords".into(),
+                state: teams_core::ForwardState::Ready,
+            }],
+            ..files
+        };
+        assert_eq!(after_name(&forward).as_deref(), Some("original words"));
     }
 
     #[test]
