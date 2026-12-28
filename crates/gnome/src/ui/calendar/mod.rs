@@ -38,7 +38,11 @@ const MONTH_CELL_EVENTS: usize = 3;
 const REFRESH_SECONDS: u32 = 5 * 60;
 /// Join buttons, the now line and reminders follow the clock.
 const TICK_SECONDS: u32 = 20;
-pub const NOTIFICATION_PREFIX: &str = "meeting-";
+
+/// The notification of a meeting's reminder.
+pub fn notification_id(event: &CalendarEvent) -> String {
+    format!("meeting-{}", calendar::reminder_key(event))
+}
 
 type Toast = Box<dyn Fn(&str)>;
 type OpenChat = Box<dyn Fn(&str)>;
@@ -1165,13 +1169,7 @@ impl CalendarUi {
                 "app.join-meeting-link",
                 Some(&url.to_variant()),
             );
-            app.send_notification(
-                Some(&format!(
-                    "{NOTIFICATION_PREFIX}{}",
-                    calendar::reminder_key(&event)
-                )),
-                &notification,
-            );
+            app.send_notification(Some(&notification_id(&event)), &notification);
         }
     }
 }

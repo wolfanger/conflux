@@ -7,22 +7,31 @@
 //! (SQLite deletes a cache's journal by its name when the last connection closes: removing and
 //! creating a cache under open connections could take the new one's.) Everything is renamed first
 //! and deleted after: when something cannot be renamed all of it goes back and the old account
-//! stays, and what cannot be deleted is no longer in the way of the new one.
+//! stays, and what cannot be deleted is no longer in the way of the new one. A failed switch is
+//! over: nothing is deleted later without a new yes.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use session::RealmKind;
 use store::Store;
 
 use crate::account::{AccountContext, CONTEXT_FILE, PERSONAL_DATABASE, TeamsContext};
+use crate::i18n::{gettext, tr};
 use crate::orgs::{HOME_DATABASE, ORGS_FILE};
 
 const REQUEST_FILE: &str = "switch-account.json";
 /// Added to the name of what is about to be deleted.
 const ASIDE: &str = ".removed";
+/// Added by SQLite to a database's name for the files that go with it.
+const JOURNALS: [&str; 3] = ["-wal", "-shm", "-journal"];
+/// An engine numbers its calls from 1, so a missed call's notification has one of these numbers.
+const RINGS: std::ops::Range<u64> = 1..200;
+/// More than the calendar's cache keeps, in days, before and after today.
+const CACHED_MEETINGS: i64 = 400;
 /// Copies of pictures opened in the image viewer, from both kinds of account.
 pub const OPENED_PICTURES: &str = "opened-pictures";
 /// How a work account's cache names its user: by address and by sign-in name, which can differ.
@@ -73,8 +82,10 @@ impl Kept {
 pub enum Plan {
     /// Nothing of another account is in the way.
     Open(TeamsContext),
-    /// Another account has to go first; `None` when nothing says whose the data is.
-    Ask(TeamsContext, Option<String>),
+    /// Another account has to go first, by its names; none when nothing says whose the data is.
+    Ask(TeamsContext, Vec<String>),
+    /// Microsoft does not know whether it is a work or a personal account: only the user does.
+    AskKind,
     /// Microsoft did not say what kind of account it is, and another one would have to go.
     NoAnswer,
 }
@@ -87,6 +98,9 @@ pub fn plan(realm: Option<RealmKind>, work: &Kept, personal: &Kept, email: &str)
         Some(RealmKind::Unknown) | None if personal.is(email) && !work.is(email) => {
             TeamsContext::Personal
         }
+        Some(RealmKind::Unknown) if !work.is(email) && (work.traces || personal.traces) => {
+            return Plan::AskKind;
+        }
         _ => TeamsContext::Work,
     };
     let kept = match context {
@@ -98,7 +112,7 @@ pub fn plan(realm: Option<RealmKind>, work: &Kept, personal: &Kept, email: &str)
     } else if realm.is_none() {
         Plan::NoAnswer
     } else {
-        Plan::Ask(context, kept.names.first().cloned())
+        Plan::Ask(context, kept.names.clone())
     }
 }
 
@@ -108,15 +122,20 @@ struct Request {
     /// Whose account goes, and what `email` signs in to.
     context: TeamsContext,
     email: String,
-    /// The app's own settings, which are kept in the account's cache.
+    /// The names of the account the user agreed to remove; none when nobody could tell.
+    names: Vec<String>,
+    /// The app's own settings, which are kept in the account's cache. Empty once the new cache
+    /// has them.
     settings: BTreeMap<String, String>,
     /// The old account is out of the way and only its renamed files are left to delete.
     removed: bool,
 }
 
 impl Request {
+    /// `None` also for the empty file that [`Places::give_up`] can leave.
     fn load(path: &Path) -> io::Result<Option<Request>> {
         match std::fs::read(path) {
+            Ok(bytes) if bytes.is_empty() => Ok(None),
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
                 .map_err(io::Error::other),
@@ -127,11 +146,18 @@ impl Request {
 
     /// Whole or not at all: the start after a crash relies on it.
     fn save(&self, path: &Path) -> io::Result<()> {
-        let staged = path.with_extension("new");
-        std::fs::write(&staged, serde_json::to_vec(self).map_err(io::Error::other)?)?;
+        let staged = staged(path);
+        // Made anew, not through a link that has its name.
+        remove(&staged)?;
+        let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
+        crate::paths::write_private(&staged, &bytes)?;
         std::fs::File::open(&staged)?.sync_all()?;
         std::fs::rename(&staged, path)
     }
+}
+
+fn staged(path: &Path) -> PathBuf {
+    path.with_extension("new")
 }
 
 /// The folders this account's files are in. Every path below is one of these and a fixed name.
@@ -191,8 +217,48 @@ impl Places {
         }
     }
 
-    /// Writes down what the next start does. Nothing of the account changes before that.
-    pub fn request(&self, context: TeamsContext, email: &str) -> io::Result<()> {
+    /// Every notification the account can have shown, also in an earlier run: GNOME keeps them
+    /// until the user or the app takes them away.
+    pub fn notification_ids(&self, context: TeamsContext) -> Vec<String> {
+        let mut ids = Vec::new();
+        if context.capabilities().calls {
+            ids.extend(RINGS.map(crate::ui::call::ring_notification_id));
+        }
+        let now = Utc::now();
+        let days = Duration::days(CACHED_MEETINGS);
+        for path in self.account_paths(context, "").unwrap_or_default() {
+            if !path.extension().is_some_and(|end| end == "sqlite3") {
+                continue;
+            }
+            let Ok(store) = Store::open(&path) else {
+                continue;
+            };
+            if let Ok(sidebar) = store.sidebar() {
+                let chats = sidebar.chats.iter().map(|chat| &chat.id);
+                let channels = sidebar.teams.iter().flat_map(|team| {
+                    let shown = team.channels.iter().map(|channel| &channel.id);
+                    shown.chain(&team.hidden_channel_ids)
+                });
+                let conversations = chats.chain(channels);
+                ids.extend(conversations.map(|id| crate::ui::window::notification_id(id)));
+            }
+            let events = store.cached_calendar_events(now - days, now + days);
+            ids.extend(events.unwrap_or_default().iter().filter_map(|payload| {
+                let event = serde_json::from_str(payload).ok()?;
+                Some(crate::ui::calendar::notification_id(&event))
+            }));
+        }
+        ids
+    }
+
+    /// Writes down what the next start does: `names` is the account the user agreed to remove.
+    /// Nothing of it changes before that.
+    pub fn request(
+        &self,
+        context: TeamsContext,
+        names: Vec<String>,
+        email: &str,
+    ) -> io::Result<()> {
         let path = self.data_dir.join(REQUEST_FILE);
         // What an earlier switch could not delete has the names this one needs.
         if let Ok(Some(earlier)) = Request::load(&path)
@@ -200,6 +266,7 @@ impl Places {
         {
             self.delete_aside(earlier.context)?;
         }
+        self.delete_aside(context)?;
         let database = self.database(context);
         let settings = match database.is_file().then(|| Store::open(&database)) {
             Some(Ok(store)) => crate::calls::SETTINGS
@@ -211,6 +278,7 @@ impl Places {
         Request {
             context,
             email: email.trim().to_owned(),
+            names,
             settings,
             removed: false,
         }
@@ -221,30 +289,48 @@ impl Places {
     /// An error means that the old account is still there, whole.
     pub fn finish(&self) -> io::Result<()> {
         let path = self.data_dir.join(REQUEST_FILE);
+        if let Err(error) = remove(&staged(&path)) {
+            log::warn!("switch account: unfinished request not removed: {error}");
+        }
         let mut request = match Request::load(&path) {
             Ok(Some(request)) => request,
-            Ok(None) => return Ok(()),
-            Err(error) => {
-                // Nothing says what was confirmed.
-                std::fs::remove_file(&path)?;
-                return Err(error);
+            Ok(None) => {
+                if let Err(error) = remove(&path) {
+                    log::warn!("switch account: empty request not removed: {error}");
+                }
+                return Ok(());
             }
+            // Nothing says what was confirmed.
+            Err(error) => return Err(self.give_up(error)),
         };
         if !request.removed {
+            if !self.is_confirmed(&request) {
+                return Err(self.give_up(io::Error::other(gettext(
+                    "the account on this computer is not the one you chose to remove",
+                ))));
+            }
             let context_path = self.data_dir.join(CONTEXT_FILE);
             let context_before = std::fs::read(&context_path).ok();
             if let Err(error) = self.replace(&mut request, &path) {
                 self.put_back(request.context);
                 let restored = match context_before {
-                    Some(bytes) => std::fs::write(&context_path, bytes),
+                    Some(bytes) => crate::paths::write_private(&context_path, &bytes),
                     None => remove(&context_path),
                 };
-                if let Err(error) = restored.and_then(|()| remove(&path)) {
-                    log::warn!("switch account: not undone: {error}");
+                if let Err(error) = restored {
+                    log::warn!("switch account: {CONTEXT_FILE} not put back: {error}");
                 }
-                return Err(error);
+                return Err(self.give_up(error));
             }
             log::info!("switch account: the earlier account is removed from this computer");
+        }
+        if !request.settings.is_empty() {
+            self.keep_settings(&request);
+            // Only once: from now on they are the new account's to change.
+            request.settings.clear();
+            if let Err(error) = request.save(&path) {
+                log::warn!("switch account: request not updated: {error}");
+            }
         }
         // The new account's files are not touched from here on.
         match self.delete_aside(request.context) {
@@ -256,6 +342,43 @@ impl Places {
             Err(error) => log::warn!("switch account: tried again on the next start: {error}"),
         }
         Ok(())
+    }
+
+    /// Whether the account that is here is the one the user agreed to remove.
+    fn is_confirmed(&self, request: &Request) -> bool {
+        let database = self.database(request.context);
+        let is_aside = |path: &Path| with_suffix(path, ASIDE).symlink_metadata().is_ok();
+        if is_aside(&database) {
+            // Killed after the old cache was moved. Names in a new one: somebody signed in since.
+            return !self.kept(request.context).is_signed_in();
+        }
+        // Killed between the cache's journal, which moves first, and the cache: opened without
+        // its journal it would lose messages.
+        JOURNALS
+            .iter()
+            .any(|journal| is_aside(&with_suffix(&database, journal)))
+            || self.kept(request.context).names == request.names
+    }
+
+    /// A switch that did not work out is over, or a later start would delete the account unasked.
+    /// Where the folder does not let the request go, it is emptied.
+    fn give_up(&self, error: io::Error) -> io::Error {
+        let path = self.data_dir.join(REQUEST_FILE);
+        let dropped = remove(&path).or_else(|_| {
+            let file = std::fs::OpenOptions::new().write(true).open(&path)?;
+            file.set_len(0)
+        });
+        match dropped {
+            Ok(()) => error,
+            Err(left) => {
+                log::warn!("switch account: request not removed: {left}");
+                io::Error::other(tr!(
+                    "{error}. {app} will try again at the next start.",
+                    error = error,
+                    app = crate::APP_NAME,
+                ))
+            }
+        }
     }
 
     /// Takes the old account out of the way and leaves the folder to the typed email.
@@ -290,9 +413,6 @@ impl Places {
             };
             moved.map_err(|error| io::Error::other(format!("{}: {error}", target.display())))?;
         }
-        if !request.settings.is_empty() {
-            self.keep_settings(request);
-        }
         AccountContext {
             context,
             account_key: request.email.clone(),
@@ -317,10 +437,22 @@ impl Places {
 
     /// The switch did not work out: everything has its name again.
     fn put_back(&self, context: TeamsContext) {
-        for aside in self.account_paths(context, ASIDE).unwrap_or_default() {
-            let original = without_suffix(&aside, ASIDE);
-            if let Err(error) = remove(&original).and_then(|()| std::fs::rename(&aside, &original))
-            {
+        // The journals of a cache move before it, so one beside a moved cache is a newer cache's:
+        // SQLite would write it into the old one.
+        for path in self.account_paths(context, "").unwrap_or_default() {
+            let newer = JOURNALS.iter().any(|journal| {
+                let database = without_suffix(&path, journal);
+                database != path && with_suffix(&database, ASIDE).symlink_metadata().is_ok()
+            });
+            if newer && let Err(error) = remove(&path) {
+                log::warn!("switch account: {} not removed: {error}", path.display());
+            }
+        }
+        // A cache comes back before its journals: killed in between, those still have theirs.
+        let asides = self.account_paths(context, ASIDE).unwrap_or_default();
+        for aside in asides.iter().rev() {
+            let original = without_suffix(aside, ASIDE);
+            if let Err(error) = remove(&original).and_then(|()| std::fs::rename(aside, &original)) {
                 log::warn!("switch account: {} not put back: {error}", aside.display());
             }
         }
@@ -337,7 +469,7 @@ impl Places {
     }
 
     /// What is there of the account, by its name plus `suffix`: the sign-in browser's profiles,
-    /// then its files in the data folder.
+    /// then its files in the data folder, each database after its journals.
     fn account_paths(&self, context: TeamsContext, suffix: &str) -> io::Result<Vec<PathBuf>> {
         let mut paths = self.profiles(context, suffix);
         let entries = match std::fs::read_dir(&self.data_dir) {
@@ -345,14 +477,18 @@ impl Places {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(paths),
             Err(error) => return Err(error),
         };
+        let mut names = Vec::new();
         for entry in entries {
-            let entry = entry?;
-            let name = entry.file_name();
+            let name = entry?.file_name();
             let name = name.to_str().and_then(|name| name.strip_suffix(suffix));
-            if name.is_some_and(|name| is_account_file(context, name)) {
-                paths.push(entry.path());
-            }
+            names.extend(
+                name.filter(|name| is_account_file(context, name))
+                    .map(str::to_owned),
+            );
         }
+        names.sort_by(|a, b| b.cmp(a));
+        let files = names.iter().map(|name| format!("{name}{suffix}"));
+        paths.extend(files.map(|name| self.data_dir.join(name)));
         Ok(paths)
     }
 
@@ -377,7 +513,7 @@ fn is_account_file(context: TeamsContext, name: &str) -> bool {
     if name == OPENED_PICTURES || name == context.image_directory() {
         return true;
     }
-    let is_journal = |rest: &str| matches!(rest, "" | "-wal" | "-shm" | "-journal");
+    let is_journal = |rest: &str| rest.is_empty() || JOURNALS.contains(&rest);
     match context {
         TeamsContext::Personal => name.strip_prefix(PERSONAL_DATABASE).is_some_and(is_journal),
         TeamsContext::Work => {
@@ -399,9 +535,13 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// `path` itself when its name does not end in `suffix`.
 fn without_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let name = path.to_string_lossy();
-    PathBuf::from(name.strip_suffix(suffix).unwrap_or(&name))
+    let name = path.file_name().and_then(|name| name.to_str());
+    match name.and_then(|name| name.strip_suffix(suffix)) {
+        Some(name) => path.with_file_name(name),
+        None => path.to_owned(),
+    }
 }
 
 /// Deletes a file, a folder with all in it, or a link, but never what a link leads to.
@@ -462,11 +602,11 @@ mod tests {
         let of = |realm, email| plan(realm, &ada, &personal, email);
         assert_eq!(
             of(Some(RealmKind::Work), "bob@contoso.example"),
-            Plan::Ask(TeamsContext::Work, Some("ada@contoso.example".into()))
+            Plan::Ask(TeamsContext::Work, vec!["ada@contoso.example".into()])
         );
         assert_eq!(
             of(Some(RealmKind::Personal), "bob@outlook.example"),
-            Plan::Ask(TeamsContext::Personal, Some("ada@outlook.example".into()))
+            Plan::Ask(TeamsContext::Personal, vec!["ada@outlook.example".into()])
         );
         // Nothing is removed for an email nobody could look up.
         assert_eq!(of(None, "bob@contoso.example"), Plan::NoAnswer);
@@ -474,6 +614,27 @@ mod tests {
         assert_eq!(
             of(Some(RealmKind::Unknown), "ada@outlook.example"),
             Plan::Open(TeamsContext::Personal)
+        );
+    }
+
+    #[test]
+    fn an_email_microsoft_cannot_place_never_removes_the_wrong_kind() {
+        let unknown = |work: &Kept, personal: &Kept, email| {
+            plan(Some(RealmKind::Unknown), work, personal, email)
+        };
+        let ada = kept(&["ada@contoso.example"], None);
+        let nobody = Kept::default();
+        for (work, personal) in [(&ada, &nobody), (&nobody, &ada), (&ada, &ada)] {
+            assert_eq!(unknown(work, personal, "bob@bob.example"), Plan::AskKind);
+        }
+        // Whose account is here needs no question, nor does a first start.
+        assert_eq!(
+            unknown(&ada, &nobody, "ada@contoso.example"),
+            Plan::Open(TeamsContext::Work)
+        );
+        assert_eq!(
+            unknown(&nobody, &nobody, "bob@bob.example"),
+            Plan::Open(TeamsContext::Work)
         );
     }
 
@@ -497,7 +658,7 @@ mod tests {
         let work = |kept: &Kept, email| plan(Some(RealmKind::Work), kept, &Kept::default(), email);
         assert_eq!(
             work(&unknown, "ada@contoso.example"),
-            Plan::Ask(TeamsContext::Work, None)
+            Plan::Ask(TeamsContext::Work, Vec::new())
         );
         // Typed before, not signed in yet: the same email goes on with that sign-in.
         let started = kept(&[], Some("ada@contoso.example"));
@@ -507,13 +668,13 @@ mod tests {
         );
         assert_eq!(
             work(&started, "bob@contoso.example"),
-            Plan::Ask(TeamsContext::Work, None)
+            Plan::Ask(TeamsContext::Work, Vec::new())
         );
         // Once somebody signed in, the typed email names nobody.
         let other = kept(&["cleo@contoso.example"], Some("ada@contoso.example"));
         assert_eq!(
             work(&other, "ada@contoso.example"),
-            Plan::Ask(TeamsContext::Work, Some("cleo@contoso.example".into()))
+            Plan::Ask(TeamsContext::Work, vec!["cleo@contoso.example".into()])
         );
         assert_eq!(
             work(&Kept::default(), "ada@contoso.example"),
@@ -571,9 +732,14 @@ mod tests {
         }
 
         fn request(&self) {
+            let names = self.places.kept(TeamsContext::Work).names;
             self.places
-                .request(TeamsContext::Work, " bob@contoso.example ")
+                .request(TeamsContext::Work, names, " bob@contoso.example ")
                 .unwrap();
+        }
+
+        fn lock(&self, folder: &str, mode: u32) {
+            std::fs::set_permissions(self.path(folder), PermissionsExt::from_mode(mode)).unwrap();
         }
 
         /// Bob's sign-in is next: nothing of Ada's is left and everything else is.
@@ -677,8 +843,9 @@ mod tests {
                 .kept(TeamsContext::Personal)
                 .is("ada@outlook.example")
         );
+        let names = vec!["ada@outlook.example".to_owned()];
         home.places
-            .request(TeamsContext::Personal, "bob@outlook.example")
+            .request(TeamsContext::Personal, names, "bob@outlook.example")
             .unwrap();
         home.places.finish().unwrap();
         assert!(!personal.exists());
@@ -780,6 +947,271 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_switch_in_a_locked_folder_deletes_nothing_later() {
+        // Whose account it is is known, or not: then the switch gets as far as the renames.
+        for named in [true, false] {
+            let home = Home::new();
+            if !named {
+                std::fs::remove_file(home.places.database(TeamsContext::Work)).unwrap();
+            }
+            let context = std::fs::read(home.path("share/conflux/account-context.json")).unwrap();
+            let request = home.places.data_dir.join(REQUEST_FILE);
+            home.request();
+            let before = files(home.folder.path());
+            home.lock("share/conflux", 0o555);
+            assert!(home.places.finish().is_err());
+            home.lock("share/conflux", 0o755);
+            assert_eq!(files(home.folder.path()), before);
+            assert_eq!(std::fs::read(&request).unwrap(), b"");
+            // The folder can be written again: still nothing goes without a new yes.
+            home.places.finish().unwrap();
+            assert!(!request.exists());
+            let left: Vec<_> = before
+                .into_iter()
+                .filter(|name| !name.ends_with(REQUEST_FILE))
+                .collect();
+            assert_eq!(files(home.folder.path()), left);
+            assert_eq!(
+                std::fs::read(home.path("share/conflux/account-context.json")).unwrap(),
+                context
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_that_stays_is_announced() {
+        let home = Home::new();
+        home.request();
+        let request = home.places.data_dir.join(REQUEST_FILE);
+        std::fs::set_permissions(&request, PermissionsExt::from_mode(0o400)).unwrap();
+        home.lock("share/conflux", 0o555);
+        let error = home.places.finish().unwrap_err().to_string();
+        home.lock("share/conflux", 0o755);
+        assert!(
+            error.contains("will try again at the next start"),
+            "{error}"
+        );
+        assert_eq!(
+            home.places.kept(TeamsContext::Work).names,
+            ["ada@contoso.example", "alovelace@contoso.example"]
+        );
+        home.places.finish().unwrap();
+        home.assert_switched();
+    }
+
+    #[test]
+    fn only_the_account_that_was_confirmed_goes() {
+        let home = Home::new();
+        let store = Store::open(&home.places.database(TeamsContext::Work)).unwrap();
+        home.request();
+        store.set_meta("me_email", "cleo@contoso.example").unwrap();
+        drop(store);
+        let before = files(home.folder.path());
+        assert!(home.places.finish().is_err());
+        home.places.finish().unwrap();
+        let left: Vec<_> = before
+            .into_iter()
+            .filter(|name| !name.ends_with(REQUEST_FILE))
+            .collect();
+        assert_eq!(files(home.folder.path()), left);
+        assert!(
+            home.places
+                .kept(TeamsContext::Work)
+                .is("cleo@contoso.example")
+        );
+
+        // Killed halfway and somebody signed in since: that account stays.
+        let home = Home::new();
+        home.request();
+        let database = home.places.database(TeamsContext::Work);
+        std::fs::rename(&database, with_suffix(&database, ASIDE)).unwrap();
+        let store = Store::open(&database).unwrap();
+        store.set_meta("me_email", "cleo@contoso.example").unwrap();
+        drop(store);
+        assert!(home.places.finish().is_err());
+        assert!(
+            home.places
+                .kept(TeamsContext::Work)
+                .is("cleo@contoso.example")
+        );
+        assert!(home.path("share/conflux-chrome/Default/Cookies").exists());
+    }
+
+    /// The files of a cache whose app was killed: what was written last is only in the journal.
+    fn killed_cache(name: &str) -> (Vec<u8>, Vec<u8>) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("cache.sqlite3");
+        drop(Store::open(&path).unwrap());
+        let store = Store::open(&path).unwrap();
+        store.set_meta("me_email", name).unwrap();
+        let read = |path: &Path| std::fs::read(path).unwrap();
+        let journal = read(&with_suffix(&path, "-wal"));
+        assert!(!journal.is_empty());
+        (read(&path), journal)
+    }
+
+    #[test]
+    fn a_newer_caches_journal_does_not_get_into_the_old_cache() {
+        let home = Home::new();
+        home.request();
+        let database = home.places.database(TeamsContext::Work);
+        for path in home.places.account_paths(TeamsContext::Work, "").unwrap() {
+            if path.starts_with(&home.places.data_dir) {
+                std::fs::rename(&path, with_suffix(&path, ASIDE)).unwrap();
+            }
+        }
+        let (_, journal) = killed_cache("cleo@contoso.example");
+        std::fs::write(with_suffix(&database, "-wal"), journal).unwrap();
+        home.lock("flatpak/data", 0o555);
+        let result = home.places.finish();
+        home.lock("flatpak/data", 0o755);
+        assert!(result.is_err());
+        // Its own journal is back with it.
+        let store = Store::open(&database).unwrap();
+        assert_eq!(
+            store.meta("me_email").unwrap().as_deref(),
+            Some("ada@contoso.example")
+        );
+        assert_eq!(store.meta("call_mic").unwrap().as_deref(), Some("usb"));
+        drop(store);
+
+        // It had none when it was moved.
+        let home = Home::new();
+        for path in home.places.account_paths(TeamsContext::Work, "").unwrap() {
+            if path.starts_with(&home.places.data_dir) {
+                remove(&path).unwrap();
+            }
+        }
+        std::fs::write(with_suffix(&database_in(&home), ASIDE), "old").unwrap();
+        for journal in JOURNALS {
+            std::fs::write(with_suffix(&database_in(&home), journal), "newer").unwrap();
+        }
+        home.places.put_back(TeamsContext::Work);
+        assert_eq!(std::fs::read(database_in(&home)).unwrap(), b"old");
+        for journal in JOURNALS {
+            assert!(!with_suffix(&database_in(&home), journal).exists());
+        }
+    }
+
+    fn database_in(home: &Home) -> PathBuf {
+        home.places.database(TeamsContext::Work)
+    }
+
+    #[test]
+    fn the_old_caches_own_journal_comes_back_with_it() {
+        let (cache, journal) = killed_cache("ada@contoso.example");
+        // Killed before anything of the cache moved, or after its journal did.
+        for journal_moved in [false, true] {
+            let home = Home::new();
+            home.request();
+            let database = home.places.database(TeamsContext::Work);
+            std::fs::write(&database, &cache).unwrap();
+            let wal = with_suffix(&database, "-wal");
+            std::fs::write(&wal, &journal).unwrap();
+            if journal_moved {
+                std::fs::rename(&wal, with_suffix(&wal, ASIDE)).unwrap();
+            } else {
+                let path = home.places.data_dir.join(REQUEST_FILE);
+                let mut request = Request::load(&path).unwrap().unwrap();
+                request.names = vec!["ada@contoso.example".to_owned()];
+                request.save(&path).unwrap();
+            }
+            home.lock("flatpak/data", 0o555);
+            assert!(home.places.finish().is_err());
+            home.lock("flatpak/data", 0o755);
+            assert_eq!(
+                home.places.kept(TeamsContext::Work).names,
+                ["ada@contoso.example"],
+                "{journal_moved}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_databases_journals_move_first() {
+        let home = Home::new();
+        for journal in JOURNALS {
+            home.write(&format!("share/conflux/cache.sqlite3{journal}"));
+        }
+        let paths = home.places.account_paths(TeamsContext::Work, "").unwrap();
+        let at = |name: &str| paths.iter().position(|path| path.ends_with(name)).unwrap();
+        for journal in JOURNALS {
+            assert!(at(&format!("cache.sqlite3{journal}")) < at("cache.sqlite3"));
+        }
+    }
+
+    #[test]
+    fn call_settings_are_carried_over_once() {
+        let home = Home::new();
+        home.request();
+        // Something stays, so the request does too.
+        home.lock("share/conflux-chrome/Default", 0o555);
+        home.places.finish().unwrap();
+        let store = Store::open(&home.places.database(TeamsContext::Work)).unwrap();
+        assert_eq!(store.meta("call_mic").unwrap().as_deref(), Some("usb"));
+        store.set_meta("call_mic", "headset").unwrap();
+        drop(store);
+        home.lock("share/conflux-chrome.removed/Default", 0o755);
+        home.places.finish().unwrap();
+        let store = Store::open(&home.places.database(TeamsContext::Work)).unwrap();
+        assert_eq!(store.meta("call_mic").unwrap().as_deref(), Some("headset"));
+    }
+
+    #[test]
+    fn the_request_is_for_the_user_only_and_leaves_no_staged_file() {
+        let home = Home::new();
+        let request = home.places.data_dir.join(REQUEST_FILE);
+        // A link with the staged file's name is not written through.
+        home.write("elsewhere/mine");
+        symlink(home.path("elsewhere/mine"), staged(&request)).unwrap();
+        home.request();
+        assert_eq!(
+            std::fs::read(home.path("elsewhere/mine")).unwrap(),
+            b"x",
+            "written through the link"
+        );
+        let mode = std::fs::metadata(&request).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Killed while writing one.
+        std::fs::remove_file(&request).unwrap();
+        std::fs::write(staged(&request), "{").unwrap();
+        home.places.finish().unwrap();
+        assert!(!staged(&request).exists());
+    }
+
+    #[test]
+    fn notifications_of_every_cache_are_named() {
+        let chat = |id: &str| store::ChatRecord {
+            id: id.to_owned(),
+            ..store::ChatRecord::default()
+        };
+        let home = Home::new();
+        let guest = home.path(&format!("share/conflux/cache-{TENANT}.sqlite3"));
+        for (path, id) in [
+            (home.places.database(TeamsContext::Work), "home-chat"),
+            (guest, "guest-chat"),
+            (home.places.database(TeamsContext::Personal), "personal"),
+        ] {
+            Store::open(&path)
+                .unwrap()
+                .upsert_chats(&[chat(id)])
+                .unwrap();
+        }
+        let work = home.places.notification_ids(TeamsContext::Work);
+        for id in [
+            "conversation-home-chat",
+            "conversation-guest-chat",
+            "ring-1",
+        ] {
+            assert!(work.iter().any(|named| named == id), "{id}");
+        }
+        assert_eq!(
+            home.places.notification_ids(TeamsContext::Personal),
+            ["conversation-personal"]
+        );
+    }
+
+    #[test]
     fn what_cannot_be_deleted_waits_and_the_new_account_stays() {
         let home = Home::new();
         home.request();
@@ -795,9 +1227,10 @@ mod tests {
         drop(store);
         home.write("share/conflux-chrome/Default/Cookies");
         // Another switch waits for the names.
+        let bob = vec!["bob@contoso.example".to_owned()];
         let again = home
             .places
-            .request(TeamsContext::Work, "cleo@contoso.example");
+            .request(TeamsContext::Work, bob, "cleo@contoso.example");
         assert!(again.is_err());
         std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o755)).unwrap();
         home.places.finish().unwrap();

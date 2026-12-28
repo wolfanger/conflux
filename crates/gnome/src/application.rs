@@ -311,14 +311,13 @@ fn email_typed(
                     open_main(&app, &state, context, false);
                     prompt.destroy();
                 } else {
-                    open_other(&app, &state, &prompt, move || {
-                        account::keep(context, &email)
-                    });
+                    keep_and_open(&app, &state, &prompt, context, email);
                 }
             }
-            Plan::Ask(context, signed_in) => {
-                ask_to_remove(&app, &state, &prompt, context, signed_in, email)
+            Plan::Ask(context, names) => {
+                ask_to_remove(&app, &state, &prompt, context, names, email)
             }
+            Plan::AskKind => ask_for_kind(&app, &state, &prompt, email),
             Plan::NoAnswer => problem(
                 &prompt,
                 &gettext("Could Not Check the Email"),
@@ -330,21 +329,54 @@ fn email_typed(
     });
 }
 
+/// Microsoft has no answer for a personal account with a domain of its own, nor for some work
+/// domains. Taken for the wrong kind, the email would ask to remove the wrong account.
+fn ask_for_kind(
+    app: &adw::Application,
+    state: &Rc<State>,
+    prompt: &adw::ApplicationWindow,
+    email: String,
+) {
+    let dialog = adw::AlertDialog::new(
+        Some(&gettext("Work or Personal Account?")),
+        Some(&tr!(
+            "Microsoft does not say what kind of account {email} is.",
+            email = email,
+        )),
+    );
+    dialog.add_responses(&[
+        ("cancel", &gettext("Cancel")),
+        ("personal", &gettext("Personal Account")),
+        ("work", &gettext("Work or School Account")),
+    ]);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (app, state, over) = (app.clone(), state.clone(), prompt.clone());
+    dialog.choose(Some(prompt), gio::Cancellable::NONE, move |response| {
+        let kind = match response.as_str() {
+            "personal" => session::RealmKind::Personal,
+            "work" => session::RealmKind::Work,
+            _ => return,
+        };
+        email_typed(&app, &state, &over, Some(kind), email);
+    });
+}
+
 /// Another account is signed in on this computer: it goes only after a yes.
 fn ask_to_remove(
     app: &adw::Application,
     state: &Rc<State>,
     prompt: &adw::ApplicationWindow,
     context: TeamsContext,
-    signed_in: Option<String>,
+    names: Vec<String>,
     email: String,
 ) {
     let goes = gettext(
-        "This deletes this computer's copy of its chats, its sign-in and unsent drafts. Nothing on Teams is deleted: the chats load again when you sign in again. Preferences and downloaded files stay.",
+        "This deletes this computer's copy of its chats, its sign-in and unsent drafts. Nothing on Teams is deleted: the chats load again when you sign in again. Preferences and downloaded files stay. Some of its notifications may stay in the notification list until you clear them.",
     );
-    let question = match &signed_in {
+    let question = match names.first() {
         Some(old) => tr!(
-            "{old} is signed in on this computer. To sign in as {new}, {app} has to remove {old} first.",
+            "{old} is signed in on this computer. To sign in as {new}, {app} has to remove {old} first. If both are the same account, choose Cancel.",
             old = old,
             new = email,
             app = APP_NAME,
@@ -360,32 +392,75 @@ fn ask_to_remove(
         Some(&format!("{question}\n\n{goes}")),
     );
     dialog.add_response("cancel", &gettext("Cancel"));
-    if signed_in.is_none() {
+    if names.is_empty() {
         dialog.add_response("keep", &gettext("Keep Data"));
     }
     dialog.add_response("remove", &gettext("Remove and Sign In"));
     dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
-    let (app, state) = (app.clone(), state.clone());
-    let over = prompt.clone();
-    dialog.connect_response(None, move |_, response| {
-        let email = email.clone();
-        match response {
-            "keep" => open_other(&app, &state, &over, move || account::keep(context, &email)),
+    let (app, state, over) = (app.clone(), state.clone(), prompt.clone());
+    dialog.choose(
+        Some(prompt),
+        gio::Cancellable::NONE,
+        move |response| match response.as_str() {
+            "keep" => keep_and_open(&app, &state, &over, context, email),
+            "remove" if state.arguments.demo => open_other(&app, &state, &over, || Ok(())),
             "remove" => {
-                let demo = state.arguments.demo;
-                open_other(&app, &state, &over, move || {
-                    if demo {
-                        return Ok(());
-                    }
-                    Places::current().request(context, &email)
-                })
+                glib::spawn_future_local(async move {
+                    let shown = move || Places::current().notification_ids(context);
+                    let shown = crate::runtime::run_blocking(shown).await;
+                    open_other(&app, &state, &over, || {
+                        Places::current().request(context, names, &email)?;
+                        for id in shown.unwrap_or_default() {
+                            app.withdraw_notification(&id);
+                        }
+                        Ok(())
+                    });
+                });
             }
             _ => {}
+        },
+    );
+}
+
+/// Opens `email`'s account beside what is here. The restart loses unsent drafts, so it asks when
+/// there are any.
+fn keep_and_open(
+    app: &adw::Application,
+    state: &Rc<State>,
+    prompt: &adw::ApplicationWindow,
+    context: TeamsContext,
+    email: String,
+) {
+    let keep = move || account::keep(context, &email);
+    let here = state.window.borrow().as_ref().map(|window| window.drafts());
+    let unsent = here.is_some_and(|drafts| !drafts.is_empty())
+        || state.drafts.borrow().values().any(|org| !org.is_empty());
+    if !unsent {
+        open_other(app, state, prompt, keep);
+        return;
+    }
+    let dialog = adw::AlertDialog::new(
+        Some(&gettext("Discard Unsent Drafts?")),
+        Some(&tr!(
+            "{app} restarts to open the other account. Messages you wrote but did not send are lost.",
+            app = APP_NAME,
+        )),
+    );
+    dialog.add_responses(&[
+        ("cancel", &gettext("Cancel")),
+        ("discard", &gettext("Discard and Switch")),
+    ]);
+    dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    let (app, state, over) = (app.clone(), state.clone(), prompt.clone());
+    dialog.choose(Some(prompt), gio::Cancellable::NONE, move |response| {
+        if response == "discard" {
+            open_other(&app, &state, &over, keep);
         }
     });
-    dialog.present(Some(prompt));
 }
 
 /// Writes down what opens next and starts the app again: quitting ends the sync and the sign-in

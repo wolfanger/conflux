@@ -42,12 +42,19 @@ as Rusty Teams' relaunch does; the folder keeps it only once the personal sign-i
 Switch Account in the account menu (Rusty Teams' "Switch account") asks for the email of the
 account to open; closing the page changes nothing. The email of the account that is signed in
 (its address or sign-in name, in any case) keeps everything, also when it is the folder's other
-kind of account. Another email asks first, naming both accounts, and then removes the old one from
-this computer: its caches (`cache.sqlite3`, `cache-<tenant>.sqlite3`, `orgs.json`), `images`,
+kind of account; opening that one asks first when there are unsent drafts, which a restart loses.
+For an email Microsoft does not know (a personal account can have its own domain) the app asks
+whether it is a work or a personal account. Another email asks first, naming both accounts, and
+then removes the old one from this computer: its caches (`cache.sqlite3`, `cache-<tenant>.sqlite3`, `orgs.json`), `images`,
 `opened-pictures` and its sign-in browser profiles; for a personal account the `-personal` ones.
 Call settings, preferences, downloads and the other kind of account stay, and nothing on Teams is
 deleted. The app restarts for it: `switch_account.rs` removes everything at the start, before a
-cache or browser opens, and goes on with it after a crash. The demo shows it and deletes nothing.
+cache or browser opens, and goes on with it after a crash. It removes only the account named in the
+question, and a switch that failed is over: nothing goes later without a new yes. The account's
+notifications are withdrawn first, also those of earlier runs; one of a chat or meeting that the
+cache no longer has can stay. The demo shows it and deletes nothing.
+
+The account's folder and its account files are for your user only (modes 0700 and 0600).
 
 A personal account has its own browser profile (`conflux-chrome-personal`), cache
 (`cache-personal.sqlite3`) and pictures (`images-personal`), so a work and a personal account run
