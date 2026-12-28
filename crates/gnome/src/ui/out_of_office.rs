@@ -14,6 +14,7 @@ use gtk::glib;
 
 use super::Ctx;
 use crate::backend::Command;
+use crate::format::{self, Clock};
 use crate::i18n::{gettext, tr};
 use crate::out_of_office::{self, Audience, AutomaticReplies, Form};
 
@@ -79,9 +80,7 @@ impl Moment {
                     return;
                 };
                 if moment.date.replace(day) != day {
-                    moment
-                        .date_label
-                        .set_label(&super::calendar::date_text(day));
+                    moment.date_label.set_label(&format::day_with_year(day));
                     changed();
                 }
                 if let Some(date_button) = date_button.upgrade() {
@@ -100,17 +99,15 @@ impl Moment {
         let local = date.and_time(time);
         self.date.set(local.date());
         self.date_label
-            .set_label(&super::calendar::date_text(local.date()));
+            .set_label(&format::day_with_year(local.date()));
         super::calendar::select_day(&self.picker, local.date());
         let mut times = crate::calendar::time_choices();
         if !times.contains(&local.time()) {
             times.push(local.time());
             times.sort();
         }
-        let labels: Vec<String> = times
-            .iter()
-            .map(|time| time.format("%H:%M").to_string())
-            .collect();
+        let clock = Clock::current();
+        let labels: Vec<String> = times.iter().map(|time| clock.time(*time)).collect();
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         let selected = times.iter().position(|time| *time == local.time());
         *self.times.borrow_mut() = times;

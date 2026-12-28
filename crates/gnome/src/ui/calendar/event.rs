@@ -13,6 +13,7 @@ use gtk::glib;
 
 use super::CalendarUi;
 use crate::calendar;
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 
 pub fn show(ui: &Rc<CalendarUi>, event: &CalendarEvent) {
@@ -71,7 +72,7 @@ fn fill(
             .css_classes(["title-2"])
             .build(),
     );
-    let mut when = calendar::when_label(event, &Local);
+    let mut when = calendar::when_label(event, &Local, Clock::current());
     if event.series {
         when = tr!("{when} · Series", when = when);
     }

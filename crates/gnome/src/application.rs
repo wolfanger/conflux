@@ -11,6 +11,7 @@ use gtk::{gio, glib};
 use crate::account::{self, TeamsContext};
 use crate::backend::{self, Backend};
 use crate::badge::LauncherBadge;
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::orgs::{self, Orgs};
 use crate::settings::Settings;
@@ -79,6 +80,13 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
             crate::calls::sounds::init();
             crate::ui::load_css();
             add_actions(app, &state);
+            let state = state.clone();
+            Clock::connect_changed(move || {
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.clock_changed();
+                }
+                sync_tray(&state);
+            });
         });
     }
     {

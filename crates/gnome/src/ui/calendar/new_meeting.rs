@@ -12,6 +12,7 @@ use gtk::glib;
 
 use super::CalendarUi;
 use crate::calendar::{self, FormValues, Invitee};
+use crate::format::{self, Clock};
 use crate::i18n::gettext;
 
 const SHOW_AS: [ShowAs; 5] = ShowAs::ALL;
@@ -105,7 +106,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
 
     let when = adw::PreferencesGroup::new();
     let date = Rc::new(RefCell::new(start.date()));
-    let date_label = gtk::Label::new(Some(&date_text(start.date())));
+    let date_label = gtk::Label::new(Some(&format::day_with_year(start.date())));
     let picker = gtk::Calendar::new();
     select(&picker, start.date());
     let date_button = gtk::MenuButton::builder()
@@ -116,10 +117,8 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     let date_row = adw::ActionRow::builder().title(gettext("Date")).build();
     date_row.add_suffix(&date_button);
     when.add(&date_row);
-    let labels: Vec<String> = times
-        .iter()
-        .map(|time| time.format("%H:%M").to_string())
-        .collect();
+    let clock = Clock::current();
+    let labels: Vec<String> = times.iter().map(|time| clock.time(*time)).collect();
     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     let start_row = adw::ComboRow::builder()
         .title(gettext("Start"))
@@ -191,7 +190,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
                 .collect();
             let labels: Vec<String> = after
                 .iter()
-                .map(|time| calendar::end_choice_label(start, *time))
+                .map(|time| calendar::end_choice_label(start, *time, clock))
                 .collect();
             let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
             end_model.splice(0, end_model.n_items(), &refs);
@@ -237,7 +236,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
                 picked.day_of_month() as u32,
             ) {
                 *date.borrow_mut() = day;
-                date_label.set_label(&date_text(day));
+                date_label.set_label(&format::day_with_year(day));
                 if let Some(date_button) = date_button.upgrade() {
                     date_button.popdown();
                 }
@@ -428,10 +427,6 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     });
     shown_dialog.present(Some(&ui.content));
     focus_title.grab_focus();
-}
-
-pub(crate) fn date_text(date: NaiveDate) -> String {
-    date.format("%a %-d %B %Y").to_string()
 }
 
 pub(crate) fn select(picker: &gtk::Calendar, date: NaiveDate) {

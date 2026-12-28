@@ -12,7 +12,7 @@ use gtk::pango;
 
 use super::Ctx;
 use crate::backend::Command;
-use crate::format;
+use crate::format::{self, Clock};
 use crate::i18n::{gettext, tr, trn};
 
 /// A picked item: the conversation and, when known, the message to show.
@@ -277,7 +277,7 @@ impl Activity {
             .build();
         let at = DateTime::<Utc>::from_timestamp_millis(item.timestamp_ms).unwrap_or_else(Utc::now);
         let time = gtk::Label::builder()
-            .label(format::list_time(at, Local::now()))
+            .label(format::list_time(at, Local::now(), Clock::current()))
             .valign(gtk::Align::Start)
             .css_classes(["caption", "dimmed", "numeric"])
             .build();

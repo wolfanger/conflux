@@ -19,6 +19,7 @@ use gtk::glib::{self, prelude::ToVariant as _};
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, MenuItem, ToolTip, TrayMethods as _};
 
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::status::{self, CHOICES, StatusDuration, choice_label};
 
@@ -61,11 +62,12 @@ impl State {
         status: &PresenceStatus,
         unread: usize,
         now: &DateTime<Zone>,
+        clock: Clock,
     ) -> State
     where
         Zone::Offset: std::fmt::Display,
     {
-        let summary = status::summary(status, now);
+        let summary = status::summary(status, now, clock);
         let title = match summary.until {
             Some(until) => tr!("{status} · {until}", status = summary.label, until = until),
             None => summary.label,
@@ -497,7 +499,7 @@ mod tests {
             }),
             ..PresenceStatus::default()
         };
-        let state = State::new(&status, 2, &now);
+        let state = State::new(&status, 2, &now, Clock::Hours24);
         assert_eq!(
             state,
             State {
@@ -511,6 +513,7 @@ mod tests {
             &PresenceStatus::default(),
             0,
             &now.with_timezone(&FixedOffset::east_opt(0).unwrap()),
+            Clock::Hours24,
         );
         assert_eq!(
             (unknown.title.as_str(), unknown.forced),

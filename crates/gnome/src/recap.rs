@@ -5,6 +5,7 @@
 //! (occurrence); for the one picked the Recap shows the recording, its transcript, who attended
 //! and the files shared in the chat. `chatsvc::Recap` reads them.
 
+use crate::format::{Clock, day_label};
 use crate::i18n::{gettext, tr, trn};
 use std::collections::VecDeque;
 
@@ -112,24 +113,29 @@ pub fn span_label(seconds: u64) -> String {
 
 /// "Yesterday, 10:00": the day the message list uses and the clock time; the recording's name
 /// when its start is unknown.
-pub fn occurrence_label(occurrence: &Occurrence, today: NaiveDate, offset: FixedOffset) -> String {
+pub fn occurrence_label(
+    occurrence: &Occurrence,
+    today: NaiveDate,
+    offset: FixedOffset,
+    clock: Clock,
+) -> String {
     occurrence.started_at.map_or_else(
         || occurrence.recording_name.clone().unwrap_or_default(),
         |started_at| {
             let local = started_at.with_timezone(&offset);
             format!(
                 "{}, {}",
-                crate::format::day_label(local.date_naive(), today),
-                local.format("%H:%M")
+                day_label(local.date_naive(), today),
+                clock.time(local.time())
             )
         },
     )
 }
 
-pub fn time_label(time: Option<DateTime<Utc>>, offset: FixedOffset) -> String {
+pub fn time_label(time: Option<DateTime<Utc>>, offset: FixedOffset, clock: Clock) -> String {
     time.map_or_else(
         || "-".to_owned(),
-        |time| time.with_timezone(&offset).format("%H:%M").to_string(),
+        |time| clock.time(time.with_timezone(&offset).time()),
     )
 }
 
@@ -489,11 +495,24 @@ mod tests {
         let offset = FixedOffset::east_opt(3600).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         let mut named = occurrence(Some("Sync.mp4"));
-        assert_eq!(occurrence_label(&named, today, offset), "Sync.mp4");
+        assert_eq!(
+            occurrence_label(&named, today, offset, Clock::Hours24),
+            "Sync.mp4"
+        );
         named.started_at = "2026-12-14T09:00:00Z".parse().ok();
-        assert_eq!(occurrence_label(&named, today, offset), "Yesterday, 10:00");
-        assert_eq!(time_label(named.started_at, offset), "10:00");
-        assert_eq!(time_label(None, offset), "-");
+        assert_eq!(
+            occurrence_label(&named, today, offset, Clock::Hours24),
+            "Yesterday, 10:00"
+        );
+        assert_eq!(
+            time_label(named.started_at, offset, Clock::Hours24),
+            "10:00"
+        );
+        assert_eq!(
+            time_label(named.started_at, offset, Clock::Hours12),
+            "10:00\u{a0}AM"
+        );
+        assert_eq!(time_label(None, offset, Clock::Hours24), "-");
     }
 
     #[test]

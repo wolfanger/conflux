@@ -10,7 +10,7 @@ use gtk::{gio, glib, pango};
 use store::{ChatRecord, Sidebar as SidebarData};
 
 use super::{Ctx, Target, splice_diff};
-use crate::format;
+use crate::format::{self, Clock};
 use crate::i18n::{gettext, tr, trn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +90,7 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
         preview,
         time: chat
             .last_message_at
-            .map(|at| format::list_time(at, Local::now()))
+            .map(|at| format::list_time(at, Local::now(), Clock::current()))
             .unwrap_or_default(),
         unread: chat.unread,
         muted: chat.muted,
@@ -697,7 +697,11 @@ impl Sidebar {
             .css_classes(["heading"])
             .build();
         let time = gtk::Label::builder()
-            .label(format::list_time(hit.created_at, Local::now()))
+            .label(format::list_time(
+                hit.created_at,
+                Local::now(),
+                Clock::current(),
+            ))
             .css_classes(["caption", "dimmed", "numeric"])
             .build();
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);

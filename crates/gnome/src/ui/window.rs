@@ -15,6 +15,7 @@ use super::sidebar::Sidebar;
 use super::status::StatusMenu;
 use super::{Context, Ctx, Target};
 use crate::backend::{Backend, Command, Connection, Event, Incoming};
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::orgs::{self, Marks, Orgs};
 use crate::settings::Settings;
@@ -527,6 +528,15 @@ impl Window {
         self.window.set_hide_on_close(settings.run_in_background);
         self.conversation
             .set_post_order(settings.channel_post_order);
+    }
+
+    /// GNOME's clock went from 24 to 12 hours or back: the times on screen follow.
+    pub fn clock_changed(&self) {
+        self.sidebar.refresh();
+        self.conversation.clock_changed();
+        self.activity.reload();
+        self.calendar.clock_changed();
+        self.status.refresh();
     }
 
     pub fn handle(&self, event: Event) {
@@ -1684,6 +1694,7 @@ impl Window {
             &self.status.current(),
             self.sidebar.unread_chats(),
             &chrono::Local::now(),
+            Clock::current(),
         );
         state.without_status = !self.context.backend.capabilities().own_status;
         state

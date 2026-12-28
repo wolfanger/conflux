@@ -7,7 +7,7 @@
 mod event;
 mod forward;
 mod new_meeting;
-pub(crate) use new_meeting::{date_text, select as select_day};
+pub(crate) use new_meeting::select as select_day;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -20,6 +20,7 @@ use gtk::{gio, glib};
 use super::Ctx;
 use super::call::CallUi;
 use crate::calendar::{self, Span};
+use crate::format::{self, Clock};
 use crate::i18n::{gettext, tr, trn};
 use crate::settings::Settings;
 
@@ -86,6 +87,8 @@ pub struct CalendarUi {
     all_day_row: gtk::Box,
     columns: gtk::Box,
     scroller: gtk::ScrolledWindow,
+    /// The hours beside the grid.
+    hour_labels: Vec<gtk::Label>,
     month: gtk::Grid,
     mini: gtk::Calendar,
     agenda: gtk::Box,
@@ -248,16 +251,18 @@ impl CalendarUi {
             .orientation(gtk::Orientation::Vertical)
             .width_request(GUTTER_WIDTH)
             .build();
-        for hour in 0..24 {
-            gutter.append(
-                &gtk::Label::builder()
-                    .label(calendar::hour_label(hour))
+        let hour_labels: Vec<gtk::Label> = (0..24)
+            .map(|_| {
+                gtk::Label::builder()
                     .height_request(HOUR_HEIGHT)
                     .valign(gtk::Align::Start)
                     .yalign(0.0)
                     .css_classes(["caption", "dimmed", "calendar-hour"])
-                    .build(),
-            );
+                    .build()
+            })
+            .collect();
+        for label in &hour_labels {
+            gutter.append(label);
         }
         let columns = gtk::Box::builder().homogeneous(true).hexpand(true).build();
         let grid = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -312,6 +317,7 @@ impl CalendarUi {
             all_day_row,
             columns,
             scroller,
+            hour_labels,
             month,
             mini,
             agenda,
@@ -337,6 +343,7 @@ impl CalendarUi {
         });
         this.add_actions();
         this.connect_signals();
+        this.label_hours();
         this.show_range(false);
         this.refresh_agenda();
         this.start_timers();
@@ -391,6 +398,20 @@ impl CalendarUi {
 
     pub fn set_available(&self, available: bool) {
         self.available.set(available);
+    }
+
+    fn label_hours(&self) {
+        let clock = Clock::current();
+        for (hour, label) in (0..).zip(&self.hour_labels) {
+            label.set_label(&clock.hour(hour));
+        }
+    }
+
+    /// The clock went from 24 to 12 hours or back.
+    pub fn clock_changed(self: &Rc<Self>) {
+        self.label_hours();
+        self.draw();
+        self.draw_agenda();
     }
 
     /// Reload everything, e.g. once Teams is connected.
@@ -708,7 +729,7 @@ impl CalendarUi {
         let days = calendar::days(events, dates, &Local);
         for day in &days {
             let name = gtk::Label::builder()
-                .label(day.date.format("%a %-d").to_string())
+                .label(format::weekday_and_day(day.date))
                 .ellipsize(gtk::pango::EllipsizeMode::End)
                 .css_classes(["calendar-day-name"])
                 .build();
@@ -844,7 +865,7 @@ impl CalendarUi {
         for (column, date) in dates.iter().take(7).enumerate() {
             self.month.attach(
                 &gtk::Label::builder()
-                    .label(date.format("%a").to_string())
+                    .label(format::weekday_short(*date))
                     .ellipsize(gtk::pango::EllipsizeMode::End)
                     .css_classes(["calendar-day-name"])
                     .build(),
@@ -868,7 +889,7 @@ impl CalendarUi {
             let number = gtk::Button::builder()
                 .label(day.date.day().to_string())
                 .halign(gtk::Align::Start)
-                .tooltip_text(day.date.format("%A, %-d %B").to_string())
+                .tooltip_text(format::day_long(day.date))
                 .css_classes(["flat", "calendar-month-number"])
                 .build();
             if day.date == today {
@@ -920,7 +941,7 @@ impl CalendarUi {
         } else {
             format!(
                 "{} {}",
-                event.start.with_timezone(&Local).format("%H:%M"),
+                format::time(event.start, Clock::current()),
                 calendar::subject(event)
             )
         };
@@ -946,12 +967,12 @@ impl CalendarUi {
         let markup = if timed && short {
             format!(
                 "<b>{subject}</b> <small>{}</small>",
-                event.start.with_timezone(&Local).format("%H:%M")
+                format::time(event.start, Clock::current())
             )
         } else if timed {
             format!(
                 "<b>{subject}</b>\n<small>{}</small>",
-                glib::markup_escape_text(&calendar::time_label(event, &Local))
+                glib::markup_escape_text(&calendar::time_label(event, &Local, Clock::current()))
             )
         } else {
             format!("<b>{subject}</b>")
@@ -1023,7 +1044,7 @@ impl CalendarUi {
 
     fn agenda_row(self: &Rc<Self>, event: &CalendarEvent, now: DateTime<Utc>) -> adw::ActionRow {
         let detail = calendar::detail(event);
-        let time = calendar::time_label(event, &Local);
+        let time = calendar::time_label(event, &Local, Clock::current());
         let row = adw::ActionRow::builder()
             .title(calendar::subject(event))
             .subtitle(if detail.is_empty() {
@@ -1131,7 +1152,13 @@ impl CalendarUi {
                 continue;
             };
             let notification = gio::Notification::new(&calendar::subject(&event));
-            notification.set_body(Some(&calendar::reminder_text(&event, phase, now, &Local)));
+            notification.set_body(Some(&calendar::reminder_text(
+                &event,
+                phase,
+                now,
+                &Local,
+                Clock::current(),
+            )));
             notification.set_default_action("app.show-calendar");
             notification.add_button_with_target_value(
                 &gettext("Join"),
@@ -1252,7 +1279,7 @@ fn clear(container: &impl IsA<gtk::Widget>) {
 fn tooltip(event: &CalendarEvent) -> String {
     let mut lines = vec![
         calendar::subject(event),
-        calendar::time_label(event, &Local),
+        calendar::time_label(event, &Local, Clock::current()),
     ];
     let detail = calendar::detail(event);
     if !detail.is_empty() {

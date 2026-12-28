@@ -15,6 +15,7 @@ use gtk::gio;
 
 use super::{Ctx, Target};
 use crate::backend::{DownloadEvent, RecapFile};
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::recap::{self, SaveState};
 
@@ -264,11 +265,12 @@ impl RecapDialog {
     fn fill_picker(&self) {
         let now = Local::now();
         let (offset, today) = (now.offset().fix(), now.date_naive());
+        let clock = Clock::current();
         let labels: Vec<String> = self
             .occurrences
             .borrow()
             .iter()
-            .map(|occurrence| recap::occurrence_label(occurrence, today, offset))
+            .map(|occurrence| recap::occurrence_label(occurrence, today, offset, clock))
             .collect();
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         self.filling.set(true);
@@ -735,12 +737,13 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
             1,
         );
     }
+    let clock = Clock::current();
     for (row, record) in records.iter().enumerate() {
         let row = row as i32 + 1;
         grid.attach(&cell(&record.name, &[], true), 0, row, 1, 1);
         let rest = [
-            recap::time_label(record.joined_at, offset),
-            recap::time_label(record.left_at, offset),
+            recap::time_label(record.joined_at, offset, clock),
+            recap::time_label(record.left_at, offset, clock),
             recap::span_label(record.duration_seconds),
         ];
         for (column, text) in rest.iter().enumerate() {

@@ -17,6 +17,7 @@ use teams_core::{DriveEntry, FileCard, ImageRef};
 use super::Ctx;
 use crate::backend::DownloadEvent;
 use crate::files;
+use crate::format::{Clock, list_time};
 use crate::i18n::{gettext, gettext_noop, tr};
 
 /// The largest a picture shows in a message.
@@ -1068,7 +1069,7 @@ pub(super) fn shared_row(
     };
     row.add_prefix(&gtk::Image::from_icon_name(icon));
     let when = gtk::Label::builder()
-        .label(crate::format::list_time(item.created_at, now))
+        .label(list_time(item.created_at, now, Clock::current()))
         .css_classes(["caption", "dimmed"])
         .build();
     row.add_suffix(&when);

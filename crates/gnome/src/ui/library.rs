@@ -20,6 +20,7 @@ use super::Ctx;
 use super::files::Search;
 use crate::backend::UploadEvent;
 use crate::files;
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 
 /// Own text: only the folder's own list is searched, not its subfolders.
@@ -407,7 +408,7 @@ impl FolderView {
     ) -> adw::ActionRow {
         let row = adw::ActionRow::builder()
             .title(&entry.name)
-            .subtitle(files::entry_subtitle(entry, now))
+            .subtitle(files::entry_subtitle(entry, now, Clock::current()))
             .use_markup(false)
             .title_lines(1)
             .subtitle_lines(1)

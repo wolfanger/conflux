@@ -14,7 +14,7 @@ use super::rows::{MessageItem, Row};
 use super::sidebar::Place;
 use super::{Ctx, Target};
 use crate::backend::Command;
-use crate::format;
+use crate::format::{self, Clock};
 use crate::i18n::{gettext, tr, trn};
 
 /// Chats and channels the search lists at most.
@@ -250,6 +250,7 @@ pub fn source(
     conversation_id: &str,
     mut records: Vec<MessageRecord>,
     now: DateTime<Local>,
+    clock: Clock,
 ) -> Option<Source> {
     records.retain(|record| !record.deleted);
     if records.is_empty() {
@@ -268,7 +269,7 @@ pub fn source(
                     .clone()
                     .filter(|name| !name.trim().is_empty())
                     .unwrap_or_else(|| gettext("Unknown")),
-                time: format::list_time(record.created_at, now),
+                time: format::list_time(record.created_at, now, clock),
                 text: message_text(record),
             })
             .collect(),
@@ -979,7 +980,7 @@ mod tests {
                 .rev()
                 .map(|n| record(&format!("m{n}"), n, "<p>hi</p>")),
         );
-        let source = source("chat", records, now).unwrap();
+        let source = source("chat", records, now, Clock::Hours24).unwrap();
         assert_eq!(source.conversation_id, "chat");
         assert_eq!(source.message_ids(), ["m1", "m2", "m3", "m4", "m5"]);
         let first = &source.messages[0];
@@ -989,10 +990,13 @@ mod tests {
         );
         assert_eq!(
             first.time,
-            format::list_time(record("m1", 1, "").created_at, now)
+            format::list_time(record("m1", 1, "").created_at, now, Clock::Hours24)
         );
         // Nothing left to forward.
-        assert_eq!(super::source("chat", vec![deleted], now), None);
+        assert_eq!(
+            super::source("chat", vec![deleted], now, Clock::Hours24),
+            None
+        );
     }
 
     #[test]
@@ -1004,7 +1008,7 @@ mod tests {
             record("m7", 1, ""),
             record("m1", 1, ""),
         ];
-        let source = source("chat", records, now).unwrap();
+        let source = source("chat", records, now, Clock::Hours24).unwrap();
         assert_eq!(source.message_ids(), ["m3", "m7", "m1", "m9"]);
     }
 
@@ -1022,7 +1026,7 @@ mod tests {
         }])
         .to_string();
         let now = Local.with_ymd_and_hms(2026, 12, 14, 18, 0, 0).unwrap();
-        let source = source("chat", vec![forward], now).unwrap();
+        let source = source("chat", vec![forward], now, Clock::Hours24).unwrap();
         assert_eq!(source.messages[0].text, "FYI\noriginal words");
     }
 
@@ -1064,7 +1068,7 @@ mod tests {
 
     fn chat(records: &[MessageRecord]) -> Vec<Row> {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
-        super::super::rows::chat_rows(records, Some("me"), today)
+        super::super::rows::chat_rows(records, Some("me"), today, Clock::Hours24)
     }
 
     fn message<'a>(rows: &'a [Row], id: &str) -> &'a MessageItem {

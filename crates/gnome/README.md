@@ -487,6 +487,9 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
   name = …)` for named placeholders that are filled after translation, and `trn!(one, many, n, …)`
   for plurals. A `const` text is a function or a `gettext_noop("…")` key translated where it is
   shown. Demo content, log messages and Teams protocol values stay English.
+- `format.rs` writes every time and date on screen: times follow GNOME's 12/24-hour setting
+  (Settings › System › Date & Time) as it changes, names of days and months the language. What
+  goes to Teams or to disk never comes from there.
 
 ## Translating
 

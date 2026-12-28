@@ -6,6 +6,7 @@
 //! week is Monday to Friday, upstream's defaults. Days are cut at local midnight in the zone
 //! passed in (the system's), not at a fixed offset, so a week across a clock change stays right.
 
+use crate::format::{self, Clock};
 use crate::i18n::{gettext, tr, trn};
 use std::collections::{HashMap, HashSet};
 
@@ -144,8 +145,8 @@ impl Span {
     /// The header title: "14–18 December 2026", "Monday, 14 December 2026", "December 2026".
     pub fn title(self, start: NaiveDate) -> String {
         match self {
-            Span::Month => month_shown(start).format("%B %Y").to_string(),
-            Span::Day => start.format("%A, %-d %B %Y").to_string(),
+            Span::Month => format::month(month_shown(start)),
+            Span::Day => format::day_long_with_year(start),
             _ => {
                 let dates = self.dates(start);
                 let first = dates.first().copied().unwrap_or(start);
@@ -164,13 +165,23 @@ fn range_label(first: NaiveDate, last: NaiveDate) -> String {
     if first.year() != last.year() {
         format!(
             "{} – {}",
-            first.format("%-d %B %Y"),
-            last.format("%-d %B %Y")
+            format::date_long_with_year(first),
+            format::date_long_with_year(last)
         )
     } else if first.month() != last.month() {
-        format!("{} – {}", first.format("%-d %B"), last.format("%-d %B %Y"))
+        format!(
+            "{} – {}",
+            format::date_long(first),
+            format::date_long_with_year(last)
+        )
     } else {
-        format!("{}–{}", first.format("%-d"), last.format("%-d %B %Y"))
+        // Translators: days of one month; {first} is only a number and {last} a whole date,
+        // "14–18 December 2026".
+        tr!(
+            "{first}–{last}",
+            first = first.day(),
+            last = format::date_long_with_year(last),
+        )
     }
 }
 
@@ -444,10 +455,6 @@ pub fn all_day_bars(days: &[Day]) -> Vec<Bar> {
     bars
 }
 
-pub fn hour_label(hour: u32) -> String {
-    format!("{hour:02}:00")
-}
-
 /// The style classes of Outlook's 25 category colors (`preset0` Red .. `preset24`
 /// DarkCranberry), painted in `style.css` as Rusty Teams' `CATEGORY_PRESETS`.
 const CATEGORY_CLASSES: [&str; 25] = [
@@ -555,10 +562,7 @@ pub fn subject(event: &CalendarEvent) -> String {
 }
 
 /// "10:00 – 10:30", or "All day".
-pub fn time_label<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
+pub fn time_label<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz, clock: Clock) -> String {
     if is_all_day(event, zone) {
         return all_day();
     }
@@ -567,26 +571,25 @@ where
     let ends_at_next_midnight =
         end.time() == NaiveTime::MIN && end.date_naive() == start.date_naive() + Duration::days(1);
     if start.date_naive() == end.date_naive() || ends_at_next_midnight {
-        format!("{} – {}", start.format("%H:%M"), end.format("%H:%M"))
+        format!("{} – {}", clock.time(start.time()), clock.time(end.time()))
     } else {
         format!(
-            "{} – {}",
-            start.format("%a %-d %b %H:%M"),
-            end.format("%a %-d %b %H:%M")
+            "{} {} – {} {}",
+            format::day_short(start.date_naive()),
+            clock.time(start.time()),
+            format::day_short(end.date_naive()),
+            clock.time(end.time())
         )
     }
 }
 
 /// The When line of the details: "Tuesday, 15 December 2026 · 10:00 – 10:30".
-pub fn when_label<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
+pub fn when_label<Tz: TimeZone>(event: &CalendarEvent, zone: &Tz, clock: Clock) -> String {
     if is_all_day(event, zone) {
         let (first, end) = all_day_dates(event, zone);
         let last = end - Duration::days(1);
         return if first == last {
-            tr!("{date} · All day", date = first.format("%A, %-d %B %Y"),)
+            tr!("{date} · All day", date = format::day_long_with_year(first))
         } else {
             tr!("{date} · All day", date = range_label(first, last))
         };
@@ -594,8 +597,8 @@ where
     let start = event.start.with_timezone(zone);
     format!(
         "{} · {}",
-        start.date_naive().format("%A, %-d %B %Y"),
-        time_label(event, zone)
+        format::day_long_with_year(start.date_naive()),
+        time_label(event, zone, clock)
     )
 }
 
@@ -664,7 +667,7 @@ pub fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
     } else if today.succ_opt() == Some(day) {
         gettext("Tomorrow")
     } else {
-        day.format("%A, %-d %B").to_string()
+        format::day_long(day)
     }
 }
 
@@ -815,7 +818,7 @@ pub fn time_choices() -> Vec<NaiveTime> {
 }
 
 /// "10:30 (30 min)", "11:00 (1 h)", "11:30 (1.5 h)": the End list says how long it gets.
-pub fn end_choice_label(start: NaiveTime, end: NaiveTime) -> String {
+pub fn end_choice_label(start: NaiveTime, end: NaiveTime, clock: Clock) -> String {
     let mut minutes = (end - start).num_minutes();
     if minutes <= 0 {
         minutes += MINUTES_PER_DAY;
@@ -827,7 +830,7 @@ pub fn end_choice_label(start: NaiveTime, end: NaiveTime) -> String {
     } else {
         tr!("{hours} h", hours = minutes as f64 / 60.0)
     };
-    format!("{} ({length})", end.format("%H:%M"))
+    format!("{} ({length})", clock.time(end))
 }
 
 /// Which reminder a meeting is due for.
@@ -860,11 +863,9 @@ pub fn reminder_text<Tz: TimeZone>(
     phase: Phase,
     now: DateTime<Utc>,
     zone: &Tz,
-) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    let clock = event.start.with_timezone(zone).format("%H:%M");
+    clock: Clock,
+) -> String {
+    let clock = clock.time(event.start.with_timezone(zone).time());
     match phase {
         Phase::Started => tr!("{clock} - started", clock = clock),
         Phase::Soon => match ((event.start - now).num_seconds().max(0) + 59) / 60 {
@@ -1119,9 +1120,14 @@ mod tests {
     #[test]
     fn labels_say_when() {
         let meeting = event("a", at(2026, 12, 15, 9, 0), 30);
-        assert_eq!(time_label(&meeting, &Utc), "09:00 – 09:30");
+        assert_eq!(time_label(&meeting, &Utc, Clock::Hours24), "09:00 – 09:30");
+        let at_noon = event("n", at(2026, 12, 15, 11, 45), 30);
         assert_eq!(
-            when_label(&meeting, &Utc),
+            time_label(&at_noon, &Utc, Clock::Hours12),
+            "11:45\u{a0}AM – 12:15\u{a0}PM"
+        );
+        assert_eq!(
+            when_label(&meeting, &Utc, Clock::Hours24),
             "Tuesday, 15 December 2026 · 09:00 – 09:30"
         );
         let mut cancelled = meeting.clone();
@@ -1215,9 +1221,22 @@ mod tests {
     #[test]
     fn end_choices_say_how_long() {
         let time = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
-        assert_eq!(end_choice_label(time(9, 0), time(9, 30)), "09:30 (30 min)");
-        assert_eq!(end_choice_label(time(9, 0), time(10, 0)), "10:00 (1 h)");
-        assert_eq!(end_choice_label(time(9, 0), time(10, 30)), "10:30 (1.5 h)");
+        assert_eq!(
+            end_choice_label(time(9, 0), time(9, 30), Clock::Hours24),
+            "09:30 (30 min)"
+        );
+        assert_eq!(
+            end_choice_label(time(9, 0), time(10, 0), Clock::Hours24),
+            "10:00 (1 h)"
+        );
+        assert_eq!(
+            end_choice_label(time(9, 0), time(10, 30), Clock::Hours24),
+            "10:30 (1.5 h)"
+        );
+        assert_eq!(
+            end_choice_label(time(23, 30), time(0, 0), Clock::Hours12),
+            "12:00\u{a0}AM (30 min)"
+        );
         assert_eq!(time_choices().len(), 48);
     }
 
@@ -1238,7 +1257,13 @@ mod tests {
         );
         assert!(reminders.due(&events, at(2026, 12, 15, 9, 6)).is_empty());
         assert_eq!(
-            reminder_text(&meeting, Phase::Soon, at(2026, 12, 15, 8, 56), &Utc),
+            reminder_text(
+                &meeting,
+                Phase::Soon,
+                at(2026, 12, 15, 8, 56),
+                &Utc,
+                Clock::Hours24
+            ),
             "09:00 - starts in 4 min"
         );
     }
@@ -1278,7 +1303,7 @@ mod tests {
         assert_eq!(minutes, [(600, 630), (1380, 1410)]);
         let long = event("c", at(2026, 12, 15, 10, 0), 38 * 60);
         assert_eq!(
-            time_label(&long, &Utc),
+            time_label(&long, &Utc, Clock::Hours24),
             "Tue 15 Dec 10:00 – Thu 17 Dec 00:00"
         );
     }

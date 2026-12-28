@@ -16,6 +16,7 @@ use super::rows::{self, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
 use crate::backend::{Body, Command};
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
 use crate::typing;
@@ -618,9 +619,11 @@ impl Conversation {
                 me.as_deref(),
                 rows::today(),
                 self.post_order.get(),
+                Clock::current(),
             )
         } else {
-            let mut rows = rows::chat_rows(&records, me.as_deref(), rows::today());
+            let mut rows =
+                rows::chat_rows(&records, me.as_deref(), rows::today(), Clock::current());
             let backend = &self.context.backend;
             rows::add_receipts(&mut rows, |id| {
                 records
@@ -664,11 +667,27 @@ impl Conversation {
         } else if !self.stick.get() && suffix > 0 && prefix <= 1 {
             // Rows added above the reading position (older messages): keep what the user reads
             // in place. Changes further down leave the top where it is anyway.
-            self.anchor.set(Some(from_bottom));
-            let anchor = self.anchor.clone();
-            glib::timeout_add_local_once(ANCHOR_WINDOW, move || anchor.set(None));
+            self.hold(from_bottom);
         }
         read
+    }
+
+    /// Keeps the view this far from the end while the changed rows get their sizes.
+    fn hold(&self, from_bottom: f64) {
+        self.anchor.set(Some(from_bottom));
+        let anchor = self.anchor.clone();
+        glib::timeout_add_local_once(ANCHOR_WINDOW, move || anchor.set(None));
+    }
+
+    /// The clock went from 24 to 12 hours or back: every message is made again, and what the
+    /// user reads stays in place.
+    pub fn clock_changed(&self) {
+        let adjustment = self.scroller.vadjustment();
+        let from_bottom = adjustment.upper() - adjustment.value();
+        self.reload();
+        if !self.stick.get() {
+            self.hold(from_bottom);
+        }
     }
 
     /// The rows on screen, each with how far its top is below the view's top.
@@ -1168,7 +1187,9 @@ impl Conversation {
                     .collect()
             })
             .unwrap_or_default();
-        let Some(source) = super::forward::source(&target.id, records, chrono::Local::now()) else {
+        let Some(source) =
+            super::forward::source(&target.id, records, chrono::Local::now(), Clock::current())
+        else {
             return;
         };
         let weak = Rc::downgrade(self);

@@ -3,6 +3,7 @@
 //! `crates/app-state/src/own_status.rs`), which follow Teams. The status lives in the Teams
 //! account, so it is the same in every Teams client.
 
+use crate::format::{Clock, weekday_short};
 use crate::i18n::{gettext, gettext_noop, tr};
 use chatsvc::{ForcedAvailability, ForcedKind, PresenceStatus, StatusNote};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
@@ -198,7 +199,11 @@ pub struct Summary {
 
 /// What the status button says: the status you set, else what Teams works out from your
 /// activity.
-pub fn summary<Zone: TimeZone>(status: &PresenceStatus, now: &DateTime<Zone>) -> Summary
+pub fn summary<Zone: TimeZone>(
+    status: &PresenceStatus,
+    now: &DateTime<Zone>,
+    clock: Clock,
+) -> Summary
 where
     Zone::Offset: std::fmt::Display,
 {
@@ -206,7 +211,7 @@ where
         return Summary {
             label: gettext(state_label(forced.kind)),
             shown: shown_for(forced.kind),
-            until: forced.expires_at.map(|at| until_label(at, now)),
+            until: forced.expires_at.map(|at| until_label(at, now, clock)),
         };
     }
     let activity = status.activity.as_deref().and_then(Activity::from_service);
@@ -245,18 +250,22 @@ where
 }
 
 /// "until 17:30" today, "until Fri 17:30" on another day.
-pub fn until_label<Zone: TimeZone>(expires_at: DateTime<Utc>, now: &DateTime<Zone>) -> String
+pub fn until_label<Zone: TimeZone>(
+    expires_at: DateTime<Utc>,
+    now: &DateTime<Zone>,
+    clock: Clock,
+) -> String
 where
     Zone::Offset: std::fmt::Display,
 {
     let local = expires_at.with_timezone(&now.timezone());
-    let clock = local.format("%H:%M").to_string();
+    let clock = clock.time(local.time());
     if local.date_naive() == now.date_naive() {
         tr!("until {clock}", clock = clock)
     } else {
         tr!(
             "until {day} {clock}",
-            day = local.format("%a"),
+            day = weekday_short(local.date_naive()),
             clock = clock,
         )
     }
@@ -483,7 +492,7 @@ mod tests {
             }),
         );
         assert_eq!(
-            summary(&status, &now),
+            summary(&status, &now, Clock::Hours24),
             Summary {
                 label: "Do not disturb".into(),
                 shown: Shown::DoNotDisturb,
@@ -497,22 +506,25 @@ mod tests {
     fn without_a_set_status_the_activity_speaks() {
         let now = at("2026-12-14T10:00:00+01:00");
         assert_eq!(
-            summary(&live("Busy", Some("InACall")), &now).label,
+            summary(&live("Busy", Some("InACall")), &now, Clock::Hours24).label,
             "In a call"
         );
         assert_eq!(
-            summary(&live("Busy", Some("InAMeeting")), &now).label,
+            summary(&live("Busy", Some("InAMeeting")), &now, Clock::Hours24).label,
             "In a meeting"
         );
         assert_eq!(
-            summary(&live("AvailableIdle", None), &now).shown,
+            summary(&live("AvailableIdle", None), &now, Clock::Hours24).shown,
             Shown::Away
         );
         assert_eq!(
-            summary(&live("BeRightBack", None), &now).label,
+            summary(&live("BeRightBack", None), &now, Clock::Hours24).label,
             "Be right back"
         );
-        assert_eq!(summary(&live("", None), &now).label, "Set status");
+        assert_eq!(
+            summary(&live("", None), &now, Clock::Hours24).label,
+            "Set status"
+        );
     }
 
     #[test]
@@ -528,9 +540,13 @@ mod tests {
         // A Monday.
         let now = at("2026-12-14T10:00:00+01:00");
         let today = StatusDuration::Today.expires_at(now);
-        assert_eq!(until_label(today, &now), "until 23:59");
+        assert_eq!(until_label(today, &now, Clock::Hours24), "until 23:59");
         let week = StatusDuration::ThisWeek.expires_at(now);
-        assert_eq!(until_label(week, &now), "until Sat 23:59");
+        assert_eq!(until_label(week, &now, Clock::Hours24), "until Sat 23:59");
+        assert_eq!(
+            until_label(week, &now, Clock::Hours12),
+            "until Sat 11:59\u{a0}PM"
+        );
         assert_eq!(NoteDuration::Never.expires_at(now), None);
         assert_eq!(
             NoteDuration::FourHours.expires_at(now),

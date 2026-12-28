@@ -16,6 +16,7 @@ use gtk::{gio, glib};
 
 use super::Ctx;
 use crate::backend::Command;
+use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::status::{
     self, CHOICES, NOTE_LIMIT, NoteDuration, Shown, StatusDuration, choice_label, summary,
@@ -413,9 +414,9 @@ impl StatusMenu {
         self.context.backend.send(Command::SetStatusNote(note));
     }
 
-    fn refresh(&self) {
+    pub fn refresh(&self) {
         let status = self.status.borrow().clone();
-        let summary = summary(&status, &Local::now());
+        let summary = summary(&status, &Local::now(), Clock::current());
         show(&self.button_dot, summary.shown);
         show(&self.header_dot, summary.shown);
         let state = match &summary.until {

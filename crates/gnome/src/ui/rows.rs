@@ -11,7 +11,7 @@ use gtk::{gio, glib, pango};
 use store::{MessageImportance, MessageRecord};
 
 use super::Ctx;
-use crate::format;
+use crate::format::{self, Clock};
 use crate::i18n::{gettext, tr};
 use crate::markup;
 use crate::settings::ChannelPostOrder;
@@ -78,7 +78,7 @@ fn italic(text: String) -> (String, String) {
     )
 }
 
-fn forward(info: &teams_core::ForwardInfo, today: NaiveDate) -> Forward {
+fn forward(info: &teams_core::ForwardInfo, today: NaiveDate, clock: Clock) -> Forward {
     let (markup, plain) = match info.state {
         teams_core::ForwardState::Ready => (
             markup::spans_to_markup(&teams_core::html_to_spans(&info.content_html))
@@ -95,7 +95,7 @@ fn forward(info: &teams_core::ForwardInfo, today: NaiveDate) -> Forward {
             .sender_name
             .clone()
             .filter(|name| !name.trim().is_empty()),
-        time: info.sent_at.map(|at| format::post_time(at, today)),
+        time: info.sent_at.map(|at| format::post_time(at, today, clock)),
         markup,
         plain,
         state: info.state,
@@ -343,7 +343,13 @@ fn event_row(record: &MessageRecord) -> Option<Row> {
     })
 }
 
-fn item(record: &MessageRecord, me: Option<&str>, first: bool, today: NaiveDate) -> MessageItem {
+fn item(
+    record: &MessageRecord,
+    me: Option<&str>,
+    first: bool,
+    today: NaiveDate,
+    clock: Clock,
+) -> MessageItem {
     let plain = teams_core::readable_text(record);
     // Files and pictures show below the text.
     let (files, images) = if record.deleted {
@@ -354,7 +360,7 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool, today: NaiveDate)
     // Empty for a deleted message.
     let forwards: Vec<Forward> = teams_core::forwards(record)
         .iter()
-        .map(|info| forward(info, today))
+        .map(|info| forward(info, today, clock))
         .collect();
     let markup = if record.deleted {
         String::new()
@@ -377,7 +383,7 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool, today: NaiveDate)
             .clone()
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| gettext("Unknown")),
-        time: format::clock(record.created_at),
+        time: format::time(record.created_at, clock),
         markup,
         plain,
         subject: record.subject.clone().filter(|subject| !subject.is_empty()),
@@ -409,7 +415,12 @@ fn continues(previous: Option<&(Option<String>, DateTime<Utc>)>, record: &Messag
 }
 
 /// Chat rows: day separators, events, and messages grouped by sender.
-pub fn chat_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) -> Vec<Row> {
+pub fn chat_rows(
+    records: &[MessageRecord],
+    me: Option<&str>,
+    today: NaiveDate,
+    clock: Clock,
+) -> Vec<Row> {
     let mut rows = Vec::with_capacity(records.len() + 8);
     let mut day: Option<NaiveDate> = None;
     let mut previous: Option<(Option<String>, DateTime<Utc>)> = None;
@@ -426,7 +437,7 @@ pub fn chat_rows(records: &[MessageRecord], me: Option<&str>, today: NaiveDate) 
             continue;
         }
         let first = !continues(previous.as_ref(), record);
-        rows.push(Row::Message(item(record, me, first, today)));
+        rows.push(Row::Message(item(record, me, first, today, clock)));
         previous = Some((record.sender_id.clone(), record.created_at));
     }
     rows
@@ -440,6 +451,7 @@ pub fn channel_rows(
     me: Option<&str>,
     today: NaiveDate,
     order: ChannelPostOrder,
+    clock: Clock,
 ) -> Vec<Row> {
     let ids: HashSet<&str> = records.iter().map(|r| r.message_id.as_str()).collect();
     let root_of = |record: &MessageRecord| -> Option<String> {
@@ -472,8 +484,8 @@ pub fn channel_rows(
         ChannelPostOrder::OldestFirst => roots.sort_by_key(|root| activity(root)),
     }
     let post_item = |record: &MessageRecord, first: bool| MessageItem {
-        time: format::post_time(record.created_at, today),
-        ..item(record, me, first, today)
+        time: format::post_time(record.created_at, today, clock),
+        ..item(record, me, first, today, clock)
     };
     let mut rows = Vec::new();
     for root in roots {
@@ -1498,7 +1510,12 @@ mod tests {
             record("3", "ann", start + Duration::minutes(30), None),
             record("4", "bob", start + Duration::minutes(31), None),
         ];
-        let rows = chat_rows(&records, Some("ann"), format::local_day(start));
+        let rows = chat_rows(
+            &records,
+            Some("ann"),
+            format::local_day(start),
+            Clock::Hours24,
+        );
         let firsts: Vec<(String, bool, bool)> = rows
             .iter()
             .filter_map(|row| match row {
@@ -1542,7 +1559,12 @@ mod tests {
         let mut saved = record("2", "ann", start + Duration::minutes(5), None);
         saved.call_event_json =
             Some(event(teams_core::CallPhase::RecordingSaved, Some(recording)).to_json());
-        let rows = chat_rows(&[started, saved], None, format::local_day(start));
+        let rows = chat_rows(
+            &[started, saved],
+            None,
+            format::local_day(start),
+            Clock::Hours24,
+        );
         assert_eq!(
             rows[1..],
             [
@@ -1565,8 +1587,9 @@ mod tests {
             &[record("1", "ann", start, None), gone],
             None,
             format::local_day(start),
+            Clock::Hours24,
         );
-        let time = format::clock(start);
+        let time = format::time(start, Clock::Hours24);
         assert_eq!(
             rows.iter().map(spoken).collect::<Vec<_>>(),
             [
@@ -1584,7 +1607,7 @@ mod tests {
             record("1", "ann", start - Duration::days(1), None),
             record("2", "ann", start, None),
         ];
-        let rows = chat_rows(&records, None, format::local_day(start));
+        let rows = chat_rows(&records, None, format::local_day(start), Clock::Hours24);
         assert!(matches!(&rows[0], Row::Day(label) if label == "Yesterday"));
         assert!(matches!(&rows[2], Row::Day(label) if label == "Today"));
         assert!(matches!(&rows[3], Row::Message(item) if item.first));
@@ -1609,6 +1632,7 @@ mod tests {
             None,
             format::local_day(start),
             ChannelPostOrder::OldestFirst,
+            Clock::Hours24,
         );
         let posts: Vec<(String, Vec<String>)> = rows
             .iter()
@@ -1640,13 +1664,19 @@ mod tests {
             record("r1", "bob", start + Duration::minutes(3), Some("p1")),
         ];
         let roots = |order| -> Vec<String> {
-            channel_rows(&records, None, format::local_day(start), order)
-                .iter()
-                .filter_map(|row| match row {
-                    Row::Post { root, .. } => Some(root.id.clone()),
-                    _ => None,
-                })
-                .collect()
+            channel_rows(
+                &records,
+                None,
+                format::local_day(start),
+                order,
+                Clock::Hours24,
+            )
+            .iter()
+            .filter_map(|row| match row {
+                Row::Post { root, .. } => Some(root.id.clone()),
+                _ => None,
+            })
+            .collect()
         };
         // The reply makes p1 the newest activity.
         assert_eq!(roots(ChannelPostOrder::NewestFirst), ["p1", "p3", "p2"]);
@@ -1656,6 +1686,7 @@ mod tests {
             None,
             format::local_day(start),
             ChannelPostOrder::NewestFirst,
+            Clock::Hours24,
         );
         assert!(!rows.iter().any(|row| matches!(row, Row::Day(_))));
     }
@@ -1761,7 +1792,12 @@ mod tests {
             deleted,
             record("4", "me", noon(), None),
         ];
-        let mut rows = chat_rows(&records, Some("me"), format::local_day(noon()));
+        let mut rows = chat_rows(
+            &records,
+            Some("me"),
+            format::local_day(noon()),
+            Clock::Hours24,
+        );
         let asked = std::cell::RefCell::new(Vec::new());
         add_receipts(&mut rows, |id| {
             asked.borrow_mut().push(id.to_owned());
@@ -1843,7 +1879,12 @@ mod tests {
     fn a_forward_shows_its_original_under_the_comment() {
         let sent = noon() - Duration::days(1);
         let records = [forward_record("<p>FYI</p>", original(sent))];
-        let mut rows = chat_rows(&records, Some("me"), format::local_day(noon()));
+        let mut rows = chat_rows(
+            &records,
+            Some("me"),
+            format::local_day(noon()),
+            Clock::Hours24,
+        );
         let item = only_message(&rows);
         assert!(item.forwarded);
         assert_eq!(item.markup, "FYI");
@@ -1853,7 +1894,11 @@ mod tests {
             [Forward {
                 sender_id: Some("orig".into()),
                 sender_name: None,
-                time: Some(format::post_time(sent, format::local_day(noon()))),
+                time: Some(format::post_time(
+                    sent,
+                    format::local_day(noon()),
+                    Clock::Hours24
+                )),
                 markup: "original <b>words</b>".into(),
                 plain: "original words".into(),
                 state: teams_core::ForwardState::Ready,
@@ -1887,7 +1932,7 @@ mod tests {
             "content": null,
         });
         let records = [forward_record("", loading.clone())];
-        let rows = chat_rows(&records, None, format::local_day(noon()));
+        let rows = chat_rows(&records, None, format::local_day(noon()), Clock::Hours24);
         let item = only_message(&rows);
         // No comment: no empty line and no "[Attachment]" above the card.
         assert_eq!(item.markup, "");
@@ -1906,7 +1951,7 @@ mod tests {
         let mut unavailable = loading;
         unavailable["unavailable"] = true.into();
         let records = [forward_record("", unavailable)];
-        let rows = chat_rows(&records, None, format::local_day(noon()));
+        let rows = chat_rows(&records, None, format::local_day(noon()), Clock::Hours24);
         let forward = &only_message(&rows).forwards[0];
         assert_eq!(forward.state, teams_core::ForwardState::Unavailable);
         assert_eq!(forward.plain, "Original message not available");
@@ -1921,6 +1966,7 @@ mod tests {
             std::slice::from_ref(&quoted),
             None,
             format::local_day(noon()),
+            Clock::Hours24,
         );
         let item = only_message(&rows);
         assert!(item.forwarded);
@@ -1929,7 +1975,7 @@ mod tests {
 
         let mut deleted = forward_record("<p>FYI</p>", original(noon()));
         deleted.deleted = true;
-        let rows = chat_rows(&[deleted], None, format::local_day(noon()));
+        let rows = chat_rows(&[deleted], None, format::local_day(noon()), Clock::Hours24);
         let item = only_message(&rows);
         assert!(!item.forwarded);
         assert!(item.forwards.is_empty());
@@ -1946,6 +1992,7 @@ mod tests {
             None,
             format::local_day(noon()),
             ChannelPostOrder::OldestFirst,
+            Clock::Hours24,
         );
         name_forwards(&mut rows, |_| {
             HashMap::from([("orig".to_owned(), "Priya Nair".to_owned())])

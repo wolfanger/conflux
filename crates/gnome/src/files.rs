@@ -3,6 +3,7 @@
 //! list of what a chat shared, newest first in "This week" and "Earlier", and how a channel's
 //! library lists its folders and files.
 
+use crate::format::{Clock, list_time};
 use crate::i18n::{gettext, tr, trn};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -541,7 +542,7 @@ pub fn sorted_entries(mut entries: Vec<DriveEntry>) -> Vec<DriveEntry> {
 }
 
 /// What a library row says under the name: "Yesterday by Mei Lin · 47 KB".
-pub fn entry_subtitle(entry: &DriveEntry, now: DateTime<Local>) -> String {
+pub fn entry_subtitle(entry: &DriveEntry, now: DateTime<Local>, clock: Clock) -> String {
     let by = entry
         .modified_by
         .as_deref()
@@ -550,10 +551,10 @@ pub fn entry_subtitle(entry: &DriveEntry, now: DateTime<Local>) -> String {
     let modified = match (entry.modified_at, by) {
         (Some(at), Some(name)) => tr!(
             "{time} by {name}",
-            time = crate::format::list_time(at, now),
+            time = list_time(at, now, clock),
             name = name,
         ),
-        (Some(at), None) => crate::format::list_time(at, now),
+        (Some(at), None) => list_time(at, now, clock),
         (None, Some(name)) => name.to_owned(),
         (None, None) => String::new(),
     };
@@ -672,17 +673,23 @@ mod tests {
         .unwrap();
         let yesterday = (now - chrono::Duration::days(1)).with_timezone(&Utc);
         let mut file = entry("Plan.pdf", None, 48_213);
-        assert_eq!(entry_subtitle(&file, now), "47 KB");
+        assert_eq!(entry_subtitle(&file, now, Clock::Hours24), "47 KB");
         file.modified_at = Some(yesterday);
-        assert_eq!(entry_subtitle(&file, now), "Yesterday \u{b7} 47 KB");
+        assert_eq!(
+            entry_subtitle(&file, now, Clock::Hours24),
+            "Yesterday \u{b7} 47 KB"
+        );
         file.modified_by = Some("Mei Lin".to_owned());
         assert_eq!(
-            entry_subtitle(&file, now),
+            entry_subtitle(&file, now, Clock::Hours24),
             "Yesterday by Mei Lin \u{b7} 47 KB"
         );
         let mut folder = entry("Design", Some(2), 0);
         folder.modified_by = Some("Jonas Weber".to_owned());
-        assert_eq!(entry_subtitle(&folder, now), "Jonas Weber \u{b7} 2 items");
+        assert_eq!(
+            entry_subtitle(&folder, now, Clock::Hours24),
+            "Jonas Weber \u{b7} 2 items"
+        );
     }
 
     #[test]
