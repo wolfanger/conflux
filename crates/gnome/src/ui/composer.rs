@@ -135,6 +135,13 @@ pub struct Composer {
     mention_serial: Cell<u32>,
 }
 
+/// The name of a button whose label is a sign ("</>"), which a screen reader would say.
+fn name_button(button: &impl IsA<gtk::Accessible>, name: &str) {
+    // GTK names a button after its label, before any name of its own.
+    button.reset_relation(gtk::AccessibleRelation::LabelledBy);
+    button.update_property(&[gtk::accessible::Property::Label(name)]);
+}
+
 impl Composer {
     pub fn new() -> Rc<Composer> {
         let view = gtk::TextView::builder()
@@ -242,6 +249,7 @@ impl Composer {
             .tooltip_text(gettext("Code"))
             .css_classes(["flat"])
             .build();
+        name_button(&code, &gettext("Code"));
         format_row.append(&code);
         format_buttons.push((Format::Code, code));
         format_row.append(&gtk::Separator::new(gtk::Orientation::Vertical));
@@ -252,7 +260,10 @@ impl Composer {
                 .build();
             match icon {
                 Some(icon) => button.set_icon_name(icon),
-                None => button.set_label(label),
+                None => {
+                    button.set_label(label);
+                    name_button(&button, tooltip);
+                }
             }
             format_row.append(&button);
             button
