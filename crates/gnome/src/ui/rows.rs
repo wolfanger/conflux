@@ -1389,12 +1389,63 @@ fn receipt_icon(receipt: &Receipt) -> gtk::Widget {
     icon.upcast()
 }
 
+/// Holds a post or a reply and its bar: Tab goes to the text first, then to the bar. GTK takes
+/// the stops by their height on screen, so the bar at the top corner would come before the text;
+/// a reply shows its bar only once the keyboard is in it, and Tab had passed it by then.
+mod post_line {
+    use adw::subclass::prelude::*;
+    use gtk::glib;
+    use gtk::prelude::*;
+
+    #[derive(Default)]
+    pub struct PostLine;
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for PostLine {
+        const NAME: &'static str = "ConfluxPostLine";
+        type Type = super::PostLine;
+        type ParentType = adw::Bin;
+    }
+
+    impl ObjectImpl for PostLine {}
+
+    impl WidgetImpl for PostLine {
+        fn focus(&self, direction: gtk::DirectionType) -> bool {
+            let line = self.obj().first_child().and_downcast::<gtk::Overlay>();
+            let stops = line.as_ref().and_then(|line| {
+                let (text, bar) = (line.child()?, line.last_child()?);
+                match direction {
+                    gtk::DirectionType::TabForward => Some([text, bar]),
+                    gtk::DirectionType::TabBackward => Some([bar, text]),
+                    _ => None,
+                }
+            });
+            let Some(stops) = stops else {
+                return self.parent_focus(direction);
+            };
+            let from = line
+                .and_then(|line| line.focus_child())
+                .and_then(|focused| stops.iter().position(|stop| *stop == focused))
+                .unwrap_or(0);
+            stops[from..].iter().any(|stop| stop.child_focus(direction))
+        }
+    }
+
+    impl BinImpl for PostLine {}
+}
+
+glib::wrapper! {
+    pub struct PostLine(ObjectSubclass<post_line::PostLine>)
+        @extends adw::Bin, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
 fn post_message(
     context: &Ctx,
     item: &MessageItem,
     list_row: Option<&gtk::ListBoxRow>,
     avatar_size: i32,
-) -> gtk::Overlay {
+) -> PostLine {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
@@ -1429,7 +1480,7 @@ fn post_message(
     let bar = action_bar(context, item, &line, list_row, Actions::Channel);
     bar.set_halign(gtk::Align::End);
     line.add_overlay(&bar);
-    line
+    glib::Object::builder().property("child", &line).build()
 }
 
 /// A channel post card in the list row `list_row`. `on_reply` gets the post id and author for
