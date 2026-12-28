@@ -596,10 +596,15 @@ fn with_my_reaction(
 }
 
 /// Your display name for a posted message (`imdisplayname`); "Me" until the sync read it, as
-/// Rusty Teams' `deliver_personal`.
+/// Rusty Teams' `deliver_personal`. Not translated: Teams sends it to the others in the chat and
+/// the cache stores it as the sender's name.
 fn my_display_name(store: &Store) -> String {
     let name = super::personal_sync::my_display_name(store);
-    if name.is_empty() { gettext("Me") } else { name }
+    if name.is_empty() {
+        "Me".to_owned()
+    } else {
+        name
+    }
 }
 
 /// Sends through the page-fetch session, as Rusty Teams' `deliver_personal`: a chat message or a
@@ -927,6 +932,12 @@ mod tests {
         let plain = message_properties(None);
         assert_eq!(plain["qtdMsgs"], "[]");
         assert!(plain["importance"].is_null());
+    }
+
+    #[test]
+    fn your_name_is_me_until_the_sync_reads_it() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(my_display_name(&store), "Me");
     }
 
     #[test]

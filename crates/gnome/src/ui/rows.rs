@@ -1104,8 +1104,10 @@ fn header(item: &MessageItem, show_name: bool) -> gtk::Box {
         header.append(&edited);
     }
     match item.importance {
-        MessageImportance::Urgent => header.append(&importance_label("URGENT!", "error")),
-        MessageImportance::High => header.append(&importance_label("IMPORTANT!", "error")),
+        MessageImportance::Urgent => header.append(&importance_label(&gettext("URGENT!"), "error")),
+        MessageImportance::High => {
+            header.append(&importance_label(&gettext("IMPORTANT!"), "error"))
+        }
         MessageImportance::Normal => {}
     }
     header

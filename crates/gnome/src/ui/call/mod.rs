@@ -669,7 +669,7 @@ impl CallUi {
             .model()
             .peer()
             .map(|tile| tile.name)
-            .unwrap_or_else(|| call.model().info.title.clone());
+            .unwrap_or_else(|| call.model().info.shown_title());
         call.send(calling::CallCommand::Hold(true));
         // A popped-out share would stay on screen without its call.
         call.bring_back_share();
@@ -805,7 +805,7 @@ impl CallUi {
         let ring_id = ring.ring_id;
         let info = CallInfo::incoming(&ring);
         let subtitle = ring::subtitle(&ring);
-        let notification = gio::Notification::new(&info.title);
+        let notification = gio::Notification::new(&info.shown_title());
         notification.set_body(Some(&subtitle));
         notification.set_priority(gio::NotificationPriority::Urgent);
         notification

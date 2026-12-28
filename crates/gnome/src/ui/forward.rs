@@ -848,7 +848,7 @@ impl Dialog {
             let outcome = reply
                 .recv()
                 .await
-                .unwrap_or_else(|_| Err("cancelled".to_owned()));
+                .unwrap_or_else(|_| Err(gettext("cancelled")));
             this.sending.set(false);
             this.forward.set_label(&action());
             this.update_forward();

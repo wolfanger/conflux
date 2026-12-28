@@ -303,15 +303,15 @@ impl CallUi {
         }
     }
 
-    /// A meeting from a link or an ID: titled after its chat when you have it. A channel
-    /// meeting's chat is the channel's, in its post's thread.
+    /// A meeting from a link or an ID: titled after its chat when you have it, else untitled
+    /// (`CallInfo::shown_title` names it). A channel meeting's chat is the channel's, in its
+    /// post's thread.
     fn prejoin_known(self: &Rc<Self>, target: MeetingTarget, thread_root: Option<String>) {
         let chat = self.store().chat(&target.thread_id).ok().flatten();
         let title = chat
             .as_ref()
             .map(|chat| chat.title.clone())
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(meeting::meeting_title);
+            .unwrap_or_default();
         let conversation_id = chat
             .map(|chat| chat.id)
             .or_else(|| thread_root.is_some().then(|| target.thread_id.clone()));
@@ -428,11 +428,16 @@ impl CallUi {
             open.close();
         }
         let shown = target.clone();
+        let shown_title = if title.is_empty() {
+            meeting::meeting_title()
+        } else {
+            title.clone()
+        };
         let options = Rc::new(Cell::new(JoinOptions::load(self.store())));
         let preview = Rc::new(CameraPreview::new(self.context.backend.demo));
         let window = adw::Window::builder()
             .application(&self.app)
-            .title(&title)
+            .title(&shown_title)
             .default_width(760)
             .default_height(680)
             .width_request(360)
@@ -646,7 +651,7 @@ impl CallUi {
         let view = adw::ToolbarView::new();
         view.add_top_bar(
             &adw::HeaderBar::builder()
-                .title_widget(&adw::WindowTitle::new(&title, ""))
+                .title_widget(&adw::WindowTitle::new(&shown_title, ""))
                 .build(),
         );
         view.set_content(Some(&scroller));

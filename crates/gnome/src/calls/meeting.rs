@@ -12,9 +12,14 @@ use teams_core::{
 
 use super::{CallInfo, CallKind};
 
+/// What a meeting without a chat title is called on screen.
 pub fn meeting_title() -> String {
     gettext("Meeting")
 }
+
+/// What a meeting without a chat title is called in what goes to Teams (the whiteboard's and the
+/// recording's name, seen by everyone in the meeting): never translated.
+pub const UNTITLED: &str = "Meeting";
 
 pub fn not_found() -> String {
     gettext("Could not find that meeting")

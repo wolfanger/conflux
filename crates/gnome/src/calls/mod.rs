@@ -87,6 +87,24 @@ pub struct CallInfo {
 }
 
 impl CallInfo {
+    /// The title the windows show; a meeting without a chat title is "Meeting" in your language.
+    pub fn shown_title(&self) -> String {
+        if self.title.is_empty() {
+            meeting::meeting_title()
+        } else {
+            self.title.clone()
+        }
+    }
+
+    /// The title sent to Teams, which everyone in the meeting sees: not translated.
+    pub fn sent_title(&self) -> String {
+        if self.title.is_empty() {
+            meeting::UNTITLED.to_owned()
+        } else {
+            self.title.clone()
+        }
+    }
+
     pub fn test() -> CallInfo {
         CallInfo {
             kind: CallKind::Test,
@@ -527,6 +545,17 @@ pub fn share_label(source: &calling::ShareSource) -> String {
 mod tests {
     use super::*;
     use store::MemberRecord;
+
+    #[test]
+    fn a_meeting_without_a_title_shows_and_sends_meeting() {
+        let mut info = CallInfo::test();
+        info.title = String::new();
+        assert_eq!(info.shown_title(), "Meeting");
+        assert_eq!(info.sent_title(), "Meeting");
+        info.title = "Weekly sync".to_owned();
+        assert_eq!(info.shown_title(), "Weekly sync");
+        assert_eq!(info.sent_title(), "Weekly sync");
+    }
 
     #[test]
     fn untranslated_engine_labels_are_the_engines() {

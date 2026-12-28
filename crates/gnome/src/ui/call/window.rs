@@ -393,7 +393,7 @@ impl CallWindow {
         let info = model.info.clone();
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title(&info.title)
+            .title(&info.shown_title())
             .icon_name(crate::APP_ID)
             .default_width(760)
             .default_height(580)
@@ -402,7 +402,7 @@ impl CallWindow {
             .build();
         window.add_css_class("call-window");
 
-        let title = adw::WindowTitle::new(&info.title, "");
+        let title = adw::WindowTitle::new(&info.shown_title(), "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         // Teams tells everyone in the meeting that it is recorded or transcribed.
         let recording_label = gtk::Label::new(None);
@@ -820,7 +820,7 @@ impl CallWindow {
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();
-        let chat_title = adw::WindowTitle::new(&gettext("Chat"), &info.title);
+        let chat_title = adw::WindowTitle::new(&gettext("Chat"), &info.shown_title());
         let chat_header = adw::HeaderBar::builder()
             .title_widget(&chat_title)
             .show_start_title_buttons(false)
@@ -829,7 +829,10 @@ impl CallWindow {
         chat_view.add_top_bar(&chat_header);
         // The live transcript, as Rusty Teams' Transcript panel: who said what and when.
         let transcript_header = adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new(&gettext("Transcript"), &info.title))
+            .title_widget(&adw::WindowTitle::new(
+                &gettext("Transcript"),
+                &info.shown_title(),
+            ))
             .show_start_title_buttons(false)
             .build();
         let transcript_search = gtk::SearchEntry::builder()
@@ -1683,7 +1686,7 @@ impl CallWindow {
             if let Some(url) = model.whiteboard_url() {
                 crate::ui::files::open_in_browser(&this.window, url);
             } else if model.can_open_whiteboard() {
-                let title = model.info.title.clone();
+                let title = model.info.sent_title();
                 drop(model);
                 this.send(CallCommand::OpenWhiteboard { title });
             }
@@ -1959,7 +1962,7 @@ impl CallWindow {
                 .filter(|meeting| meeting.thread_id == id)
                 .and_then(|meeting| meeting.message_id.clone());
             let named = model.info.thread_root.clone().or(anchor);
-            (id, model.info.title.clone(), named)
+            (id, model.info.shown_title(), named)
         };
         let channel = self.is_channel(&id);
         let thread_root = if channel {
@@ -2540,7 +2543,7 @@ impl CallWindow {
         // Rusty Teams names the other person of a 1:1 call ("Media: direct to …").
         let peer = model
             .peer()
-            .map_or_else(|| model.info.title.clone(), |tile| tile.name);
+            .map_or_else(|| model.info.shown_title(), |tile| tile.name);
         self.health.refresh(&model.health, self.effects_on(), &peer);
         drop(model);
         self.refresh_more();
@@ -2688,7 +2691,7 @@ impl CallWindow {
         let command = match action {
             RecordAction::Start(kind) => CallCommand::StartRecording {
                 kind,
-                title: model.info.title.clone(),
+                title: model.info.sent_title(),
             },
             RecordAction::Stop(scope) => CallCommand::StopRecording { scope },
         };

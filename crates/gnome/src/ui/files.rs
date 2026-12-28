@@ -233,7 +233,7 @@ fn start_download(context: &Ctx, url: &str, events: async_channel::Receiver<Down
         }
         context
             .downloads
-            .set(&url, State::Failed("the download stopped".to_owned()));
+            .set(&url, State::Failed(gettext("the download stopped")));
     });
 }
 
