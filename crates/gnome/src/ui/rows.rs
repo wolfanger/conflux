@@ -310,6 +310,17 @@ pub enum Row {
     },
 }
 
+impl Row {
+    /// The message the row shows, for a post its first; a day and a call's line have none.
+    fn message_id(&self) -> Option<&str> {
+        match self {
+            Row::Message(item) | Row::Post { root: item, .. } => Some(&item.id),
+            Row::Recording { message_id, .. } => Some(message_id),
+            Row::Day(_) | Row::Event(_) => None,
+        }
+    }
+}
+
 fn is_event(record: &MessageRecord) -> bool {
     record.call_event_json.is_some()
         || teams_core::roster_event::roster_event(record).is_some()
@@ -537,6 +548,51 @@ pub fn spoken(row: &Row) -> String {
         Row::Day(label) => label.clone(),
         Row::Event(text) | Row::Recording { text, .. } => text.clone(),
         Row::Message(item) | Row::Post { root: item, .. } => spoken_message(item),
+    }
+}
+
+/// Where the keyboard focus goes after the list changed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FocusAfter {
+    /// Its row is still there, and so is it.
+    Stays,
+    /// Back to what had it before a menu of the row opened: the message box, another message.
+    Before,
+    /// To the row at this index.
+    Row(usize),
+    /// No message is left.
+    MessageBox,
+}
+
+/// Where the focus goes when it was in `shown`, the row at `index`, and the list now holds
+/// `rows`. `stayed`: that row was not made again. `before`: what had the focus outside the row's
+/// menus is still on screen; when the row itself had it, it went with the row.
+pub fn focus_after(
+    stayed: bool,
+    before: bool,
+    rows: &[Row],
+    shown: &Row,
+    index: usize,
+) -> FocusAfter {
+    if stayed {
+        return FocusAfter::Stays;
+    }
+    if before {
+        return FocusAfter::Before;
+    }
+    // The same message, wherever it is now, else what took its place.
+    let same = |row: &Row| match (row.message_id(), shown.message_id()) {
+        (Some(row), Some(shown)) => row == shown,
+        _ => row == shown,
+    };
+    match rows.iter().position(same) {
+        Some(index) => FocusAfter::Row(index),
+        None => rows
+            .len()
+            .checked_sub(1)
+            .map_or(FocusAfter::MessageBox, |last| {
+                FocusAfter::Row(index.min(last))
+            }),
     }
 }
 
@@ -1611,6 +1667,89 @@ mod tests {
         assert!(matches!(&rows[0], Row::Day(label) if label == "Yesterday"));
         assert!(matches!(&rows[2], Row::Day(label) if label == "Today"));
         assert!(matches!(&rows[3], Row::Message(item) if item.first));
+    }
+
+    /// Four messages of one day; the rows are the day and the messages "1" to "4".
+    fn four_rows() -> Vec<Row> {
+        let start = noon();
+        let records: Vec<MessageRecord> = (1..=4)
+            .map(|n| record(&n.to_string(), "ann", start + Duration::minutes(n), None))
+            .collect();
+        chat_rows(&records, None, format::local_day(start), Clock::Hours24)
+    }
+
+    #[test]
+    fn a_message_made_again_keeps_the_keyboard_focus() {
+        let rows = four_rows();
+        // Its receipt, a reaction or its text changed: it is found by its message.
+        let mut changed = rows.clone();
+        let Row::Message(item) = &mut changed[3] else {
+            panic!("a message");
+        };
+        item.plain = "edited".into();
+        assert_eq!(
+            focus_after(false, false, &changed, &rows[3], 3),
+            FocusAfter::Row(3)
+        );
+        // Older messages came in above it at the same time: it is further down, and never the
+        // first row, where the view would jump to the top of the history.
+        let mut older = vec![
+            Row::Event("Ann joined".into()),
+            Row::Event("Bob left".into()),
+        ];
+        older.extend(changed);
+        assert_eq!(
+            focus_after(false, false, &older, &rows[3], 3),
+            FocusAfter::Row(5)
+        );
+    }
+
+    #[test]
+    fn a_row_that_stayed_keeps_its_focus_and_menu() {
+        let rows = four_rows();
+        for before in [true, false] {
+            assert_eq!(
+                focus_after(true, before, &rows, &rows[2], 2),
+                FocusAfter::Stays
+            );
+        }
+    }
+
+    #[test]
+    fn a_menu_opened_with_the_pointer_gives_the_focus_back_to_the_box() {
+        let rows = four_rows();
+        assert_eq!(
+            focus_after(false, true, &rows, &rows[4], 4),
+            FocusAfter::Before
+        );
+    }
+
+    #[test]
+    fn a_message_that_went_passes_the_focus_to_the_one_in_its_place() {
+        let rows = four_rows();
+        let without = |gone: usize| {
+            let mut left = rows.clone();
+            left.remove(gone);
+            left
+        };
+        assert_eq!(
+            focus_after(false, false, &without(2), &rows[2], 2),
+            FocusAfter::Row(2)
+        );
+        // The newest went: the last one left.
+        assert_eq!(
+            focus_after(false, false, &without(4), &rows[4], 4),
+            FocusAfter::Row(3)
+        );
+        assert_eq!(
+            focus_after(false, false, &[], &rows[4], 4),
+            FocusAfter::MessageBox
+        );
+        // A day has no message: it is found by its name, not taken for another day.
+        assert_eq!(
+            focus_after(false, false, &rows, &Row::Day("Today".into()), 3),
+            FocusAfter::Row(0)
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use gtk::{gdk, gio, glib};
 
 use super::composer::{Composer, MentionChoice, Outgoing};
 use super::forward;
-use super::rows::{self, MessageItem, Row};
+use super::rows::{self, FocusAfter, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
 use crate::backend::{Body, Command};
@@ -71,6 +71,25 @@ pub struct Conversation {
     select_bar: adw::Clamp,
     select_count: gtk::Label,
     select_next: gtk::Button,
+    focus: FocusTrail,
+}
+
+/// Where the keyboard focus was in the window, to give it back when the row it is in is made
+/// again.
+#[derive(Default)]
+struct FocusTrail {
+    /// The last widget that had it. While a menu closes, nothing has it for a moment.
+    last: glib::WeakRef<gtk::Widget>,
+    /// The last one outside the menus of the messages: the message box when the pointer opened
+    /// the menu, the message when the keyboard did.
+    outside_menus: glib::WeakRef<gtk::Widget>,
+}
+
+/// The message with the keyboard focus, before rows change.
+struct FocusedRow {
+    widget: gtk::ListBoxRow,
+    shown: Row,
+    index: usize,
 }
 
 impl Conversation {
@@ -204,6 +223,7 @@ impl Conversation {
             select_bar,
             select_count,
             select_next,
+            focus: FocusTrail::default(),
         });
         conversation.install_actions();
         let weak = Rc::downgrade(&conversation);
@@ -260,6 +280,7 @@ impl Conversation {
             viewport.set_scroll_to_focus(false);
         }
         list.set_adjustment(Some(&adjustment));
+        conversation.follow_focus();
         let weak = Rc::downgrade(&conversation);
         entry.set_enter(move |direction| {
             weak.upgrade()
@@ -489,9 +510,7 @@ impl Conversation {
         self.place_composer();
         self.stick.set(true);
         self.anchor.set(None);
-        self.model.remove_all();
-        self.rows.borrow_mut().clear();
-        self.reload();
+        self.rebuild();
     }
 
     /// After the list grew: stay with the newest messages, or keep the reading position when
@@ -570,7 +589,11 @@ impl Conversation {
         self.stick.set(true);
         self.anchor.set(None);
         self.end_selection();
-        // A different conversation replaces every row.
+        // A different conversation replaces every row. Out of them first: GTK would hand the focus
+        // to the first of the new rows before the box takes it, and the view would go there.
+        if self.focused_row().is_some() {
+            self.composer.focus();
+        }
         self.model.remove_all();
         self.rows.borrow_mut().clear();
         *self.target.borrow_mut() = Some(target.clone());
@@ -656,9 +679,9 @@ impl Conversation {
         } else {
             Vec::new()
         };
-        let focus = self.take_list_focus();
+        let focused = self.focused_row();
         let (prefix, suffix) = splice_diff(&self.model, &mut self.rows.borrow_mut(), rows);
-        self.restore_list_focus(focus);
+        self.focus_again(focused);
         if pruned.is_some() {
             self.update_selection();
         }
@@ -743,51 +766,101 @@ impl Conversation {
         });
     }
 
-    /// Takes the keyboard focus out of the messages before rows change: when a focused row goes,
-    /// GTK hands the focus to another row and the view scrolls to it, far from where you read.
-    /// Gives the focused widget and its row's place.
-    fn take_list_focus(&self) -> Option<(gtk::Widget, i32)> {
-        let root = self.list.root()?;
-        let focus = root
-            .focus()
-            .filter(|widget| widget.is_ancestor(&self.list))?;
-        // An emoji chooser opened from a row: typing goes on there, new messages or not.
-        if focus.ancestor(gtk::Popover::static_type()).is_some() {
-            return None;
-        }
-        let row = self
-            .list
-            .focus_child()
-            .and_downcast::<gtk::ListBoxRow>()
-            .map_or(0, |row| row.index());
-        root.set_focus(None::<&gtk::Widget>);
-        Some((focus, row))
+    /// Notes where the keyboard focus goes in the window, for `focus_again`.
+    fn follow_focus(self: &Rc<Self>) {
+        let followed: RefCell<Option<(glib::WeakRef<gtk::Window>, glib::SignalHandlerId)>> =
+            RefCell::default();
+        let weak = Rc::downgrade(self);
+        self.list.connect_root_notify(move |list| {
+            if let Some((window, handler)) = followed.take()
+                && let Some(window) = window.upgrade()
+            {
+                window.disconnect(handler);
+            }
+            let Some(window) = list.root().and_downcast::<gtk::Window>() else {
+                return;
+            };
+            let weak = weak.clone();
+            let handler = window.connect_focus_widget_notify(move |window| {
+                let (Some(conversation), Some(focus)) =
+                    (weak.upgrade(), GtkWindowExt::focus(window))
+                else {
+                    return;
+                };
+                let trail = &conversation.focus;
+                trail.last.set(Some(&focus));
+                let in_menu = focus.is_ancestor(&conversation.list)
+                    && focus.ancestor(gtk::Popover::static_type()).is_some();
+                if !in_menu {
+                    trail.outside_menus.set(Some(&focus));
+                }
+            });
+            followed.replace(Some((window.downgrade(), handler)));
+        });
     }
 
-    /// Focus back where it was: the same widget if its row stayed, else the row now in its place.
-    fn restore_list_focus(&self, focus: Option<(gtk::Widget, i32)>) {
-        let Some((widget, row)) = focus else {
+    /// The row the keyboard focus is in: on it, in its text, its buttons or a menu opened there.
+    fn focused_row(&self) -> Option<FocusedRow> {
+        let focus = self
+            .list
+            .root()?
+            .focus()
+            .or_else(|| self.focus.last.upgrade())?;
+        let widget = std::iter::successors(Some(focus), |widget| widget.parent())
+            .find(|widget| widget.parent().as_ref() == Some(self.list.upcast_ref()))
+            .and_downcast::<gtk::ListBoxRow>()?;
+        let index = usize::try_from(widget.index()).ok()?;
+        let shown = self.rows.borrow().get(index)?.clone();
+        Some(FocusedRow {
+            widget,
+            shown,
+            index,
+        })
+    }
+
+    /// After rows changed: when the focused one went, the focus goes where `rows::focus_after`
+    /// says. Left alone, GTK hands it to the first message a moment later, and the view jumps to
+    /// the top of the history. A row that stayed keeps the focus, its open menu and the text
+    /// marked in it.
+    fn focus_again(&self, focused: Option<FocusedRow>) {
+        let Some(focused) = focused else {
             return;
         };
-        // The list scrolls to a row that takes the focus, but these rows are not laid out yet:
-        // it would take their place for the top of the history. They are where the focus was.
-        self.list.set_adjustment(None::<&gtk::Adjustment>);
-        self.focus_again(&widget, row);
-        self.list.set_adjustment(Some(&self.scroller.vadjustment()));
-    }
-
-    fn focus_again(&self, widget: &gtk::Widget, row: i32) {
-        if widget.is_ancestor(&self.list) {
-            widget.grab_focus();
-            return;
-        }
-        let last = self.model.n_items() as i32 - 1;
-        if last < 0 {
-            self.composer.focus();
-        } else if let Some(row) = self.list.row_at_index(row.min(last))
-            && !row.child_focus(gtk::DirectionType::TabForward)
-        {
-            self.composer.focus();
+        // Not hidden meanwhile, as the box is while messages are checked for a forward.
+        let before = self
+            .focus
+            .outside_menus
+            .upgrade()
+            .filter(|widget| widget.root().is_some() && widget.is_visible());
+        let after = rows::focus_after(
+            focused.widget.parent().is_some(),
+            before.is_some(),
+            &self.rows.borrow(),
+            &focused.shown,
+            focused.index,
+        );
+        match (after, before) {
+            (FocusAfter::Stays, _) => {}
+            // On the window: the widget's own `grab_focus` would mark all its text.
+            (FocusAfter::Before, before) => {
+                if let Some(root) = self.list.root() {
+                    root.set_focus(before.as_ref());
+                }
+            }
+            (FocusAfter::Row(index), _) => {
+                // The list scrolls to a row that takes the focus, but these rows are not laid
+                // out yet: it would take their place for the top of the history.
+                self.list.set_adjustment(None::<&gtk::Adjustment>);
+                let taken = self
+                    .list
+                    .row_at_index(index as i32)
+                    .is_some_and(|row| row.child_focus(gtk::DirectionType::TabForward));
+                self.list.set_adjustment(Some(&self.scroller.vadjustment()));
+                if !taken {
+                    self.composer.focus();
+                }
+            }
+            (FocusAfter::MessageBox, _) => self.composer.focus(),
         }
     }
 
@@ -892,11 +965,16 @@ impl Conversation {
         if !self.stick.get() {
             return;
         }
-        let focus = self.take_list_focus();
+        self.rebuild();
+    }
+
+    /// Makes every row again from the cache.
+    fn rebuild(&self) {
+        let focused = self.focused_row();
         self.model.remove_all();
         self.rows.borrow_mut().clear();
         self.reload();
-        self.restore_list_focus(focus);
+        self.focus_again(focused);
     }
 
     /// A message that could not be sent goes back into the composer, unless the user is already
