@@ -314,7 +314,7 @@ pub struct Sidebar {
 impl Sidebar {
     pub fn new(
         context: Ctx,
-        menu: &gio::MenuModel,
+        menu: &gio::Menu,
         status: &gtk::Widget,
         calendar: &gtk::Widget,
         activity: &gtk::Widget,

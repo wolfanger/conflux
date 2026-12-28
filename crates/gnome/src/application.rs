@@ -112,7 +112,8 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
     app.run_with_args(&[program])
 }
 
-/// The main menu. A personal account has no calls or meetings, so nothing for them shows.
+/// The main menu; the window adds Quit where it is needed (`Window::apply_settings`). A personal
+/// account has no calls or meetings, so nothing for them shows.
 fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
     let menu = gio::Menu::new();
     let list = gio::Menu::new();
@@ -152,9 +153,6 @@ fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
         Some("app.about"),
     );
     menu.append_section(None, &main);
-    let quit = gio::Menu::new();
-    quit.append(Some(gettext("_Quit").as_str()), Some("app.quit"));
-    menu.append_section(None, &quit);
     menu
 }
 
@@ -245,7 +243,7 @@ fn open_main(app: &adw::Application, state: &Rc<State>, context: TeamsContext, f
         backend,
         orgs,
         state.settings.clone(),
-        &menu(state.arguments.demo, context).upcast(),
+        &menu(state.arguments.demo, context),
     );
     if !(first && state.arguments.background) {
         window.window.present();
@@ -446,7 +444,7 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
             switched,
             next,
             state.settings.clone(),
-            &menu(state.arguments.demo, TeamsContext::Work).upcast(),
+            &menu(state.arguments.demo, TeamsContext::Work),
         );
         if let Some(drafts) = state.drafts.borrow_mut().remove(&target) {
             replacement.set_drafts(drafts);
@@ -529,7 +527,7 @@ fn switch_to_personal(state: &Rc<State>) {
             personal,
             Orgs::default(),
             state.settings.clone(),
-            &menu(false, TeamsContext::Personal).upcast(),
+            &menu(false, TeamsContext::Personal),
         );
         replace_window(&state, &window, replacement);
         state.switching.set(false);

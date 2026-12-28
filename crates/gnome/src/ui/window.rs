@@ -36,6 +36,8 @@ pub struct Window {
     toasts: adw::ToastOverlay,
     connection: RefCell<Connection>,
     settings: Rc<RefCell<Settings>>,
+    /// The main menu's last section: Quit, while closing the window does not quit.
+    quit: gio::Menu,
     calls: Rc<CallUi>,
     call_action: gio::SimpleAction,
     video_action: gio::SimpleAction,
@@ -107,8 +109,10 @@ impl Window {
         backend: Backend,
         orgs: Orgs,
         settings: Rc<RefCell<Settings>>,
-        menu: &gio::MenuModel,
+        menu: &gio::Menu,
     ) -> Rc<Window> {
+        let quit = gio::Menu::new();
+        menu.append_section(None, &quit);
         let context = Context::new(backend, orgs.active_guest().is_some());
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -336,6 +340,7 @@ impl Window {
             toasts,
             connection: RefCell::new(Connection::Connecting),
             settings,
+            quit,
             calls,
             call_action,
             video_action,
@@ -526,6 +531,11 @@ impl Window {
     pub fn apply_settings(&self) {
         let settings = self.settings.borrow();
         self.window.set_hide_on_close(settings.run_in_background);
+        self.quit.remove_all();
+        if settings.run_in_background {
+            self.quit
+                .append(Some(gettext("_Quit").as_str()), Some("app.quit"));
+        }
         self.conversation
             .set_post_order(settings.channel_post_order);
     }
