@@ -300,11 +300,22 @@ impl Conversation {
         });
         let weak = Rc::downgrade(&conversation);
         conversation.scroller.connect_edge_reached(move |_, edge| {
-            if let Some(conversation) = weak.upgrade()
-                && edge == conversation.older_edge()
-            {
-                conversation.load_older();
+            let Some(conversation) = weak.upgrade() else {
+                return;
+            };
+            if edge != conversation.older_edge() {
+                return;
             }
+            // Not at once: with the arrow keys the list gets here before it focuses the row it
+            // chose, and loading may make that row again.
+            let (weak, target) = (weak.clone(), conversation.target());
+            glib::idle_add_local_once(move || {
+                if let Some(conversation) = weak.upgrade()
+                    && conversation.target() == target
+                {
+                    conversation.load_older();
+                }
+            });
         });
 
         let weak = Rc::downgrade(&conversation);
