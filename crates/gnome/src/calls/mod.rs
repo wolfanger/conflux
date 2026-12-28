@@ -163,6 +163,15 @@ impl CallInfo {
         self.kind == CallKind::Group && !self.incoming && self.people.is_empty()
     }
 
+    /// The room of this call's chat: the engine asks Teams to ring nobody when nobody is named.
+    fn into_group_room(self) -> CallInfo {
+        CallInfo {
+            people: Vec::new(),
+            incoming: false,
+            ..self
+        }
+    }
+
     pub fn spec(&self) -> CallSpec {
         match self.kind {
             CallKind::Test => CallSpec::Echo,
@@ -299,6 +308,56 @@ pub fn has_group_room(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case(GROUP_KIND) && !chat.id.starts_with(NOTES_PREFIX)
 }
 
+/// Whether a call or meeting runs in a chat or channel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Running {
+    No,
+    Yes(calling::MeetingTarget),
+    /// Teams named no organizer or tenant to join it by; a chat's own room leads there too.
+    Unnamed,
+}
+
+impl Running {
+    fn of(meeting: Option<calling::meeting::LiveMeeting>, now_unix: i64) -> Running {
+        match meeting.filter(|meeting| meeting.is_running(now_unix)) {
+            Some(meeting) => meeting.target().map_or(Running::Unnamed, Running::Yes),
+            None => Running::No,
+        }
+    }
+}
+
+/// What starting or rejoining a chat's call leads to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Place {
+    /// The call that runs in the chat, through the pre-join screen.
+    Join(calling::MeetingTarget),
+    Start(CallInfo),
+}
+
+/// Nobody answered whether a call runs. That is not "no call runs": ringing people who are in that
+/// very call makes them "unavailable".
+pub fn lookup_failed() -> String {
+    gettext("Could not check whether a call is running here. Nobody was called.")
+}
+
+/// A group chat's call, once Teams said whether one runs there. Only the phone button rings the
+/// group, and only when surely no call runs. `again`: a Rejoin, which never rings a group, also
+/// not whoever rang you; without a running call it opens the chat's room. Meet Now rings nobody
+/// either way, so it opens the room also when nothing is known.
+pub fn place_group_call(
+    info: CallInfo,
+    again: bool,
+    running: Result<Running, String>,
+) -> Result<Place, String> {
+    match running {
+        Ok(Running::Yes(target)) => Ok(Place::Join(target)),
+        Ok(Running::No) if !again => Ok(Place::Start(info)),
+        Ok(Running::No | Running::Unnamed) => Ok(Place::Start(info.into_group_room())),
+        Err(_) if !again && info.is_group_room() => Ok(Place::Start(info)),
+        Err(notice) => Err(notice),
+    }
+}
+
 /// The call one of a chat's two call buttons places, as Rusty Teams' `start_chat_call`: the
 /// phone rings the chat's people, and so does the camera in a 1:1 chat, with yours on. In a
 /// group chat the camera is Teams' Meet now: it opens the chat's room and rings nobody, the
@@ -427,32 +486,47 @@ impl Calls {
         }
     }
 
+    /// Waits until calls can be placed. The error is the notice to show, as below.
+    pub async fn ready(&self) -> Result<(), String> {
+        match self {
+            Calls::Live(launcher) => {
+                let launcher = launcher.clone();
+                crate::runtime::run(async move { launcher.ready().await })
+                    .await
+                    .unwrap_or_else(|| Err(lookup_failed()))
+            }
+            Calls::Demo => Ok(()),
+        }
+    }
+
     /// Teams' live meeting of a meeting or group chat or a channel, running or not; none in the
     /// demo.
-    pub async fn live_meeting(&self, thread_id: &str) -> Option<calling::meeting::LiveMeeting> {
+    pub async fn live_meeting(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<calling::meeting::LiveMeeting>, String> {
         match self {
             Calls::Live(launcher) => {
                 let (launcher, thread_id) = (launcher.clone(), thread_id.to_owned());
                 crate::runtime::run(async move { launcher.live_meeting(&thread_id).await })
                     .await
-                    .flatten()
+                    .unwrap_or_else(|| Err(lookup_failed()))
             }
-            Calls::Demo => None,
+            Calls::Demo => Ok(None),
         }
     }
 
-    /// The running meeting of a meeting chat or channel, or a group chat's running call, ready to
-    /// join.
-    pub async fn running_meeting(&self, thread_id: &str) -> Option<calling::MeetingTarget> {
+    /// The running meeting of a meeting chat or channel, or a group chat's running call.
+    pub async fn running_meeting(&self, thread_id: &str) -> Result<Running, String> {
         match self {
             Calls::Live(_) => {
                 let meeting = self.live_meeting(thread_id).await?;
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |since| since.as_secs() as i64);
-                meeting.is_running(now).then(|| meeting.target()).flatten()
+                Ok(Running::of(meeting, now))
             }
-            Calls::Demo => demo::running_meeting(thread_id),
+            Calls::Demo => Ok(demo::running_meeting(thread_id).map_or(Running::No, Running::Yes)),
         }
     }
 
@@ -695,6 +769,118 @@ mod tests {
         assert_eq!(plan.kind, CallKind::Group);
         assert_eq!(plan.title, "Ana, Ben");
         assert_eq!(plan.people.len(), 2);
+    }
+
+    /// Whom the placed call rings; `None` when it joins the running one or places nothing.
+    fn rung(place: &Result<Place, String>) -> Option<Vec<String>> {
+        match place {
+            Ok(Place::Start(info)) => match info.spec() {
+                CallSpec::People { callees, thread_id } => {
+                    assert_eq!(thread_id, "g");
+                    Some(callees.into_iter().map(|callee| callee.mri).collect())
+                }
+                spec => panic!("not a chat's call: {spec:?}"),
+            },
+            Ok(Place::Join(_)) | Err(_) => None,
+        }
+    }
+
+    fn live_group_call(organizer: Option<&str>) -> calling::meeting::LiveMeeting {
+        calling::meeting::LiveMeeting {
+            subject: None,
+            started_at: None,
+            attendance: Default::default(),
+            thread_id: "g".to_owned(),
+            message_id: None,
+            conversation_url: None,
+            expiration: Some(2_000),
+            organizer_id: organizer.map(str::to_owned),
+            tenant_id: organizer.map(|_| "tenant".to_owned()),
+            meeting_code: None,
+            passcode: None,
+        }
+    }
+
+    #[test]
+    fn a_running_call_without_ids_is_still_a_running_call() {
+        let named = Running::of(Some(live_group_call(Some("ana"))), 1_000);
+        assert!(matches!(named, Running::Yes(target) if target.organizer_id == "ana"));
+        assert_eq!(
+            Running::of(Some(live_group_call(None)), 1_000),
+            Running::Unnamed
+        );
+        assert_eq!(
+            Running::of(Some(live_group_call(None)), 3_000),
+            Running::No,
+            "it has expired"
+        );
+        assert_eq!(Running::of(None, 1_000), Running::No);
+    }
+
+    #[test]
+    fn only_the_phone_button_rings_a_group_and_only_without_a_running_call() {
+        let group = chat(
+            "g",
+            "group",
+            vec![member("me", "Me"), member("ana", "Ana"), member("bo", "Bo")],
+        );
+        let phone = || chat_call(&group, Some("me"), false, false).expect("callable");
+        let meet_now = || chat_call(&group, Some("me"), true, false).expect("a room");
+        let running = || Running::of(Some(live_group_call(Some("ana"))), 1_000);
+        let everyone = vec!["8:orgid:ana".to_owned(), "8:orgid:bo".to_owned()];
+        let nobody = Some(Vec::new());
+
+        assert_eq!(
+            rung(&place_group_call(phone(), false, Ok(Running::No))),
+            Some(everyone)
+        );
+        for place in [
+            place_group_call(phone(), false, Ok(running())),
+            place_group_call(meet_now(), false, Ok(running())),
+            place_group_call(phone(), true, Ok(running())),
+        ] {
+            assert!(matches!(place, Ok(Place::Join(_))));
+        }
+        assert_eq!(
+            rung(&place_group_call(phone(), false, Ok(Running::Unnamed))),
+            nobody
+        );
+        assert_eq!(
+            place_group_call(phone(), false, Err("offline".to_owned())),
+            Err("offline".to_owned())
+        );
+        for unknown in [Ok(Running::No), Ok(Running::Unnamed), Err(String::new())] {
+            assert_eq!(rung(&place_group_call(meet_now(), false, unknown)), nobody);
+        }
+    }
+
+    #[test]
+    fn rejoining_a_group_call_rings_nobody_whoever_started_it() {
+        let group = chat(
+            "g",
+            "group",
+            vec![member("me", "Me"), member("ana", "Ana"), member("bo", "Bo")],
+        );
+        let placed = chat_call(&group, Some("me"), false, false).expect("callable");
+        let room = chat_call(&group, Some("me"), true, false).expect("a room");
+        let answered = CallInfo {
+            incoming: true,
+            people: vec![Person {
+                mri: "8:orgid:ana".to_owned(),
+                name: "Ana".to_owned(),
+            }],
+            ..placed.clone()
+        };
+        for info in [placed, room, answered] {
+            for running in [Running::No, Running::Unnamed] {
+                assert_eq!(
+                    rung(&place_group_call(info.clone(), true, Ok(running))),
+                    Some(Vec::new())
+                );
+            }
+            let failed = place_group_call(info, true, Err("offline".to_owned()));
+            assert_eq!(failed, Err("offline".to_owned()));
+        }
     }
 
     #[test]

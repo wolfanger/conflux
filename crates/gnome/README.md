@@ -174,7 +174,9 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
     starts Teams' test call
   - Meet Now in a group chat (Alt+Shift+V), as Teams': opens the chat's room without ringing
     anyone, with the camera as last chosen before joining; the others see the call in the chat.
-    While a call runs in the group, both buttons join it through the pre-join screen
+    While a call runs in the group, both buttons join it through the pre-join screen. The phone
+    button is the only one that rings a group, and says so; when Teams does not answer whether a
+    call runs there, it rings nobody. Rejoin on a group call's end page never rings anyone
   - a call window, as in Teams: people with a speaking ring and a muted badge, the call's state
     and length, Mute (Ctrl+Shift+M) and Leave (Ctrl+Shift+H), from any window. While the
     microphone still starts or did not start, the unmuted Mute button is dimmed and says why

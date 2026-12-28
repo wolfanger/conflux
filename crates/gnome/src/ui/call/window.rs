@@ -1102,14 +1102,7 @@ impl CallWindow {
             let weak = Rc::downgrade(&this);
             this.retry.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    let info = this.model.borrow().info.clone();
-                    this.window.close();
-                    if let Some(calls) = this.calls.upgrade() {
-                        calls.place_call(CallInfo {
-                            incoming: false,
-                            ..info
-                        });
-                    }
+                    glib::spawn_future_local(async move { this.call_again().await });
                 }
             });
             let weak = Rc::downgrade(&this);
@@ -1138,6 +1131,40 @@ impl CallWindow {
 
     pub fn send(&self, command: CallCommand) {
         let _ = self.commands.send(command);
+    }
+
+    /// The end page's Call Back or Rejoin. The page stays until it is known where it leads, so
+    /// it can be tried again; closed meanwhile, nothing more happens.
+    async fn call_again(&self) {
+        let Some(calls) = self.calls.upgrade() else {
+            return;
+        };
+        let info = CallInfo {
+            incoming: false,
+            ..self.model.borrow().info.clone()
+        };
+        if info.kind == CallKind::Group {
+            self.retry.set_label(&gettext("Joining…"));
+        }
+        self.retry.set_sensitive(false);
+        let place = calls.look_up(&info, true).await;
+        if !self.window.is_visible() {
+            return;
+        }
+        match place {
+            Ok(Some(place)) => {
+                self.window.close();
+                return calls.place(place, &info);
+            }
+            Ok(None) if calls.in_call() => return self.window.close(),
+            Ok(None) => {}
+            Err(notice) => {
+                self.end_page.set_description(Some(&notice));
+                calls.notice(&notice);
+            }
+        }
+        self.retry.set_label(&model::retry_label(info.kind));
+        self.retry.set_sensitive(true);
     }
 
     /// Raises or lowers your hand; only in meetings and group calls, as in Teams.

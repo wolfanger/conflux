@@ -220,7 +220,7 @@ impl CallUi {
 
     /// A call notice. That calls need a new sign-in offers Sign In where the sign-in window
     /// helps, as Rusty Teams' `raise_sign_in_notice` (#1160).
-    fn notice(&self, text: &str) {
+    pub(super) fn notice(&self, text: &str) {
         // Names and the server's words, as written.
         let toast = adw::Toast::builder().title(text).use_markup(false).build();
         if text == calls::launcher::sign_in_needed()
@@ -422,7 +422,7 @@ impl CallUi {
                 .live_meeting(&conversation_id)
                 .await;
             let again = this.anchoring.borrow_mut().finish();
-            if let Some(meeting) = meeting {
+            if let Ok(Some(meeting)) = meeting {
                 for call in [&this.current, &this.held] {
                     if let Some(call) = call.borrow().as_ref() {
                         call.anchor_started_meeting(&meeting);
@@ -489,48 +489,67 @@ impl CallUi {
     }
 
     /// The chat's call buttons ([`calls::chat_call`]); the Echo chat starts the test call.
-    pub fn call_chat(self: &Rc<Self>, conversation_id: &str, video: bool) {
+    pub async fn call_chat(self: &Rc<Self>, conversation_id: &str, video: bool) {
         let chat = self.store().chat(conversation_id).ok().flatten();
         let me = self.context.me();
         let camera_on = calls::meeting::JoinOptions::load(self.store()).camera_on;
-        match chat.and_then(|chat| calls::chat_call(&chat, me.as_deref(), video, camera_on)) {
-            Some(info) => self.place_call(info),
-            None => self.notice(&not_callable()),
+        let info = chat.and_then(|chat| calls::chat_call(&chat, me.as_deref(), video, camera_on));
+        let Some(info) = info else {
+            self.notice(&not_callable());
+            return;
+        };
+        match self.look_up(&info, false).await {
+            Ok(Some(place)) => self.place(place, &info),
+            Ok(None) => {}
+            Err(notice) => self.notice(&notice),
         }
     }
 
-    /// Places a chat's call, also again from the end page. A group chat's call joins the one that
-    /// already runs there, through the pre-join screen: ringing people who are in that very call
-    /// makes them "unavailable" (Rusty Teams' `start_chat_call`).
-    pub(super) fn place_call(self: &Rc<Self>, info: CallInfo) {
-        let chat_id = match &info.conversation_id {
-            Some(chat_id) if info.kind == calls::CallKind::Group && !self.in_call() => {
-                chat_id.clone()
-            }
-            _ => return self.start(info),
-        };
-        if self.meet_now_pending.replace(true) {
-            return;
+    /// Where a chat's call leads, also again from the end page (`again`): a group chat's waits
+    /// for Teams to say whether a call runs there (Rusty Teams' `start_chat_call`). `None` when
+    /// another call or lookup is on. The error is the notice to show, and nobody is rung then.
+    pub(super) async fn look_up(
+        self: &Rc<Self>,
+        info: &CallInfo,
+        again: bool,
+    ) -> Result<Option<calls::Place>, String> {
+        if self.in_call() {
+            self.present();
+            return Ok(None);
         }
-        let (this, generation) = (self.clone(), self.staged.get());
-        glib::spawn_future_local(async move {
-            let running = glib::future_with_timeout(
-                RUNNING_CALL_WAIT,
-                this.context.backend.calls.running_meeting(&chat_id),
-            )
-            .await
-            .ok()
-            .flatten();
-            this.meet_now_pending.set(false);
-            // A call or pre-join that opened meanwhile wins, also a call that already ended.
-            if this.in_call() || this.staged.get() != generation {
-                return;
-            }
-            match running {
-                Some(target) => this.prejoin(target, info.title, Some(chat_id), None),
-                None => this.start(info),
-            }
-        });
+        if info.kind != calls::CallKind::Group {
+            return Ok(Some(calls::Place::Start(info.clone())));
+        }
+        let chat_id = info.conversation_id.as_deref().ok_or_else(not_callable)?;
+        if self.meet_now_pending.replace(true) {
+            return Ok(None);
+        }
+        let generation = self.staged.get();
+        let backend = &self.context.backend.calls;
+        let running = glib::future_with_timeout(RUNNING_CALL_WAIT, async {
+            backend.ready().await?;
+            backend.running_meeting(chat_id).await
+        })
+        .await
+        .unwrap_or_else(|_| Err(calls::lookup_failed()));
+        self.meet_now_pending.set(false);
+        // A call or pre-join that opened meanwhile wins, also a call that already ended.
+        if self.in_call() || self.staged.get() != generation {
+            return Ok(None);
+        }
+        calls::place_group_call(info.clone(), again, running).map(Some)
+    }
+
+    pub(super) fn place(self: &Rc<Self>, place: calls::Place, info: &CallInfo) {
+        match place {
+            calls::Place::Join(target) => self.prejoin(
+                target,
+                info.title.clone(),
+                info.conversation_id.clone(),
+                None,
+            ),
+            calls::Place::Start(info) => self.start(info),
+        }
     }
 
     pub fn test_call(self: &Rc<Self>) {

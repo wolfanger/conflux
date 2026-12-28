@@ -18,6 +18,7 @@ use gtk::glib;
 
 use super::CallUi;
 use super::window::{sized, texture};
+use crate::calls::Running;
 use crate::calls::effects::BackgroundApplier;
 use crate::calls::meeting::{self, Join, JoinOptions};
 use crate::i18n::{gettext, tr};
@@ -206,9 +207,29 @@ impl CallUi {
         let (chat_id, title) = (chat_id.to_owned(), title.to_owned());
         glib::spawn_future_local(async move {
             let backend = &this.context.backend;
-            if let Some(target) = backend.calls.running_meeting(&chat_id).await {
-                this.prejoin(target, title, Some(chat_id), None);
-                return;
+            let running = backend.calls.running_meeting(&chat_id).await;
+            let chat = this.store().chat(&chat_id).ok().flatten();
+            let group = chat.filter(crate::calls::has_group_room);
+            match (running, group) {
+                (Ok(Running::Yes(target)), _) => {
+                    this.prejoin(target, title, Some(chat_id), None);
+                    return;
+                }
+                (Ok(Running::Unnamed), Some(chat)) => {
+                    let me = this.context.me();
+                    let camera_on = JoinOptions::load(this.store()).camera_on;
+                    match crate::calls::chat_call(&chat, me.as_deref(), true, camera_on) {
+                        Some(room) => this.start(room),
+                        None => this.notice(&meeting::unavailable()),
+                    }
+                    return;
+                }
+                (Err(notice), Some(_)) => {
+                    this.notice(&notice);
+                    return;
+                }
+                // A meeting chat's meeting can also be joined by its link.
+                _ => {}
             }
             match backend.meeting_join(&chat_id).await {
                 Some(teams_core::ChatMeeting { url: Some(url), .. }) if this.join_link(&url) => {}

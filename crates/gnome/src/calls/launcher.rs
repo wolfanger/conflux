@@ -287,13 +287,23 @@ impl Launcher {
         cache.ensure_image(&session, image).await.ok()
     }
 
+    /// Waits for the engine, and asks for a new start when there is none yet.
+    pub async fn ready(&self) -> Result<(), String> {
+        self.ready_engine().await.map(drop)
+    }
+
     /// The running meeting of a meeting chat, if there is one.
-    pub async fn live_meeting(&self, thread_id: &str) -> Option<calling::meeting::LiveMeeting> {
-        let session = self.engine()?.session();
+    pub async fn live_meeting(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<calling::meeting::LiveMeeting>, String> {
+        let session = self.engine().ok_or_else(not_ready)?.session();
         calling::meeting::fetch_live_meeting(&session, thread_id)
             .await
-            .ok()
-            .flatten()
+            .map_err(|error| {
+                log::warn!("calls: running call not read: {error}");
+                super::lookup_failed()
+            })
     }
 
     pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {

@@ -41,6 +41,7 @@ pub struct Window {
     calls: Rc<CallUi>,
     call_action: gio::SimpleAction,
     video_action: gio::SimpleAction,
+    call_button: gtk::Button,
     video_button: gtk::Button,
     join_button: gtk::Button,
     meet_button: gtk::Button,
@@ -151,10 +152,10 @@ impl Window {
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
         let call_button = gtk::Button::builder()
             .icon_name("call-start-symbolic")
-            .tooltip_text(gettext("Audio Call (Alt+Shift+A)"))
             .action_name("win.audio-call")
             .visible(false)
             .build();
+        name_audio_call(&call_button, false, false);
         let video_button = gtk::Button::builder()
             .action_name("win.video-call")
             .visible(false)
@@ -347,6 +348,7 @@ impl Window {
             calls,
             call_action,
             video_action,
+            call_button: call_button.clone(),
             video_button: video_button.clone(),
             join_button,
             meet_button,
@@ -1007,6 +1009,7 @@ impl Window {
         self.call_action.set_enabled(callable);
         self.video_action.set_enabled(callable || room);
         self.show_video_button(room);
+        name_audio_call(&self.call_button, room, false);
         self.enable_shared();
         self.refresh_join(&target, true);
         self.refresh_recap(&target);
@@ -1537,21 +1540,28 @@ impl Window {
             return;
         }
         let calls = self.context.backend.calls.clone();
-        let (id, button, meet_button, video_button, join_check) = (
+        let (id, button, meet_button, call_button, video_button, join_check) = (
             target.id.clone(),
             self.join_button.clone(),
             self.meet_button.clone(),
+            self.call_button.clone(),
             self.video_button.clone(),
             self.join_check.clone(),
         );
         let channel = target.channel;
         glib::spawn_future_local(async move {
-            let running = calls.running_meeting(&id).await.is_some();
+            let running = calls.running_meeting(&id).await;
             if join_check.get() == check {
+                // Without an answer the button says what it said.
+                let running = running.map_or_else(
+                    |_| button.has_css_class("running"),
+                    |running| running != crate::calls::Running::No,
+                );
                 show_join(&button, meeting_chat || running, running);
                 meet_button.set_visible(channel && !running);
                 if group {
                     video_button.set_visible(!running);
+                    name_audio_call(&call_button, true, running);
                 }
             }
         });
@@ -1707,15 +1717,27 @@ impl Window {
         );
     }
 
-    /// The call buttons: with a call running, its window comes up instead.
+    /// The call buttons: with a call running, its window comes up instead. They wait while Teams
+    /// is asked whether a call runs in the group.
     fn call_open_chat(&self, video: bool) {
         if self.calls.in_call() {
             self.calls.present();
             return;
         }
-        if let Some(target) = self.conversation.target() {
-            self.calls.call_chat(&target.id, video);
-        }
+        let target = self.conversation.target();
+        // The shortcut works also while the buttons wait.
+        let Some(target) = target.filter(|_| self.call_button.get_sensitive()) else {
+            return;
+        };
+        let calls = self.calls.clone();
+        let buttons = [self.call_button.clone(), self.video_button.clone()];
+        glib::spawn_future_local(async move {
+            buttons
+                .iter()
+                .for_each(|button| button.set_sensitive(false));
+            calls.call_chat(&target.id, video).await;
+            buttons.iter().for_each(|button| button.set_sensitive(true));
+        });
     }
 
     pub fn show_preferences(self: &Rc<Self>) {
@@ -1814,6 +1836,18 @@ impl Window {
             &notification,
         );
     }
+}
+
+/// The phone of a chat's header. In a `group` it rings all members, and says so; while a call is
+/// `running` there it joins that one.
+fn name_audio_call(button: &gtk::Button, group: bool, running: bool) {
+    let name = match (group, running) {
+        (true, false) => gettext("Ring Everyone in This Group"),
+        (true, true) => gettext("Join the Running Call"),
+        (false, _) => gettext("Audio Call"),
+    };
+    button.set_tooltip_text(Some(&format!("{name} (Alt+Shift+A)")));
+    button.update_property(&[gtk::accessible::Property::Label(&name)]);
 }
 
 /// The camera of a chat's header: a video call, or a group chat's Meet Now (`room`), which rings
