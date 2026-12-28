@@ -554,10 +554,26 @@ pub fn subject(event: &CalendarEvent) -> String {
     } else {
         event.subject.trim().to_owned()
     };
-    if event.cancelled && !subject.starts_with(CANCELED_PREFIX) {
-        tr!("Canceled: {subject}", subject = subject)
+    if event.cancelled {
+        // Translators: {subject} is the cancelled meeting's subject.
+        canceled_subject(&gettext("Canceled: {subject}"), subject)
     } else {
         subject
+    }
+}
+
+/// A cancelled meeting's subject in `template` ("Canceled: {subject}" translated), unless the
+/// subject already says so: Outlook's English prefix, or the template's own words around it.
+fn canceled_subject(template: &str, subject: String) -> String {
+    let (before, after) = template.split_once("{subject}").unwrap_or((template, ""));
+    let marked = (!before.is_empty() || !after.is_empty())
+        && subject.starts_with(before)
+        && subject.ends_with(after)
+        && subject.len() >= before.len() + after.len();
+    if marked || subject.starts_with(CANCELED_PREFIX) {
+        subject
+    } else {
+        crate::i18n::fill(template, &[("subject", &subject)])
     }
 }
 
@@ -915,6 +931,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cancelled_subject_is_marked_once() {
+        let english = "Canceled: {subject}";
+        assert_eq!(canceled_subject(english, "Sync".into()), "Canceled: Sync");
+        assert_eq!(
+            canceled_subject(english, "Canceled: Sync".into()),
+            "Canceled: Sync"
+        );
+        let prefix = "Annullato: {subject}";
+        assert_eq!(canceled_subject(prefix, "Sync".into()), "Annullato: Sync");
+        assert_eq!(
+            canceled_subject(prefix, "Annullato: Sync".into()),
+            "Annullato: Sync"
+        );
+        assert_eq!(
+            canceled_subject(prefix, "Canceled: Sync".into()),
+            "Canceled: Sync"
+        );
+        let suffix = "{subject} (annullato)";
+        assert_eq!(canceled_subject(suffix, "Sync".into()), "Sync (annullato)");
+        assert_eq!(
+            canceled_subject(suffix, "Sync (annullato)".into()),
+            "Sync (annullato)"
+        );
+    }
+
+    #[test]
     fn repeat_labels_are_chatsvcs() {
         for repeat in Repeat::ALL {
             assert_eq!(repeat_label(repeat), repeat.label());
@@ -1132,6 +1174,8 @@ mod tests {
         );
         let mut cancelled = meeting.clone();
         cancelled.cancelled = true;
+        assert_eq!(subject(&cancelled), "Canceled: Meeting a");
+        cancelled.subject = "Canceled: Meeting a".to_owned();
         assert_eq!(subject(&cancelled), "Canceled: Meeting a");
         assert!(join_url(&cancelled).is_none());
         assert!(!can_respond(&cancelled));
