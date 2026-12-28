@@ -6,6 +6,10 @@ use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
 use std::time::{Duration, SystemTime};
 
+use tokio::sync::Notify;
+
+use super::{Connection, Event, EventSender, emit};
+
 /// Long waits are slept in slices of this, so a resume from system sleep is seen soon after.
 const SLICE: Duration = Duration::from_secs(30);
 /// The wall clock running ahead of the timer by more than this means the machine was asleep.
@@ -40,6 +44,22 @@ pub(super) async fn sleep_noticing_resume(wait: Duration) -> bool {
             .unwrap_or_default();
         if resumed(slice, wall) {
             return true;
+        }
+    }
+}
+
+/// Sleeps `wait` after a failed try, or until the offline banner's Try Again: true then, and the
+/// window shows Connecting until the try that follows is answered.
+pub(super) async fn sleep_or_try_again(
+    wait: Duration,
+    try_again: &Notify,
+    events: &EventSender,
+) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(wait) => false,
+        _ = try_again.notified() => {
+            emit(events, Event::Connection(Connection::Connecting));
+            true
         }
     }
 }
@@ -86,6 +106,28 @@ mod tests {
         assert_eq!(waits, [15, 30, 60, 120, 240, 300, 300, 300]);
         assert_eq!(doubling(base, cap, 0), base);
         assert_eq!(doubling(base, cap, u32::MAX), cap);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn try_again_ends_the_wait_and_shows_connecting() {
+        let (events, received) = async_channel::unbounded();
+        let try_again = Notify::new();
+        let wait = Duration::from_secs(300);
+        // A click while a try runs is that try: it does not end the next wait.
+        try_again.notify_waiters();
+        assert!(!sleep_or_try_again(wait, &try_again, &events).await);
+        assert!(received.is_empty());
+        let started = tokio::time::Instant::now();
+        let (woken, ()) = tokio::join!(sleep_or_try_again(wait, &try_again, &events), async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            try_again.notify_waiters();
+        });
+        assert!(woken);
+        assert_eq!(started.elapsed(), Duration::from_secs(1));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(Event::Connection(Connection::Connecting))
+        ));
     }
 
     #[test]

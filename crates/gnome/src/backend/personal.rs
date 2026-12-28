@@ -214,12 +214,13 @@ fn save_presence(store: &Store, events: &EventSender, rows: &[(String, String)])
 /// `pending_receipts`).
 type Receipts = Arc<Mutex<HashMap<String, String>>>;
 
-/// UI commands. `ShowSignIn` works at once; the others wait until the session is up, except
-/// what reaches other people, which fails at once, as on the work path.
+/// UI commands. `ShowSignIn` and `TryAgain` work at once; the others wait until the session is
+/// up, except what reaches other people, which fails at once, as on the work path.
 pub(super) async fn handle_commands(
     mut commands: mpsc::UnboundedReceiver<Command>,
     session_rx: SessionWatch,
     host: BrowserHost,
+    try_again: Arc<tokio::sync::Notify>,
     store: Arc<Store>,
     events: EventSender,
     without_device: WithoutDevice,
@@ -246,9 +247,16 @@ pub(super) async fn handle_commands(
         });
     }
     while let Some(command) = commands.recv().await {
-        if let Command::ShowSignIn = command {
-            host.show_sign_in();
-            continue;
+        match command {
+            Command::ShowSignIn => {
+                host.show_sign_in();
+                continue;
+            }
+            Command::TryAgain => {
+                try_again.notify_waiters();
+                continue;
+            }
+            _ => {}
         }
         let session = session_rx.borrow().clone();
         let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
@@ -562,7 +570,8 @@ async fn run_command(
         | Command::MarkActivityRead(_)
         | Command::MarkAllActivityRead
         | Command::SetReadReceipts { .. }
-        | Command::ShowSignIn => {}
+        | Command::ShowSignIn
+        | Command::TryAgain => {}
     }
 }
 

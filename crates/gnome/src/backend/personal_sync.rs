@@ -189,6 +189,7 @@ pub(super) async fn supervise(
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     host: BrowserHost,
+    try_again: Arc<tokio::sync::Notify>,
     events: EventSender,
     connected: impl FnOnce(Session),
 ) {
@@ -200,7 +201,7 @@ pub(super) async fn supervise(
                 log::info!("personal Teams session not ready: {error}");
                 let connection = super::live::connection_for(&error);
                 emit(&events, Event::Connection(host.shown(connection)));
-                tokio::time::sleep(CONNECT_RETRY).await;
+                super::live_backoff::sleep_or_try_again(CONNECT_RETRY, &try_again, &events).await;
             }
         }
     };
@@ -249,7 +250,12 @@ pub(super) async fn supervise(
             shown = Some(connection.clone());
             emit(&events, Event::Connection(connection));
         }
-        tokio::time::sleep(super::live_backoff::jittered(sync_wait(failures))).await;
+        let wait = super::live_backoff::jittered(sync_wait(failures));
+        if failures == 0 {
+            tokio::time::sleep(wait).await;
+        } else if super::live_backoff::sleep_or_try_again(wait, &try_again, &events).await {
+            shown = Some(Connection::Connecting);
+        }
     }
 }
 

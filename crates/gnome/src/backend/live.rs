@@ -74,6 +74,8 @@ pub(crate) struct Shared {
     transport: Arc<dyn Transport>,
     launcher: Arc<crate::calls::launcher::Launcher>,
     live_retry: Arc<Notify>,
+    /// The offline banner's Try Again: ends the wait after a failed connect or sync.
+    try_again: Arc<Notify>,
     /// A finished sign-in: the open org reconnects everything at once.
     reconnect: Arc<Notify>,
     /// The browser's and the call engine's events, passed on to the open org's channel.
@@ -82,6 +84,12 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// What the offline banner reports is tried now, and so are live updates.
+    fn try_again(&self) {
+        self.try_again.notify_waiters();
+        self.live_retry.notify_one();
+    }
+
     /// Closes the browser on quit, so its profile is released for the next start.
     pub(super) async fn stop(&self) {
         self.host.stop().await;
@@ -134,6 +142,7 @@ pub fn start(orgs: &Orgs, context: TeamsContext) -> std::io::Result<(Backend, Ev
         transport,
         launcher,
         live_retry,
+        try_again: Arc::default(),
         reconnect,
         process,
         route,
@@ -208,7 +217,7 @@ fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender
     tasks.spawn(handle_commands(
         receiver,
         engine_rx.clone(),
-        shared.host.clone(),
+        shared.clone(),
         events.clone(),
     ));
     Backend {
@@ -251,6 +260,7 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         store.clone(),
         shared.transport.clone(),
         shared.host.clone(),
+        shared.try_again.clone(),
         events.clone(),
         connected,
     ));
@@ -258,6 +268,7 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         receiver,
         session_rx.clone(),
         shared.host.clone(),
+        shared.try_again.clone(),
         store.clone(),
         events.clone(),
         without_device.clone(),
@@ -386,7 +397,7 @@ async fn supervise(
                 }
                 // The home session: its sign-in is the browser's.
                 show_error_connection(&events, &shared.host, connection, true);
-                tokio::time::sleep(wait).await;
+                super::live_backoff::sleep_or_try_again(wait, &shared.try_again, &events).await;
             }
         }
     };
@@ -490,6 +501,7 @@ async fn supervise(
         events,
         nudges,
         shared.host.clone(),
+        shared.try_again.clone(),
         guest.is_none(),
         LiveFlags {
             live,
@@ -782,6 +794,7 @@ async fn refresh_loop(
     events: EventSender,
     mut nudges: mpsc::UnboundedReceiver<Resync>,
     host: BrowserHost,
+    try_again: Arc<Notify>,
     home: bool,
     flags: LiveFlags,
 ) {
@@ -794,27 +807,38 @@ async fn refresh_loop(
         own_elsewhere: _,
     } = flags;
     let mut sync_failing = false;
+    // Try Again was chosen during the wait after a failed read.
+    let mut asked = false;
     let mut forwards_healing = false;
     let mut clock = SyncClock::default();
     let mut interval = tokio::time::interval(SYNC_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        let resync = tokio::select! {
-            _ = interval.tick() => {
-                let Some(resync) = clock.due(live.load(Ordering::SeqCst), Instant::now()) else {
-                    continue;
-                };
-                resync
-            }
-            nudge = nudges.recv() => {
-                let Some(mut resync) = nudge else {
-                    return;
-                };
-                tokio::time::sleep(REFRESH_SETTLE).await;
-                while let Ok(more) = nudges.try_recv() {
-                    resync = resync.max(more);
+        let resync = if std::mem::take(&mut asked) {
+            Resync::Full
+        } else {
+            tokio::select! {
+                // The wait after a failed read is over, but the next one is not due yet.
+                _ = try_again.notified(), if sync_failing => {
+                    emit(&events, Event::Connection(Connection::Connecting));
+                    Resync::Full
                 }
-                resync
+                _ = interval.tick() => {
+                    let Some(resync) = clock.due(live.load(Ordering::SeqCst), Instant::now()) else {
+                        continue;
+                    };
+                    resync
+                }
+                nudge = nudges.recv() => {
+                    let Some(mut resync) = nudge else {
+                        return;
+                    };
+                    tokio::time::sleep(REFRESH_SETTLE).await;
+                    while let Ok(more) = nudges.try_recv() {
+                        resync = resync.max(more);
+                    }
+                    resync
+                }
             }
         };
         let started = Instant::now();
@@ -882,7 +906,7 @@ async fn refresh_loop(
                 let wait = retry_after(&connection);
                 follow_personal_account(&events, &connection);
                 show_error_connection(&events, &host, connection, home);
-                tokio::time::sleep(wait).await;
+                asked = super::live_backoff::sleep_or_try_again(wait, &try_again, &events).await;
             }
         }
     }
@@ -1300,17 +1324,25 @@ async fn handle_message_event(
     }
 }
 
-/// UI commands. `ShowSignIn` works at once; the others wait until the session is up.
+/// UI commands. `ShowSignIn` and `TryAgain` work at once; the others wait until the session is
+/// up.
 async fn handle_commands(
     mut commands: mpsc::UnboundedReceiver<Command>,
     engine_rx: watch::Receiver<Option<Arc<Engine>>>,
-    host: BrowserHost,
+    shared: Shared,
     events: EventSender,
 ) {
     while let Some(command) = commands.recv().await {
-        if let Command::ShowSignIn = command {
-            host.show_sign_in();
-            continue;
+        match command {
+            Command::ShowSignIn => {
+                shared.host.show_sign_in();
+                continue;
+            }
+            Command::TryAgain => {
+                shared.try_again();
+                continue;
+            }
+            _ => {}
         }
         let engine = engine_rx.borrow().clone();
         if let Some(engine) = engine {
@@ -1523,7 +1555,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 log::debug!("avatars not fetched: {error}");
             }
         }
-        Command::ShowSignIn => {}
+        Command::ShowSignIn | Command::TryAgain => {}
         Command::SetReadReceipts { on, saved } => {
             let done = match engine
                 .save_chat_setting(teams_core::ChatSettingChange::ReadReceipts(on))

@@ -183,6 +183,8 @@ pub enum Command {
     MarkAllActivityRead,
     FetchAvatars(Vec<String>),
     ShowSignIn,
+    /// The offline banner's Try Again: connect now instead of at the end of the wait.
+    TryAgain,
     /// Sets your Teams status, or resets it with `None`.
     SetAvailability(Option<chatsvc::ForcedAvailability>),
     /// Sets your status message, or clears it with `None`.

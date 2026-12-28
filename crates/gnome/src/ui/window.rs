@@ -517,6 +517,10 @@ impl Window {
                 Connection::SignIn | Connection::UnsupportedAccount | Connection::SignInFailed(_)
             ) {
                 window.context.backend.send(Command::ShowSignIn);
+            } else if matches!(connection, Connection::Offline(_))
+                && orgs::back_to_home(&window.orgs.borrow()).is_none()
+            {
+                window.context.backend.send(Command::TryAgain);
             } else {
                 window.sign_in_or_go_home();
             }
@@ -949,7 +953,13 @@ impl Window {
                 gettext("Work Teams does not take personal Microsoft accounts"),
                 Some(gettext("Sign In")),
             ),
-            Connection::Offline(_) => (gettext("Offline. Showing saved messages"), None),
+            // In a guest org the way home takes the only button.
+            Connection::Offline(_) => (
+                gettext("Offline. Showing saved messages"),
+                orgs::back_to_home(&self.orgs.borrow())
+                    .is_none()
+                    .then(|| gettext("Try Again")),
+            ),
             Connection::NoBrowser(_) => {
                 (gettext("No browser for the Teams sign-in was found"), None)
             }

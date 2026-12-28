@@ -617,7 +617,8 @@ async fn run(
             | Command::LoadOlderChats { .. }
             | Command::FetchAvatars(_)
             | Command::Typing { .. }
-            | Command::ShowSignIn => {}
+            | Command::ShowSignIn
+            | Command::TryAgain => {}
         }
     }
 }
