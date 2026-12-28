@@ -535,12 +535,18 @@ impl StatusMenu {
             }
         };
         update(&buffer);
-        buffer.connect_changed(move |buffer| {
-            if buffer.char_count() as usize > NOTE_LIMIT {
-                let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-                buffer.set_text(&status::clamp_note(&text));
+        buffer.connect_changed(update);
+        // Only what fits goes in. Cut off once it is in, the buffer would lose the place it is
+        // still inserting at.
+        buffer.connect_insert_text(|buffer, at, text| {
+            let room = NOTE_LIMIT.saturating_sub(buffer.char_count() as usize);
+            if text.chars().count() > room {
+                buffer.stop_signal_emission_by_name("insert-text");
+                let fits: String = text.chars().take(room).collect();
+                if !fits.is_empty() {
+                    buffer.insert(at, &fits);
+                }
             }
-            update(buffer);
         });
         cancel.connect_clicked({
             let dialog = dialog.downgrade();
