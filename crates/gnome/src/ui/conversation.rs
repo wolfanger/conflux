@@ -48,7 +48,7 @@ pub struct Conversation {
     target: RefCell<Option<Target>>,
     limit: Cell<usize>,
     /// The gap ([`history::gap`]) an older page was asked for on its own.
-    gap_asked: Cell<Option<chrono::DateTime<chrono::Utc>>>,
+    gap_asked: Rc<Cell<Option<chrono::DateTime<chrono::Utc>>>>,
     pub composer: Rc<Composer>,
     drafts: RefCell<HashMap<String, Body>>,
     /// "Mei Lin is typing..." above the composer.
@@ -210,7 +210,7 @@ impl Conversation {
             anchor: Rc::new(Cell::new(None)),
             target: RefCell::default(),
             limit: Cell::new(PAGE),
-            gap_asked: Cell::new(None),
+            gap_asked: Rc::default(),
             composer,
             drafts: RefCell::default(),
             typing_label,
@@ -725,7 +725,8 @@ impl Conversation {
     }
 
     /// A chat's messages without those behind a gap. When few are left, the view may be too
-    /// short to scroll up for more: the next page is asked for here, once for each gap.
+    /// short to scroll up for more: the next page is asked for here, once for each gap. A page
+    /// that failed is asked for again with the next change or connection.
     fn without_gap(
         &self,
         chat_id: &str,
@@ -736,9 +737,17 @@ impl Conversation {
         let records = teams_core::without_islands(records, gap);
         let few = records.len() < read.min(PAGE);
         if few && self.gap_asked.replace(gap) != gap {
+            let (sender, loaded) = async_channel::bounded(1);
             backend.send(Command::LoadOlder {
                 conversation_id: chat_id.to_owned(),
-                loaded: None,
+                loaded: Some(sender),
+            });
+            let asked = self.gap_asked.clone();
+            glib::spawn_future_local(async move {
+                // Unanswered when the page failed.
+                if loaded.recv().await.is_err() && asked.get() == gap {
+                    asked.set(None);
+                }
             });
         }
         records

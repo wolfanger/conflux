@@ -102,6 +102,15 @@ fn message_not_found() -> String {
     gettext("Could not find the message")
 }
 
+/// Why a message that had to be fetched does not show. `answered`: Teams did, without it.
+fn message_missing(answered: bool, connection: &Connection) -> String {
+    if answered && *connection == Connection::Online {
+        message_not_found()
+    } else {
+        gettext("Could not load older messages. This needs a connection to Teams.")
+    }
+}
+
 /// How long a View Recap clicked during the listing waits for it before the recording opens in
 /// the browser.
 const RECAP_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -962,6 +971,8 @@ impl Window {
         *self.connection.borrow_mut() = connection;
         if came_online {
             self.calendar.refresh();
+            // Asks again for an older page that failed.
+            self.conversation.reload();
         }
         self.update_root();
         self.update_banner();
@@ -1201,10 +1212,7 @@ impl Window {
                     .as_ref()
                     .is_some_and(|pending| pending.since == since);
                 if expired {
-                    window.pending_link.replace(None);
-                    window
-                        .toasts
-                        .add_toast(adw::Toast::new(&message_not_found()));
+                    window.link_failed(true);
                 }
             }
         });
@@ -1256,14 +1264,17 @@ impl Window {
                         .flatten()
                         .is_some_and(|state| state.has_more);
                 if !older_left {
-                    window.pending_link.replace(None);
-                    window
-                        .toasts
-                        .add_toast(adw::Toast::new(&message_not_found()));
+                    window.link_failed(answered);
                     return;
                 }
             }
         });
+    }
+
+    fn link_failed(&self, answered: bool) {
+        self.pending_link.replace(None);
+        let text = message_missing(answered, &self.connection.borrow());
+        self.toasts.add_toast(adw::Toast::new(&text));
     }
 
     /// The pending link's conversation changed: its message (or a reply's post) is shown if it
@@ -1975,5 +1986,28 @@ fn show_join(button: &gtk::Button, visible: bool, running: bool) {
     } else {
         button.set_label(&gettext("Join"));
         button.remove_css_class("running");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_missing_only_when_teams_answered_without_it() {
+        let offline = Connection::Offline(String::new());
+        assert_eq!(
+            message_missing(true, &Connection::Online),
+            message_not_found()
+        );
+        for (answered, connection) in [
+            (false, Connection::Online),
+            (true, offline.clone()),
+            (false, offline),
+            (true, Connection::Connecting),
+        ] {
+            let text = message_missing(answered, &connection);
+            assert!(text.contains("needs a connection"), "{text}");
+        }
     }
 }
