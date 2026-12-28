@@ -4,11 +4,29 @@
 use std::collections::hash_map::RandomState;
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use tokio::sync::Notify;
 
 use super::{Connection, Event, EventSender, emit};
+
+/// What ends a wait after a failure before its time.
+#[derive(Clone, Default)]
+pub(super) struct Wakes {
+    /// The offline banner's Try Again: a failed connect or sync is tried now.
+    pub try_again: Arc<Notify>,
+    /// The connection may be back, by Try Again or as a sync or live updates work again: what
+    /// else failed meanwhile is tried now.
+    pub network_back: Arc<Notify>,
+}
+
+impl Wakes {
+    pub(super) fn try_again(&self) {
+        self.try_again.notify_waiters();
+        self.network_back.notify_waiters();
+    }
+}
 
 /// Long waits are slept in slices of this, so a resume from system sleep is seen soon after.
 const SLICE: Duration = Duration::from_secs(30);
@@ -53,11 +71,19 @@ pub(super) async fn sleep_noticing_resume(wait: Duration) -> bool {
 const PRESENCE_RETRY: Duration = Duration::from_secs(30);
 const PRESENCE_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
 
-/// Waits before the presence read that failed `failures` times in a row is tried again. False
-/// when nobody shows it any more: the organization was switched.
-pub(super) async fn presence_pause(failures: u32, events: &EventSender) -> bool {
+/// Waits before the presence read that failed `failures` times in a row is tried again, at most
+/// until the network is back ([`Wakes::network_back`]). False when nobody shows it any more: the
+/// organization was switched.
+pub(super) async fn presence_pause(
+    failures: u32,
+    network_back: &Notify,
+    events: &EventSender,
+) -> bool {
     let wait = doubling(PRESENCE_RETRY, PRESENCE_RETRY_MAX, failures);
-    tokio::time::sleep(jittered(wait)).await;
+    tokio::select! {
+        _ = tokio::time::sleep(jittered(wait)) => {}
+        _ = network_back.notified() => {}
+    }
     !events.is_closed()
 }
 
@@ -124,14 +150,34 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_failed_presence_read_waits_longer_each_time_and_ends_with_the_window() {
         let (events, received) = async_channel::unbounded();
+        let wakes = Wakes::default();
         for (failures, seconds) in [(1, 30.0), (2, 60.0), (5, 300.0), (50, 300.0)] {
             let started = tokio::time::Instant::now();
-            assert!(presence_pause(failures, &events).await);
+            assert!(presence_pause(failures, &wakes.network_back, &events).await);
             let waited = started.elapsed().as_secs_f64();
             assert!((seconds * 0.9..=seconds * 1.1 + 0.01).contains(&waited));
         }
         received.close();
-        assert!(!presence_pause(1, &events).await);
+        assert!(!presence_pause(1, &wakes.network_back, &events).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn presence_is_read_at_once_when_the_network_is_back_or_try_again_is_clicked() {
+        let (events, _received) = async_channel::unbounded();
+        let wakes = Wakes::default();
+        for wake in [
+            (|wakes: &Wakes| wakes.network_back.notify_waiters()) as fn(&Wakes),
+            Wakes::try_again,
+        ] {
+            let started = tokio::time::Instant::now();
+            let (goes_on, ()) =
+                tokio::join!(presence_pause(5, &wakes.network_back, &events), async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    wake(&wakes);
+                });
+            assert!(goes_on);
+            assert_eq!(started.elapsed(), Duration::from_secs(1));
+        }
     }
 
     #[tokio::test(start_paused = true)]

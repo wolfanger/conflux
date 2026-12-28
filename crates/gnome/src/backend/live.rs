@@ -17,6 +17,7 @@ use teams_core::{CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::browser_host::BrowserHost;
+use super::live_backoff::Wakes;
 use super::renewal_wait::RenewalWait;
 use super::{
     Backend, Body, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for,
@@ -74,8 +75,7 @@ pub(crate) struct Shared {
     transport: Arc<dyn Transport>,
     launcher: Arc<crate::calls::launcher::Launcher>,
     live_retry: Arc<Notify>,
-    /// The offline banner's Try Again: ends the wait after a failed connect or sync.
-    try_again: Arc<Notify>,
+    wakes: Wakes,
     /// A finished sign-in: the open org reconnects everything at once.
     reconnect: Arc<Notify>,
     /// The browser's and the call engine's events, passed on to the open org's channel.
@@ -86,7 +86,7 @@ pub(crate) struct Shared {
 impl Shared {
     /// What the offline banner reports is tried now, and so are live updates.
     fn try_again(&self) {
-        self.try_again.notify_waiters();
+        self.wakes.try_again();
         self.live_retry.notify_one();
     }
 
@@ -142,7 +142,7 @@ pub fn start(orgs: &Orgs, context: TeamsContext) -> std::io::Result<(Backend, Ev
         transport,
         launcher,
         live_retry,
-        try_again: Arc::default(),
+        wakes: Wakes::default(),
         reconnect,
         process,
         route,
@@ -260,7 +260,7 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         store.clone(),
         shared.transport.clone(),
         shared.host.clone(),
-        shared.try_again.clone(),
+        shared.wakes.clone(),
         events.clone(),
         connected,
     ));
@@ -268,7 +268,7 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         receiver,
         session_rx.clone(),
         shared.host.clone(),
-        shared.try_again.clone(),
+        shared.wakes.clone(),
         store.clone(),
         events.clone(),
         without_device.clone(),
@@ -397,7 +397,8 @@ async fn supervise(
                 }
                 // The home session: its sign-in is the browser's.
                 show_error_connection(&events, &shared.host, connection, true);
-                super::live_backoff::sleep_or_try_again(wait, &shared.try_again, &events).await;
+                super::live_backoff::sleep_or_try_again(wait, &shared.wakes.try_again, &events)
+                    .await;
             }
         }
     };
@@ -466,7 +467,7 @@ async fn supervise(
     });
     tasks.spawn(presence_resubscribe_loop(engine.clone()));
     let (nudge, nudges) = mpsc::unbounded_channel();
-    let network_back = Arc::new(Notify::new());
+    let network_back = shared.wakes.network_back.clone();
     // Live updates arrive: the chat list and folders are read less often.
     let live = Arc::new(AtomicBool::new(false));
     // Microsoft refused the session's renewal at a live start: a sync that works is not online.
@@ -501,7 +502,7 @@ async fn supervise(
         events,
         nudges,
         shared.host.clone(),
-        shared.try_again.clone(),
+        shared.wakes.try_again.clone(),
         guest.is_none(),
         LiveFlags {
             live,
@@ -683,7 +684,12 @@ async fn presence_resubscribe_loop(engine: Arc<Engine>) {
 
 /// Follows and reads presence, then caches it so the next start shows it at once. The window
 /// asks for each person once, so what failed is tried again here, waiting longer each time.
-async fn watch_presence(engine: &Engine, events: &EventSender, user_ids: Vec<String>) {
+async fn watch_presence(
+    engine: &Engine,
+    events: &EventSender,
+    network_back: &Notify,
+    user_ids: Vec<String>,
+) {
     let mut failures = 0u32;
     loop {
         // Does nothing for people who are followed already.
@@ -704,7 +710,7 @@ async fn watch_presence(engine: &Engine, events: &EventSender, user_ids: Vec<Str
             return;
         }
         failures = failures.saturating_add(1);
-        if !super::live_backoff::presence_pause(failures, events).await {
+        if !super::live_backoff::presence_pause(failures, network_back, events).await {
             return;
         }
     }
@@ -969,6 +975,7 @@ async fn realtime_loop(
         match start {
             Ok(mut realtime) => {
                 log::info!("live updates connected");
+                network_back.notify_waiters();
                 // A live connection needs a fresh chat token: the session works.
                 renewal.renewed();
                 awaiting_sign_in = false;
@@ -1362,9 +1369,12 @@ async fn handle_commands(
             _ => {}
         }
         let engine = engine_rx.borrow().clone();
+        let network_back = shared.wakes.network_back.clone();
         if let Some(engine) = engine {
             let events = events.clone();
-            tokio::spawn(async move { run_command(&engine, &events, command).await });
+            tokio::spawn(
+                async move { run_command(&engine, &events, &network_back, command).await },
+            );
             continue;
         }
         // Without a session nothing that reaches other people waits unseen: a message comes
@@ -1433,7 +1443,7 @@ async fn handle_commands(
                         Ok(engine) => engine.clone().expect("engine is set"),
                         Err(_) => return,
                     };
-                    run_command(&engine, &events, command).await;
+                    run_command(&engine, &events, &network_back, command).await;
                 });
             }
         }
@@ -1444,7 +1454,12 @@ fn not_connected() -> String {
     gettext("not connected to Teams yet")
 }
 
-async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
+async fn run_command(
+    engine: &Engine,
+    events: &EventSender,
+    network_back: &Notify,
+    command: Command,
+) {
     match command {
         Command::Open(id) => {
             if let Err(error) = engine.fetch_newer(&id).await {
@@ -1616,7 +1631,9 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 let _ = engine.refresh_own_status().await;
             }
         }
-        Command::WatchPresence(user_ids) => watch_presence(engine, events, user_ids).await,
+        Command::WatchPresence(user_ids) => {
+            watch_presence(engine, events, network_back, user_ids).await
+        }
         Command::LoadAutomaticReplies { done } => {
             let _ = done.try_send(super::out_of_office::load(engine.remote()).await);
         }

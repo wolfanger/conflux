@@ -21,6 +21,7 @@ use teams_core::{Activity, Availability, ImageRef};
 use tokio::sync::{mpsc, watch};
 
 use super::browser_host::BrowserHost;
+use super::live_backoff::Wakes;
 use super::{Body, Command, Event, EventSender, META_DISPLAY_NAME, META_USER_ID, emit};
 
 /// The page-fetch session once it is connected.
@@ -220,7 +221,7 @@ pub(super) async fn handle_commands(
     mut commands: mpsc::UnboundedReceiver<Command>,
     session_rx: SessionWatch,
     host: BrowserHost,
-    try_again: Arc<tokio::sync::Notify>,
+    wakes: Wakes,
     store: Arc<Store>,
     events: EventSender,
     without_device: WithoutDevice,
@@ -232,6 +233,7 @@ pub(super) async fn handle_commands(
     {
         let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
         let without_device = without_device.clone();
+        let network_back = wakes.network_back.clone();
         tokio::spawn(async move {
             while let Some((session, command)) = queued.recv().await {
                 run_command(
@@ -240,6 +242,7 @@ pub(super) async fn handle_commands(
                     &events,
                     &receipts,
                     &without_device,
+                    &network_back,
                     command,
                 )
                 .await;
@@ -253,7 +256,7 @@ pub(super) async fn handle_commands(
                 continue;
             }
             Command::TryAgain => {
-                try_again.notify_waiters();
+                wakes.try_again();
                 continue;
             }
             _ => {}
@@ -261,6 +264,7 @@ pub(super) async fn handle_commands(
         let session = session_rx.borrow().clone();
         let (store, events, receipts) = (store.clone(), events.clone(), receipts.clone());
         let without_device = without_device.clone();
+        let network_back = wakes.network_back.clone();
         if let Some(session) = session {
             if matches!(command, Command::Send { .. }) {
                 let _ = sends.send((session, command));
@@ -273,6 +277,7 @@ pub(super) async fn handle_commands(
                     &events,
                     &receipts,
                     &without_device,
+                    &network_back,
                     command,
                 )
                 .await
@@ -334,6 +339,7 @@ pub(super) async fn handle_commands(
                         &events,
                         &receipts,
                         &without_device,
+                        &network_back,
                         command,
                     )
                     .await;
@@ -349,6 +355,7 @@ async fn run_command(
     events: &EventSender,
     receipts: &Receipts,
     without_device: &WithoutDevice,
+    network_back: &tokio::sync::Notify,
     command: Command,
 ) {
     match command {
@@ -527,7 +534,9 @@ async fn run_command(
                     Err(error) => {
                         failures = failures.saturating_add(1);
                         log::info!("personal presence not read (try {failures}): {error}");
-                        if !super::live_backoff::presence_pause(failures, events).await {
+                        if !super::live_backoff::presence_pause(failures, network_back, events)
+                            .await
+                        {
                             return;
                         }
                     }

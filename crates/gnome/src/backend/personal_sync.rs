@@ -193,7 +193,7 @@ pub(super) async fn supervise(
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     host: BrowserHost,
-    try_again: Arc<tokio::sync::Notify>,
+    wakes: super::live_backoff::Wakes,
     events: EventSender,
     connected: impl FnOnce(Session),
 ) {
@@ -205,7 +205,8 @@ pub(super) async fn supervise(
                 log::info!("personal Teams session not ready: {error}");
                 let connection = super::live::connection_for(&error);
                 emit(&events, Event::Connection(host.shown(connection)));
-                super::live_backoff::sleep_or_try_again(CONNECT_RETRY, &try_again, &events).await;
+                super::live_backoff::sleep_or_try_again(CONNECT_RETRY, &wakes.try_again, &events)
+                    .await;
             }
         }
     };
@@ -234,7 +235,9 @@ pub(super) async fn supervise(
                     // path's own status does this there).
                     emit(&events, Event::AvatarsChanged);
                 }
-                failures = 0;
+                if std::mem::take(&mut failures) > 0 {
+                    wakes.network_back.notify_waiters();
+                }
                 host.note_online();
                 if name_tries > 0 {
                     name_tries -= 1;
@@ -266,7 +269,7 @@ pub(super) async fn supervise(
         let wait = super::live_backoff::jittered(sync_wait(failures));
         if failures == 0 {
             tokio::time::sleep(wait).await;
-        } else if super::live_backoff::sleep_or_try_again(wait, &try_again, &events).await {
+        } else if super::live_backoff::sleep_or_try_again(wait, &wakes.try_again, &events).await {
             shown = Some(Connection::Connecting);
         }
     }
