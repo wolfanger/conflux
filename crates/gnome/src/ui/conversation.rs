@@ -1552,8 +1552,11 @@ mod focus_entry {
 
     impl WidgetImpl for FocusEntry {
         fn focus(&self, direction: gtk::DirectionType) -> bool {
-            // Within the list, and out of it, the list decides.
-            if self.obj().focus_child().is_some() {
+            // Within the list, and out of it, the list decides. By the window's focus: when a row
+            // with the focus is made again, the focus child stays set though the focus is gone.
+            let obj = self.obj();
+            let focus = obj.root().and_then(|root| root.focus());
+            if focus.is_some_and(|focus| focus.is_ancestor(&*obj)) {
                 return self.parent_focus(direction);
             }
             self.enter
