@@ -105,7 +105,7 @@ fn message_not_found() -> String {
 const RECAP_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 pub fn notification_id(conversation_id: &str) -> String {
-    format!("conversation-{conversation_id}")
+    crate::paths::notification_id(&format!("conversation-{conversation_id}"))
 }
 
 impl Window {

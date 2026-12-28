@@ -68,7 +68,7 @@ pub(crate) type Toast = Box<dyn Fn(&str)>;
 type ShowToast = Box<dyn Fn(adw::Toast)>;
 
 pub fn ring_notification_id(ring_id: u64) -> String {
-    format!("ring-{ring_id}")
+    crate::paths::notification_id(&format!("ring-{ring_id}"))
 }
 
 struct Ring {

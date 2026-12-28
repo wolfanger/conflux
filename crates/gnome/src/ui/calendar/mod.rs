@@ -41,7 +41,7 @@ const TICK_SECONDS: u32 = 20;
 
 /// The notification of a meeting's reminder.
 pub fn notification_id(event: &CalendarEvent) -> String {
-    format!("meeting-{}", calendar::reminder_key(event))
+    crate::paths::notification_id(&format!("meeting-{}", calendar::reminder_key(event)))
 }
 
 type Toast = Box<dyn Fn(&str)>;

@@ -28,6 +28,20 @@ pub fn scope() -> &'static str {
     SCOPE.get().map_or(PROJECT, String::as_str)
 }
 
+/// The id of a notification. GNOME tells notifications apart by the app and this id only, so the
+/// accounts of `--account` have their name in it: withdrawing one's (`switch_account.rs`) must not
+/// take another's. The main account's ids stay as they were, also for those already shown.
+pub fn notification_id(id: &str) -> String {
+    scoped_id(scope(), id)
+}
+
+fn scoped_id(scope: &str, id: &str) -> String {
+    match scope.strip_prefix(PROJECT).filter(|name| !name.is_empty()) {
+        Some(name) => format!("account{name}:{id}"),
+        None => id.to_owned(),
+    }
+}
+
 /// Cache database and other per-account data.
 pub fn data_dir() -> PathBuf {
     gtk::glib::user_data_dir().join(scope())
@@ -87,6 +101,12 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn accounts_do_not_share_notification_ids() {
+        assert_eq!(scoped_id("conflux", "ring-1"), "ring-1");
+        assert_eq!(scoped_id("conflux-home", "ring-1"), "account-home:ring-1");
     }
 
     #[test]
