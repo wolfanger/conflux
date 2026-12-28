@@ -1,5 +1,7 @@
 //! Times, dates and names as the app shows them: the clock follows GNOME's 12/24-hour setting,
-//! the names of days and months the language. Never for what is sent to Teams or stored.
+//! the names of days and months the region format (`LC_TIME`; Settings › System › Region &
+//! Language › Formats), which can be another language than the app's. Never for what is sent to
+//! Teams or stored.
 
 use crate::i18n::{gettext, pgettext, tr};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, Timelike, Utc};
@@ -75,7 +77,7 @@ impl Clock {
     }
 }
 
-/// `value` in GLib's date format, with the names of days and months in the app's language.
+/// `value` in GLib's date format, with the names of days and months of the region format.
 /// `untranslated` stands in for a translated format GLib cannot read.
 fn written(value: impl Into<Moment>, format: &str, untranslated: &str) -> String {
     let Moment(day, time) = value.into();
