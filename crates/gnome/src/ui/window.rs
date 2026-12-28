@@ -550,6 +550,7 @@ impl Window {
         self.activity.reload();
         self.calendar.clock_changed();
         self.status.refresh();
+        self.calls.clock_changed();
     }
 
     pub fn handle(&self, event: Event) {

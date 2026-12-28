@@ -2040,6 +2040,12 @@ impl CallWindow {
         }
     }
 
+    pub fn clock_changed(&self) {
+        if let Some(chat) = self.chat.borrow().as_ref() {
+            chat.clock_changed();
+        }
+    }
+
     /// The lobby bar, and a toast for each person who just started waiting there.
     fn refresh_lobby(&self) {
         let guests = self.model.borrow().lobby_guests();

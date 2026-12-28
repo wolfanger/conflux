@@ -436,6 +436,15 @@ impl CallUi {
         }
     }
 
+    /// GNOME's clock went from 24 to 12 hours or back: the Chat panels show the times anew.
+    pub fn clock_changed(&self) {
+        for slot in [&self.current, &self.held] {
+            if let Some(call) = slot.borrow().as_ref() {
+                call.clock_changed();
+            }
+        }
+    }
+
     pub fn toggle_hand(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.toggle_hand();
