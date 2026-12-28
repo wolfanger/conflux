@@ -28,7 +28,7 @@ Compiled in by the `calling` crate for camera backgrounds and microphone noise r
 | Data | Licence | Notice |
 |---|---|---|
 | MediaPipe selfie segmentation model (Google) | Apache-2.0 | `crates/calling/assets/SELFIE_SEGMENTATION_LICENSE.md` |
-| MODNet portrait matting model (Zhanghan Ke et al.) | Apache-2.0 | `crates/calling/assets/MODNET_LICENSE.md` |
+| PP-HumanSegV2 portrait segmentation model (PaddlePaddle Authors) | Apache-2.0 | `crates/calling/assets/PP_HUMANSEG_LICENSE.md` |
 | DeepFilterNet3 noise suppression model | MIT OR Apache-2.0 | `vendor/deep_filter/LICENSE-MIT`, `LICENSE-APACHE` |
 
 ## Vendored forks (`vendor/`)
