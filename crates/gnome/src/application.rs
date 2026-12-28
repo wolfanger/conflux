@@ -91,6 +91,9 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
             if let Some(tray) = state.tray.borrow().as_ref() {
                 tray.shutdown();
             }
+            if let Some(window) = state.window.borrow().as_ref() {
+                window.calls().shutdown();
+            }
             if let Some(backend) = state.backend.borrow().as_ref() {
                 backend.shutdown();
             }

@@ -106,6 +106,25 @@ impl Lookups {
     }
 }
 
+/// The session's promise not to blank the screen or suspend: one while any call lasts, however
+/// many calls there are (one on hold while you consult, an answer that ends another call).
+#[derive(Default)]
+struct Awake {
+    /// GTK's cookie, 0 for none.
+    cookie: Cell<u32>,
+}
+
+impl Awake {
+    /// Takes the promise when the first call starts and gives it back when the last one ended.
+    fn follow(&self, in_call: bool, inhibit: impl FnOnce() -> u32, release: impl FnOnce(u32)) {
+        if in_call && self.cookie.get() == 0 {
+            self.cookie.set(inhibit());
+        } else if !in_call && self.cookie.get() != 0 {
+            release(self.cookie.take());
+        }
+    }
+}
+
 pub struct CallUi {
     context: Ctx,
     app: adw::Application,
@@ -146,6 +165,7 @@ pub struct CallUi {
     call_watchers: RefCell<Vec<Box<dyn Fn() -> bool>>>,
     /// The background picker's thumbnails, decoded once (`backgrounds.rs`).
     thumbnails: RefCell<std::collections::HashMap<std::path::PathBuf, gtk::gdk::Texture>>,
+    awake: Awake,
 }
 
 impl CallUi {
@@ -175,6 +195,7 @@ impl CallUi {
             look_watchers: RefCell::default(),
             call_watchers: RefCell::default(),
             thumbnails: RefCell::default(),
+            awake: Awake::default(),
             context,
         })
     }
@@ -243,11 +264,34 @@ impl CallUi {
     }
 
     fn calls_changed(&self) {
+        self.keep_awake(self.in_call());
         let mut watchers = std::mem::take(&mut *self.call_watchers.borrow_mut());
         watchers.retain(|watcher| watcher());
         let mut list = self.call_watchers.borrow_mut();
         watchers.append(&mut list);
         *list = watchers;
+    }
+
+    /// Nobody touches mouse or keys while listening: the screen stays on and the computer awake.
+    fn keep_awake(&self, in_call: bool) {
+        self.awake.follow(
+            in_call,
+            || {
+                self.app.inhibit(
+                    // No window: on Wayland the screen would be kept on only while that window
+                    // is visible, not while it is minimized or its call on hold.
+                    None::<&gtk::Window>,
+                    gtk::ApplicationInhibitFlags::IDLE | gtk::ApplicationInhibitFlags::SUSPEND,
+                    Some(&gettext("A call is in progress")),
+                )
+            },
+            |cookie| self.app.uninhibit(cookie),
+        );
+    }
+
+    /// The app quits, whether or not Teams answered the hang-up yet.
+    pub fn shutdown(&self) {
+        self.keep_awake(false);
     }
 
     pub fn present(&self) {
@@ -933,7 +977,47 @@ impl CallUi {
 
 #[cfg(test)]
 mod tests {
-    use super::Lookups;
+    use std::cell::RefCell;
+
+    use super::{Awake, Lookups};
+
+    #[test]
+    fn calls_share_one_promise_to_stay_awake() {
+        let log = RefCell::new(Vec::new());
+        let awake = Awake::default();
+        let follow = |in_call| {
+            awake.follow(
+                in_call,
+                || {
+                    log.borrow_mut().push("inhibit".to_owned());
+                    7
+                },
+                |cookie| log.borrow_mut().push(format!("release {cookie}")),
+            );
+        };
+        // A call, a second one beside it on hold, the end of one of them, the end of the last.
+        for in_call in [false, true, true, true, false, false] {
+            follow(in_call);
+        }
+        assert_eq!(log.take(), ["inhibit", "release 7"]);
+        follow(true);
+        follow(false);
+        assert_eq!(log.take(), ["inhibit", "release 7"]);
+    }
+
+    #[test]
+    fn a_session_that_refuses_is_asked_again_and_never_released() {
+        let asked = RefCell::new(0);
+        let awake = Awake::default();
+        let refuse = || {
+            *asked.borrow_mut() += 1;
+            0
+        };
+        awake.follow(true, refuse, |_| panic!("nothing to release"));
+        awake.follow(true, refuse, |_| panic!("nothing to release"));
+        awake.follow(false, refuse, |_| panic!("nothing to release"));
+        assert_eq!(*asked.borrow(), 2);
+    }
 
     #[test]
     fn a_channel_change_during_a_lookup_queues_one_more() {

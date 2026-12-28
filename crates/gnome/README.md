@@ -173,6 +173,7 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
     suppression, automatic mic sensitivity and music mode; speaker menu next to it
   - incoming calls ring with Teams' ringtone, a ring window and a notification with Decline and
     Accept (Ctrl+Shift+D / Ctrl+Shift+S); a missed call leaves a notification
+  - the screen stays on and the computer awake during a call, also while one is on hold
   - ringtone, ringback and end tones play on the speaker chosen for calls. Preferences ›
     Devices › Secondary ringer (Rusty Teams' words) picks another speaker that also plays the
     ringtone: not when the call speaker is that device, nor while it is not connected (the
