@@ -91,6 +91,7 @@ struct FocusTrail {
 struct FocusedRow {
     widget: gtk::ListBoxRow,
     shown: Row,
+    below: Option<Row>,
     index: usize,
 }
 
@@ -868,10 +869,12 @@ impl Conversation {
             .find(|widget| widget.parent().as_ref() == Some(self.list.upcast_ref()))
             .and_downcast::<gtk::ListBoxRow>()?;
         let index = usize::try_from(widget.index()).ok()?;
-        let shown = self.rows.borrow().get(index)?.clone();
+        let rows = self.rows.borrow();
+        let shown = rows.get(index)?.clone();
         Some(FocusedRow {
             widget,
             shown,
+            below: rows.get(index + 1).cloned(),
             index,
         })
     }
@@ -891,10 +894,12 @@ impl Conversation {
             .upgrade()
             .filter(|widget| widget.root().is_some() && widget.is_visible());
         let after = rows::focus_after(
-            focused.widget.parent().is_some(),
+            // -1 once it is out of the list.
+            usize::try_from(focused.widget.index()).ok(),
             before.is_some(),
             &self.rows.borrow(),
             &focused.shown,
+            focused.below.as_ref(),
             focused.index,
         );
         match (after, before) {

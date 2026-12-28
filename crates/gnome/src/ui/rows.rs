@@ -597,28 +597,41 @@ pub enum FocusAfter {
     MessageBox,
 }
 
-/// Where the focus goes when it was in `shown`, the row at `index`, and the list now holds
-/// `rows`. `stayed`: that row was not made again. `before`: what had the focus outside the row's
-/// menus is still on screen; when the row itself had it, it went with the row.
+/// Where the focus goes when it was in `shown`, the row at `index` with `below` under it, and the
+/// list now holds `rows`. `stayed`: where that row is now, unless it was made again. `before`:
+/// what had the focus outside the row's menus is still on screen; when the row itself had it, it
+/// went with the row.
 pub fn focus_after(
-    stayed: bool,
+    stayed: Option<usize>,
     before: bool,
     rows: &[Row],
     shown: &Row,
+    below: Option<&Row>,
     index: usize,
 ) -> FocusAfter {
-    if stayed {
-        return FocusAfter::Stays;
+    // The same message, wherever it is now.
+    let find = |shown: &Row| {
+        rows.iter()
+            .position(|row| match (row.message_id(), shown.message_id()) {
+                (Some(row), Some(shown)) => row == shown,
+                _ => row == shown,
+            })
+    };
+    if let Some(now) = stayed {
+        // Older messages of the same day come in between the first day line and the message under
+        // it. The view stays at that message, and the focus with it.
+        return match below.and_then(find) {
+            Some(below) if now == 0 && matches!(shown, Row::Day(_)) && below > 1 => {
+                FocusAfter::Row(below)
+            }
+            _ => FocusAfter::Stays,
+        };
     }
     if before {
         return FocusAfter::Before;
     }
-    // The same message, wherever it is now, else what took its place.
-    let same = |row: &Row| match (row.message_id(), shown.message_id()) {
-        (Some(row), Some(shown)) => row == shown,
-        _ => row == shown,
-    };
-    match rows.iter().position(same) {
+    // Else what took its place.
+    match find(shown) {
         Some(index) => FocusAfter::Row(index),
         None => rows
             .len()
@@ -1775,7 +1788,7 @@ mod tests {
         };
         item.plain = "edited".into();
         assert_eq!(
-            focus_after(false, false, &changed, &rows[3], 3),
+            focus_after(None, false, &changed, &rows[3], None, 3),
             FocusAfter::Row(3)
         );
         // Older messages came in above it at the same time: it is further down, and never the
@@ -1786,7 +1799,7 @@ mod tests {
         ];
         older.extend(changed);
         assert_eq!(
-            focus_after(false, false, &older, &rows[3], 3),
+            focus_after(None, false, &older, &rows[3], None, 3),
             FocusAfter::Row(5)
         );
     }
@@ -1796,17 +1809,47 @@ mod tests {
         let rows = four_rows();
         for before in [true, false] {
             assert_eq!(
-                focus_after(true, before, &rows, &rows[2], 2),
+                focus_after(Some(2), before, &rows, &rows[2], None, 2),
                 FocusAfter::Stays
             );
         }
     }
 
     #[test]
+    fn older_messages_of_the_day_take_the_focus_off_its_line() {
+        let rows = four_rows();
+        let below = Some(&rows[1]);
+        // Two came in under the day line, which stayed where it is: the view stays at the message
+        // that was under it, also when that one was made again.
+        let mut older = rows.clone();
+        older.splice(1..1, [Row::Event("a".into()), Row::Event("b".into())]);
+        let Row::Message(item) = &mut older[3] else {
+            panic!("a message");
+        };
+        item.first = !item.first;
+        assert_eq!(
+            focus_after(Some(0), true, &older, &rows[0], below, 0),
+            FocusAfter::Row(3)
+        );
+        // Older days came in above: the line moved along with the view.
+        let mut days = rows.clone();
+        days.splice(0..0, [Row::Day("Monday".into()), Row::Event("a".into())]);
+        assert_eq!(
+            focus_after(Some(2), true, &days, &rows[0], below, 0),
+            FocusAfter::Stays
+        );
+        // Something else changed.
+        assert_eq!(
+            focus_after(Some(0), true, &rows, &rows[0], below, 0),
+            FocusAfter::Stays
+        );
+    }
+
+    #[test]
     fn a_menu_opened_with_the_pointer_gives_the_focus_back_to_the_box() {
         let rows = four_rows();
         assert_eq!(
-            focus_after(false, true, &rows, &rows[4], 4),
+            focus_after(None, true, &rows, &rows[4], None, 4),
             FocusAfter::Before
         );
     }
@@ -1820,21 +1863,21 @@ mod tests {
             left
         };
         assert_eq!(
-            focus_after(false, false, &without(2), &rows[2], 2),
+            focus_after(None, false, &without(2), &rows[2], None, 2),
             FocusAfter::Row(2)
         );
         // The newest went: the last one left.
         assert_eq!(
-            focus_after(false, false, &without(4), &rows[4], 4),
+            focus_after(None, false, &without(4), &rows[4], None, 4),
             FocusAfter::Row(3)
         );
         assert_eq!(
-            focus_after(false, false, &[], &rows[4], 4),
+            focus_after(None, false, &[], &rows[4], None, 4),
             FocusAfter::MessageBox
         );
         // A day has no message: it is found by its name, not taken for another day.
         assert_eq!(
-            focus_after(false, false, &rows, &Row::Day("Today".into()), 3),
+            focus_after(None, false, &rows, &Row::Day("Today".into()), None, 3),
             FocusAfter::Row(0)
         );
     }
