@@ -2309,12 +2309,12 @@ impl CallWindow {
         let muted = gtk::Image::builder()
             .icon_name("microphone-disabled-symbolic")
             .tooltip_text(gettext("Muted"))
-            .css_classes(["tile-state"])
+            .css_classes(["dimmed"])
             .build();
         let sharing = gtk::Image::builder()
             .icon_name("screen-shared-symbolic")
             .tooltip_text(gettext("Sharing"))
-            .css_classes(["tile-state"])
+            .css_classes(["dimmed"])
             .build();
         let name = gtk::Label::builder()
             .label(&tile.name)
