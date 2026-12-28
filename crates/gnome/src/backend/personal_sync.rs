@@ -1383,6 +1383,8 @@ async fn load_older_from<T: MessageTransport>(
     chat_id: &str,
 ) -> teams_core::Result<store::MessageChanges> {
     let mut written = store::MessageChanges::default();
+    // At most one link per call: a service that refuses every link must not cost endless walks.
+    let mut dropped = false;
     for _ in 0..MAX_EMPTY_OLDER_PAGES {
         let state = store.sync_state(chat_id)?;
         if let Some(state) = &state
@@ -1392,7 +1394,23 @@ async fn load_older_from<T: MessageTransport>(
             break;
         }
         let cursor = state.and_then(|state| state.older_cursor);
-        let page = fetch_messages_page(transport, chat_id, cursor.as_deref()).await?;
+        let page = match fetch_messages_page(transport, chat_id, cursor.as_deref()).await {
+            Err(error) if !dropped && cursor.is_some() && is_stale_link(&error) => {
+                dropped = true;
+                log::info!(
+                    "personal chat history: older-page link refused, starting over: {error}"
+                );
+                store.update_sync_state(chat_id, |latest| {
+                    // A sync that moved the cursor meanwhile wins.
+                    if latest.older_cursor == cursor {
+                        latest.older_cursor = None;
+                        latest.has_more = true;
+                    }
+                })?;
+                continue;
+            }
+            page => page?,
+        };
         let gap = super::history::gap(store, chat_id);
         let uncovers = gap.is_some_and(|gap| {
             let mut records = page_records(chat_id, &page).into_iter();
@@ -1406,6 +1424,20 @@ async fn load_older_from<T: MessageTransport>(
         }
     }
     Ok(written)
+}
+
+/// Teams no longer answers this older-page link, so asking again cannot help: the next read walks
+/// from the newest page. The work engine's `is_stale_link`; not a 403, which can pass, nor a
+/// network failure.
+fn is_stale_link(error: &chatsvc::Error) -> bool {
+    matches!(
+        error,
+        chatsvc::Error::StaleLink(_)
+            | chatsvc::Error::Session(session::Error::Api {
+                status: 400 | 404 | 410,
+                ..
+            })
+    )
 }
 
 /// Stores a read of the older page at `cursor` with the paging state it leads to. A newer version
@@ -2862,6 +2894,55 @@ mod tests {
         assert!(transport.0.lock().unwrap().is_empty());
         assert_eq!(super::super::history::gap(&store, CHAT), None);
         load_older_from(&transport, &store, CHAT).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_older_link_is_dropped_once_and_the_walk_starts_over() {
+        for status in [400, 404, 410] {
+            let store = chat_with_a_gap();
+            let transport = pages([
+                (Some("before=101"), Err(status)),
+                (None, answer(101..=150, Some("again=101"))),
+                (Some("again=101"), answer(51..=100, Some("again=51"))),
+            ]);
+            load_older_from(&transport, &store, CHAT).await.unwrap();
+            assert!(transport.0.lock().unwrap().is_empty());
+            assert_eq!(shown(&store, 120), Vec::from_iter(51..=150));
+            let state = store.sync_state(CHAT).unwrap().unwrap();
+            assert!(
+                state
+                    .older_cursor
+                    .is_some_and(|link| link.ends_with("again=51"))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_that_refuses_every_link_is_not_asked_endlessly() {
+        let store = chat_with_a_gap();
+        let transport = pages([
+            (Some("before=101"), Err(410)),
+            (None, answer(101..=150, Some("again=101"))),
+            (Some("again=101"), Err(410)),
+        ]);
+        assert!(load_older_from(&transport, &store, CHAT).await.is_err());
+        assert!(transport.0.lock().unwrap().is_empty());
+        assert_eq!(shown(&store, 60), Vec::from_iter(101..=150));
+    }
+
+    #[tokio::test]
+    async fn a_good_older_link_survives_a_passing_failure() {
+        for status in [403, 429, 500] {
+            let store = chat_with_a_gap();
+            let transport = pages([(Some("before=101"), Err(status))]);
+            assert!(load_older_from(&transport, &store, CHAT).await.is_err());
+            let state = store.sync_state(CHAT).unwrap().unwrap();
+            assert!(
+                state
+                    .older_cursor
+                    .is_some_and(|link| link.ends_with("before=101"))
+            );
+        }
     }
 
     #[test]
