@@ -42,6 +42,9 @@ const MAX_CONVERSATION_PAGES: usize = 10;
 /// Older pages one [`load_older`] reads at most until one brings a message the cache lacks, as the
 /// work engine's `load_older`.
 const MAX_EMPTY_OLDER_PAGES: usize = 5;
+/// The same after a refused link: the walk starts at the newest message again and first passes
+/// all that the cache has, here up to 2000 messages. What is left waits for the next scroll.
+const MAX_PAGES_AFTER_REFUSAL: usize = 40;
 const OWNER_ROLE: &str = "admin";
 /// How many chat rows a pass keeps in its snapshot and retitles. Personal accounts hold far
 /// fewer; anything beyond this still gets a per-chat read instead of being dropped.
@@ -1389,7 +1392,9 @@ async fn load_older_from<T: MessageTransport>(
     let mut written = store::MessageChanges::default();
     // At most one link per call: a service that refuses every link must not cost endless walks.
     let mut dropped = false;
-    for _ in 0..MAX_EMPTY_OLDER_PAGES {
+    let mut left = MAX_EMPTY_OLDER_PAGES;
+    while left > 0 {
+        left -= 1;
         let state = store.sync_state(chat_id)?;
         if let Some(state) = &state
             && !state.has_more
@@ -1401,6 +1406,7 @@ async fn load_older_from<T: MessageTransport>(
         let page = match fetch_messages_page(transport, chat_id, cursor.as_deref()).await {
             Err(error) if !dropped && cursor.is_some() && is_stale_link(&error) => {
                 dropped = true;
+                left = MAX_PAGES_AFTER_REFUSAL;
                 log::info!(
                     "personal chat history: older-page link refused, starting over: {error}"
                 );
@@ -2919,6 +2925,52 @@ mod tests {
                     .is_some_and(|link| link.ends_with("again=51"))
             );
         }
+    }
+
+    /// A chat with the messages of the minutes 101 to `newest` loaded whose older link is refused,
+    /// and `reads` pages of 50 from the newest one on.
+    fn refused_after(newest: i64, reads: i64) -> (Store, Pages) {
+        let store = Store::open_in_memory().unwrap();
+        let ids: Vec<i64> = (101..=newest).rev().collect();
+        let page = native_page(&ids, Some("https://teams.live.com/older?before=101"));
+        store_newest_page(&store, CHAT, &page, &page_records(CHAT, &page)).unwrap();
+        let link =
+            |read: i64| -> &'static str { format!("again={}", newest - read * 50 + 1).leak() };
+        let mut answers = vec![(Some("before=101"), Err(410))];
+        for read in 0..reads {
+            let last = newest - read * 50;
+            answers.push((
+                (read > 0).then(|| link(read)),
+                answer(last - 49..=last, Some(link(read + 1))),
+            ));
+        }
+        (store, pages(answers))
+    }
+
+    #[tokio::test]
+    async fn one_scroll_gets_past_a_long_cache_after_a_refused_link() {
+        // 1500 messages are 30 pages, then come the 50 that are missing.
+        let (store, transport) = refused_after(1600, 31);
+        let written = load_older_from(&transport, &store, CHAT).await.unwrap();
+        assert_eq!(written.added.len(), 50);
+        assert!(transport.0.lock().unwrap().is_empty());
+        assert_eq!(shown(&store, 2000), Vec::from_iter(51..=1600));
+    }
+
+    #[tokio::test]
+    async fn a_walk_after_a_refused_link_ends_and_the_next_scroll_goes_on() {
+        // 60 pages are cached. One read more than allowed would find no answer and panic.
+        let (store, transport) = refused_after(3100, MAX_PAGES_AFTER_REFUSAL as i64);
+        let written = load_older_from(&transport, &store, CHAT).await.unwrap();
+        assert!(written.added.is_empty());
+        assert!(transport.0.lock().unwrap().is_empty());
+        let state = store.sync_state(CHAT).unwrap().unwrap();
+        assert!(state.has_more);
+        assert!(
+            state
+                .older_cursor
+                .is_some_and(|link| link.ends_with("again=1101"))
+        );
     }
 
     #[tokio::test]
