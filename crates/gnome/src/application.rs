@@ -434,8 +434,8 @@ fn keep_and_open(
     email: String,
 ) {
     let keep = move || account::keep(context, &email);
-    let here = state.window.borrow().as_ref().map(|window| window.drafts());
-    let unsent = here.is_some_and(|drafts| !drafts.is_empty())
+    let window = state.window.borrow().clone();
+    let unsent = window.is_some_and(|window| window.has_unsent())
         || state.drafts.borrow().values().any(|org| !org.is_empty());
     if !unsent {
         open_other(app, state, prompt, keep);

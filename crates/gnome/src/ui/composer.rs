@@ -743,6 +743,10 @@ impl Composer {
         }
     }
 
+    pub fn is_editing(&self) -> bool {
+        matches!(*self.mode.borrow(), Mode::Edit { .. })
+    }
+
     /// The message a reply answers (a channel post's thread root), if replying.
     pub fn reply_to(&self) -> Option<String> {
         match &*self.mode.borrow() {

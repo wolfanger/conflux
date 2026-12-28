@@ -912,6 +912,15 @@ impl Window {
         self.conversation.drafts()
     }
 
+    /// Whether something you wrote is lost when the app restarts: a draft, a message being edited
+    /// or a new chat's first message.
+    pub fn has_unsent(&self) -> bool {
+        let new_chat = self.content_stack.visible_child_name().as_deref() == Some("new-chat");
+        !self.drafts().is_empty()
+            || self.conversation.composer.is_editing()
+            || (new_chat && !self.new_chat.composer.text().trim().is_empty())
+    }
+
     pub fn set_drafts(&self, drafts: std::collections::HashMap<String, crate::backend::Body>) {
         self.conversation.set_drafts(drafts);
     }
