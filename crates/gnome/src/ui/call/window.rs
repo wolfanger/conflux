@@ -645,7 +645,7 @@ impl CallWindow {
             .build();
         let lobby_bar = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
+            .spacing(6)
             .visible(false)
             .css_classes(["lobby-bar"])
             .build();

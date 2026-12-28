@@ -318,7 +318,7 @@ popover { --behind: var(--popover-bg-color); --tint: 0%; }
 
 /* Who waits in a meeting's lobby, for those who may admit them. */
 .lobby-bar {
-  padding: 12px;
+  padding: 6px 12px;
   background-color: color-mix(in srgb, var(--accent-bg-color) 12%, transparent);
 }
 
