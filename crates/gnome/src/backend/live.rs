@@ -681,19 +681,36 @@ async fn presence_resubscribe_loop(engine: Arc<Engine>) {
     }
 }
 
-/// Follows and reads presence, then caches it so the next start shows it at once.
-async fn watch_presence(engine: &Engine, user_ids: Vec<String>) {
-    if let Err(error) = engine.watch_presence(&user_ids).await {
-        log::debug!("presence not followed: {error}");
+/// Follows and reads presence, then caches it so the next start shows it at once. The window
+/// asks for each person once, so what failed is tried again here, waiting longer each time.
+async fn watch_presence(engine: &Engine, events: &EventSender, user_ids: Vec<String>) {
+    let mut failures = 0u32;
+    loop {
+        // Does nothing for people who are followed already.
+        let followed = engine.watch_presence(&user_ids).await;
+        if let Err(error) = &followed {
+            log::debug!("presence not followed: {error}");
+        }
+        let read = engine.refresh_presence(&user_ids).await;
+        match &read {
+            Ok(()) => save_presence(engine, &user_ids),
+            // A failed read leaves the old status standing: say so (Rusty Teams #1343).
+            Err(error) => log::info!(
+                "presence: read of {} people failed: {error}",
+                user_ids.len()
+            ),
+        }
+        if followed.is_ok() && read.is_ok() {
+            return;
+        }
+        failures = failures.saturating_add(1);
+        if !super::live_backoff::presence_pause(failures, events).await {
+            return;
+        }
     }
-    if let Err(error) = engine.refresh_presence(&user_ids).await {
-        // A failed read leaves the old status standing: say so (Rusty Teams #1343).
-        log::info!(
-            "presence: read of {} people failed: {error}",
-            user_ids.len()
-        );
-        return;
-    }
+}
+
+fn save_presence(engine: &Engine, user_ids: &[String]) {
     let rows: Vec<(String, String)> = user_ids
         .iter()
         .filter_map(|user_id| {
@@ -1590,7 +1607,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 let _ = engine.refresh_own_status().await;
             }
         }
-        Command::WatchPresence(user_ids) => watch_presence(engine, user_ids).await,
+        Command::WatchPresence(user_ids) => watch_presence(engine, events, user_ids).await,
         Command::LoadAutomaticReplies { done } => {
             let _ = done.try_send(super::out_of_office::load(engine.remote()).await);
         }

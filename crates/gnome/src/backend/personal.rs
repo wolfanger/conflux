@@ -519,18 +519,29 @@ async fn run_command(
         }
         Command::WatchPresence(user_ids) => {
             let transport = chatsvc::personal::PersonalCookieTransport::new(session);
-            match chatsvc::personal::presences(&transport, &user_ids).await {
-                Ok(found) => {
-                    if let Ok(mut people) = without_device.lock() {
-                        note_devices(&mut people, &found);
+            // The window asks for each person once: a failed read is tried again here.
+            let mut failures = 0u32;
+            let found = loop {
+                match chatsvc::personal::presences(&transport, &user_ids).await {
+                    Ok(found) => break found,
+                    Err(error) => {
+                        failures = failures.saturating_add(1);
+                        log::info!("personal presence not read (try {failures}): {error}");
+                        if !super::live_backoff::presence_pause(failures, events).await {
+                            return;
+                        }
                     }
-                    let rows = presence_rows(found.into_iter().map(|presence| {
-                        (presence.user_id, presence.availability, presence.activity)
-                    }));
-                    save_presence(store, events, &rows);
                 }
-                Err(error) => log::debug!("personal presence not read: {error}"),
+            };
+            if let Ok(mut people) = without_device.lock() {
+                note_devices(&mut people, &found);
             }
+            let rows = presence_rows(
+                found
+                    .into_iter()
+                    .map(|presence| (presence.user_id, presence.availability, presence.activity)),
+            );
+            save_presence(store, events, &rows);
         }
         // The window offers no Forward here (`Capabilities::forward`).
         Command::Forward { done, .. } => {

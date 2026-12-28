@@ -48,6 +48,19 @@ pub(super) async fn sleep_noticing_resume(wait: Duration) -> bool {
     }
 }
 
+/// The wait before a person's presence is asked for again after a failed read, as Rusty Teams'
+/// `PRESENCE_RETRY_AGE`, and the longest one after more failures.
+const PRESENCE_RETRY: Duration = Duration::from_secs(30);
+const PRESENCE_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+
+/// Waits before the presence read that failed `failures` times in a row is tried again. False
+/// when nobody shows it any more: the organization was switched.
+pub(super) async fn presence_pause(failures: u32, events: &EventSender) -> bool {
+    let wait = doubling(PRESENCE_RETRY, PRESENCE_RETRY_MAX, failures);
+    tokio::time::sleep(jittered(wait)).await;
+    !events.is_closed()
+}
+
 /// Sleeps `wait` after a failed try, or until the offline banner's Try Again: true then, and the
 /// window shows Connecting until the try that follows is answered.
 pub(super) async fn sleep_or_try_again(
@@ -106,6 +119,19 @@ mod tests {
         assert_eq!(waits, [15, 30, 60, 120, 240, 300, 300, 300]);
         assert_eq!(doubling(base, cap, 0), base);
         assert_eq!(doubling(base, cap, u32::MAX), cap);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_presence_read_waits_longer_each_time_and_ends_with_the_window() {
+        let (events, received) = async_channel::unbounded();
+        for (failures, seconds) in [(1, 30.0), (2, 60.0), (5, 300.0), (50, 300.0)] {
+            let started = tokio::time::Instant::now();
+            assert!(presence_pause(failures, &events).await);
+            let waited = started.elapsed().as_secs_f64();
+            assert!((seconds * 0.9..=seconds * 1.1 + 0.01).contains(&waited));
+        }
+        received.close();
+        assert!(!presence_pause(1, &events).await);
     }
 
     #[tokio::test(start_paused = true)]
