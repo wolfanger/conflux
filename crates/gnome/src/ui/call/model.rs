@@ -20,6 +20,11 @@ pub fn calling() -> String {
     gettext("Calling…")
 }
 
+/// Rusty Teams' `calls.model.joining`.
+pub fn joining() -> String {
+    gettext("Joining…")
+}
+
 pub fn ringing() -> String {
     gettext("Ringing")
 }
@@ -598,6 +603,9 @@ impl CallModel {
     fn connecting_text(&self) -> String {
         match (self.info.kind, self.progress) {
             _ if self.info.incoming => connecting(),
+            // Nobody is called: a meeting is joined, and so is a group chat's room.
+            (CallKind::Meeting, _) => joining(),
+            _ if self.info.is_group_room() => joining(),
             (CallKind::Test, _) => calling(),
             (_, Some(Progress::Ringing)) => ringing(),
             _ => calling(),
@@ -1073,6 +1081,25 @@ mod tests {
             MicSettings::default(),
             DeviceChoice::SystemDefault,
         )
+    }
+
+    #[test]
+    fn a_meeting_and_a_group_room_are_joined_and_people_are_called() {
+        let status = |kind: CallKind, people: usize, progress: Option<Progress>| {
+            let mut model = direct();
+            model.info.kind = kind;
+            model.info.people.truncate(people);
+            if let Some(progress) = progress {
+                model.apply(CallUpdate::Progress(progress));
+            }
+            model.status(Instant::now())
+        };
+        assert_eq!(status(CallKind::Direct, 1, None), "Calling…");
+        assert_eq!(status(CallKind::Group, 1, None), "Calling…");
+        let ringing = Some(Progress::Ringing);
+        assert_eq!(status(CallKind::Group, 1, ringing), "Ringing");
+        assert_eq!(status(CallKind::Group, 0, None), "Joining…");
+        assert_eq!(status(CallKind::Meeting, 0, None), "Joining…");
     }
 
     #[test]

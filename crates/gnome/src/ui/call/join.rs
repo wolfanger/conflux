@@ -403,7 +403,7 @@ impl CallUi {
 
     /// The pre-join screen: your video or "Your camera is off", camera and microphone on or off,
     /// the devices, Cancel and "Join Now".
-    fn prejoin(
+    pub(super) fn prejoin(
         self: &Rc<Self>,
         target: MeetingTarget,
         title: String,

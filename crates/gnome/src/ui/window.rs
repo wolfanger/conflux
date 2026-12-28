@@ -41,6 +41,7 @@ pub struct Window {
     calls: Rc<CallUi>,
     call_action: gio::SimpleAction,
     video_action: gio::SimpleAction,
+    video_button: gtk::Button,
     join_button: gtk::Button,
     meet_button: gtk::Button,
     /// Bumped on every conversation change, so a late running-meeting answer is dropped.
@@ -155,11 +156,10 @@ impl Window {
             .visible(false)
             .build();
         let video_button = gtk::Button::builder()
-            .icon_name("camera-web-symbolic")
-            .tooltip_text(gettext("Video Call (Alt+Shift+V)"))
             .action_name("win.video-call")
             .visible(false)
             .build();
+        show_video_call(&video_button, false, true);
         // Teams offers Join in every meeting chat; a running meeting turns it green. A header
         // bar button like its neighbours, so the title keeps its room in a narrow window.
         let join_button = gtk::Button::builder()
@@ -347,6 +347,7 @@ impl Window {
             calls,
             call_action,
             video_action,
+            video_button: video_button.clone(),
             join_button,
             meet_button,
             join_check: Rc::default(),
@@ -441,6 +442,14 @@ impl Window {
                 }
             });
         }
+        let weak = Rc::downgrade(&this);
+        this.window.connect_current_breakpoint_notify(move |_| {
+            if let Some(window) = weak.upgrade()
+                && let Some(target) = window.conversation.target()
+            {
+                window.show_video_button(window.callable(&target).1);
+            }
+        });
         this.add_meeting_actions();
         this.add_chat_actions();
         let weak = Rc::downgrade(&this);
@@ -642,7 +651,7 @@ impl Window {
                     self.mark_read_if_seen();
                     // A meeting starting or ending posts to its thread.
                     if let Some(target) = self.conversation.target() {
-                        self.refresh_join(&target);
+                        self.refresh_join(&target, false);
                     }
                 }
             }
@@ -984,11 +993,12 @@ impl Window {
         self.title.set_title(&target.title);
         self.title.set_subtitle(&target.subtitle);
         self.show_presence(&target);
-        let callable = self.callable(&target);
+        let (callable, room) = self.callable(&target);
         self.call_action.set_enabled(callable);
-        self.video_action.set_enabled(callable);
+        self.video_action.set_enabled(callable || room);
+        self.show_video_button(room);
         self.enable_shared();
-        self.refresh_join(&target);
+        self.refresh_join(&target, true);
         self.refresh_recap(&target);
         self.content_stack.set_visible_child_name("conversation");
         self.conversation.open(target.clone());
@@ -1369,20 +1379,27 @@ impl Window {
         self.calls.clone()
     }
 
-    /// Chats with people (and the Echo chat) get the call button, as in Teams. A personal account
-    /// has no calls here.
-    fn callable(&self, target: &Target) -> bool {
+    /// Whether the chat has people to call (or is the Echo chat), and whether it is a group with a
+    /// room to meet in: they get the call buttons, as in Teams. A personal account has no calls
+    /// here.
+    fn callable(&self, target: &Target) -> (bool, bool) {
         if target.channel || !self.context.backend.capabilities().calls {
-            return false;
+            return (false, false);
         }
         let me = self.context.me();
-        self.context
-            .backend
-            .store
-            .chat(&target.id)
-            .ok()
-            .flatten()
-            .is_some_and(|chat| crate::calls::plan_for_chat(&chat, me.as_deref()).is_some())
+        let chat = self.context.backend.store.chat(&target.id).ok().flatten();
+        chat.map_or((false, false), |chat| {
+            (
+                crate::calls::plan_for_chat(&chat, me.as_deref()).is_some(),
+                crate::calls::has_group_room(&chat),
+            )
+        })
+    }
+
+    /// Meet Now has its name beside the icon only in a wide window: the header must fit in 360 px.
+    fn show_video_button(&self, room: bool) {
+        let wide = self.window.current_breakpoint().is_none();
+        show_video_call(&self.video_button, room, wide);
     }
 
     fn add_meeting_actions(self: &Rc<Self>) {
@@ -1485,34 +1502,36 @@ impl Window {
         self.window.add_action(&message_link);
     }
 
-    /// Join for meeting chats, green with a call icon while the meeting runs; channels show it
-    /// only while a meeting runs, as in Rusty Teams.
-    fn refresh_join(&self, target: &Target) {
+    /// Join for meeting chats, green with a call icon while the meeting runs; channels and group
+    /// chats show it only while a meeting or call runs there, as in Rusty Teams. `opened`: the
+    /// conversation just opened, so what the buttons say is still another one's; a new message in
+    /// the open one leaves them until the answer is in. Meet Now gives way to Join.
+    fn refresh_join(&self, target: &Target, opened: bool) {
         let check = self.join_check.get() + 1;
         self.join_check.set(check);
-        self.meet_button.set_visible(false);
-        if !self.context.backend.capabilities().calls {
-            show_join(&self.join_button, false, false);
-            return;
+        let calls = self.context.backend.capabilities().calls;
+        let chat = (calls && !target.channel)
+            .then(|| self.context.backend.store.chat(&target.id).ok().flatten())
+            .flatten();
+        let meeting_chat = chat
+            .as_ref()
+            .is_some_and(crate::calls::meeting::is_meeting_chat);
+        let group = chat.as_ref().is_some_and(crate::calls::has_group_room);
+        if opened {
+            self.meet_button.set_visible(false);
+            self.video_button
+                .set_visible(self.video_action.is_enabled());
+            show_join(&self.join_button, meeting_chat, false);
         }
-        let meeting_chat = !target.channel
-            && self
-                .context
-                .backend
-                .store
-                .chat(&target.id)
-                .ok()
-                .flatten()
-                .is_some_and(|chat| crate::calls::meeting::is_meeting_chat(&chat));
-        show_join(&self.join_button, meeting_chat, false);
-        if !meeting_chat && !target.channel {
+        if !calls || !(meeting_chat || group || target.channel) {
             return;
         }
         let calls = self.context.backend.calls.clone();
-        let (id, button, meet_button, join_check) = (
+        let (id, button, meet_button, video_button, join_check) = (
             target.id.clone(),
             self.join_button.clone(),
             self.meet_button.clone(),
+            self.video_button.clone(),
             self.join_check.clone(),
         );
         let channel = target.channel;
@@ -1521,6 +1540,9 @@ impl Window {
             if join_check.get() == check {
                 show_join(&button, meeting_chat || running, running);
                 meet_button.set_visible(channel && !running);
+                if group {
+                    video_button.set_visible(!running);
+                }
             }
         });
     }
@@ -1782,6 +1804,27 @@ impl Window {
             &notification,
         );
     }
+}
+
+/// The camera of a chat's header: a video call, or a group chat's Meet Now (`room`), which rings
+/// nobody and says so. `wide`: there is room for its name.
+fn show_video_call(button: &gtk::Button, room: bool, wide: bool) {
+    if room && wide {
+        button.set_child(Some(
+            &adw::ButtonContent::builder()
+                .icon_name("camera-web-symbolic")
+                .label(gettext("Meet Now"))
+                .can_shrink(true)
+                .build(),
+        ));
+    } else {
+        button.set_icon_name("camera-web-symbolic");
+    }
+    button.set_tooltip_text(Some(&if room {
+        gettext("Meet in This Chat Without Ringing Anyone (Alt+Shift+V)")
+    } else {
+        gettext("Video Call (Alt+Shift+V)")
+    }));
 }
 
 /// The header's Join button; a running meeting turns it green with a call icon.

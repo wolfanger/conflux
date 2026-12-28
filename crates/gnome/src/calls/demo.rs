@@ -59,6 +59,9 @@ const SCREEN_EVERY_TICKS: u32 = 3;
 const PHASE: u32 = 97;
 /// The demo meeting chat whose meeting is running.
 const RUNNING_MEETING: &str = "demo-chat-sync";
+/// The demo group chat where a call runs, with its two other members in it.
+const RUNNING_GROUP_CALL: &str = "demo-chat-lunch";
+const GROUP_CALL_GUESTS: [&str; 2] = ["demo-mei", "demo-tomas"];
 const MEETING_THREAD: &str = "19:meeting_demo@thread.v2";
 /// Platform Team › General, where the "Sprint review" meeting runs in a post's thread.
 const CHANNEL_MEETING: &str = "19:demo-platform-general@thread.tacv2";
@@ -155,7 +158,11 @@ fn share_sources() -> Vec<ShareSource> {
 }
 
 pub fn running_meeting(thread_id: &str) -> Option<calling::MeetingTarget> {
-    matches!(thread_id, RUNNING_MEETING | CHANNEL_MEETING).then(|| calling::MeetingTarget {
+    matches!(
+        thread_id,
+        RUNNING_MEETING | RUNNING_GROUP_CALL | CHANNEL_MEETING
+    )
+    .then(|| calling::MeetingTarget {
         thread_id: thread_id.to_owned(),
         message_id: (thread_id == CHANNEL_MEETING).then(|| CHANNEL_MEETING_POST.to_owned()),
         ..meeting_target(None)
@@ -176,8 +183,10 @@ pub fn meeting_target(meeting_data: Option<serde_json::Value>) -> calling::Meeti
 /// The people already in a demo meeting.
 fn with_guests(mut info: CallInfo) -> CallInfo {
     if info.kind == CallKind::Meeting && info.people.is_empty() {
+        let group_call = info.conversation_id.as_deref() == Some(RUNNING_GROUP_CALL);
         info.people = GUESTS
             .iter()
+            .filter(|(id, _)| !group_call || GROUP_CALL_GUESTS.contains(id))
             .map(|(id, name)| Person {
                 mri: super::user_mri(id),
                 name: (*name).to_owned(),
@@ -312,7 +321,7 @@ fn end(control: &CallControl, reason: EndReason) {
 
 async fn ring_out(control: &mut CallControl, info: &CallInfo) -> bool {
     let steps: Vec<(Option<Progress>, Duration)> = match info.kind {
-        CallKind::Direct | CallKind::Group if !info.incoming => vec![
+        CallKind::Direct | CallKind::Group if !info.incoming && !info.is_group_room() => vec![
             (Some(Progress::Calling), RING_START),
             (Some(Progress::Ringing), ANSWER_DELAY),
         ],
@@ -1066,6 +1075,36 @@ mod tests {
             }
         }
         assert_eq!(shares, [(Some(presenter), 10.), (None, 45.)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_group_room_opens_without_ringing() {
+        let (mut handle, control) = call_channel();
+        let mut room = info(CallKind::Group);
+        room.people = Vec::new();
+        assert!(room.is_group_room());
+        tokio::spawn(run(control, room));
+        loop {
+            match handle.updates.recv().await.expect("update") {
+                CallUpdate::Progress(progress) => panic!("a room rings nobody: {progress:?}"),
+                CallUpdate::State(CallState::Connected { .. }) => break,
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn the_running_group_call_has_the_groups_people() {
+        let mut call = info(CallKind::Meeting);
+        call.people = Vec::new();
+        call.conversation_id = Some(RUNNING_GROUP_CALL.to_owned());
+        assert!(running_meeting(RUNNING_GROUP_CALL).is_some());
+        let names: Vec<String> = with_guests(call)
+            .people
+            .into_iter()
+            .map(|person| person.name)
+            .collect();
+        assert_eq!(names, ["Mei Lin", "Tomás Ortega"]);
     }
 
     #[tokio::test(start_paused = true)]

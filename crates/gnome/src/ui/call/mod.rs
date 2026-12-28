@@ -60,6 +60,8 @@ fn consult_ended() -> String {
     gettext("The consultation ended")
 }
 const RING_TICK: Duration = Duration::from_secs(1);
+/// How long a group chat's call button waits to hear whether a call already runs there.
+const RUNNING_CALL_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) type Toast = Box<dyn Fn(&str)>;
 /// Shows a toast the call UI built, so it can carry a button.
@@ -144,7 +146,8 @@ pub struct CallUi {
     /// Your home organization: a meeting of another one may not be recorded by you. Calls run
     /// on the home tenant, also while a guest org is open (Rusty Teams' `apply_recording_rights`).
     home_tenant: RefCell<Option<String>>,
-    /// Meet now in a channel looks up the tenant: a second click meanwhile does nothing.
+    /// Meet now in a channel looks up the tenant, a group chat's call button the running call: a
+    /// second click meanwhile does nothing.
     meet_now_pending: Cell<bool>,
     /// Pre-join windows and calls opened so far: a Meet Now lookup that ends after another one
     /// opened is dropped, as Rusty Teams' `(prejoin_count, call_count)`.
@@ -485,15 +488,49 @@ impl CallUi {
             .map(|entry| entry.ring.ring_id)
     }
 
-    /// The chat's call buttons: calls the chat's people, the Echo chat starts the test call.
-    /// A video call starts with the camera on.
+    /// The chat's call buttons ([`calls::chat_call`]); the Echo chat starts the test call.
     pub fn call_chat(self: &Rc<Self>, conversation_id: &str, video: bool) {
         let chat = self.store().chat(conversation_id).ok().flatten();
         let me = self.context.me();
-        match chat.and_then(|chat| calls::plan_for_chat(&chat, me.as_deref())) {
-            Some(info) => self.start(CallInfo { video, ..info }),
+        let camera_on = calls::meeting::JoinOptions::load(self.store()).camera_on;
+        match chat.and_then(|chat| calls::chat_call(&chat, me.as_deref(), video, camera_on)) {
+            Some(info) => self.place_call(info),
             None => self.notice(&not_callable()),
         }
+    }
+
+    /// Places a chat's call, also again from the end page. A group chat's call joins the one that
+    /// already runs there, through the pre-join screen: ringing people who are in that very call
+    /// makes them "unavailable" (Rusty Teams' `start_chat_call`).
+    pub(super) fn place_call(self: &Rc<Self>, info: CallInfo) {
+        let chat_id = match &info.conversation_id {
+            Some(chat_id) if info.kind == calls::CallKind::Group && !self.in_call() => {
+                chat_id.clone()
+            }
+            _ => return self.start(info),
+        };
+        if self.meet_now_pending.replace(true) {
+            return;
+        }
+        let (this, generation) = (self.clone(), self.staged.get());
+        glib::spawn_future_local(async move {
+            let running = glib::future_with_timeout(
+                RUNNING_CALL_WAIT,
+                this.context.backend.calls.running_meeting(&chat_id),
+            )
+            .await
+            .ok()
+            .flatten();
+            this.meet_now_pending.set(false);
+            // A call or pre-join that opened meanwhile wins, also a call that already ended.
+            if this.in_call() || this.staged.get() != generation {
+                return;
+            }
+            match running {
+                Some(target) => this.prejoin(target, info.title, Some(chat_id), None),
+                None => this.start(info),
+            }
+        });
     }
 
     pub fn test_call(self: &Rc<Self>) {

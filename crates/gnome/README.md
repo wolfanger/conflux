@@ -161,7 +161,11 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   the Unity LauncherEntry D-Bus signal, with Rusty Teams' rule: new activity plus chats with
   new messages (muted ones left out). Not in `--demo`
 - Audio calls, on the Teams call engine from `crates/calling`:
-  - the call button in 1:1 and group chats (Alt+Shift+A); the Echo chat starts Teams' test call
+  - the call button in 1:1 and group chats (Alt+Shift+A) rings the chat's people; the Echo chat
+    starts Teams' test call
+  - Meet Now in a group chat (Alt+Shift+V), as Teams': opens the chat's room without ringing
+    anyone, with the camera as last chosen before joining; the others see the call in the chat.
+    While a call runs in the group, both buttons join it through the pre-join screen
   - a call window, as in Teams: people with a speaking ring and a muted badge, the call's state
     and length, Mute (Ctrl+Shift+M) and Leave (Ctrl+Shift+H), from any window. While the
     microphone still starts or did not start, the unmuted Mute button is dimmed and says why
@@ -178,7 +182,7 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
     Devices › Secondary ringer (Rusty Teams' words) picks another speaker that also plays the
     ringtone: not when the call speaker is that device, nor while it is not connected (the
     choice stays, "(not connected)"); found by its name when the system gives it a new id
-- Video: the Video call button (Alt+Shift+V), camera on and off (Ctrl+Shift+O) with the camera
+- Video: the Video Call button of 1:1 chats (Alt+Shift+V), camera on and off (Ctrl+Shift+O) with the camera
   picked on the camera button's arrow, video in the people's tiles, your own video in the corner,
   and Audio or Video to answer a video call (Ctrl+Shift+S / Ctrl+Shift+A)
 - Camera backgrounds and effects, as in Rusty Teams: the camera button's arrow has Effects
@@ -211,8 +215,9 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   same way; the stage says "Shared content is open in its own window" with Bring Back. Closing
   that window brings the share back, and it closes when the share or the call ends
 - Joining meetings: Join in a meeting chat's header (green with a call icon while the meeting
-  runs, also in channels), Meet Now in a channel's header while no meeting runs there (as Rusty
-  Teams: the call joins the channel and Teams posts "Meeting started"), Teams meeting links in
+  runs, also in channels and in the open group chat while a call runs there), Meet Now in a
+  channel's header while no meeting runs there (as Rusty Teams: the call joins the channel and
+  Teams posts "Meeting started"), Teams meeting links in
   messages, and "Join With a Meeting ID" in the
   main menu (the ID field also takes an invitation link). The pre-join screen shows your camera,
   turns camera and microphone on or off and picks the devices before "Join now"; the choices are
@@ -360,7 +365,7 @@ In `--demo`, calls are scripted (nothing is sent and no audio device, camera or 
 opened) and the main menu has "Simulate Incoming Call". In demo chats your message is seen by
 whoever wrote after it (the Echo Bot's reply makes it "Seen"), and reactions the chat service
 has no key for fail as they would on a real account. The "Weekly sync" chat has a running
-meeting; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
+meeting and "Lunch crew" a running group call; Jonas' chat has a meeting link, and that meeting (like any meeting ID) waits in the lobby
 for a few seconds. In a demo meeting the second person shares a screen from 10 to 45 seconds in
 (as in Rusty Teams' demo), to zoom, pop out and see the share end; in a demo group call from
 6 seconds on. Live captions in a demo meeting show what the person talking says, word by

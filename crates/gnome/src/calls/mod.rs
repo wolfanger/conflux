@@ -146,6 +146,11 @@ impl CallInfo {
         }
     }
 
+    /// A group chat's room, opened without ringing anyone (Rusty Teams' `group_room`).
+    pub fn is_group_room(&self) -> bool {
+        self.kind == CallKind::Group && !self.incoming && self.people.is_empty()
+    }
+
     pub fn spec(&self) -> CallSpec {
         match self.kind {
             CallKind::Test => CallSpec::Echo,
@@ -276,6 +281,38 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&str>) -> Option<CallInfo> {
     })
 }
 
+/// Whether the chat has a room of its own that Meet Now opens. It invites nobody, so a group
+/// without anyone else to call has one too.
+pub fn has_group_room(chat: &ChatRecord) -> bool {
+    chat.kind.eq_ignore_ascii_case(GROUP_KIND) && !chat.id.starts_with(NOTES_PREFIX)
+}
+
+/// The call one of a chat's two call buttons places, as Rusty Teams' `start_chat_call`: the
+/// phone rings the chat's people, and so does the camera in a 1:1 chat, with yours on. In a
+/// group chat the camera is Teams' Meet now: it opens the chat's room and rings nobody, the
+/// others see the call in the chat and join it themselves. Your camera is then as you last joined
+/// a meeting (`camera_on`).
+pub fn chat_call(
+    chat: &ChatRecord,
+    me: Option<&str>,
+    video: bool,
+    camera_on: bool,
+) -> Option<CallInfo> {
+    if video && has_group_room(chat) {
+        return Some(CallInfo {
+            kind: CallKind::Group,
+            title: chat.display_title(),
+            conversation_id: Some(chat.id.clone()),
+            people: Vec::new(),
+            incoming: false,
+            video: camera_on,
+            meeting: None,
+            thread_root: None,
+        });
+    }
+    plan_for_chat(chat, me).map(|info| CallInfo { video, ..info })
+}
+
 pub fn load_device(store: &Store, key: &str) -> DeviceChoice {
     match store.meta(key).ok().flatten() {
         Some(value) if !value.is_empty() && value != DEFAULT_DEVICE => DeviceChoice::Device(value),
@@ -378,7 +415,8 @@ impl Calls {
         }
     }
 
-    /// Teams' live meeting of a meeting chat or channel, running or not; none in the demo.
+    /// Teams' live meeting of a meeting or group chat or a channel, running or not; none in the
+    /// demo.
     pub async fn live_meeting(&self, thread_id: &str) -> Option<calling::meeting::LiveMeeting> {
         match self {
             Calls::Live(launcher) => {
@@ -391,7 +429,8 @@ impl Calls {
         }
     }
 
-    /// The running meeting of a meeting chat or channel, ready to join.
+    /// The running meeting of a meeting chat or channel, or a group chat's running call, ready to
+    /// join.
     pub async fn running_meeting(&self, thread_id: &str) -> Option<calling::MeetingTarget> {
         match self {
             Calls::Live(_) => {
@@ -644,6 +683,44 @@ mod tests {
         assert_eq!(plan.kind, CallKind::Group);
         assert_eq!(plan.title, "Ana, Ben");
         assert_eq!(plan.people.len(), 2);
+    }
+
+    #[test]
+    fn meet_now_in_a_group_opens_its_room_and_rings_nobody() {
+        let group = chat(
+            "19:group@thread.v2",
+            "group",
+            vec![member("me", "Me"), member("ana", "Ana")],
+        );
+        for camera_on in [false, true] {
+            let room = chat_call(&group, Some("me"), true, camera_on).expect("a room");
+            assert!(room.is_group_room());
+            assert_eq!(room.video, camera_on);
+            let CallSpec::People { callees, thread_id } = room.spec() else {
+                panic!("the chat's room");
+            };
+            assert!(callees.is_empty());
+            assert_eq!(thread_id, "19:group@thread.v2");
+        }
+        // The phone still rings the members, with the camera off whatever was saved.
+        let ring = chat_call(&group, Some("me"), false, true).expect("callable");
+        assert!(!ring.is_group_room() && !ring.video);
+        assert_eq!(ring.people.len(), 1);
+        // Nobody else to ring: the room is there all the same.
+        let alone = chat("19:alone@thread.v2", "group", vec![member("me", "Me")]);
+        assert!(chat_call(&alone, Some("me"), true, false).is_some());
+        assert_eq!(chat_call(&alone, Some("me"), false, false), None);
+        // A video call in a 1:1 chat rings with the camera on; a meeting chat has Join.
+        let ana = chat(
+            "19:a_b@unq.gbl.spaces",
+            "oneOnOne",
+            vec![member("me", "Me"), member("ana", "Ana")],
+        );
+        let call = chat_call(&ana, Some("me"), true, false).expect("callable");
+        assert!(call.video && call.kind == CallKind::Direct && call.people.len() == 1);
+        let meeting = chat("19:meeting_x@thread.v2", "meeting", vec![]);
+        assert!(!has_group_room(&meeting));
+        assert_eq!(chat_call(&meeting, Some("me"), true, false), None);
     }
 
     #[test]

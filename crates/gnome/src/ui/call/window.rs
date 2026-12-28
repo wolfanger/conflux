@@ -296,6 +296,8 @@ pub struct CallWindow {
     title: adw::WindowTitle,
     stack: gtk::Stack,
     people: gtk::FlowBox,
+    /// A group chat's room while nobody else is in it.
+    empty_room: adw::StatusPage,
     scroller: gtk::ScrolledWindow,
     whiteboard_page: gtk::Box,
     whiteboard_label: gtk::Label,
@@ -505,6 +507,17 @@ impl CallWindow {
             .css_classes(["self-view"])
             .build();
         let stage_overlay = gtk::Overlay::builder().child(&stage).build();
+        // Meet Now in a group chat rings nobody: the empty room says how the others get here.
+        let empty_room = adw::StatusPage::builder()
+            .icon_name("system-users-symbolic")
+            .title(gettext("Waiting for Others to Join"))
+            .description(gettext(
+                "Nobody is rung. The others see the call in the chat and can join it.",
+            ))
+            .can_target(false)
+            .visible(false)
+            .build();
+        stage_overlay.add_overlay(&empty_room);
         let self_view_box = sized(self_view.upcast_ref(), 192, 108);
         self_view_box.set_halign(gtk::Align::End);
         self_view_box.set_valign(gtk::Align::End);
@@ -948,6 +961,7 @@ impl CallWindow {
             stack,
             people,
             scroller,
+            empty_room,
             whiteboard_page,
             whiteboard_label,
             whiteboard_open,
@@ -1091,7 +1105,7 @@ impl CallWindow {
                     let info = this.model.borrow().info.clone();
                     this.window.close();
                     if let Some(calls) = this.calls.upgrade() {
-                        calls.start(CallInfo {
+                        calls.place_call(CallInfo {
                             incoming: false,
                             ..info
                         });
@@ -2224,6 +2238,8 @@ impl CallWindow {
         self.mute_everyone.set_visible(model.can_mute_everyone());
         let tiles = model.tiles();
         let content = model.content_on_stage();
+        self.empty_room
+            .set_visible(model.info.is_group_room() && tiles.is_empty());
         drop(model);
         let mut shown = self.tiles.borrow_mut();
         let same_people = self.tiles_content.get() == content

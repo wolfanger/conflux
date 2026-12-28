@@ -22,7 +22,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
         gettext_noop("Conversation"),
         &[
             (gettext_noop("Audio Call"), "<Alt><Shift>a"),
-            (gettext_noop("Video Call"), "<Alt><Shift>v"),
+            (gettext_noop("Video Call or Meet Now"), "<Alt><Shift>v"),
             (gettext_noop("Shared Files and Links"), "<Alt><Shift>s"),
         ],
     ),
@@ -86,7 +86,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
 const WORK_ONLY: &[&str] = &[
     "New Chat",
     "Audio Call",
-    "Video Call",
+    "Video Call or Meet Now",
     "Shared Files and Links",
 ];
 const WORK_ONLY_GROUPS: &[&str] = &["Calls"];
