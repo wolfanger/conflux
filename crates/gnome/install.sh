@@ -10,9 +10,9 @@ PREFIX="${PREFIX:-$HOME/.local}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DATA="$ROOT/crates/gnome/data"
 PO="$ROOT/crates/gnome/po"
-# The languages translated in po/, one per line of po/LINGUAS.
+# The languages translated in po/, one per line of po/LINGUAS (the last line may lack its newline).
 languages=()
-while read -r line; do
+while read -r line || [[ -n "$line" ]]; do
   line="${line%%#*}"
   for language in $line; do languages+=("$language"); done
 done < "$PO/LINGUAS"
@@ -73,29 +73,35 @@ if ! command -v mold >/dev/null && [[ -z "${RUSTFLAGS:-}" ]]; then
   fi
 fi
 
-cargo build --release -p conflux --manifest-path "$ROOT/Cargo.toml"
-
-install -Dm755 "$ROOT/target/release/conflux" "$PREFIX/bin/conflux"
-# The app reads its translations from <prefix>/share/locale next to <prefix>/bin (src/i18n.rs);
-# the desktop file and metainfo carry theirs inside.
+# The translations are compiled before anything is installed: a missing or broken po file stops
+# the script with nothing changed. The app reads them from <prefix>/share/locale next to
+# <prefix>/bin (src/i18n.rs); the desktop file and metainfo carry theirs inside.
 if [[ ${#languages[@]} -gt 0 ]] && ! command -v msgfmt >/dev/null; then
   echo "msgfmt (GNU gettext) is missing: Conflux installs without its translations." >&2
   languages=()
 fi
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+cp "$DATA/$APP_ID.desktop" "$DATA/$APP_ID.metainfo.xml" "$STAGE/"
 for language in "${languages[@]}"; do
-  install -d "$PREFIX/share/locale/$language/LC_MESSAGES"
-  msgfmt --check -o "$PREFIX/share/locale/$language/LC_MESSAGES/conflux.mo" "$PO/$language.po"
+  if ! msgfmt --check -o "$STAGE/$language.mo" "$PO/$language.po"; then
+    echo "po/$language.po (listed in po/LINGUAS) does not compile: nothing was installed." >&2
+    exit 1
+  fi
 done
 if [[ ${#languages[@]} -gt 0 ]]; then
-  install -d "$PREFIX/share/applications" "$PREFIX/share/metainfo"
-  msgfmt --desktop -d "$PO" --template "$DATA/$APP_ID.desktop" \
-    -o "$PREFIX/share/applications/$APP_ID.desktop"
-  msgfmt --xml -d "$PO" --template "$DATA/$APP_ID.metainfo.xml" \
-    -o "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
-else
-  install -Dm644 "$DATA/$APP_ID.desktop" "$PREFIX/share/applications/$APP_ID.desktop"
-  install -Dm644 "$DATA/$APP_ID.metainfo.xml" "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
+  msgfmt --desktop -d "$PO" --template "$DATA/$APP_ID.desktop" -o "$STAGE/$APP_ID.desktop"
+  msgfmt --xml -d "$PO" --template "$DATA/$APP_ID.metainfo.xml" -o "$STAGE/$APP_ID.metainfo.xml"
 fi
+
+cargo build --release -p conflux --manifest-path "$ROOT/Cargo.toml"
+
+install -Dm755 "$ROOT/target/release/conflux" "$PREFIX/bin/conflux"
+for language in "${languages[@]}"; do
+  install -Dm644 "$STAGE/$language.mo" "$PREFIX/share/locale/$language/LC_MESSAGES/conflux.mo"
+done
+install -Dm644 "$STAGE/$APP_ID.desktop" "$PREFIX/share/applications/$APP_ID.desktop"
+install -Dm644 "$STAGE/$APP_ID.metainfo.xml" "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
 sed -i "s|^Exec=.*|Exec=$PREFIX/bin/conflux|" "$PREFIX/share/applications/$APP_ID.desktop"
 install -Dm644 "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" \
   "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg"
