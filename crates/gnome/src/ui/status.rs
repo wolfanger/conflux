@@ -17,7 +17,7 @@ use gtk::{gio, glib};
 use super::Ctx;
 use crate::backend::Command;
 use crate::format::Clock;
-use crate::i18n::{gettext, tr};
+use crate::i18n::{gettext, tr, trn};
 use crate::status::{
     self, CHOICES, NOTE_LIMIT, NoteDuration, Shown, StatusDuration, choice_label, summary,
 };
@@ -369,10 +369,11 @@ impl StatusMenu {
         self.status.borrow().clone()
     }
 
-    /// A change did not go through; Teams' status comes back by itself.
-    pub fn failed(&self, label: &str) {
+    /// A change did not go through (`Event::StatusFailed`'s text); Teams' status comes back by
+    /// itself.
+    pub fn failed(&self, text: &str) {
         if let Some(toast) = self.toast.borrow().as_ref() {
-            toast(&tr!("{label} failed", label = gettext(label)));
+            toast(&gettext(text));
         }
     }
 
@@ -641,7 +642,12 @@ fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
                 .css_classes(["org-unread", "caption-heading"])
                 .build(),
         );
-        description.push(tr!("{count} unread", count = row.unread));
+        description.push(trn!(
+            "{count} unread",
+            "{count} unread",
+            row.unread,
+            count = row.unread,
+        ));
     }
     let item = gtk::ListBoxRow::builder().child(&line).build();
     item.update_property(&[gtk::accessible::Property::Label(&row.label)]);

@@ -8,7 +8,7 @@
 //! seconds). Rusty's second banner says the computer is overloaded and offers to turn off video
 //! effects, while a background is on (`calls::effects::effects_on`).
 
-use crate::i18n::{gettext, tr};
+use crate::i18n::{gettext, pgettext, tr};
 use adw::prelude::*;
 use calling::{CallHealth, HealthSample, MediaPath, NetworkLevel};
 
@@ -160,8 +160,11 @@ pub fn network_rows(sample: &HealthSample) -> [(String, String); 5] {
         ),
         (gettext("Round trip"), milliseconds(sample.round_trip_ms)),
         (gettext("Jitter"), milliseconds(sample.jitter_ms)),
-        (gettext("Sent"), rate_text(sample.sent_kbps)),
-        (gettext("Received"), rate_text(sample.received_kbps)),
+        (pgettext("data rate", "Sent"), rate_text(sample.sent_kbps)),
+        (
+            pgettext("data rate", "Received"),
+            rate_text(sample.received_kbps),
+        ),
     ]
 }
 

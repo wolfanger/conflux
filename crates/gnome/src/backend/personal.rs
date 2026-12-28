@@ -529,10 +529,13 @@ async fn run_command(
             let _ = done.try_send(Err(forward_unavailable()));
         }
         // The window offers none of these for a personal account.
-        Command::SetAvailability(_) => emit(events, Event::StatusFailed(gettext_noop("Status"))),
-        Command::SetStatusNote(_) => {
-            emit(events, Event::StatusFailed(gettext_noop("Status message")))
+        Command::SetAvailability(_) => {
+            emit(events, Event::StatusFailed(gettext_noop("Status failed")))
         }
+        Command::SetStatusNote(_) => emit(
+            events,
+            Event::StatusFailed(gettext_noop("Status message failed")),
+        ),
         Command::LoadAutomaticReplies { done } => {
             let _ = done.try_send(Err(super::automatic_replies_load_failed()));
         }

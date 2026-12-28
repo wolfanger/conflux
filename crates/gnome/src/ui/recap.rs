@@ -16,7 +16,7 @@ use gtk::gio;
 use super::{Ctx, Target};
 use crate::backend::{DownloadEvent, RecapFile};
 use crate::format::Clock;
-use crate::i18n::{gettext, tr};
+use crate::i18n::{gettext, pgettext, tr};
 use crate::recap::{self, SaveState};
 
 const WIDTH: i32 = 640;
@@ -78,7 +78,7 @@ pub fn show(
         .build();
     let page = adw::PreferencesPage::new();
     let recording = adw::PreferencesGroup::builder()
-        .title(gettext("Recording"))
+        .title(pgettext("recap section", "Recording"))
         .build();
     let transcript = adw::PreferencesGroup::builder()
         .title(gettext("Transcript"))
@@ -722,8 +722,8 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
     };
     for (column, title) in [
         gettext("Name"),
-        gettext("Joined"),
-        gettext("Left"),
+        pgettext("attendance: the time someone joined", "Joined"),
+        pgettext("attendance: the time someone left", "Left"),
         gettext("Duration"),
     ]
     .into_iter()

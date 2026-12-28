@@ -5,7 +5,7 @@
 //! with the app) and up to six pictures of your own; Mirror my video, Auto framing, Adjust
 //! brightness and Soft focus. The choices are kept in the account's cache under Rusty Teams' keys.
 
-use crate::i18n::{gettext, gettext_noop};
+use crate::i18n::{gettext, gettext_noop, pgettext};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -33,7 +33,7 @@ pub const SOFT_FOCUS_LEVELS: [(&str, u8); 3] = [
     (gettext_noop("High"), 75),
 ];
 pub fn none() -> String {
-    gettext("None")
+    pgettext("background effect", "None")
 }
 
 pub fn blur() -> String {

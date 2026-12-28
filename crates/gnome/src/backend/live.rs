@@ -1544,14 +1544,17 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::SetAvailability(forced) => {
             if let Err(error) = engine.set_own_availability(forced).await {
                 log::warn!("status not set: {error}");
-                emit(events, Event::StatusFailed(gettext_noop("Status")));
+                emit(events, Event::StatusFailed(gettext_noop("Status failed")));
                 let _ = engine.refresh_own_status().await;
             }
         }
         Command::SetStatusNote(note) => {
             if let Err(error) = engine.set_own_status_note(note).await {
                 log::warn!("status message not set: {error}");
-                emit(events, Event::StatusFailed(gettext_noop("Status message")));
+                emit(
+                    events,
+                    Event::StatusFailed(gettext_noop("Status message failed")),
+                );
                 let _ = engine.refresh_own_status().await;
             }
         }

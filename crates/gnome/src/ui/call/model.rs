@@ -14,7 +14,7 @@ use teams_core::RecordingPolicy;
 use super::captions::Captions;
 use super::health::HealthState;
 use crate::calls::{CallInfo, CallKind};
-use crate::i18n::{gettext, tr};
+use crate::i18n::{gettext, pgettext, tr};
 
 pub fn calling() -> String {
     gettext("Calling…")
@@ -903,7 +903,7 @@ impl CallModel {
     pub fn recording_label(&self) -> Option<(String, bool)> {
         match (self.recording, self.recording_audio_only, self.transcribing) {
             (true, true, _) => Some((gettext("Recording audio"), false)),
-            (true, false, _) => Some((gettext("Recording"), false)),
+            (true, false, _) => Some((pgettext("call status", "Recording"), false)),
             (false, _, true) => Some((gettext("Transcribing"), true)),
             (false, _, false) => None,
         }

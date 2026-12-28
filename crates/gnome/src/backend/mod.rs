@@ -246,8 +246,8 @@ pub enum Event {
     },
     /// Your Teams status, as Teams reports it.
     OwnStatus(chatsvc::PresenceStatus),
-    /// A status change did not go through; the label says which ("Status", "Status message").
-    /// What did not change, in English (`gettext_noop`): the status menu translates it.
+    /// A status change did not go through; the text says which ("Status failed", "Status message
+    /// failed"), in English (`gettext_noop`): the status menu translates it.
     StatusFailed(&'static str),
     /// Someone's presence changed.
     PresenceChanged,

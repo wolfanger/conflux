@@ -12,7 +12,7 @@ use store::{MessageImportance, MessageRecord};
 
 use super::Ctx;
 use crate::format::{self, Clock};
-use crate::i18n::{gettext, tr};
+use crate::i18n::{gettext, pgettext, tr};
 use crate::markup;
 use crate::settings::ChannelPostOrder;
 
@@ -165,7 +165,7 @@ pub fn receipt(state: &teams_core::ReceiptState) -> Option<Receipt> {
         teams_core::ReceiptState::Sent => {
             return Some(Receipt {
                 seen: false,
-                label: gettext("Sent"),
+                label: pgettext("message receipt", "Sent"),
             });
         }
         teams_core::ReceiptState::Read {

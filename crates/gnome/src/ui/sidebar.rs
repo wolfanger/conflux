@@ -11,7 +11,7 @@ use store::{ChatRecord, Sidebar as SidebarData};
 
 use super::{Ctx, Target, splice_diff};
 use crate::format::{self, Clock};
-use crate::i18n::{gettext, tr, trn};
+use crate::i18n::{gettext, pgettext, tr, trn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChatItem {
@@ -122,7 +122,7 @@ fn spoken_signs(unread: bool, muted: bool, presence: Option<&str>) -> String {
         signs.push(gettext("Unread"));
     }
     if muted {
-        signs.push(gettext("Muted"));
+        signs.push(pgettext("muted chat", "Muted"));
     }
     signs.extend(presence.filter(|label| !label.is_empty()).map(gettext));
     signs.join(", ")
@@ -873,7 +873,7 @@ impl Sidebar {
             bottom.append(
                 &gtk::Image::builder()
                     .icon_name("notifications-disabled-symbolic")
-                    .tooltip_text(gettext("Muted"))
+                    .tooltip_text(pgettext("muted chat", "Muted"))
                     .css_classes(["dimmed"])
                     .pixel_size(12)
                     .build(),

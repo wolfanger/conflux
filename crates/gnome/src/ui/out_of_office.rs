@@ -15,7 +15,7 @@ use gtk::glib;
 use super::Ctx;
 use crate::backend::Command;
 use crate::format::{self, Clock};
-use crate::i18n::{gettext, tr};
+use crate::i18n::gettext;
 use crate::out_of_office::{self, Audience, AutomaticReplies, Form};
 
 pub fn title() -> String {
@@ -40,20 +40,30 @@ struct Moment {
 }
 
 impl Moment {
-    fn new(title: &str, changed: Changed) -> Rc<Moment> {
+    /// `start`: the start of the Out of Office time, else its end.
+    fn new(start: bool, changed: Changed) -> Rc<Moment> {
+        let (title, date_tooltip, time_tooltip) = if start {
+            (
+                gettext("Start"),
+                gettext("Start Date"),
+                gettext("Start Time"),
+            )
+        } else {
+            (gettext("End"), gettext("End Date"), gettext("End Time"))
+        };
         let date_label = gtk::Label::new(None);
         let picker = gtk::Calendar::new();
         let date_button = gtk::MenuButton::builder()
             .child(&date_label)
             .valign(gtk::Align::Center)
             .popover(&gtk::Popover::builder().child(&picker).build())
-            .tooltip_text(tr!("{title} Date", title = title))
+            .tooltip_text(date_tooltip)
             .build();
         let time = gtk::DropDown::builder()
             .valign(gtk::Align::Center)
-            .tooltip_text(tr!("{title} Time", title = title))
+            .tooltip_text(time_tooltip)
             .build();
-        let row = adw::ActionRow::builder().title(title).build();
+        let row = adw::ActionRow::builder().title(&title).build();
         row.add_suffix(&date_button);
         row.add_suffix(&time);
         let moment = Rc::new(Moment {
@@ -342,8 +352,8 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
             }
         })
     };
-    let start = Moment::new(&gettext("Start"), changed.clone());
-    let end = Moment::new(&gettext("End"), changed.clone());
+    let start = Moment::new(true, changed.clone());
+    let end = Moment::new(false, changed.clone());
     period.add(&start.row);
     period.add(&end.row);
 

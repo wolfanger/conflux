@@ -30,7 +30,7 @@ use crate::backend::Command;
 use crate::calls::effects;
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
-use crate::i18n::{gettext, gettext_noop, tr};
+use crate::i18n::{gettext, gettext_noop, pgettext, tr};
 use crate::ui::conversation::Conversation;
 use crate::ui::{Ctx, Target};
 
@@ -2309,7 +2309,7 @@ impl CallWindow {
         // The name plate, as in Teams: microphone and sharing state next to the name.
         let muted = gtk::Image::builder()
             .icon_name("microphone-disabled-symbolic")
-            .tooltip_text(gettext("Muted"))
+            .tooltip_text(pgettext("microphone", "Muted"))
             .css_classes(["dimmed"])
             .build();
         let sharing = gtk::Image::builder()

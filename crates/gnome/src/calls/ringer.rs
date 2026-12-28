@@ -3,7 +3,7 @@
 //! `crates/ui/state/src/call/second_ringer.rs`, #1424). Kept in the account's cache under Rusty
 //! Teams' key and format.
 
-use crate::i18n::{gettext, tr};
+use crate::i18n::{gettext, pgettext, tr};
 use calling::{DeviceChoice, DeviceEntry};
 use serde::{Deserialize, Serialize};
 use store::Store;
@@ -20,7 +20,7 @@ pub fn detail() -> String {
 }
 
 fn none() -> String {
-    gettext("None")
+    pgettext("secondary ringer", "None")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
