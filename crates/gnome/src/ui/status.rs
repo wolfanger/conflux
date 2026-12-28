@@ -524,11 +524,14 @@ impl StatusMenu {
             status::clamp_note(text.trim())
         };
         let update = {
-            let save = save.clone();
+            // Save holds the buffer: the other way round only weakly, or neither ever goes.
+            let save = save.downgrade();
             move |buffer: &gtk::TextBuffer| {
                 count.set_label(&format!("{}/{NOTE_LIMIT}", buffer.char_count()));
                 // Saving no text clears the message there was; without one there is nothing to do.
-                save.set_sensitive(had_message || !typed(buffer).is_empty());
+                if let Some(save) = save.upgrade() {
+                    save.set_sensitive(had_message || !typed(buffer).is_empty());
+                }
             }
         };
         update(&buffer);
