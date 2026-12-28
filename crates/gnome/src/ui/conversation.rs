@@ -15,7 +15,7 @@ use super::forward;
 use super::rows::{self, FocusAfter, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
-use crate::backend::{Body, Command};
+use crate::backend::{Body, Command, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
@@ -47,6 +47,8 @@ pub struct Conversation {
     anchor: Rc<Cell<Option<f64>>>,
     target: RefCell<Option<Target>>,
     limit: Cell<usize>,
+    /// The gap ([`history::gap`]) an older page was asked for on its own.
+    gap_asked: Cell<Option<chrono::DateTime<chrono::Utc>>>,
     pub composer: Rc<Composer>,
     drafts: RefCell<HashMap<String, Body>>,
     /// "Mei Lin is typing..." above the composer.
@@ -208,6 +210,7 @@ impl Conversation {
             anchor: Rc::new(Cell::new(None)),
             target: RefCell::default(),
             limit: Cell::new(PAGE),
+            gap_asked: Cell::new(None),
             composer,
             drafts: RefCell::default(),
             typing_label,
@@ -606,6 +609,7 @@ impl Conversation {
                 (false, _) => gettext("Type a message"),
             });
         self.limit.set(PAGE);
+        self.gap_asked.set(None);
         self.stick.set(true);
         self.anchor.set(None);
         self.end_selection();
@@ -655,6 +659,11 @@ impl Conversation {
             }
         };
         let read = records.len();
+        let records = if target.channel {
+            records
+        } else {
+            self.without_gap(&target.id, records)
+        };
         let me = self.context.me();
         let mut rows = if target.channel {
             rows::channel_rows(
@@ -713,6 +722,26 @@ impl Conversation {
             self.hold(from_bottom);
         }
         read
+    }
+
+    /// A chat's messages without those behind a gap. When few are left, the view may be too
+    /// short to scroll up for more: the next page is asked for here, once for each gap.
+    fn without_gap(
+        &self,
+        chat_id: &str,
+        records: Vec<store::MessageRecord>,
+    ) -> Vec<store::MessageRecord> {
+        let backend = &self.context.backend;
+        let (read, gap) = (records.len(), history::gap(&backend.store, chat_id));
+        let records = teams_core::without_islands(records, gap);
+        let few = records.len() < read.min(PAGE);
+        if few && self.gap_asked.replace(gap) != gap {
+            backend.send(Command::LoadOlder {
+                conversation_id: chat_id.to_owned(),
+                loaded: None,
+            });
+        }
+        records
     }
 
     /// Keeps the view this far from the end while the changed rows get their sizes.

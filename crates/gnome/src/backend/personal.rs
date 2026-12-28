@@ -564,17 +564,25 @@ async fn run_command(
         Command::LoadOlder {
             conversation_id,
             loaded,
-        } => match super::personal_sync::load_older(session, store, &conversation_id).await {
-            Ok(written) => {
-                if !written.added.is_empty() || !written.updated.is_empty() {
-                    emit(events, Event::MessagesChanged(conversation_id));
-                }
-                if let Some(loaded) = loaded {
-                    let _ = loaded.try_send(written.added.len());
-                }
+        } => {
+            let gap = || super::history::gap(store, &conversation_id);
+            let before = gap();
+            let written = super::personal_sync::load_older(session, store, &conversation_id).await;
+            let changed = written
+                .as_ref()
+                .is_ok_and(|written| !written.added.is_empty() || !written.updated.is_empty());
+            if changed || gap() != before {
+                emit(events, Event::MessagesChanged(conversation_id));
             }
-            Err(error) => log::warn!("older personal messages not loaded: {error}"),
-        },
+            match written {
+                Ok(written) => {
+                    if let Some(loaded) = loaded {
+                        let _ = loaded.try_send(written.added.len());
+                    }
+                }
+                Err(error) => log::warn!("older personal messages not loaded: {error}"),
+            }
+        }
         Command::OpenThread { .. }
         | Command::LoadOlderChats { .. }
         | Command::Typing { .. }

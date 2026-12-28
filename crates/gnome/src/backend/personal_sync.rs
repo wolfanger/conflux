@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chatsvc::messages::MessageTransport;
 use chatsvc::personal::{
     MessagesPage, PersonalCookieTransport, conversations_page_url, fetch_conversations_page,
     fetch_messages_page, fetch_thread, fetch_updates, sync_token_from_updates,
@@ -1363,8 +1364,9 @@ fn note_older_page(
 }
 
 /// Reads the next older page of a personal chat into the store, when the user scrolls up or a
-/// message link leads further back. Pages the cache already has (after a gap, or in a cache from
-/// before paging) are walked past, so one scroll brings something. Returns what the store wrote;
+/// message link leads further back. Pages that bring nothing to see (in a cache from before
+/// paging the chat shows them already) are walked past, so one scroll brings something; behind a
+/// gap a page of cached messages does, as the chat hid them. Returns what the store wrote;
 /// nothing once the chat's start is stored. Rusty Teams first checks that the browser's account
 /// still owns the cache; here the sync itself does not tell accounts apart either.
 pub(super) async fn load_older(
@@ -1372,7 +1374,14 @@ pub(super) async fn load_older(
     store: &Store,
     chat_id: &str,
 ) -> teams_core::Result<store::MessageChanges> {
-    let transport = PersonalCookieTransport::new(session);
+    load_older_from(&PersonalCookieTransport::new(session), store, chat_id).await
+}
+
+async fn load_older_from<T: MessageTransport>(
+    transport: &T,
+    store: &Store,
+    chat_id: &str,
+) -> teams_core::Result<store::MessageChanges> {
     let mut written = store::MessageChanges::default();
     for _ in 0..MAX_EMPTY_OLDER_PAGES {
         let state = store.sync_state(chat_id)?;
@@ -1383,10 +1392,15 @@ pub(super) async fn load_older(
             break;
         }
         let cursor = state.and_then(|state| state.older_cursor);
-        let page = fetch_messages_page(&transport, chat_id, cursor.as_deref()).await?;
+        let page = fetch_messages_page(transport, chat_id, cursor.as_deref()).await?;
+        let gap = super::history::gap(store, chat_id);
+        let uncovers = gap.is_some_and(|gap| {
+            let mut records = page_records(chat_id, &page).into_iter();
+            records.any(|record| record.created_at < gap)
+        });
         let page = store_older_page(store, chat_id, &page, cursor.as_deref())?;
         written.updated.extend(page.updated);
-        if !page.added.is_empty() {
+        if uncovers || !page.added.is_empty() {
             written.added = page.added;
             break;
         }
@@ -2763,6 +2777,91 @@ mod tests {
             next_url: next_url.map(str::to_owned),
             covered_from_ms: ids.iter().min().copied(),
         }
+    }
+
+    /// Teams' answers in order, each with the link that asked for it (`None`: the newest page).
+    /// A number refuses with that status.
+    struct Pages(Mutex<std::collections::VecDeque<(Option<&'static str>, Result<Value, u16>)>>);
+
+    impl MessageTransport for Pages {
+        async fn send(&self, request: session::Request) -> chatsvc::Result<session::ApiResponse> {
+            let next = self.0.lock().unwrap().pop_front();
+            let (link, answer) = next.unwrap_or_else(|| panic!("one more read: {}", request.url));
+            match link {
+                Some(link) => assert!(request.url.ends_with(link), "{} for {link}", request.url),
+                None => assert!(!request.url.contains("before="), "{}", request.url),
+            }
+            Ok(session::ApiResponse {
+                status: answer.as_ref().err().copied().unwrap_or(200),
+                body: answer.unwrap_or(Value::Null),
+                retry_after: None,
+            })
+        }
+    }
+
+    /// The messages of these minutes, newest first, and the link to the page before them.
+    fn answer(ids: std::ops::RangeInclusive<i64>, link: Option<&str>) -> Result<Value, u16> {
+        let ids: Vec<i64> = ids.rev().collect();
+        let link = link.map(|link| format!("https://teams.live.com/older?{link}"));
+        Ok(json!({
+            "messages": native_page(&ids, None).messages,
+            "_metadata": { "backwardLink": link },
+        }))
+    }
+
+    fn pages(
+        answers: impl IntoIterator<Item = (Option<&'static str>, Result<Value, u16>)>,
+    ) -> Pages {
+        Pages(Mutex::new(answers.into_iter().collect()))
+    }
+
+    /// What the chat shows, as `ui/conversation.rs` reads it.
+    fn shown(store: &Store, limit: usize) -> Vec<i64> {
+        let records = store.messages(CHAT, None, limit).unwrap();
+        teams_core::without_islands(records, super::super::history::gap(store, CHAT))
+            .iter()
+            .map(|record| record.created_at.timestamp_millis())
+            .collect()
+    }
+
+    const CHAT: &str = "19:g@thread.v2";
+
+    /// 30 messages cached, 120 more while the app was closed: the newest page has 50 of them.
+    fn chat_with_a_gap() -> Store {
+        let store = Store::open_in_memory().unwrap();
+        let newest = |ids: std::ops::RangeInclusive<i64>, link| {
+            let page = native_page(&ids.rev().collect::<Vec<_>>(), link);
+            store_newest_page(&store, CHAT, &page, &page_records(CHAT, &page)).unwrap();
+        };
+        newest(1..=30, None);
+        newest(101..=150, Some("https://teams.live.com/older?before=101"));
+        store
+    }
+
+    #[tokio::test]
+    async fn scrolling_up_after_a_long_absence_fills_the_chat_in_order() {
+        let store = chat_with_a_gap();
+        assert_eq!(shown(&store, 60), Vec::from_iter(101..=150));
+
+        let transport = pages([
+            (Some("before=101"), answer(51..=100, Some("before=51"))),
+            (Some("before=51"), answer(21..=50, Some("before=21"))),
+            // Only messages the cache had: they show now, so the walk stops there.
+            (Some("before=21"), answer(11..=20, Some("before=11"))),
+            (Some("before=11"), answer(1..=10, None)),
+        ]);
+        let mut before = shown(&store, 60);
+        for (limit, oldest) in [(120, 51), (180, 21), (240, 11), (300, 1)] {
+            load_older_from(&transport, &store, CHAT).await.unwrap();
+            let now = shown(&store, limit);
+            assert_eq!(now, Vec::from_iter(oldest..=150));
+            // Rows come in above only, where the view keeps its place.
+            assert!(now.ends_with(&before));
+            before = now;
+        }
+        assert!(transport.0.lock().unwrap().is_empty());
+        assert_eq!(super::super::history::gap(&store, CHAT), None);
+        load_older_from(&transport, &store, CHAT).await.unwrap();
     }
 
     #[test]

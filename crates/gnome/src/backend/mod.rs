@@ -8,6 +8,7 @@ pub use calendar::{
     delete_failed, load_failed as calendar_load_failed, meet_now_failed, response_failed,
 };
 pub mod demo;
+pub mod history;
 mod library;
 pub use library::UploadEvent;
 pub mod live;

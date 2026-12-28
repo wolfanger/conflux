@@ -14,9 +14,10 @@ use super::new_chat::NewChat;
 use super::sidebar::Sidebar;
 use super::status::StatusMenu;
 use super::{Context, Ctx, Target};
-use crate::backend::{Backend, Command, Connection, Event, Incoming};
+use crate::backend::{Backend, Command, Connection, Event, Incoming, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
+use crate::open_link::LinkFetch;
 use crate::orgs::{self, Marks, Orgs};
 use crate::settings::Settings;
 
@@ -1061,14 +1062,21 @@ impl Window {
 
     /// Opens a conversation by id, e.g. from a notification.
     /// Opens a conversation at a message (search, Activity), or says why it cannot.
-    fn show_message(&self, conversation_id: &str, message_id: Option<&str>) {
+    fn show_message(self: &Rc<Self>, conversation_id: &str, message_id: Option<&str>) {
+        self.pending_link.replace(None);
         self.open_id(conversation_id);
         let opened = self
             .conversation
             .target()
             .is_some_and(|target| target.id == conversation_id);
         let shown = opened && message_id.is_none_or(|id| self.conversation.reveal(id));
-        if !shown {
+        if let Some(id) = message_id
+            && opened
+            && !shown
+            && self.behind_gap(conversation_id, id)
+        {
+            self.wait_for_message(conversation_id, id, None, LinkFetch::Older);
+        } else if !shown {
             self.toasts.add_toast(adw::Toast::new(&if opened {
                 message_not_found()
             } else {
@@ -1089,6 +1097,7 @@ impl Window {
                 store
                     .messages_by_id(conversation_id, &[message_id.to_owned()])
                     .is_ok_and(|found| found.contains_key(message_id))
+                    && !self.behind_gap(conversation_id, message_id)
             },
         );
         let crate::open_link::LinkJump::Open {
@@ -1111,20 +1120,36 @@ impl Window {
             }
             return;
         };
-        let older = fetch == crate::open_link::LinkFetch::Older;
+        self.wait_for_message(&conversation_id, &message_id, fallback_id, fetch);
+    }
+
+    /// Whether a chat has the message but hides it behind a gap. Channels hide nothing.
+    fn behind_gap(&self, conversation_id: &str, message_id: &str) -> bool {
+        self.sidebar.lists(conversation_id) == Some(false)
+            && history::hides(&self.context.backend.store, conversation_id, message_id)
+    }
+
+    /// Fetches a message of the open conversation that it does not show yet, and shows it once it
+    /// is there.
+    fn wait_for_message(
+        self: &Rc<Self>,
+        conversation_id: &str,
+        message_id: &str,
+        fallback_id: Option<String>,
+        fetch: LinkFetch,
+    ) {
+        let older = fetch == LinkFetch::Older;
         let since = std::time::Instant::now();
         match fetch {
-            crate::open_link::LinkFetch::Post { root_id } => {
-                self.context.backend.send(Command::OpenThread {
-                    channel_id: conversation_id.clone(),
-                    root_id,
-                })
-            }
-            crate::open_link::LinkFetch::Older => self.page_to_link(&conversation_id, since),
+            LinkFetch::Post { root_id } => self.context.backend.send(Command::OpenThread {
+                channel_id: conversation_id.to_owned(),
+                root_id,
+            }),
+            LinkFetch::Older => self.page_to_link(conversation_id, since),
         }
         self.pending_link.replace(Some(PendingLink {
-            conversation_id,
-            message_id,
+            conversation_id: conversation_id.to_owned(),
+            message_id: message_id.to_owned(),
             fallback_id,
             older,
             since,

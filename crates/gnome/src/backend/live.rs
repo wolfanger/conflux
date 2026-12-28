@@ -1467,14 +1467,23 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::LoadOlder {
             conversation_id,
             loaded,
-        } => match engine.load_older(&conversation_id).await {
-            Ok(page) => {
-                if let Some(loaded) = loaded {
-                    let _ = loaded.try_send(page.len());
-                }
+        } => {
+            let gap = || super::history::gap(engine.store(), &conversation_id);
+            let before = gap();
+            let page = engine.load_older(&conversation_id).await;
+            // The page may hold only messages the cache already had behind the gap.
+            if gap() != before {
+                emit(events, Event::MessagesChanged(conversation_id));
             }
-            Err(error) => log::warn!("older messages not loaded: {error}"),
-        },
+            match page {
+                Ok(page) => {
+                    if let Some(loaded) = loaded {
+                        let _ = loaded.try_send(page.len());
+                    }
+                }
+                Err(error) => log::warn!("older messages not loaded: {error}"),
+            }
+        }
         // The engine tells the list when the page starts and ends loading (`SidebarChanged`).
         Command::LoadOlderChats { done } => {
             if let Err(error) = engine.load_older_chats().await {
