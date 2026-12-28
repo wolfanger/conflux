@@ -7,6 +7,7 @@
 //! What Teams Free offers beyond that (files, new chats, calls, meetings, the calendar, your own
 //! status) the personal path does not do yet, and the window shows nothing for it.
 
+use crate::i18n::{gettext, gettext_noop, tr};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,14 +34,37 @@ const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const NO_PICTURE: &str = "no-picture";
 const CHAT_PICTURE_PREFIX: &str = "chat-picture:";
 
-const NOT_CONNECTED: &str = "not connected to Teams yet";
-const FILES_UNSUPPORTED: &str = "files cannot be sent from a personal account yet";
-const ONLY_CHATS: &str = "a personal account only sends chat messages";
-const FORWARD_UNAVAILABLE: &str = "a personal account cannot forward messages yet";
-const REACTION_FAILED: &str = "Could not send the reaction";
-const EDIT_FAILED: &str = "Could not edit the message";
-const DELETE_FAILED: &str = "Could not delete the message";
-const RESTORE_FAILED: &str = "Could not restore the message";
+fn not_connected() -> String {
+    gettext("not connected to Teams yet")
+}
+
+fn files_unsupported() -> String {
+    gettext("files cannot be sent from a personal account yet")
+}
+
+fn only_chats() -> String {
+    gettext("a personal account only sends chat messages")
+}
+
+fn forward_unavailable() -> String {
+    gettext("a personal account cannot forward messages yet")
+}
+
+fn reaction_failed() -> String {
+    gettext("Could not send the reaction")
+}
+
+fn edit_failed() -> String {
+    gettext("Could not edit the message")
+}
+
+fn delete_failed() -> String {
+    gettext("Could not delete the message")
+}
+
+fn restore_failed() -> String {
+    gettext("Could not restore the message")
+}
 
 /// What the window reads through the personal path outside commands: pictures in messages.
 #[derive(Clone)]
@@ -264,24 +288,28 @@ pub(super) async fn handle_commands(
                     conversation_id,
                     body,
                     files,
-                    error: NOT_CONNECTED.to_owned(),
+                    error: not_connected(),
                 },
             ),
             Command::NewChat { body, .. } => emit(
                 &events,
                 Event::NewChatFailed {
                     body,
-                    error: NOT_CONNECTED.to_owned(),
+                    error: not_connected(),
                 },
             ),
-            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => {
-                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")))
-            }
+            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => emit(
+                &events,
+                Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
+            ),
             Command::Forward { done, .. } => {
-                let _ = done.try_send(Err(FORWARD_UNAVAILABLE.to_owned()));
+                let _ = done.try_send(Err(forward_unavailable()));
             }
             Command::MarkAllRead { done, .. } => {
-                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")));
+                emit(
+                    &events,
+                    Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
+                );
                 let _ = done.try_send(());
             }
             Command::Typing { .. } | Command::LoadOlderChats { .. } => {}
@@ -329,9 +357,9 @@ async fn run_command(
             files,
         } => {
             let sent = if !files.is_empty() {
-                Err(FILES_UNSUPPORTED.to_owned())
+                Err(files_unsupported())
             } else if thread_root_id.is_some() {
-                Err(ONLY_CHATS.to_owned())
+                Err(only_chats())
             } else {
                 send(session, store, &conversation_id, &body, quote_id.as_deref()).await
             };
@@ -368,14 +396,14 @@ async fn run_command(
                 conversation_id: channel_id,
                 body,
                 files,
-                error: ONLY_CHATS.to_owned(),
+                error: only_chats(),
             },
         ),
         Command::NewChat { body, .. } => emit(
             events,
             Event::NewChatFailed {
                 body,
-                error: "a personal account cannot start new chats yet".to_owned(),
+                error: gettext("a personal account cannot start new chats yet"),
             },
         ),
         Command::React {
@@ -406,7 +434,7 @@ async fn run_command(
                 }),
                 Err(error) => {
                     log::warn!("reaction not sent: {error}");
-                    emit(events, Event::Failed(REACTION_FAILED.to_owned()));
+                    emit(events, Event::Failed(reaction_failed()));
                 }
             }
         }
@@ -436,7 +464,7 @@ async fn run_command(
                 }),
                 Err(error) => {
                     log::warn!("message not edited: {error}");
-                    emit(events, Event::Failed(EDIT_FAILED.to_owned()));
+                    emit(events, Event::Failed(edit_failed()));
                 }
             }
         }
@@ -457,7 +485,11 @@ async fn run_command(
                 }),
                 Err(error) => {
                     log::warn!("delete not done: {error}");
-                    let text = if undo { RESTORE_FAILED } else { DELETE_FAILED };
+                    let text = if undo {
+                        restore_failed()
+                    } else {
+                        delete_failed()
+                    };
                     emit(events, Event::Failed(text.to_owned()));
                 }
             }
@@ -494,16 +526,18 @@ async fn run_command(
         }
         // The window offers no Forward here (`Capabilities::forward`).
         Command::Forward { done, .. } => {
-            let _ = done.try_send(Err(FORWARD_UNAVAILABLE.to_owned()));
+            let _ = done.try_send(Err(forward_unavailable()));
         }
         // The window offers none of these for a personal account.
-        Command::SetAvailability(_) => emit(events, Event::StatusFailed("Status")),
-        Command::SetStatusNote(_) => emit(events, Event::StatusFailed("Status message")),
+        Command::SetAvailability(_) => emit(events, Event::StatusFailed(gettext_noop("Status"))),
+        Command::SetStatusNote(_) => {
+            emit(events, Event::StatusFailed(gettext_noop("Status message")))
+        }
         Command::LoadAutomaticReplies { done } => {
-            let _ = done.try_send(Err(super::AUTOMATIC_REPLIES_LOAD_FAILED.to_owned()));
+            let _ = done.try_send(Err(super::automatic_replies_load_failed()));
         }
         Command::SetAutomaticReplies { done, .. } => {
-            let _ = done.try_send(Err(super::AUTOMATIC_REPLIES_SAVE_FAILED.to_owned()));
+            let _ = done.try_send(Err(super::automatic_replies_save_failed()));
         }
         Command::OpenThread { .. }
         | Command::LoadOlder { .. }
@@ -565,11 +599,7 @@ fn with_my_reaction(
 /// Rusty Teams' `deliver_personal`.
 fn my_display_name(store: &Store) -> String {
     let name = super::personal_sync::my_display_name(store);
-    if name.is_empty() {
-        "Me".to_owned()
-    } else {
-        name
-    }
+    if name.is_empty() { gettext("Me") } else { name }
 }
 
 /// Sends through the page-fetch session, as Rusty Teams' `deliver_personal`: a chat message or a

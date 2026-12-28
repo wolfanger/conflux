@@ -5,6 +5,7 @@
 //! The home tenant keeps `cache.sqlite3`; a guest tenant gets `cache-<tenant id>.sqlite3` beside
 //! it, so each organization has its own cache. `orgs.json` names the open one for the next start.
 
+use crate::i18n::{gettext, tr};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -13,13 +14,19 @@ use serde::{Deserialize, Serialize};
 pub const ORGS_FILE: &str = "orgs.json";
 pub const HOME_DATABASE: &str = "cache.sqlite3";
 /// Rusty Teams' `status_menu.org_sign_in`, the tooltip of the warning sign.
-pub const SIGN_IN_PROBLEM: &str =
-    "There was a problem with this organization. Switch to learn more.";
+pub fn sign_in_problem() -> String {
+    gettext("There was a problem with this organization. Switch to learn more.")
+}
+
 /// The tooltip of the muted sign on an org whose live updates the proxy in front of the browser
 /// blocks, after Rusty Teams' `status_menu.org_live_blocked`. Conflux counts other orgs' new
 /// messages rather than notifying, so it names the count.
-pub const LIVE_BLOCKED: &str = "New messages from this organization are not counted. Your \
-     organization's network blocks them. Switch to see new messages.";
+pub fn live_blocked() -> String {
+    gettext(
+        "New messages from this organization are not counted. Your \
+         organization's network blocks them. Switch to see new messages.",
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Org {
@@ -134,7 +141,7 @@ fn is_tenant_id(id: &str) -> bool {
 /// How the menu names an org: "Name (Guest)" for a guest org, as Teams does.
 pub fn label(org: &Org) -> String {
     if org.guest && !org.member {
-        format!("{} (Guest)", org.name)
+        tr!("{name} (Guest)", name = org.name)
     } else {
         org.name.clone()
     }
@@ -144,7 +151,7 @@ pub fn label(org: &Org) -> String {
 pub fn back_to_home(orgs: &Orgs) -> Option<(String, String)> {
     orgs.active_guest()?;
     let home = orgs.list.iter().find(|org| !org.guest)?;
-    Some((home.id.clone(), format!("Back to {}", home.name)))
+    Some((home.id.clone(), tr!("Back to {name}", name = home.name)))
 }
 
 /// What the window learned about the orgs that are not open since it opened.

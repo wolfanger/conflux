@@ -11,6 +11,7 @@ use gtk::{gio, glib};
 use crate::account::{self, TeamsContext};
 use crate::backend::{self, Backend};
 use crate::badge::LauncherBadge;
+use crate::i18n::{gettext, tr};
 use crate::orgs::{self, Orgs};
 use crate::settings::Settings;
 use crate::tray::{self, Tray};
@@ -104,29 +105,44 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
 fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
     let menu = gio::Menu::new();
     let list = gio::Menu::new();
-    list.append(Some("_Mark All as Read"), Some("win.mark-all-read"));
+    list.append(
+        Some(gettext("_Mark All as Read").as_str()),
+        Some("win.mark-all-read"),
+    );
     menu.append_section(None, &list);
     let calls = context.capabilities().calls;
     if demo && calls {
         let scenes = gio::Menu::new();
         scenes.append(
-            Some("Simulate Incoming Call"),
+            Some(&gettext("Simulate Incoming Call")),
             Some("app.demo-incoming-call"),
         );
-        menu.append_section(Some("Demo"), &scenes);
+        menu.append_section(Some(&gettext("Demo")), &scenes);
     }
     if calls {
         let meetings = gio::Menu::new();
-        meetings.append(Some("_Join With a Meeting ID…"), Some("win.join-by-id"));
+        meetings.append(
+            Some(gettext("_Join With a Meeting ID…").as_str()),
+            Some("win.join-by-id"),
+        );
         menu.append_section(None, &meetings);
     }
     let main = gio::Menu::new();
-    main.append(Some("_Preferences"), Some("app.preferences"));
-    main.append(Some("_Keyboard Shortcuts"), Some("win.show-help-overlay"));
-    main.append(Some(&format!("_About {APP_NAME}")), Some("app.about"));
+    main.append(
+        Some(gettext("_Preferences").as_str()),
+        Some("app.preferences"),
+    );
+    main.append(
+        Some(gettext("_Keyboard Shortcuts").as_str()),
+        Some("win.show-help-overlay"),
+    );
+    main.append(
+        Some(&tr!("_About {app}", app = APP_NAME)),
+        Some("app.about"),
+    );
     menu.append_section(None, &main);
     let quit = gio::Menu::new();
-    quit.append(Some("_Quit"), Some("app.quit"));
+    quit.append(Some(gettext("_Quit").as_str()), Some("app.quit"));
     menu.append_section(None, &quit);
     menu
 }
@@ -367,7 +383,7 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         return;
     }
     if let Some(refusal) = busy_with_call(&window) {
-        window.toast(refusal);
+        window.toast(&refusal);
         return;
     }
     let mut next = current.clone();
@@ -377,9 +393,9 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         && let Err(error) = next.save(&orgs::path())
     {
         log::warn!("{} not saved: {error}", orgs::ORGS_FILE);
-        window.toast(&format!(
-            "Something went wrong: {} not saved",
-            orgs::ORGS_FILE
+        window.toast(&tr!(
+            "Something went wrong: {file} not saved",
+            file = orgs::ORGS_FILE,
         ));
         return;
     }
@@ -393,8 +409,8 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         let refusal = busy_with_call(&window);
         let switched = match (backend, refusal) {
             (Some(backend), None) => backend.switch(&next).map_err(|error| error.to_string()),
-            (None, _) => Err("no backend".to_owned()),
-            (_, Some(refusal)) => Err(refusal.to_owned()),
+            (None, _) => Err(gettext("no backend")),
+            (_, Some(refusal)) => Err(refusal),
         };
         let (switched, events) = match switched {
             Ok(switched) => switched,
@@ -405,7 +421,7 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
                 }
                 state.switching.set(false);
                 window.hide_switching();
-                window.toast(&format!("Could not switch: {error}"));
+                window.toast(&tr!("Could not switch: {error}", error = error));
                 return;
             }
         };
@@ -472,7 +488,7 @@ fn switch_to_personal(state: &Rc<State>) {
     // Kept only once the personal sign-in works; until then the next start is work again.
     state.personal_trial.set(true);
     state.switching.set(true);
-    window.show_switching("your personal account");
+    window.show_switching(&gettext("your personal account"));
     // What the work backend still sends is dropped.
     let generation = state.generation.get() + 1;
     state.generation.set(generation);
@@ -522,7 +538,7 @@ fn switch_account(app: &adw::Application, state: &Rc<State>) {
     };
     let calls = window.calls();
     if calls.in_call() || calls.latest_ring().is_some() {
-        window.toast("Leave the call to switch accounts");
+        window.toast(&gettext("Leave the call to switch accounts"));
         return;
     }
     account::clear();
@@ -531,7 +547,7 @@ fn switch_account(app: &adw::Application, state: &Rc<State>) {
     state.generation.set(state.generation.get() + 1);
     state.open_guest.borrow_mut().take();
     state.drafts.borrow_mut().clear();
-    window.show_switching("another account");
+    window.show_switching(&gettext("another account"));
     let backend = state.backend.borrow_mut().take();
     let (app, state) = (app.clone(), state.clone());
     glib::spawn_future_local(async move {
@@ -548,12 +564,14 @@ fn switch_account(app: &adw::Application, state: &Rc<State>) {
 
 /// Rusty Teams restarts for a switch, which would end a call; a ringing call would lose its
 /// window here.
-fn busy_with_call(window: &Window) -> Option<&'static str> {
+fn busy_with_call(window: &Window) -> Option<String> {
     let calls = window.calls();
     if calls.in_call() {
-        Some("Leave the call to switch organizations")
+        Some(gettext("Leave the call to switch organizations"))
     } else if calls.latest_ring().is_some() {
-        Some("Answer or decline the call to switch organizations")
+        Some(gettext(
+            "Answer or decline the call to switch organizations",
+        ))
     } else {
         None
     }
@@ -563,9 +581,10 @@ fn busy_with_call(window: &Window) -> Option<&'static str> {
 fn fatal(app: &adw::Application, detail: &str) {
     let page = adw::StatusPage::builder()
         .icon_name("dialog-error-symbolic")
-        .title("Could Not Start")
-        .description(format!(
-            "The message cache could not be opened.\n\n{detail}"
+        .title(gettext("Could Not Start"))
+        .description(tr!(
+            "The message cache could not be opened.\n\n{detail}",
+            detail = detail,
         ))
         .build();
     let view = adw::ToolbarView::new();
@@ -596,10 +615,13 @@ fn quit(app: &adw::Application, state: &State, parent: Option<gtk::Window>) {
         return;
     };
     let dialog = adw::AlertDialog::new(
-        Some(&format!("Quit {APP_NAME}?")),
-        Some("You are still in a call. Quitting hangs up."),
+        Some(&tr!("Quit {app}?", app = APP_NAME)),
+        Some(&gettext("You are still in a call. Quitting hangs up.")),
     );
-    dialog.add_responses(&[("cancel", "Cancel"), ("quit", "Hang Up and Quit")]);
+    dialog.add_responses(&[
+        ("cancel", &gettext("Cancel")),
+        ("quit", &gettext("Hang Up and Quit")),
+    ]);
     dialog.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
     dialog.set_close_response("cancel");
     let app = app.clone();
@@ -847,17 +869,25 @@ fn show_about(state: &State) {
         .developers(["wolfanger https://github.com/wolfanger"])
         .website("https://github.com/wolfanger/conflux")
         .issue_url("https://github.com/wolfanger/conflux/issues")
-        .copyright("© 2026 wolfanger and Conflux contributors")
-        .comments(
+        .copyright(gettext("© 2026 wolfanger and Conflux contributors"))
+        .comments(gettext(
             "An unofficial Microsoft Teams client.\n\nConflux is an independent community project and is not affiliated with, endorsed by, or sponsored by Microsoft. Microsoft Teams is a trademark of the Microsoft group of companies.",
-        )
+        ))
         .license_type(gtk::License::MitX11)
         .build();
+    // Translators: your name (and email), one translator per line; the About dialog lists them.
+    let translators = gettext("translator-credits");
+    if translators != "translator-credits" {
+        about.set_translator_credits(&translators);
+    }
     about.add_credit_section(
-        Some("Based on"),
+        Some(&gettext("Based on")),
         &[&format!(
-            "{} by Daniel Däschle and contributors https://github.com/danieldaeschle/rusty-teams",
-            crate::BASED_ON
+            "{} https://github.com/danieldaeschle/rusty-teams",
+            tr!(
+                "{project} by Daniel Däschle and contributors",
+                project = crate::BASED_ON,
+            )
         )],
     );
     about.present(parent(state).as_ref());

@@ -11,6 +11,7 @@ use gtk::glib;
 
 use super::CalendarUi;
 use crate::calendar::{self, Invitee};
+use crate::i18n::gettext;
 use crate::ui::new_chat::{self, Pick};
 
 struct Form {
@@ -34,16 +35,16 @@ struct Form {
 pub fn show(ui: &Rc<CalendarUi>, parent: &adw::Dialog, event: &CalendarEvent, series: bool) {
     let dialog = adw::Dialog::builder()
         .title(if series {
-            calendar::FORWARD_SERIES_TITLE
+            calendar::forward_series_title()
         } else {
-            calendar::FORWARD_TITLE
+            calendar::forward_title()
         })
         .content_width(420)
         .content_height(520)
         .build();
-    let cancel = gtk::Button::with_label("Cancel");
+    let cancel = gtk::Button::with_label(&gettext("Cancel"));
     let forward = gtk::Button::builder()
-        .label("Forward")
+        .label(gettext("Forward"))
         .css_classes(["suggested-action"])
         .build();
     let header = adw::HeaderBar::builder()
@@ -63,8 +64,12 @@ pub fn show(ui: &Rc<CalendarUi>, parent: &adw::Dialog, event: &CalendarEvent, se
             .build(),
     );
     page.add(&summary);
-    let people = adw::PreferencesGroup::builder().title("People").build();
-    let entry = adw::EntryRow::builder().title("Add People").build();
+    let people = adw::PreferencesGroup::builder()
+        .title(gettext("People"))
+        .build();
+    let entry = adw::EntryRow::builder()
+        .title(gettext("Add People"))
+        .build();
     let entries = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .css_classes(["boxed-list"])
@@ -77,7 +82,7 @@ pub fn show(ui: &Rc<CalendarUi>, parent: &adw::Dialog, event: &CalendarEvent, se
         .margin_top(6)
         .visible(false)
         .build();
-    suggestions.update_property(&[gtk::accessible::Property::Label("Suggestions")]);
+    suggestions.update_property(&[gtk::accessible::Property::Label(&gettext("Suggestions"))]);
     people.add(&suggestions);
     let picked_list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
@@ -85,12 +90,12 @@ pub fn show(ui: &Rc<CalendarUi>, parent: &adw::Dialog, event: &CalendarEvent, se
         .margin_top(12)
         .visible(false)
         .build();
-    picked_list.update_property(&[gtk::accessible::Property::Label("Forward To")]);
+    picked_list.update_property(&[gtk::accessible::Property::Label(&gettext("Forward To"))]);
     people.add(&picked_list);
     page.add(&people);
     let notes = adw::PreferencesGroup::new();
     let note = adw::EntryRow::builder()
-        .title(calendar::FORWARD_NOTE)
+        .title(calendar::forward_note())
         .build();
     notes.add(&note);
     let error = gtk::Label::builder()
@@ -264,7 +269,7 @@ impl Form {
             );
             let remove = gtk::Button::builder()
                 .icon_name("list-remove-symbolic")
-                .tooltip_text("Remove")
+                .tooltip_text(gettext("Remove"))
                 .valign(gtk::Align::Center)
                 .css_classes(["flat"])
                 .build();
@@ -295,7 +300,7 @@ impl Form {
             })
             .collect();
         if people.is_empty() {
-            self.fail(calendar::FORWARD_NO_PEOPLE);
+            self.fail(&calendar::forward_no_people());
             return;
         }
         let Some(ui) = self.ui.upgrade() else {
@@ -314,10 +319,10 @@ impl Form {
             match outcome {
                 Ok(()) => {
                     form.dialog.close();
-                    ui.notice(if form.series {
-                        "Series forwarded"
+                    ui.notice(&if form.series {
+                        gettext("Series forwarded")
                     } else {
-                        "Meeting forwarded"
+                        gettext("Meeting forwarded")
                     });
                 }
                 Err(message) => {

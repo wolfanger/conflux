@@ -11,9 +11,12 @@ use chatsvc::{Attendance, Occurrence, Recap, RecordingDetails, TranscriptFormat,
 use chrono::Utc;
 
 use super::{Backend, DownloadEvent, Engine};
+use crate::i18n::gettext;
 use crate::recap::{RecordingsKey, demo};
 
-const FAILED: &str = "The request did not finish";
+fn failed() -> String {
+    gettext("The request did not finish")
+}
 
 /// The files Recap downloads are writing, in every Recap dialog: a second download to one of
 /// them fails instead of writing into it, and the first one's cleanup cannot remove the
@@ -50,7 +53,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err(FAILED.to_owned()))
+        .unwrap_or_else(|| Err(failed()))
     }
 
     /// A recording's details and its transcript (empty when it has none).
@@ -73,7 +76,7 @@ impl Backend {
             Ok((details, transcript))
         })
         .await
-        .unwrap_or_else(|| Err(FAILED.to_owned()))
+        .unwrap_or_else(|| Err(failed()))
     }
 
     /// Who attended the chat's meeting, or that the organization turned the reports off.
@@ -94,7 +97,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err(FAILED.to_owned()))
+        .unwrap_or_else(|| Err(failed()))
     }
 
     /// Deletes the recording for everyone (the organizer's).
@@ -111,7 +114,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err(FAILED.to_owned()))
+        .unwrap_or_else(|| Err(failed()))
     }
 
     /// Saves the recording or its transcript to `target`, with the recording's progress.
@@ -140,7 +143,7 @@ impl Backend {
         {
             let mut saving = SAVING.lock().expect("recap saves");
             if saving.contains(&target) {
-                let in_use = "Another download is saving this file".to_owned();
+                let in_use = gettext("Another download is saving this file");
                 let _ = sender.try_send(DownloadEvent::Done(Err(in_use)));
                 return receiver;
             }

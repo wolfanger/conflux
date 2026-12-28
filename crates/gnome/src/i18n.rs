@@ -9,7 +9,7 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 
-pub use gettextrs::{gettext, ngettext, pgettext};
+pub use gettextrs::{ngettext, pgettext};
 
 /// The gettext domain: `<prefix>/share/locale/<lang>/LC_MESSAGES/conflux.mo`.
 const DOMAIN: &str = crate::PROJECT;
@@ -45,6 +45,16 @@ fn locale_dir() -> Option<PathBuf> {
         return None;
     }
     Some(bin.parent()?.join("share").join("locale"))
+}
+
+/// The translation of `text`. An empty text stays empty: gettext would return the catalog's
+/// header for it, and texts marked with `gettext_noop` (a status without words) can be empty.
+pub fn gettext<T: Into<String>>(text: T) -> String {
+    let text = text.into();
+    if text.is_empty() {
+        return text;
+    }
+    gettextrs::gettext(text)
 }
 
 /// Marks a text in a `const` for extraction; translate it with `gettext` where it is shown.
@@ -130,6 +140,11 @@ mod tests {
     #[test]
     fn unknown_placeholders_and_braces_stay() {
         assert_eq!(fill("{x} {a} {", &[("a", &1)]), "{x} 1 {");
+    }
+
+    #[test]
+    fn an_empty_text_stays_empty() {
+        assert_eq!(gettext(""), "");
     }
 
     #[test]

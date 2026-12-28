@@ -3,6 +3,7 @@
 //! one, until they stop or their message arrives. Your own signal goes out at most every
 //! 20 seconds. Texts from its `typing.*` locale keys.
 
+use crate::i18n::{gettext, tr, trn};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,6 @@ use chrono::{DateTime, Utc};
 
 pub const SEND_INTERVAL: Duration = Duration::from_secs(20);
 pub const REMOTE_TIMEOUT: Duration = Duration::from_secs(22);
-const UNKNOWN_NAME: &str = "Someone";
 
 #[derive(Debug, Clone)]
 struct Typer {
@@ -94,7 +94,7 @@ impl Typing {
             .into_iter()
             .flatten()
             .map(|typer| match typer.name.trim() {
-                "" => UNKNOWN_NAME.to_owned(),
+                "" => gettext("Someone"),
                 name => name.to_owned(),
             })
             .collect()
@@ -122,8 +122,13 @@ impl Typing {
 pub fn label(names: &[String]) -> Option<String> {
     match names {
         [] => None,
-        [only] => Some(format!("{only} is typing…")),
-        many => Some(format!("{} people are typing…", many.len())),
+        [only] => Some(tr!("{name} is typing…", name = only)),
+        many => Some(trn!(
+            "{count} person is typing…",
+            "{count} people are typing…",
+            many.len(),
+            count = many.len(),
+        )),
     }
 }
 

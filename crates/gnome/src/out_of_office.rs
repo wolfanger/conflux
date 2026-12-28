@@ -9,6 +9,7 @@
 //! (the properties, `disabled`, `alwaysEnabled`, `scheduled`, `none`, `contactsOnly`, `all`,
 //! times as `dateTimeTimeZone`, each read in its own `timeZone`).
 
+use crate::i18n::{gettext, gettext_noop};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use serde_json::{Value, json};
 
@@ -20,13 +21,15 @@ const UTC: &str = "UTC";
 const DEFAULT_STEP_MINUTES: i64 = 30;
 const DEFAULT_LENGTH: Duration = Duration::days(1);
 
-pub const END_BEFORE_START: &str = "The end must be after the start.";
-pub const START_MISSING: &str = "That start time does not exist.";
-pub const END_MISSING: &str = "That end time does not exist.";
-pub const END_PASSED: &str = "The end must be in the future.";
+/// Why a form cannot be saved, in English: the dialog translates them where it shows them.
+pub const END_BEFORE_START: &str = gettext_noop("The end must be after the start.");
+pub const START_MISSING: &str = gettext_noop("That start time does not exist.");
+pub const END_MISSING: &str = gettext_noop("That end time does not exist.");
+pub const END_PASSED: &str = gettext_noop("The end must be in the future.");
 /// Teams needs a reply to turn automatic replies on (Microsoft support: "a message is required").
-pub const MESSAGE_MISSING: &str = "Add a reply to turn on automatic replies.";
-pub const EXTERNAL_MISSING: &str = "Add a reply for people outside your organization.";
+pub const MESSAGE_MISSING: &str = gettext_noop("Add a reply to turn on automatic replies.");
+pub const EXTERNAL_MISSING: &str =
+    gettext_noop("Add a reply for people outside your organization.");
 
 /// Who outside your organization gets the external reply, in Teams' order and words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -39,10 +42,10 @@ pub enum Audience {
 impl Audience {
     pub const ALL: [Audience; 2] = [Audience::ContactsOnly, Audience::All];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Audience::ContactsOnly => "Only My Contacts",
-            Audience::All => "All External Senders",
+            Audience::ContactsOnly => gettext("Only My Contacts"),
+            Audience::All => gettext("All External Senders"),
         }
     }
 

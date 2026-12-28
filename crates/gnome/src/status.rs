@@ -3,6 +3,7 @@
 //! `crates/app-state/src/own_status.rs`), which follow Teams. The status lives in the Teams
 //! account, so it is the same in every Teams client.
 
+use crate::i18n::{gettext, gettext_noop, tr};
 use chatsvc::{ForcedAvailability, ForcedKind, PresenceStatus, StatusNote};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
 use teams_core::{Activity, Availability, Presence};
@@ -65,11 +66,13 @@ pub fn shown_for(kind: ForcedKind) -> Shown {
     }
 }
 
+/// The labels here are English, marked for translation: `gettext` them where they are shown.
+///
 /// The label in the list of choices.
 pub fn choice_label(kind: ForcedKind) -> &'static str {
     match kind {
-        ForcedKind::Away => "Appear away",
-        ForcedKind::Offline => "Appear offline",
+        ForcedKind::Away => gettext_noop("Appear away"),
+        ForcedKind::Offline => gettext_noop("Appear offline"),
         other => state_label(other),
     }
 }
@@ -77,12 +80,12 @@ pub fn choice_label(kind: ForcedKind) -> &'static str {
 /// The label of a status once it is set.
 pub fn state_label(kind: ForcedKind) -> &'static str {
     match kind {
-        ForcedKind::Available => "Available",
-        ForcedKind::Busy => "Busy",
-        ForcedKind::DoNotDisturb => "Do not disturb",
-        ForcedKind::BeRightBack => "Be right back",
-        ForcedKind::Away => "Away",
-        ForcedKind::Offline => "Offline",
+        ForcedKind::Available => gettext_noop("Available"),
+        ForcedKind::Busy => gettext_noop("Busy"),
+        ForcedKind::DoNotDisturb => gettext_noop("Do not disturb"),
+        ForcedKind::BeRightBack => gettext_noop("Be right back"),
+        ForcedKind::Away => gettext_noop("Away"),
+        ForcedKind::Offline => gettext_noop("Offline"),
     }
 }
 
@@ -111,12 +114,12 @@ impl Seen {
 impl Shown {
     pub fn label(self) -> &'static str {
         match self {
-            Shown::Available => "Available",
-            Shown::Busy => "Busy",
-            Shown::DoNotDisturb => "Do not disturb",
-            Shown::Away => "Away",
-            Shown::OutOfOffice => "Out of office",
-            Shown::Offline => "Offline",
+            Shown::Available => gettext_noop("Available"),
+            Shown::Busy => gettext_noop("Busy"),
+            Shown::DoNotDisturb => gettext_noop("Do not disturb"),
+            Shown::Away => gettext_noop("Away"),
+            Shown::OutOfOffice => gettext_noop("Out of office"),
+            Shown::Offline => gettext_noop("Offline"),
             Shown::Unknown => "",
         }
     }
@@ -158,10 +161,10 @@ pub fn shown_of(presence: &Presence) -> Shown {
 
 fn activity_label(activity: Activity) -> &'static str {
     match activity {
-        Activity::InACall => "In a call",
-        Activity::InAConferenceCall | Activity::InAMeeting => "In a meeting",
-        Activity::Presenting => "Presenting",
-        Activity::OutOfOffice => "Out of office",
+        Activity::InACall => gettext_noop("In a call"),
+        Activity::InAConferenceCall | Activity::InAMeeting => gettext_noop("In a meeting"),
+        Activity::Presenting => gettext_noop("Presenting"),
+        Activity::OutOfOffice => gettext_noop("Out of office"),
     }
 }
 
@@ -201,7 +204,7 @@ where
 {
     if let Some(forced) = status.forced {
         return Summary {
-            label: state_label(forced.kind).to_owned(),
+            label: gettext(state_label(forced.kind)),
             shown: shown_for(forced.kind),
             until: forced.expires_at.map(|at| until_label(at, now)),
         };
@@ -220,20 +223,22 @@ where
         }
     };
     let label = match (activity, shown) {
-        (Some(Activity::InACall), _) => "In a call",
-        (Some(Activity::InAConferenceCall | Activity::InAMeeting), _) => "In a meeting",
-        (Some(Activity::Presenting), _) => "Presenting",
-        (_, Shown::OutOfOffice) => "Out of office",
-        (_, Shown::Available) => "Available",
-        (_, Shown::Busy) => "Busy",
-        (_, Shown::DoNotDisturb) => "Do not disturb",
-        (_, Shown::Away) if status.availability == "BeRightBack" => "Be right back",
-        (_, Shown::Away) => "Away",
-        (_, Shown::Offline) => "Offline",
-        (_, Shown::Unknown) => "Set status",
+        (Some(Activity::InACall), _) => gettext_noop("In a call"),
+        (Some(Activity::InAConferenceCall | Activity::InAMeeting), _) => {
+            gettext_noop("In a meeting")
+        }
+        (Some(Activity::Presenting), _) => gettext_noop("Presenting"),
+        (_, Shown::OutOfOffice) => gettext_noop("Out of office"),
+        (_, Shown::Available) => gettext_noop("Available"),
+        (_, Shown::Busy) => gettext_noop("Busy"),
+        (_, Shown::DoNotDisturb) => gettext_noop("Do not disturb"),
+        (_, Shown::Away) if status.availability == "BeRightBack" => gettext_noop("Be right back"),
+        (_, Shown::Away) => gettext_noop("Away"),
+        (_, Shown::Offline) => gettext_noop("Offline"),
+        (_, Shown::Unknown) => gettext_noop("Set status"),
     };
     Summary {
-        label: label.to_owned(),
+        label: gettext(label),
         shown,
         until: None,
     }
@@ -247,9 +252,13 @@ where
     let local = expires_at.with_timezone(&now.timezone());
     let clock = local.format("%H:%M").to_string();
     if local.date_naive() == now.date_naive() {
-        format!("until {clock}")
+        tr!("until {clock}", clock = clock)
     } else {
-        format!("until {} {clock}", local.format("%a"))
+        tr!(
+            "until {day} {clock}",
+            day = local.format("%a"),
+            clock = clock,
+        )
     }
 }
 
@@ -274,11 +283,11 @@ impl StatusDuration {
 
     pub fn label(self) -> &'static str {
         match self {
-            StatusDuration::HalfHour => "30 minutes",
-            StatusDuration::OneHour => "1 hour",
-            StatusDuration::TwoHours => "2 hours",
-            StatusDuration::Today => "Today",
-            StatusDuration::ThisWeek => "This week",
+            StatusDuration::HalfHour => gettext_noop("30 minutes"),
+            StatusDuration::OneHour => gettext_noop("1 hour"),
+            StatusDuration::TwoHours => gettext_noop("2 hours"),
+            StatusDuration::Today => gettext_noop("Today"),
+            StatusDuration::ThisWeek => gettext_noop("This week"),
         }
     }
 
@@ -315,11 +324,11 @@ impl NoteDuration {
 
     pub fn label(self) -> &'static str {
         match self {
-            NoteDuration::Never => "Never",
-            NoteDuration::OneHour => "1 hour",
-            NoteDuration::FourHours => "4 hours",
-            NoteDuration::Today => "Today",
-            NoteDuration::ThisWeek => "This week",
+            NoteDuration::Never => gettext_noop("Never"),
+            NoteDuration::OneHour => gettext_noop("1 hour"),
+            NoteDuration::FourHours => gettext_noop("4 hours"),
+            NoteDuration::Today => gettext_noop("Today"),
+            NoteDuration::ThisWeek => gettext_noop("This week"),
         }
     }
 

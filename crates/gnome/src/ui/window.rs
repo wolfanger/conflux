@@ -15,6 +15,7 @@ use super::sidebar::Sidebar;
 use super::status::StatusMenu;
 use super::{Context, Ctx, Target};
 use crate::backend::{Backend, Command, Connection, Event, Incoming};
+use crate::i18n::{gettext, tr};
 use crate::orgs::{self, Marks, Orgs};
 use crate::settings::Settings;
 
@@ -87,7 +88,10 @@ struct RecapState {
 }
 
 /// Rusty Teams' `conversation.notice.message_not_found`.
-const MESSAGE_NOT_FOUND: &str = "Could not find the message";
+fn message_not_found() -> String {
+    gettext("Could not find the message")
+}
+
 /// How long a View Recap clicked during the listing waits for it before the recording opens in
 /// the browser.
 const RECAP_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
@@ -144,20 +148,20 @@ impl Window {
         let content_header = adw::HeaderBar::builder().title_widget(&title).build();
         let call_button = gtk::Button::builder()
             .icon_name("call-start-symbolic")
-            .tooltip_text("Audio Call (Alt+Shift+A)")
+            .tooltip_text(gettext("Audio Call (Alt+Shift+A)"))
             .action_name("win.audio-call")
             .visible(false)
             .build();
         let video_button = gtk::Button::builder()
             .icon_name("camera-web-symbolic")
-            .tooltip_text("Video Call (Alt+Shift+V)")
+            .tooltip_text(gettext("Video Call (Alt+Shift+V)"))
             .action_name("win.video-call")
             .visible(false)
             .build();
         // Teams offers Join in every meeting chat; a running meeting turns it green. A header
         // bar button like its neighbours, so the title keeps its room in a narrow window.
         let join_button = gtk::Button::builder()
-            .label("Join")
+            .label(gettext("Join"))
             .action_name("win.join-meeting")
             .valign(gtk::Align::Center)
             .css_classes(["suggested-action", "join-button"])
@@ -168,24 +172,24 @@ impl Window {
             .child(
                 &adw::ButtonContent::builder()
                     .icon_name("camera-web-symbolic")
-                    .label("Meet Now")
+                    .label(gettext("Meet Now"))
                     .can_shrink(true)
                     .build(),
             )
-            .tooltip_text("Start a Meeting in This Channel")
+            .tooltip_text(gettext("Start a Meeting in This Channel"))
             .action_name("win.channel-meet-now")
             .visible(false)
             .build();
         // Teams' "Shared" tab of a chat: its files and links.
         let shared_button = gtk::Button::builder()
             .icon_name("folder-documents-symbolic")
-            .tooltip_text("Shared Files and Links (Alt+Shift+S)")
+            .tooltip_text(gettext("Shared Files and Links (Alt+Shift+S)"))
             .action_name("win.shared")
             .build();
         // Teams' Recap tab of a meeting chat with a recording.
         let recap_button = gtk::Button::builder()
             .icon_name("folder-videos-symbolic")
-            .tooltip_text(crate::recap::TITLE)
+            .tooltip_text(crate::recap::title())
             .action_name("win.recap")
             .visible(false)
             .build();
@@ -213,11 +217,11 @@ impl Window {
         let banner = adw::Banner::new("");
         let empty = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
-            .title("No Conversation Selected")
+            .title(gettext("No Conversation Selected"))
             .description(if context.backend.capabilities().teams_and_channels {
-                "Pick a chat or a channel from the list"
+                gettext("Pick a chat or a channel from the list")
             } else {
-                "Pick a chat from the list"
+                gettext("Pick a chat from the list")
             })
             .build();
         let content_stack = gtk::Stack::builder()
@@ -240,7 +244,7 @@ impl Window {
         content_root.add_named(&content_view, Some("chat"));
         content_root.add_named(&calendar.content, Some("calendar"));
         let content_page = adw::NavigationPage::builder()
-            .title("Chat")
+            .title(gettext("Chat"))
             .tag("content")
             .child(&content_root)
             .build();
@@ -258,7 +262,7 @@ impl Window {
             .height_request(32)
             .build();
         let welcome_button = gtk::Button::builder()
-            .label("Show Sign-In Window")
+            .label(gettext("Show Sign-In Window"))
             .halign(gtk::Align::Center)
             .css_classes(["pill", "suggested-action"])
             .visible(false)
@@ -271,8 +275,8 @@ impl Window {
         welcome_box.append(&welcome_button);
         let welcome = adw::StatusPage::builder()
             .icon_name(crate::APP_ID)
-            .title(format!("Welcome to {}", crate::APP_NAME))
-            .description("Connecting to Microsoft Teams…")
+            .title(tr!("Welcome to {app}", app = crate::APP_NAME))
+            .description(gettext("Connecting to Microsoft Teams…"))
             .child(&welcome_box)
             .build();
         let welcome_view = adw::ToolbarView::new();
@@ -410,7 +414,7 @@ impl Window {
                 {
                     // Narrow, the page title is what the back button and screen readers name.
                     if let Some(page) = window.split.content() {
-                        page.set_title("Calendar");
+                        page.set_title(&gettext("Calendar"));
                     }
                     window.split.set_show_content(true);
                 }
@@ -697,7 +701,7 @@ impl Window {
             Event::NewChatFailed { body, error } => {
                 self.toasts.add_toast(
                     adw::Toast::builder()
-                        .title(format!("Chat not created: {error}"))
+                        .title(tr!("Chat not created: {error}", error = error))
                         .use_markup(false)
                         .timeout(6)
                         .build(),
@@ -739,7 +743,7 @@ impl Window {
                 }
                 self.toasts.add_toast(
                     adw::Toast::builder()
-                        .title(format!("Message not sent: {error}"))
+                        .title(tr!("Message not sent: {error}", error = error))
                         .use_markup(false)
                         .timeout(6)
                         .build(),
@@ -763,41 +767,52 @@ impl Window {
         }
         let connection = self.connection.borrow().clone();
         let (description, spinner, button) = match &connection {
-            Connection::Connecting => ("Connecting to Microsoft Teams…".to_owned(), true, false),
-            Connection::Online => ("Loading your chats…".to_owned(), true, false),
+            Connection::Connecting => (gettext("Connecting to Microsoft Teams…"), true, false),
+            Connection::Online => (gettext("Loading your chats…"), true, false),
             Connection::SignIn => (
                 if self.context.backend.context == crate::account::TeamsContext::Personal {
-                    "Sign in with your personal Microsoft account in the browser window that opened."
+                    gettext(
+                        "Sign in with your personal Microsoft account in the browser window that opened.",
+                    )
                 } else {
-                    "Sign in with your work or school account in the browser window that opened."
-                }
-                .to_owned(),
+                    gettext(
+                        "Sign in with your work or school account in the browser window that opened.",
+                    )
+                },
                 true,
                 true,
             ),
             Connection::NoBrowser(detail) => (
-                format!(
-                    "{} signs in to Teams through a browser that runs in the background. Install Chrome, Chromium, Edge, Brave, Vivaldi or Firefox, then start the app again.\n\n{detail}",
-                    crate::APP_NAME
+                tr!(
+                    "{app} signs in to Teams through a browser that runs in the background. Install Chrome, Chromium, Edge, Brave, Vivaldi or Firefox, then start the app again.\n\n{detail}",
+                    app = crate::APP_NAME,
+                    detail = detail,
                 ),
                 false,
                 false,
             ),
             Connection::SignInFailed(detail) => (
-                format!("The browser window for the Teams sign-in did not open.\n\n{detail}"),
+                tr!(
+                    "The browser window for the Teams sign-in did not open.\n\n{detail}",
+                    detail = detail,
+                ),
                 false,
                 true,
             ),
             Connection::UnsupportedAccount => (
                 // Shown while the app goes over to the personal path, or where it cannot (a guest
                 // organization is open): Switch Account in the account menu does it by hand.
-                "Work Teams does not take this personal Microsoft account. Sign in with a work or school account, or choose Switch Account in the account menu to use it as a personal account."
-                    .to_owned(),
+                gettext(
+                    "Work Teams does not take this personal Microsoft account. Sign in with a work or school account, or choose Switch Account in the account menu to use it as a personal account.",
+                ),
                 false,
                 true,
             ),
             Connection::Offline(detail) => (
-                format!("Could not reach Microsoft Teams. Trying again…\n\n{detail}"),
+                tr!(
+                    "Could not reach Microsoft Teams. Trying again…\n\n{detail}",
+                    detail = detail,
+                ),
                 true,
                 false,
             ),
@@ -811,7 +826,8 @@ impl Window {
                 self.welcome_button.set_visible(true);
             }
             None => {
-                self.welcome_button.set_label("Show Sign-In Window");
+                self.welcome_button
+                    .set_label(&gettext("Show Sign-In Window"));
                 self.welcome_button.set_visible(button);
             }
         }
@@ -873,7 +889,8 @@ impl Window {
 
     /// Progress while the window switches to `name`.
     pub fn show_switching(&self, name: &str) {
-        self.switching.set_title(&format!("Switching to {name}…"));
+        self.switching
+            .set_title(&tr!("Switching to {name}…", name = name));
         self.root_stack.set_visible_child_name("switching");
     }
 
@@ -891,22 +908,28 @@ impl Window {
                 return;
             }
             Connection::SignIn => (
-                "Sign in to Teams to keep receiving messages",
-                Some("Sign In"),
+                gettext("Sign in to Teams to keep receiving messages"),
+                Some(gettext("Sign In")),
             ),
             Connection::UnsupportedAccount => (
-                "Work Teams does not take personal Microsoft accounts",
-                Some("Sign In"),
+                gettext("Work Teams does not take personal Microsoft accounts"),
+                Some(gettext("Sign In")),
             ),
-            Connection::Offline(_) => ("Offline. Showing saved messages", None),
-            Connection::NoBrowser(_) => ("No browser for the Teams sign-in was found", None),
-            Connection::SignInFailed(_) => ("The sign-in window did not open", Some("Try Again")),
+            Connection::Offline(_) => (gettext("Offline. Showing saved messages"), None),
+            Connection::NoBrowser(_) => {
+                (gettext("No browser for the Teams sign-in was found"), None)
+            }
+            Connection::SignInFailed(_) => (
+                gettext("The sign-in window did not open"),
+                Some(gettext("Try Again")),
+            ),
         };
         // As Rusty Teams' banner: sign-in stays reachable; a guest org that cannot connect
         // also offers the way home, here where the banner has no other button.
         let home = orgs::back_to_home(&self.orgs.borrow()).map(|(_, label)| label);
-        self.banner.set_title(title);
-        self.banner.set_button_label(button.or(home.as_deref()));
+        self.banner.set_title(&title);
+        self.banner
+            .set_button_label(button.as_deref().or(home.as_deref()));
         self.banner.set_revealed(true);
     }
 
@@ -985,7 +1008,7 @@ impl Window {
             .backend
             .presences(std::slice::from_ref(&user_id));
         let label = presences.get(&user_id).map_or("", |seen| seen.label);
-        self.title.set_subtitle(label);
+        self.title.set_subtitle(&gettext(label));
     }
 
     /// Opens a conversation by id, e.g. from a notification.
@@ -998,10 +1021,10 @@ impl Window {
             .is_some_and(|target| target.id == conversation_id);
         let shown = opened && message_id.is_none_or(|id| self.conversation.reveal(id));
         if !shown {
-            self.toasts.add_toast(adw::Toast::new(if opened {
-                MESSAGE_NOT_FOUND
+            self.toasts.add_toast(adw::Toast::new(&if opened {
+                message_not_found()
             } else {
-                "Conversation not found"
+                gettext("Conversation not found")
             }));
         }
     }
@@ -1036,7 +1059,7 @@ impl Window {
             let shown = self.conversation.reveal(&message_id)
                 || fallback_id.is_some_and(|root| self.conversation.reveal(&root));
             if !shown {
-                self.toasts.add_toast(adw::Toast::new(MESSAGE_NOT_FOUND));
+                self.toasts.add_toast(adw::Toast::new(&message_not_found()));
             }
             return;
         };
@@ -1069,7 +1092,9 @@ impl Window {
                     .is_some_and(|pending| pending.since == since);
                 if expired {
                     window.pending_link.replace(None);
-                    window.toasts.add_toast(adw::Toast::new(MESSAGE_NOT_FOUND));
+                    window
+                        .toasts
+                        .add_toast(adw::Toast::new(&message_not_found()));
                 }
             }
         });
@@ -1122,7 +1147,9 @@ impl Window {
                         .is_some_and(|state| state.has_more);
                 if !older_left {
                     window.pending_link.replace(None);
-                    window.toasts.add_toast(adw::Toast::new(MESSAGE_NOT_FOUND));
+                    window
+                        .toasts
+                        .add_toast(adw::Toast::new(&message_not_found()));
                     return;
                 }
             }
@@ -1258,7 +1285,7 @@ impl Window {
     fn show_new_chat(&self) {
         self.sidebar.show_page("chat");
         self.content_root.set_visible_child_name("chat");
-        self.title.set_title("New Chat");
+        self.title.set_title(&gettext("New Chat"));
         self.title.set_subtitle("");
         self.call_action.set_enabled(false);
         self.video_action.set_enabled(false);
@@ -1740,12 +1767,12 @@ fn show_join(button: &gtk::Button, visible: bool, running: bool) {
         button.set_child(Some(
             &adw::ButtonContent::builder()
                 .icon_name("call-start-symbolic")
-                .label("Join")
+                .label(gettext("Join"))
                 .build(),
         ));
         button.add_css_class("running");
     } else {
-        button.set_label("Join");
+        button.set_label(&gettext("Join"));
         button.remove_css_class("running");
     }
 }

@@ -5,11 +5,17 @@
 
 use session::{GRAPH, Method, Scope};
 
+use crate::i18n::gettext;
 use crate::out_of_office::{self, AutomaticReplies};
 
 const SCOPE: &str = "MailboxSettings.ReadWrite";
-pub const LOAD_FAILED: &str = "Automatic replies could not be read";
-pub const SAVE_FAILED: &str = "Automatic replies were not saved";
+pub fn load_failed() -> String {
+    gettext("Automatic replies could not be read")
+}
+
+pub fn save_failed() -> String {
+    gettext("Automatic replies were not saved")
+}
 
 fn url(select: bool) -> String {
     let url = format!("{GRAPH}/v1.0/me/mailboxSettings");
@@ -27,11 +33,11 @@ pub(super) async fn load(graph: &graph::Graph) -> Result<AutomaticReplies, Strin
         .await
         .map_err(|error| {
             log::warn!("automatic replies not read: {error}");
-            LOAD_FAILED.to_owned()
+            load_failed()
         })?;
     out_of_office::parse(&answer.body, chrono::Utc::now()).ok_or_else(|| {
         log::warn!("automatic replies missing in the mailbox settings");
-        LOAD_FAILED.to_owned()
+        load_failed()
     })
 }
 
@@ -53,6 +59,6 @@ pub(super) async fn save(graph: &graph::Graph, replies: &AutomaticReplies) -> Re
         .map(|_| ())
         .map_err(|error| {
             log::warn!("automatic replies not saved: {error}");
-            SAVE_FAILED.to_owned()
+            save_failed()
         })
 }

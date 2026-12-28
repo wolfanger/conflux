@@ -12,6 +12,7 @@ use gtk::glib;
 
 use super::CalendarUi;
 use crate::calendar::{self, FormValues, Invitee};
+use crate::i18n::gettext;
 
 const SHOW_AS: [ShowAs; 5] = ShowAs::ALL;
 
@@ -30,13 +31,13 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         |time: NaiveTime| times.iter().position(|choice| *choice == time).unwrap_or(0) as u32;
 
     let dialog = adw::Dialog::builder()
-        .title("New Meeting")
+        .title(gettext("New Meeting"))
         .content_width(480)
         .content_height(640)
         .build();
-    let cancel = gtk::Button::builder().label("Cancel").build();
+    let cancel = gtk::Button::builder().label(gettext("Cancel")).build();
     let send = gtk::Button::builder()
-        .label("Save")
+        .label(gettext("Save"))
         .css_classes(["suggested-action"])
         .sensitive(false)
         .build();
@@ -57,16 +58,20 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     dialog.set_child(Some(&view));
 
     let main = adw::PreferencesGroup::builder()
-        .description("Teams meeting link is added")
+        .description(gettext("Teams meeting link is added"))
         .build();
-    let title = adw::EntryRow::builder().title("Add a Title").build();
+    let title = adw::EntryRow::builder()
+        .title(gettext("Add a Title"))
+        .build();
     main.add(&title);
     page.add(&main);
 
     // People: suggestions from your chats as you type; an address is taken as it is.
-    let people_group = adw::PreferencesGroup::builder().title("People").build();
+    let people_group = adw::PreferencesGroup::builder()
+        .title(gettext("People"))
+        .build();
     let people_entry = adw::EntryRow::builder()
-        .title("Invite People")
+        .title(gettext("Invite People"))
         .show_apply_button(true)
         .build();
     people_group.add(&people_entry);
@@ -108,7 +113,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .valign(gtk::Align::Center)
         .popover(&gtk::Popover::builder().child(&picker).build())
         .build();
-    let date_row = adw::ActionRow::builder().title("Date").build();
+    let date_row = adw::ActionRow::builder().title(gettext("Date")).build();
     date_row.add_suffix(&date_button);
     when.add(&date_row);
     let labels: Vec<String> = times
@@ -117,29 +122,34 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .collect();
     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     let start_row = adw::ComboRow::builder()
-        .title("Start")
+        .title(gettext("Start"))
         .model(&gtk::StringList::new(&label_refs))
         .selected(position(start.time()))
         .build();
     let end_model = gtk::StringList::new(&[]);
     let end_row = adw::ComboRow::builder()
-        .title("End")
+        .title(gettext("End"))
         .model(&end_model)
         .build();
     when.add(&start_row);
     when.add(&end_row);
-    let repeat_labels: Vec<&str> = Repeat::ALL.iter().map(|repeat| repeat.label()).collect();
+    let repeat_labels: Vec<String> = Repeat::ALL
+        .iter()
+        .map(|repeat| calendar::repeat_label(*repeat))
+        .collect();
+    let repeat_labels: Vec<&str> = repeat_labels.iter().map(String::as_str).collect();
     let repeat_row = adw::ComboRow::builder()
-        .title("Repeat")
+        .title(gettext("Repeat"))
         .model(&gtk::StringList::new(&repeat_labels))
         .build();
     when.add(&repeat_row);
-    let show_as_labels: Vec<&str> = SHOW_AS
+    let show_as_labels: Vec<String> = SHOW_AS
         .iter()
         .map(|show_as| calendar::show_as_label(*show_as))
         .collect();
+    let show_as_labels: Vec<&str> = show_as_labels.iter().map(String::as_str).collect();
     let show_as_row = adw::ComboRow::builder()
-        .title("Show as")
+        .title(gettext("Show as"))
         .model(&gtk::StringList::new(&show_as_labels))
         .selected(
             SHOW_AS
@@ -151,7 +161,9 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     when.add(&show_as_row);
     page.add(&when);
 
-    let details_group = adw::PreferencesGroup::builder().title("Details").build();
+    let details_group = adw::PreferencesGroup::builder()
+        .title(gettext("Details"))
+        .build();
     let details = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .top_margin(8)
@@ -257,7 +269,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
                 row.add_prefix(&adw::Avatar::new(28, Some(&person.name), true));
                 let remove = gtk::Button::builder()
                     .icon_name("list-remove-symbolic")
-                    .tooltip_text("Remove")
+                    .tooltip_text(gettext("Remove"))
                     .valign(gtk::Align::Center)
                     .css_classes(["flat"])
                     .build();
@@ -274,10 +286,10 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             }
             invited_list.set_visible(!invited.borrow().is_empty());
             // Teams sends an invitation when there are people, else it saves the event.
-            send.set_label(if invited.borrow().is_empty() {
-                "Save"
+            send.set_label(&if invited.borrow().is_empty() {
+                gettext("Save")
             } else {
-                "Send"
+                gettext("Send")
             });
             send.set_sensitive(!title.text().trim().is_empty());
         });

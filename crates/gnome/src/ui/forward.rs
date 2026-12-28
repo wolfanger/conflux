@@ -15,6 +15,7 @@ use super::sidebar::Place;
 use super::{Ctx, Target};
 use crate::backend::Command;
 use crate::format;
+use crate::i18n::{gettext, tr, trn};
 
 /// Chats and channels the search lists at most.
 const MAX_RESULTS: usize = 8;
@@ -22,52 +23,96 @@ const MAX_RESULTS: usize = 8;
 const PREVIEW_LINES: i32 = 4;
 const MULTI_PREVIEW_LINES: i32 = 2;
 
-pub const TITLE: &str = "Forward this message";
-pub const SUBTITLE: &str = "You can forward to any chat or channel.";
-const SEARCH_PLACEHOLDER: &str = "Search chats and channels";
-const MESSAGE_PLACEHOLDER: &str = "Add a message (optional)";
-pub const ACTION: &str = "Forward";
+pub fn title() -> String {
+    gettext("Forward this message")
+}
+
+pub fn subtitle() -> String {
+    gettext("You can forward to any chat or channel.")
+}
+
+fn search_placeholder() -> String {
+    gettext("Search chats and channels")
+}
+
+fn message_placeholder() -> String {
+    gettext("Add a message (optional)")
+}
+
+pub fn action() -> String {
+    gettext("Forward")
+}
+
 /// A message without text: a picture or a file.
-const ATTACHMENT: &str = "Attachment";
-const NOTHING_FOUND: &str = "No chats or channels found";
+fn attachment() -> String {
+    gettext("Attachment")
+}
+
+fn nothing_found() -> String {
+    gettext("No chats or channels found")
+}
 
 /// The message menu in a chat: Forward opens these two, as Rusty Teams' `state.forward.*`.
-pub const THIS_MESSAGE: &str = "This message";
-pub const MULTIPLE_MESSAGES: &str = "Multiple messages";
-pub const SELECT_MESSAGE: &str = "Select message";
-pub const NEXT: &str = "Next";
+pub fn this_message() -> String {
+    gettext("This message")
+}
+
+pub fn multiple_messages() -> String {
+    gettext("Multiple messages")
+}
+
+pub fn select_message() -> String {
+    gettext("Select message")
+}
+
+pub fn next() -> String {
+    gettext("Next")
+}
+
 /// Messages and pictures one forward takes at most, as Rusty Teams' `FORWARD_SELECTION_LIMIT`
 /// and `FORWARD_IMAGE_LIMIT`; the chat service takes no more messages either.
 const SELECTION_LIMIT: usize = chatsvc::MAX_FORWARD_MESSAGES;
 const IMAGE_LIMIT: usize = 5;
-const LIMIT_REASON: &str = "You can only forward up to 5 messages at a time.";
-const IMAGE_LIMIT_REASON: &str = "Messages with more than 5 images can't be forwarded.";
+fn limit_reason() -> String {
+    gettext("You can only forward up to 5 messages at a time.")
+}
+
+fn image_limit_reason() -> String {
+    gettext("Messages with more than 5 images can't be forwarded.")
+}
+
 /// A deleted message or a call's line.
-pub const DEFAULT_REASON: &str = "This message can't be forwarded.";
+pub fn default_reason() -> String {
+    gettext("This message can't be forwarded.")
+}
 
 /// "2 selected", under the messages while choosing them.
 pub fn selected(count: usize) -> String {
-    format!("{count} selected")
+    trn!("{count} selected", "{count} selected", count, count = count)
 }
 
 /// "Forwarded to Release planning".
 pub fn sent_to(title: &str) -> String {
-    format!("Forwarded to {title}")
+    tr!("Forwarded to {title}", title = title)
 }
 
 /// "To: Release planning", the chosen chat or channel.
 pub fn to(title: &str) -> String {
-    format!("To: {title}")
+    tr!("To: {title}", title = title)
 }
 
 /// "Not forwarded: <reason>", in the dialog or, once it was closed, as a toast.
 pub fn not_forwarded(reason: &str) -> String {
-    format!("Not forwarded: {reason}")
+    tr!("Not forwarded: {reason}", reason = reason)
 }
 
 /// A message's check while choosing them, as screen readers name it.
 pub fn select_label(author: &str, time: &str) -> String {
-    format!("{SELECT_MESSAGE} from {author}, {time}")
+    tr!(
+        "Select message from {author}, {time}",
+        author = author,
+        time = time,
+    )
 }
 
 /// What is forwarded: 1 to 5 messages of one conversation, oldest first (Rusty Teams'
@@ -179,21 +224,21 @@ pub fn block_reason(
     item: Option<&MessageItem>,
     selection: &Selection,
     selected_images: usize,
-) -> Option<&'static str> {
+) -> Option<String> {
     let Some(item) = item else {
-        return Some(DEFAULT_REASON);
+        return Some(default_reason());
     };
     if selection.contains(&item.id) {
         return None;
     }
     if item.deleted {
-        return Some(DEFAULT_REASON);
+        return Some(default_reason());
     }
     if !item.images.is_empty() && selected_images + item.images.len() > IMAGE_LIMIT {
-        return Some(IMAGE_LIMIT_REASON);
+        return Some(image_limit_reason());
     }
     if selection.is_full() {
-        return Some(LIMIT_REASON);
+        return Some(limit_reason());
     }
     None
 }
@@ -222,7 +267,7 @@ pub fn source(
                     .sender_name
                     .clone()
                     .filter(|name| !name.trim().is_empty())
-                    .unwrap_or_else(|| "Unknown".to_owned()),
+                    .unwrap_or_else(|| gettext("Unknown")),
                 time: format::list_time(record.created_at, now),
                 text: message_text(record),
             })
@@ -370,20 +415,20 @@ pub fn show(
     let data = context.backend.store.sidebar().unwrap_or_default();
     let places = super::sidebar::places(&data, context.me().as_deref());
     let dialog = adw::Dialog::builder()
-        .title(TITLE)
+        .title(title())
         .content_width(500)
         .content_height(640)
         .build();
-    let cancel = gtk::Button::builder().label("Cancel").build();
+    let cancel = gtk::Button::builder().label(gettext("Cancel")).build();
     let forward = gtk::Button::builder()
-        .label(ACTION)
+        .label(action())
         .css_classes(["suggested-action"])
         .sensitive(false)
         .build();
     let header = adw::HeaderBar::builder()
         .show_start_title_buttons(false)
         .show_end_title_buttons(false)
-        .title_widget(&adw::WindowTitle::new(TITLE, SUBTITLE))
+        .title_widget(&adw::WindowTitle::new(&title(), &subtitle()))
         .build();
     header.pack_start(&cancel);
     header.pack_end(&forward);
@@ -392,17 +437,19 @@ pub fn show(
     error.set_use_markup(false);
 
     let search = gtk::SearchEntry::builder()
-        .placeholder_text(SEARCH_PLACEHOLDER)
+        .placeholder_text(search_placeholder())
         .search_delay(0)
         .build();
-    search.update_property(&[gtk::accessible::Property::Label(SEARCH_PLACEHOLDER)]);
+    search.update_property(&[gtk::accessible::Property::Label(&search_placeholder())]);
     let results = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::Single)
         .css_classes(["boxed-list"])
         .build();
-    results.update_property(&[gtk::accessible::Property::Label("Chats and channels")]);
+    results.update_property(&[gtk::accessible::Property::Label(&gettext(
+        "Chats and channels",
+    ))]);
     let nothing_found = gtk::Label::builder()
-        .label(NOTHING_FOUND)
+        .label(nothing_found())
         .css_classes(["dimmed"])
         .margin_top(6)
         .visible(false)
@@ -426,17 +473,19 @@ pub fn show(
         .accessible_role(gtk::AccessibleRole::Group)
         .build();
     preview.update_property(&[gtk::accessible::Property::Label(
-        if source.messages.len() > 1 {
-            "Messages to forward"
+        &if source.messages.len() > 1 {
+            gettext("Messages to forward")
         } else {
-            "Message to forward"
+            gettext("Message to forward")
         },
     )]);
     let lines = preview_lines(source.messages.len());
     for item in &source.messages {
         preview.append(&preview_card(item, lines));
     }
-    let comment = adw::EntryRow::builder().title(MESSAGE_PLACEHOLDER).build();
+    let comment = adw::EntryRow::builder()
+        .title(message_placeholder())
+        .build();
     let comment_list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .css_classes(["boxed-list"])
@@ -572,7 +621,7 @@ fn preview_card(item: &Item, lines: i32) -> gtk::Box {
 fn preview_text(text: &str, lines: i32) -> (String, i32) {
     let text = text.trim();
     if text.is_empty() {
-        return (ATTACHMENT.to_owned(), lines);
+        return (attachment(), lines);
     }
     let paragraphs: Vec<&str> = text.lines().map(str::trim_end).collect();
     let kept = paragraphs.len().min(lines.max(1) as usize);
@@ -727,7 +776,7 @@ impl Dialog {
         row.add_prefix(&self.avatar(&place, 32));
         let clear = gtk::Button::builder()
             .icon_name("window-close-symbolic")
-            .tooltip_text(format!("Remove {}", place.target.title))
+            .tooltip_text(tr!("Remove {name}", name = place.target.title))
             .valign(gtk::Align::Center)
             .css_classes(["flat", "circular"])
             .build();
@@ -782,7 +831,7 @@ impl Dialog {
         self.error.set_revealed(false);
         self.forward.set_child(Some(&adw::Spinner::new()));
         self.forward
-            .update_property(&[gtk::accessible::Property::Label(ACTION)]);
+            .update_property(&[gtk::accessible::Property::Label(&action())]);
         // Escape and Cancel still close the dialog, as in Rusty Teams; the answer then comes in
         // the conversation. Nothing here forwards again: `sending` holds until the answer.
         let (done, reply) = async_channel::bounded(1);
@@ -800,7 +849,7 @@ impl Dialog {
                 .await
                 .unwrap_or_else(|_| Err("cancelled".to_owned()));
             this.sending.set(false);
-            this.forward.set_label(ACTION);
+            this.forward.set_label(&action());
             this.update_forward();
             let closed = this.closed.get();
             match outcome {
@@ -1090,13 +1139,13 @@ mod tests {
             block_reason(Some(message(&rows, id)), selection, images)
         };
         assert_eq!(reason("m2", &selection, 0), None);
-        assert_eq!(reason("gone", &selection, 0), Some(DEFAULT_REASON));
-        assert_eq!(block_reason(None, &selection, 0), Some(DEFAULT_REASON));
+        assert_eq!(reason("gone", &selection, 0), Some(default_reason()));
+        assert_eq!(block_reason(None, &selection, 0), Some(default_reason()));
         // Three pictures more than five checked already would be too many.
         assert_eq!(reason("pics", &selection, 2), None);
         assert_eq!(
             reason("pics", &selection, 3),
-            Some("Messages with more than 5 images can't be forwarded.")
+            Some("Messages with more than 5 images can't be forwarded.".to_owned())
         );
         let mut full = Selection::starting_with("m1");
         for id in ["a", "b", "c", "d"] {
@@ -1104,7 +1153,7 @@ mod tests {
         }
         assert_eq!(
             reason("m2", &full, 0),
-            Some("You can only forward up to 5 messages at a time.")
+            Some("You can only forward up to 5 messages at a time.".to_owned())
         );
         // A checked message stays free to uncheck, even with five.
         assert_eq!(reason("m1", &full, 0), None);

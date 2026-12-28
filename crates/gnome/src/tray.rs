@@ -19,6 +19,7 @@ use gtk::glib::{self, prelude::ToVariant as _};
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, MenuItem, ToolTip, TrayMethods as _};
 
+use crate::i18n::{gettext, tr};
 use crate::status::{self, CHOICES, StatusDuration, choice_label};
 
 /// A tray host shows the icon: a StatusNotifierWatcher took the item.
@@ -66,7 +67,7 @@ impl State {
     {
         let summary = status::summary(status, now);
         let title = match summary.until {
-            Some(until) => format!("{} · {until}", summary.label),
+            Some(until) => tr!("{status} · {until}", status = summary.label, until = until),
             None => summary.label,
         };
         State {
@@ -139,14 +140,14 @@ fn entry(label: &str, command: Command) -> MenuItem<Item> {
 
 /// Rusty Teams' menu, in GNOME's capitalization.
 fn menu(state: &State) -> Vec<MenuItem<Item>> {
-    let mut entries = vec![entry("Open", Command::Open), MenuItem::Separator];
+    let mut entries = vec![entry(&gettext("Open"), Command::Open), MenuItem::Separator];
     if !state.without_status {
         entries.push(status_menu(state));
     }
     entries.extend([
-        entry("Notifications", Command::Notifications),
+        entry(&gettext("Notifications"), Command::Notifications),
         MenuItem::Separator,
-        entry("Quit", Command::Quit),
+        entry(&gettext("Quit"), Command::Quit),
     ]);
     entries
 }
@@ -158,7 +159,7 @@ fn status_menu(state: &State) -> MenuItem<Item> {
         .into_iter()
         .map(|kind| {
             CheckmarkItem {
-                label: choice_label(kind).to_owned(),
+                label: gettext(choice_label(kind)),
                 checked: state.forced == Some(kind),
                 activate: Box::new(move |item: &mut Item| item.send(Command::SetStatus(kind))),
                 ..Default::default()
@@ -174,7 +175,7 @@ fn status_menu(state: &State) -> MenuItem<Item> {
         .into_iter()
         .map(|duration| {
             StandardItem {
-                label: duration.label().to_owned(),
+                label: gettext(duration.label()),
                 enabled: lasting,
                 activate: Box::new(move |item: &mut Item| {
                     item.send(Command::SetStatusDuration(duration))
@@ -186,14 +187,14 @@ fn status_menu(state: &State) -> MenuItem<Item> {
         .collect();
     entries.push(
         SubMenu {
-            label: "Duration".to_owned(),
+            label: gettext("Duration"),
             enabled: lasting,
             submenu: durations,
             ..Default::default()
         }
         .into(),
     );
-    entries.push(entry("Reset Status", Command::ResetStatus));
+    entries.push(entry(&gettext("Reset Status"), Command::ResetStatus));
     SubMenu {
         label: state.title.clone(),
         submenu: entries,

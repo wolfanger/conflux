@@ -13,6 +13,7 @@ use gtk::{gdk, glib};
 use super::Ctx;
 use super::composer::{Composer, Outgoing};
 use crate::backend::{Command, Found};
+use crate::i18n::{gettext, tr};
 
 pub(super) const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 const SUGGESTED_LIMIT: usize = 6;
@@ -89,9 +90,9 @@ pub fn results(
 /// "Message Ann" for one person or a named group, else "Type a message", as Teams writes it.
 pub fn placeholder(picked: &[Pick], topic: &str) -> String {
     match (picked, topic.trim()) {
-        ([one], _) => format!("Message {}", one.person.name),
-        (_, "") => "Type a message".to_owned(),
-        (_, name) => format!("Message {name}"),
+        ([one], _) => tr!("Message {name}", name = one.person.name),
+        (_, "") => gettext("Type a message"),
+        (_, name) => tr!("Message {name}", name = name),
     }
 }
 
@@ -118,25 +119,25 @@ impl NewChat {
     pub fn new(context: Ctx) -> Rc<NewChat> {
         let chips = gtk::Box::builder().spacing(6).build();
         let entry = gtk::Entry::builder()
-            .placeholder_text("Enter name or email")
+            .placeholder_text(gettext("Enter name or email"))
             .hexpand(true)
             .css_classes(["flat"])
             .build();
-        entry.update_property(&[gtk::accessible::Property::Label("To")]);
+        entry.update_property(&[gtk::accessible::Property::Label(&gettext("To"))]);
         let to = gtk::Box::builder()
             .spacing(8)
             .css_classes(["card", "new-chat-to"])
             .build();
         to.append(
             &gtk::Label::builder()
-                .label("To:")
+                .label(gettext("To:"))
                 .css_classes(["dimmed"])
                 .build(),
         );
         to.append(&chips);
         to.append(&entry);
         let topic = gtk::Entry::builder()
-            .placeholder_text("Group name (optional)")
+            .placeholder_text(gettext("Group name (optional)"))
             .visible(false)
             .build();
         let list_title = gtk::Label::builder()
@@ -155,8 +156,8 @@ impl NewChat {
         results_page.append(&list);
         let start_page = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
-            .title("You're Starting a New Conversation")
-            .description("Type your first message below.")
+            .title(gettext("You're Starting a New Conversation"))
+            .description(gettext("Type your first message below."))
             .build();
         let body = gtk::Stack::builder().vexpand(true).build();
         body.add_named(
@@ -340,8 +341,11 @@ impl NewChat {
                 SUGGESTED_LIMIT,
             )
         };
-        self.list_title
-            .set_label(if searching { "People" } else { "Suggested" });
+        self.list_title.set_label(&if searching {
+            gettext("People")
+        } else {
+            gettext("Suggested")
+        });
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
@@ -365,7 +369,7 @@ impl NewChat {
         self.list.set_visible(!list.is_empty());
         self.list_title.set_visible(!list.is_empty());
         if searching && list.is_empty() {
-            self.list_title.set_label("No one found");
+            self.list_title.set_label(&gettext("No one found"));
             self.list_title.set_visible(true);
         }
         *self.shown.borrow_mut() = list;
@@ -464,7 +468,7 @@ impl NewChat {
             chip.append(
                 &gtk::Button::builder()
                     .icon_name("window-close-symbolic")
-                    .tooltip_text(format!("Remove {}", pick.person.name))
+                    .tooltip_text(tr!("Remove {name}", name = pick.person.name))
                     .action_name("new-chat.remove")
                     .action_target(&(index as u32).to_variant())
                     .css_classes(["flat", "circular"])
@@ -473,10 +477,10 @@ impl NewChat {
             self.chips.append(&chip);
         }
         self.topic.set_visible(picked.len() > 1);
-        self.entry.set_placeholder_text(Some(if picked.is_empty() {
-            "Enter name or email"
+        self.entry.set_placeholder_text(Some(&if picked.is_empty() {
+            gettext("Enter name or email")
         } else {
-            "Add more people"
+            gettext("Add more people")
         }));
         self.update_placeholder();
     }

@@ -1,60 +1,76 @@
 //! Keyboard Shortcuts (Ctrl+?): every key the app answers to, as the HIG asks.
 //! `GtkShortcutsWindow`: libadwaita 1.7 has no shortcuts dialog yet (that is 1.8).
 
+use crate::i18n::{gettext, gettext_noop};
 use gtk::glib;
 
-/// (group, [(what it does, accelerator)])
+/// (group, [(what it does, accelerator)]), in English: `interface` translates them.
 const GROUPS: &[(&str, &[(&str, &str)])] = &[
     (
-        "General",
+        gettext_noop("General"),
         &[
-            ("Search", "<Control>f"),
-            ("New Chat", "<Control>n"),
-            ("Mark All as Read", "<Shift>Escape"),
-            ("Preferences", "<Control>comma"),
-            ("Keyboard Shortcuts", "<Control>question"),
-            ("Close Window", "<Control>w"),
-            ("Quit", "<Control>q"),
+            (gettext_noop("Search"), "<Control>f"),
+            (gettext_noop("New Chat"), "<Control>n"),
+            (gettext_noop("Mark All as Read"), "<Shift>Escape"),
+            (gettext_noop("Preferences"), "<Control>comma"),
+            (gettext_noop("Keyboard Shortcuts"), "<Control>question"),
+            (gettext_noop("Close Window"), "<Control>w"),
+            (gettext_noop("Quit"), "<Control>q"),
         ],
     ),
     (
-        "Conversation",
+        gettext_noop("Conversation"),
         &[
-            ("Audio Call", "<Alt><Shift>a"),
-            ("Video Call", "<Alt><Shift>v"),
-            ("Shared Files and Media", "<Alt><Shift>s"),
+            (gettext_noop("Audio Call"), "<Alt><Shift>a"),
+            (gettext_noop("Video Call"), "<Alt><Shift>v"),
+            (gettext_noop("Shared Files and Media"), "<Alt><Shift>s"),
         ],
     ),
     (
-        "Writing",
+        gettext_noop("Writing"),
         &[
-            ("Send", "Return"),
-            ("New Line", "<Shift>Return"),
-            ("Show Formatting", "<Control><Shift>x"),
-            ("Send With Formatting Shown", "<Control>Return"),
-            ("Bold", "<Control>b"),
-            ("Italic", "<Control>i"),
-            ("Underline", "<Control>u"),
-            ("Cancel Reply or Edit", "Escape"),
+            (gettext_noop("Send"), "Return"),
+            (gettext_noop("New Line"), "<Shift>Return"),
+            (gettext_noop("Show Formatting"), "<Control><Shift>x"),
+            (
+                gettext_noop("Send With Formatting Shown"),
+                "<Control>Return",
+            ),
+            (gettext_noop("Bold"), "<Control>b"),
+            (gettext_noop("Italic"), "<Control>i"),
+            (gettext_noop("Underline"), "<Control>u"),
+            (gettext_noop("Cancel Reply or Edit"), "Escape"),
         ],
     ),
     (
-        "Calls",
+        gettext_noop("Calls"),
         &[
-            ("Mute or Unmute", "<Control><Shift>m"),
-            ("Hold to Talk While Muted", "<Control>space"),
-            ("Camera On or Off", "<Control><Shift>o"),
-            ("Background Blur On or Off", "<Control><Shift>p"),
-            ("Share Screen", "<Control><Shift>e"),
-            ("Raise or Lower Hand", "<Control><Shift>k"),
-            ("Live Captions On or Off", "<Alt><Shift>c"),
-            ("Zoom In on Shared Content", "<Alt><Shift>plus"),
-            ("Zoom Out on Shared Content", "<Alt><Shift>minus"),
-            ("Reset Zoom on Shared Content", "<Alt><Shift>0"),
-            ("Leave or Hang Up", "<Control><Shift>h"),
-            ("Accept Call", "<Control><Shift>s"),
-            ("Accept With Video", "<Control><Shift>a"),
-            ("Decline Call", "<Control><Shift>d"),
+            (gettext_noop("Mute or Unmute"), "<Control><Shift>m"),
+            (gettext_noop("Hold to Talk While Muted"), "<Control>space"),
+            (gettext_noop("Camera On or Off"), "<Control><Shift>o"),
+            (
+                gettext_noop("Background Blur On or Off"),
+                "<Control><Shift>p",
+            ),
+            (gettext_noop("Share Screen"), "<Control><Shift>e"),
+            (gettext_noop("Raise or Lower Hand"), "<Control><Shift>k"),
+            (gettext_noop("Live Captions On or Off"), "<Alt><Shift>c"),
+            (
+                gettext_noop("Zoom In on Shared Content"),
+                "<Alt><Shift>plus",
+            ),
+            (
+                gettext_noop("Zoom Out on Shared Content"),
+                "<Alt><Shift>minus",
+            ),
+            (
+                gettext_noop("Reset Zoom on Shared Content"),
+                "<Alt><Shift>0",
+            ),
+            (gettext_noop("Leave or Hang Up"), "<Control><Shift>h"),
+            (gettext_noop("Accept Call"), "<Control><Shift>s"),
+            (gettext_noop("Accept With Video"), "<Control><Shift>a"),
+            (gettext_noop("Decline Call"), "<Control><Shift>d"),
         ],
     ),
 ];
@@ -84,14 +100,14 @@ fn interface(personal: bool) -> String {
         }
         groups.push_str(&format!(
             "<child><object class=\"GtkShortcutsGroup\"><property name=\"title\">{}</property>",
-            escape(title)
+            escape(&gettext(*title))
         ));
         for (name, accelerator) in keys {
             groups.push_str(&format!(
                 "<child><object class=\"GtkShortcutsShortcut\">\
                  <property name=\"title\">{}</property>\
                  <property name=\"accelerator\">{}</property></object></child>",
-                escape(name),
+                escape(&gettext(*name)),
                 escape(accelerator)
             ));
         }

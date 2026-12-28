@@ -13,10 +13,11 @@ use gtk::glib;
 
 use super::CalendarUi;
 use crate::calendar;
+use crate::i18n::{gettext, tr};
 
 pub fn show(ui: &Rc<CalendarUi>, event: &CalendarEvent) {
     let dialog = adw::Dialog::builder()
-        .title("Meeting Details")
+        .title(gettext("Meeting Details"))
         .content_width(460)
         .content_height(560)
         .build();
@@ -72,7 +73,7 @@ fn fill(
     );
     let mut when = calendar::when_label(event, &Local);
     if event.series {
-        when.push_str(" · Series");
+        when = tr!("{when} · Series", when = when);
     }
     heading.append(
         &gtk::Label::builder()
@@ -95,7 +96,7 @@ fn fill(
     let actions = gtk::Box::builder().spacing(6).margin_top(6).build();
     if let Some(url) = calendar::join_url(event) {
         let join = gtk::Button::builder()
-            .label("Join")
+            .label(gettext("Join"))
             .css_classes(["suggested-action", "pill"])
             .build();
         let (ui_weak, event_copy, dialog_copy) =
@@ -110,7 +111,7 @@ fn fill(
         });
         actions.append(&join);
         let copy = gtk::Button::builder()
-            .label("Copy Join Info")
+            .label(gettext("Copy Join Info"))
             .css_classes(["pill"])
             .build();
         let (text, ui_weak) = (
@@ -120,7 +121,7 @@ fn fill(
         copy.connect_clicked(move |button| {
             button.clipboard().set_text(&text);
             if let Some(ui) = ui_weak.upgrade() {
-                ui.notice("Join info copied");
+                ui.notice(&gettext("Join info copied"));
             }
         });
         actions.append(&copy);
@@ -131,7 +132,7 @@ fn fill(
         .filter(|id| ui.context.backend.store.chat(id).ok().flatten().is_some());
     if let Some(thread_id) = chat {
         let open = gtk::Button::builder()
-            .label("Chat With Participants")
+            .label(gettext("Chat With Participants"))
             .css_classes(["pill"])
             .build();
         let (ui_weak, thread_id, dialog_copy) =
@@ -153,14 +154,16 @@ fn fill(
     page.add(&summary);
 
     if calendar::can_respond(event) {
-        let rsvp = adw::PreferencesGroup::builder().title("RSVP").build();
+        let rsvp = adw::PreferencesGroup::builder()
+            .title(gettext("RSVP"))
+            .build();
         let answers = adw::ToggleGroup::builder()
             .halign(gtk::Align::Start)
             .build();
         for (name, label) in [
-            ("accept", "Accept"),
-            ("tentative", "Tentative"),
-            ("decline", "Decline"),
+            ("accept", gettext("Accept")),
+            ("tentative", gettext("Tentative")),
+            ("decline", gettext("Decline")),
         ] {
             answers.add(adw::Toggle::builder().name(name).label(label).build());
         }
@@ -203,7 +206,7 @@ fn fill(
                     Ok(()) => ui.changed(),
                     Err(error) => {
                         log::warn!("answer not sent: {error}");
-                        ui.notice(crate::backend::RESPONSE_FAILED);
+                        ui.notice(&crate::backend::response_failed());
                     }
                 }
             });
@@ -212,11 +215,13 @@ fn fill(
         page.add(&rsvp);
     }
 
-    let people = adw::PreferencesGroup::builder().title("Attendees").build();
+    let people = adw::PreferencesGroup::builder()
+        .title(gettext("Attendees"))
+        .build();
     if let Some(organizer) = event.organizer_name.as_deref() {
         let row = adw::ActionRow::builder()
             .title(organizer)
-            .subtitle("Organizer")
+            .subtitle(gettext("Organizer"))
             .use_markup(false)
             .build();
         row.add_prefix(&adw::Avatar::new(32, Some(organizer), true));
@@ -232,19 +237,23 @@ fn fill(
             .iter()
             .filter(|attendee| attendee.response == ResponseType::Accepted)
             .count();
-        people.set_description(Some(&format!("{accepted} of {} accepted", attendees.len())));
+        people.set_description(Some(&tr!(
+            "{accepted} of {total} accepted",
+            accepted = accepted,
+            total = attendees.len(),
+        )));
     }
     for attendee in attendees {
         let row = adw::ActionRow::builder()
             .title(&attendee.name)
-            .subtitle(format!(
-                "{} · {}",
-                calendar::response_label(attendee.response),
-                if attendee.required {
-                    "Required"
+            .subtitle(tr!(
+                "{response} · {attendance}",
+                response = calendar::response_label(attendee.response),
+                attendance = if attendee.required {
+                    gettext("Required")
                 } else {
-                    "Optional"
-                }
+                    gettext("Optional")
+                },
             ))
             .use_markup(false)
             .build();
@@ -265,7 +274,9 @@ fn fill(
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty());
     if let Some(text) = description {
-        let group = adw::PreferencesGroup::builder().title("Details").build();
+        let group = adw::PreferencesGroup::builder()
+            .title(gettext("Details"))
+            .build();
         group.add(
             &gtk::Label::builder()
                 .label(text)
@@ -309,7 +320,7 @@ fn fill(
             .attendees
             .iter()
             .any(|attendee| attendee.response != ResponseType::Organizer);
-        let label = if invited { "Cancel Meeting" } else { "Delete" };
+        let label = delete_label(invited);
         let delete = gtk::Button::builder()
             .label(label)
             .halign(gtk::Align::Start)
@@ -320,7 +331,7 @@ fn fill(
             (Rc::downgrade(ui), event.clone(), dialog.downgrade());
         delete.connect_clicked(move |_| {
             if let (Some(ui), Some(dialog)) = (ui_weak.upgrade(), dialog_copy.upgrade()) {
-                confirm_delete(&ui, &dialog, &event_copy, label);
+                confirm_delete(&ui, &dialog, &event_copy, invited);
             }
         });
         group.add(&delete);
@@ -347,15 +358,35 @@ fn first_group(page: &adw::PreferencesPage) -> Option<adw::PreferencesGroup> {
     find(page.upcast_ref())
 }
 
-fn confirm_delete(ui: &Rc<CalendarUi>, details: &adw::Dialog, event: &CalendarEvent, label: &str) {
-    let body = if label == "Cancel Meeting" {
-        "Everyone invited gets a cancellation."
+/// Cancel Meeting when someone else is invited, else Delete.
+fn delete_label(invited: bool) -> String {
+    if invited {
+        gettext("Cancel Meeting")
     } else {
-        "It is removed from your calendar."
+        gettext("Delete")
+    }
+}
+
+fn confirm_delete(
+    ui: &Rc<CalendarUi>,
+    details: &adw::Dialog,
+    event: &CalendarEvent,
+    invited: bool,
+) {
+    let (heading, body) = if invited {
+        (
+            gettext("Cancel Meeting?"),
+            gettext("Everyone invited gets a cancellation."),
+        )
+    } else {
+        (
+            gettext("Delete?"),
+            gettext("It is removed from your calendar."),
+        )
     };
-    let alert = adw::AlertDialog::new(Some(&format!("{label}?")), Some(body));
-    alert.add_response("keep", "Keep");
-    alert.add_response("delete", label);
+    let alert = adw::AlertDialog::new(Some(&heading), Some(&body));
+    alert.add_response("keep", &gettext("Keep"));
+    alert.add_response("delete", &delete_label(invited));
     alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     alert.set_default_response(Some("keep"));
     alert.set_close_response("keep");
@@ -373,7 +404,7 @@ fn confirm_delete(ui: &Rc<CalendarUi>, details: &adw::Dialog, event: &CalendarEv
                 Ok(()) => ui.changed(),
                 Err(error) => {
                     log::warn!("meeting not deleted: {error}");
-                    ui.notice(crate::backend::DELETE_FAILED);
+                    ui.notice(&crate::backend::delete_failed());
                 }
             }
         });

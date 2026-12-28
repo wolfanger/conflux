@@ -3,6 +3,7 @@
 //! channel's folder, a folder's entries, New folder, Upload with its progress, and downloads like
 //! those of file cards. The demo's libraries are made up and kept in memory (`demo::library`).
 
+use crate::i18n::gettext;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -17,7 +18,9 @@ pub enum UploadEvent {
     Done(Result<(), String>),
 }
 
-const STOPPED: &str = "The request stopped";
+fn stopped() -> String {
+    gettext("The request stopped")
+}
 const DEMO_UPLOAD_STEPS: u8 = 10;
 const DEMO_UPLOAD_STEP: Duration = Duration::from_millis(120);
 
@@ -43,7 +46,7 @@ impl Backend {
                 .map_err(|error| failed(&error))
         })
         .await
-        .unwrap_or_else(|| Err(STOPPED.to_owned()))
+        .unwrap_or_else(|| Err(stopped()))
     }
 
     /// A folder's folders and files, unsorted.
@@ -60,7 +63,7 @@ impl Backend {
                 .map_err(|error| failed(&error))
         })
         .await
-        .unwrap_or_else(|| Err(STOPPED.to_owned()))
+        .unwrap_or_else(|| Err(stopped()))
     }
 
     /// A new folder; a taken name gets a number, as SharePoint does.
@@ -84,7 +87,7 @@ impl Backend {
                 .map_err(|error| failed(&error))
         })
         .await
-        .unwrap_or_else(|| Err(STOPPED.to_owned()))
+        .unwrap_or_else(|| Err(stopped()))
     }
 
     /// Uploads a file into the folder, telling how far it got.
@@ -159,7 +162,9 @@ async fn check_size(path: &Path) -> Result<(), String> {
         .map_err(|error| failed(&error))?
         .len();
     if size > MAX_UPLOAD_BYTES {
-        return Err("Files over 250 MB can't be uploaded here yet; use Open in Browser".to_owned());
+        return Err(gettext(
+            "Files over 250 MB can't be uploaded here yet; use Open in Browser",
+        ));
     }
     Ok(())
 }

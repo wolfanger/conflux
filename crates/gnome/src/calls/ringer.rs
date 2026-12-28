@@ -3,6 +3,7 @@
 //! `crates/ui/state/src/call/second_ringer.rs`, #1424). Kept in the account's cache under Rusty
 //! Teams' key and format.
 
+use crate::i18n::{gettext, tr};
 use calling::{DeviceChoice, DeviceEntry};
 use serde::{Deserialize, Serialize};
 use store::Store;
@@ -10,9 +11,17 @@ use store::Store;
 const META_KEY: &str = "call_second_ringer";
 
 /// Rusty Teams' `settings.devices.*` texts.
-pub const TITLE: &str = "Secondary ringer";
-pub const DETAIL: &str = "Also rings here when someone calls you";
-const NONE: &str = "None";
+pub fn title() -> String {
+    gettext("Secondary ringer")
+}
+
+pub fn detail() -> String {
+    gettext("Also rings here when someone calls you")
+}
+
+fn none() -> String {
+    gettext("None")
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecondRinger {
@@ -90,7 +99,7 @@ pub fn options(outputs: &[DeviceEntry], chosen: Option<SecondRinger>) -> Vec<Rin
         .as_ref()
         .and_then(|chosen| chosen.find_in(connected.clone(), Clone::clone));
     let mut options = vec![RingerOption {
-        label: NONE.to_owned(),
+        label: none(),
         ringer: None,
         chosen: chosen.is_none(),
     }];
@@ -104,7 +113,7 @@ pub fn options(outputs: &[DeviceEntry], chosen: Option<SecondRinger>) -> Vec<Rin
         let label = if options.len() == 1 {
             missing.name.clone()
         } else {
-            format!("{} (not connected)", missing.name)
+            tr!("{name} (not connected)", name = missing.name)
         };
         options.push(RingerOption {
             label,

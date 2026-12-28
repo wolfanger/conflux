@@ -5,22 +5,52 @@
 //! (occurrence); for the one picked the Recap shows the recording, its transcript, who attended
 //! and the files shared in the chat. `chatsvc::Recap` reads them.
 
+use crate::i18n::{gettext, tr, trn};
 use std::collections::VecDeque;
 
 use chatsvc::{Occurrence, RecordingDetails, TranscriptTurn};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 
-pub const TITLE: &str = "Recap";
+pub fn title() -> String {
+    gettext("Recap")
+}
+
 /// Rusty Teams' "View recap" on a meeting's recording.
-pub const VIEW_RECAP: &str = "View Recap";
-pub const NO_TRANSCRIPT: &str = "No transcript for this recording.";
-pub const NO_LINES: &str = "No lines match.";
-pub const NO_ATTENDEES: &str = "No attendees recorded.";
-pub const ATTENDANCE_OFF: &str = "Attendance reports are turned off for your organization.";
-pub const ATTENDANCE_FAILED: &str = "Attendance could not be loaded.";
-pub const DELETE_QUESTION: &str = "Delete This Recording for Everyone?";
-pub const SEARCH_PLACEHOLDER: &str = "Search transcript";
-pub const AUDIO_ONLY: &str = "Audio only";
+pub fn view_recap() -> String {
+    gettext("View Recap")
+}
+
+pub fn no_transcript() -> String {
+    gettext("No transcript for this recording.")
+}
+
+pub fn no_lines() -> String {
+    gettext("No lines match.")
+}
+
+pub fn no_attendees() -> String {
+    gettext("No attendees recorded.")
+}
+
+pub fn attendance_off() -> String {
+    gettext("Attendance reports are turned off for your organization.")
+}
+
+pub fn attendance_failed() -> String {
+    gettext("Attendance could not be loaded.")
+}
+
+pub fn delete_question() -> String {
+    gettext("Delete This Recording for Everyone?")
+}
+
+pub fn search_placeholder() -> String {
+    gettext("Search transcript")
+}
+
+pub fn audio_only() -> String {
+    gettext("Audio only")
+}
 pub const RECORDING_EXTENSION: &str = "mp4";
 const URGENT_EXPIRY_DAYS: i64 = 7;
 const SECONDS_PER_MINUTE: u64 = 60;
@@ -43,9 +73,13 @@ pub fn shows_recording(details: Option<&RecordingDetails>) -> bool {
 
 pub fn expiry_label(days: i64) -> String {
     match days {
-        0 => "Expires today".to_owned(),
-        1 => "Expires in 1 day".to_owned(),
-        days => format!("Expires in {days} days"),
+        0 => gettext("Expires today"),
+        days => trn!(
+            "Expires in {days} day",
+            "Expires in {days} days",
+            days,
+            days = days,
+        ),
     }
 }
 
@@ -69,10 +103,10 @@ pub fn span_label(seconds: u64) -> String {
     let hours = seconds / SECONDS_PER_HOUR;
     let minutes = seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE;
     match (hours, minutes) {
-        (0, 0) => "< 1 min".to_owned(),
-        (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
+        (0, 0) => gettext("< 1 min"),
+        (0, minutes) => tr!("{minutes} min", minutes = minutes),
+        (hours, 0) => tr!("{hours} h", hours = hours),
+        (hours, minutes) => tr!("{hours} h {minutes} min", hours = hours, minutes = minutes),
     }
 }
 
@@ -191,9 +225,11 @@ pub enum SaveState {
 pub fn download_text(label: &str, state: Option<&SaveState>) -> String {
     match state {
         None => label.to_owned(),
-        Some(SaveState::Saving(percent)) => format!("{label} - {percent}%"),
-        Some(SaveState::Saved) => format!("{label} - Saved"),
-        Some(SaveState::Failed(_)) => format!("{label} - Failed, click to retry"),
+        Some(SaveState::Saving(percent)) => {
+            tr!("{label} - {percent}%", label = label, percent = percent)
+        }
+        Some(SaveState::Saved) => tr!("{label} - Saved", label = label),
+        Some(SaveState::Failed(_)) => tr!("{label} - Failed, click to retry", label = label),
     }
 }
 
@@ -202,8 +238,12 @@ pub fn save_name(occurrence: &Occurrence, extension: &str) -> String {
     let stem = occurrence
         .recording_name
         .as_deref()
-        .map(|name| name.rsplit_once('.').map_or(name, |(stem, _)| stem))
-        .unwrap_or("Meeting recording");
+        .map(|name| {
+            name.rsplit_once('.')
+                .map_or(name, |(stem, _)| stem)
+                .to_owned()
+        })
+        .unwrap_or_else(|| gettext("Meeting recording"));
     format!("{stem}.{extension}")
 }
 

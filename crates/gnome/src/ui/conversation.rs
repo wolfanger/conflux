@@ -16,6 +16,7 @@ use super::rows::{self, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
 use crate::backend::{Body, Command};
+use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
 use crate::typing;
 
@@ -140,9 +141,9 @@ impl Conversation {
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
-        let select_cancel = gtk::Button::builder().label("Cancel").build();
+        let select_cancel = gtk::Button::builder().label(gettext("Cancel")).build();
         let select_next = gtk::Button::builder()
-            .label(forward::NEXT)
+            .label(forward::next())
             .css_classes(["suggested-action"])
             .build();
         let select_box = gtk::Box::builder()
@@ -311,14 +312,13 @@ impl Conversation {
             .margin_start(6)
             .active(item.is_some_and(|item| selection.contains(&item.id)))
             .build();
-        let label = item.map_or_else(
-            || forward::SELECT_MESSAGE.to_owned(),
-            |item| forward::select_label(&item.sender_name, &item.time),
-        );
+        let label = item.map_or_else(forward::select_message, |item| {
+            forward::select_label(&item.sender_name, &item.time)
+        });
         check.update_property(&[gtk::accessible::Property::Label(&label)]);
         show_reason(
             &check,
-            forward::block_reason(item, selection, self.selected_images.get()),
+            forward::block_reason(item, selection, self.selected_images.get()).as_deref(),
         );
         if let Some(item) = item {
             let (weak, id) = (Rc::downgrade(self), item.id.clone());
@@ -513,10 +513,10 @@ impl Conversation {
             self.composer.add_files(files);
         }
         self.composer
-            .set_placeholder(match (target.channel, &target.thread_root) {
-                (true, Some(_)) => "Reply",
-                (true, None) => "Start a post",
-                (false, _) => "Type a message",
+            .set_placeholder(&match (target.channel, &target.thread_root) {
+                (true, Some(_)) => gettext("Reply"),
+                (true, None) => gettext("Start a post"),
+                (false, _) => gettext("Type a message"),
             });
         self.limit.set(PAGE);
         self.stick.set(true);
@@ -720,7 +720,8 @@ impl Conversation {
 
     /// How far a file of the message being sent has uploaded.
     pub fn show_upload(&self, file: &str, percent: u8) {
-        self.upload_label.set_label(&format!("Uploading “{file}”…"));
+        self.upload_label
+            .set_label(&tr!("Uploading “{file}”…", file = file));
         self.upload_bar
             .set_fraction(f64::from(percent.min(100)) / 100.0);
         self.uploaded.set(percent >= 100);
@@ -1051,7 +1052,7 @@ impl Conversation {
         };
         if key.is_empty() {
             // An emoji Teams has no reaction for (a flag, a new emoji).
-            self.toast("Teams has no reaction for that emoji");
+            self.toast(&gettext("Teams has no reaction for that emoji"));
             return;
         }
         let me = self.context.me();
@@ -1079,7 +1080,7 @@ impl Conversation {
         let author = record
             .sender_name
             .clone()
-            .unwrap_or_else(|| "Unknown".to_owned());
+            .unwrap_or_else(|| gettext("Unknown"));
         if target.channel {
             let root = record.reply_to_id.clone().unwrap_or(record.message_id);
             self.composer.set_reply(root, &author, "");
@@ -1131,7 +1132,7 @@ impl Conversation {
                     adw::Toast::builder()
                         .title(super::forward::sent_to(&place.title))
                         .use_markup(false)
-                        .button_label("Open")
+                        .button_label(gettext("Open"))
                         .action_name("app.open-conversation")
                         .action_target(&place.id.to_variant())
                         .build(),
@@ -1226,7 +1227,10 @@ impl Conversation {
                 return false;
             };
             let item = items.get(id.as_str()).copied();
-            show_reason(&check, forward::block_reason(item, selection, images));
+            show_reason(
+                &check,
+                forward::block_reason(item, selection, images).as_deref(),
+            );
             true
         });
     }

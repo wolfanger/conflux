@@ -11,6 +11,7 @@ use store::{ChatRecord, Sidebar as SidebarData};
 
 use super::{Ctx, Target, splice_diff};
 use crate::format;
+use crate::i18n::{gettext, tr, trn};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChatItem {
@@ -54,10 +55,9 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
         .iter()
         .find(|member| member.user_id.as_deref() != me);
     let mut title = chat.display_title();
-    if title == "Chat"
-        && let Some(other) = other
-    {
-        title = other.display_name.clone();
+    // teams-core's title of a chat without one.
+    if title == "Chat" {
+        title = other.map_or_else(|| gettext("Chat"), |other| other.display_name.clone());
     }
     let text = chat
         .last_message_preview
@@ -66,16 +66,16 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
         .unwrap_or_default();
     let mine = me.is_some() && chat.last_message_sender_id.as_deref() == me;
     let preview = if chat.last_message_deleted {
-        "This message has been deleted.".to_owned()
+        gettext("This message has been deleted.")
     } else if text.is_empty() {
         String::new()
     } else if mine {
-        format!("You: {text}")
+        tr!("You: {text}", text = text)
     } else if !one_on_one
         && let Some(name) = chat.last_message_sender_name.as_deref()
         && let Some(first) = name.split_whitespace().next()
     {
-        format!("{first}: {text}")
+        tr!("{first}: {text}", first = first, text = text)
     } else {
         text
     };
@@ -148,9 +148,14 @@ pub fn places(data: &SidebarData, me: Option<&str>) -> Vec<Place> {
         Place {
             label: item.title.clone(),
             kind: if chat.kind.eq_ignore_ascii_case("oneOnOne") {
-                "Chat".to_owned()
+                gettext("Chat")
             } else {
-                format!("Group chat, {} participants", chat.members.len())
+                trn!(
+                    "Group chat, {count} participant",
+                    "Group chat, {count} participants",
+                    chat.members.len(),
+                    count = chat.members.len(),
+                )
             },
             avatar_user: item.avatar_user,
             meeting: item.meeting,
@@ -305,7 +310,7 @@ impl Sidebar {
             .build();
         let chat_placeholder = adw::StatusPage::builder()
             .icon_name("chat-message-new-symbolic")
-            .title("No Chats")
+            .title(gettext("No Chats"))
             .css_classes(["compact"])
             .build();
         chat_list.set_placeholder(Some(&chat_placeholder));
@@ -315,7 +320,7 @@ impl Sidebar {
         team_list.set_placeholder(Some(
             &adw::StatusPage::builder()
                 .icon_name("system-users-symbolic")
-                .title("No Teams")
+                .title(gettext("No Teams"))
                 .css_classes(["compact"])
                 .build(),
         ));
@@ -323,14 +328,14 @@ impl Sidebar {
         let found_list = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .build();
-        found_list.update_property(&[gtk::accessible::Property::Label("Messages")]);
+        found_list.update_property(&[gtk::accessible::Property::Label(&gettext("Messages"))]);
         let found_section = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .visible(false)
             .build();
         found_section.append(
             &gtk::Label::builder()
-                .label("Messages")
+                .label(gettext("Messages"))
                 .xalign(0.0)
                 .margin_start(12)
                 .margin_top(12)
@@ -349,7 +354,7 @@ impl Sidebar {
         older_row.append(&adw::Spinner::new());
         older_row.append(
             &gtk::Label::builder()
-                .label("Loading older chats")
+                .label(gettext("Loading older chats"))
                 .css_classes(["dimmed"])
                 .build(),
         );
@@ -369,14 +374,14 @@ impl Sidebar {
         let activity_page = stack.add_titled_with_icon(
             activity,
             Some("activity"),
-            "Activity",
+            &gettext("Activity"),
             "preferences-system-notifications-symbolic",
         );
         activity_page.set_visible(capabilities.activity);
         stack.add_titled_with_icon(
             &chat_scroller,
             Some("chat"),
-            "Chat",
+            &gettext("Chat"),
             "chat-message-new-symbolic",
         );
         stack
@@ -386,14 +391,14 @@ impl Sidebar {
                     .child(&team_list)
                     .build(),
                 Some("teams"),
-                "Teams",
+                &gettext("Teams"),
                 "system-users-symbolic",
             )
             .set_visible(capabilities.teams_and_channels);
         let calendar_page = stack.add_titled_with_icon(
             calendar,
             Some("calendar"),
-            "Calendar",
+            &gettext("Calendar"),
             "x-office-calendar-symbolic",
         );
         stack.set_visible_child_name("chat");
@@ -415,30 +420,30 @@ impl Sidebar {
         header.pack_start(status);
         let search_button = gtk::ToggleButton::builder()
             .icon_name("system-search-symbolic")
-            .tooltip_text("Search (Ctrl+F)")
+            .tooltip_text(gettext("Search (Ctrl+F)"))
             .build();
         header.pack_start(&search_button);
         header.pack_end(
             &gtk::MenuButton::builder()
                 .icon_name("open-menu-symbolic")
                 .menu_model(menu)
-                .tooltip_text("Main Menu")
+                .tooltip_text(gettext("Main Menu"))
                 .primary(true)
                 .build(),
         );
         header.pack_end(
             &gtk::Button::builder()
                 .icon_name("document-edit-symbolic")
-                .tooltip_text("New Chat (Ctrl+N)")
+                .tooltip_text(gettext("New Chat (Ctrl+N)"))
                 .action_name("win.new-chat")
                 .visible(capabilities.new_chat)
                 .build(),
         );
         let entry = gtk::SearchEntry::builder()
             .placeholder_text(if capabilities.teams_and_channels {
-                "Search chats and channels"
+                gettext("Search chats and channels")
             } else {
-                "Search chats"
+                gettext("Search chats")
             })
             .hexpand(true)
             .build();
@@ -539,7 +544,11 @@ impl Sidebar {
                 } else {
                     "chat-message-new-symbolic"
                 }));
-                chat_placeholder.set_title(if searching { "No Results" } else { "No Chats" });
+                chat_placeholder.set_title(&if searching {
+                    gettext("No Results")
+                } else {
+                    gettext("No Chats")
+                });
                 sidebar.chat_filter.changed(gtk::FilterChange::Different);
                 sidebar.reselect_chat();
                 sidebar.rebuild_teams();
@@ -677,7 +686,11 @@ impl Sidebar {
 
     fn found_row(&self, hit: &store::SearchHit) -> gtk::ListBoxRow {
         let sender = gtk::Label::builder()
-            .label(hit.sender_name.as_deref().unwrap_or("Unknown"))
+            .label(
+                hit.sender_name
+                    .clone()
+                    .unwrap_or_else(|| gettext("Unknown")),
+            )
             .xalign(0.0)
             .hexpand(true)
             .ellipsize(pango::EllipsizeMode::End)
@@ -819,7 +832,7 @@ impl Sidebar {
             bottom.append(
                 &gtk::Image::builder()
                     .icon_name("notifications-disabled-symbolic")
-                    .tooltip_text("Muted")
+                    .tooltip_text(gettext("Muted"))
                     .css_classes(["dimmed"])
                     .pixel_size(12)
                     .build(),
@@ -910,7 +923,7 @@ impl Sidebar {
             Some(seen) if seen.badge => {
                 super::status::show(dot, seen.shown);
                 dot.set_visible(true);
-                dot.set_tooltip_text(Some(seen.label));
+                dot.set_tooltip_text(Some(&gettext(seen.label)));
             }
             _ => dot.set_visible(false),
         }

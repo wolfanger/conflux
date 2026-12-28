@@ -20,6 +20,7 @@ use gtk::{gio, glib};
 use super::Ctx;
 use super::call::CallUi;
 use crate::calendar::{self, Span};
+use crate::i18n::{gettext, tr, trn};
 use crate::settings::Settings;
 
 /// Height of one hour in the grid.
@@ -158,17 +159,17 @@ impl CalendarUi {
         // Today and the arrows; a second set sits in the narrow view's bottom bar.
         let navigation = || {
             let today = gtk::Button::builder()
-                .label("Today")
+                .label(gettext("Today"))
                 .action_name("calendar.today")
                 .build();
             let previous = gtk::Button::builder()
                 .icon_name("go-previous-symbolic")
-                .tooltip_text("Previous")
+                .tooltip_text(gettext("Previous"))
                 .action_name("calendar.previous")
                 .build();
             let next = gtk::Button::builder()
                 .icon_name("go-next-symbolic")
-                .tooltip_text("Next")
+                .tooltip_text(gettext("Next"))
                 .action_name("calendar.next")
                 .build();
             let arrows = gtk::Box::builder().css_classes(["linked"]).build();
@@ -187,13 +188,13 @@ impl CalendarUi {
         bottom_bar.set_center_widget(Some(&bottom_navigation));
         let loading = adw::Spinner::builder().visible(false).build();
         let new_meeting = gtk::Button::builder()
-            .label("New Meeting")
+            .label(gettext("New Meeting"))
             .action_name("calendar.new-meeting")
             .css_classes(["suggested-action"])
             .build();
         let new_meeting_icon = gtk::Button::builder()
             .icon_name("list-add-symbolic")
-            .tooltip_text("New Meeting")
+            .tooltip_text(gettext("New Meeting"))
             .action_name("calendar.new-meeting")
             .visible(false)
             .css_classes(["suggested-action"])
@@ -203,7 +204,7 @@ impl CalendarUi {
         header.pack_end(
             &gtk::Button::builder()
                 .icon_name("camera-web-symbolic")
-                .tooltip_text("Meet Now")
+                .tooltip_text(gettext("Meet Now"))
                 .action_name("calendar.meet-now")
                 .build(),
         );
@@ -237,7 +238,7 @@ impl CalendarUi {
             .build();
         all_day_row.append(
             &gtk::Label::builder()
-                .label(calendar::ALL_DAY)
+                .label(calendar::all_day())
                 .width_request(GUTTER_WIDTH)
                 .css_classes(["caption", "dimmed"])
                 .build(),
@@ -599,10 +600,10 @@ impl CalendarUi {
         let (from, to) = calendar::dates_range(&dates, &Local);
         self.title.set_title(&span.title(start));
         for previous in &self.previous {
-            previous.set_tooltip_text(Some(span.previous_label()));
+            previous.set_tooltip_text(Some(&span.previous_label()));
         }
         for next in &self.next {
-            next.set_tooltip_text(Some(span.next_label()));
+            next.set_tooltip_text(Some(&span.next_label()));
         }
         let cached = self.context.backend.cached_events(from, to);
         let request = {
@@ -633,7 +634,7 @@ impl CalendarUi {
                 Err(error) => {
                     log::warn!("calendar not loaded: {error}");
                     this.title
-                        .set_subtitle(crate::backend::CALENDAR_LOAD_FAILED);
+                        .set_subtitle(&crate::backend::calendar_load_failed());
                 }
             }
         });
@@ -891,7 +892,12 @@ impl CalendarUi {
             }
             if listed.len() > MONTH_CELL_EVENTS {
                 let more = gtk::Button::builder()
-                    .label(format!("+{} more", listed.len() - MONTH_CELL_EVENTS))
+                    .label(trn!(
+                        "+{count} more",
+                        "+{count} more",
+                        listed.len() - MONTH_CELL_EVENTS,
+                        count = listed.len() - MONTH_CELL_EVENTS,
+                    ))
                     .halign(gtk::Align::Start)
                     .css_classes(["flat", "caption"])
                     .build();
@@ -988,7 +994,7 @@ impl CalendarUi {
         if days.is_empty() {
             self.agenda.append(
                 &gtk::Label::builder()
-                    .label("No meetings in the next 7 days")
+                    .label(gettext("No meetings in the next 7 days"))
                     .wrap(true)
                     .css_classes(["dimmed"])
                     .margin_top(12)
@@ -1023,7 +1029,7 @@ impl CalendarUi {
             .subtitle(if detail.is_empty() {
                 time
             } else {
-                format!("{time} · {detail}")
+                tr!("{time} · {detail}", time = time, detail = detail)
             })
             .use_markup(false)
             .title_lines(1)
@@ -1047,7 +1053,7 @@ impl CalendarUi {
         }
         if calendar::join_available(event, now) {
             let join = gtk::Button::builder()
-                .label("Join")
+                .label(gettext("Join"))
                 .valign(gtk::Align::Center)
                 .css_classes(["suggested-action", "pill", "join-button"])
                 .build();
@@ -1071,7 +1077,7 @@ impl CalendarUi {
     pub fn join(self: &Rc<Self>, event: &CalendarEvent) {
         let joined = calendar::join_url(event).is_some_and(|url| self.calls.join_link(url));
         if !joined {
-            self.notice("This meeting can't be joined from here");
+            self.notice(&gettext("This meeting can't be joined from here"));
         }
     }
 
@@ -1092,10 +1098,10 @@ impl CalendarUi {
         glib::spawn_future_local(async move {
             match this.context.backend.meet_now().await {
                 Ok(url) if this.calls.join_link(&url) => {}
-                Ok(_) => this.notice(crate::backend::MEET_NOW_FAILED),
+                Ok(_) => this.notice(&crate::backend::meet_now_failed()),
                 Err(error) => {
                     log::warn!("Meet now failed: {error}");
-                    this.notice(crate::backend::MEET_NOW_FAILED);
+                    this.notice(&crate::backend::meet_now_failed());
                 }
             }
         });
@@ -1128,7 +1134,7 @@ impl CalendarUi {
             notification.set_body(Some(&calendar::reminder_text(&event, phase, now, &Local)));
             notification.set_default_action("app.show-calendar");
             notification.add_button_with_target_value(
-                "Join",
+                &gettext("Join"),
                 "app.join-meeting-link",
                 Some(&url.to_variant()),
             );

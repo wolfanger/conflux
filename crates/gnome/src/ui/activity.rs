@@ -13,6 +13,7 @@ use gtk::pango;
 use super::Ctx;
 use crate::backend::Command;
 use crate::format;
+use crate::i18n::{gettext, tr, trn};
 
 /// A picked item: the conversation and, when known, the message to show.
 type OpenHandler = Box<dyn Fn(&str, Option<&str>)>;
@@ -60,28 +61,38 @@ pub fn kind_of(item: &ActivityItem) -> Kind {
 /// What happened, in Teams' words (as Rusty Teams' activity panel writes them).
 pub fn headline(item: &ActivityItem) -> String {
     let actor = match item.source_user_name.trim() {
-        "" => item.source_app_name.as_deref().unwrap_or("Someone"),
-        name => name,
+        "" => item
+            .source_app_name
+            .clone()
+            .unwrap_or_else(|| gettext("Someone")),
+        name => name.to_owned(),
     };
     let names = match item.count {
-        0 | 1 => actor.to_owned(),
-        2 => format!("{actor} and 1 other"),
-        count => format!("{actor} and {} others", count - 1),
+        0 | 1 => actor.clone(),
+        count => trn!(
+            "{actor} and {n} other",
+            "{actor} and {n} others",
+            count - 1,
+            actor = actor,
+            n = count - 1,
+        ),
     };
     match (kind_of(item), item.activity_subtype.as_str()) {
-        (Kind::Mention, _) => format!("{names} mentioned you"),
+        (Kind::Mention, _) => tr!("{names} mentioned you", names = names),
         (Kind::Reply, _) if item.activity_type == "replyInChat" => {
-            format!("{names} replied to your message")
+            tr!("{names} replied to your message", names = names)
         }
-        (Kind::Reply, _) => format!("{names} replied to your post"),
-        (Kind::Reaction, _) => format!("{names} reacted to your message"),
-        (Kind::MissedCall, _) => format!("Missed call from {actor}"),
-        (Kind::Call, "voicemail") => format!("Voicemail from {actor}"),
-        (Kind::Call, "missedMeetingNudge") => format!("{actor} asked you to join a meeting"),
-        (Kind::Posted, "channelReplyMessage") => format!("{names} replied"),
-        (Kind::Posted, _) => format!("{names} posted a new message"),
-        (Kind::Team, _) => format!("{actor} added you to a team"),
-        _ => actor.to_owned(),
+        (Kind::Reply, _) => tr!("{names} replied to your post", names = names),
+        (Kind::Reaction, _) => tr!("{names} reacted to your message", names = names),
+        (Kind::MissedCall, _) => tr!("Missed call from {actor}", actor = actor),
+        (Kind::Call, "voicemail") => tr!("Voicemail from {actor}", actor = actor),
+        (Kind::Call, "missedMeetingNudge") => {
+            tr!("{actor} asked you to join a meeting", actor = actor)
+        }
+        (Kind::Posted, "channelReplyMessage") => tr!("{names} replied", names = names),
+        (Kind::Posted, _) => tr!("{names} posted a new message", names = names),
+        (Kind::Team, _) => tr!("{actor} added you to a team", actor = actor),
+        _ => actor,
     }
 }
 
@@ -123,17 +134,17 @@ impl Activity {
         let list = gtk::ListBox::builder()
             .css_classes(["navigation-sidebar"])
             .build();
-        list.update_property(&[gtk::accessible::Property::Label("Activity")]);
+        list.update_property(&[gtk::accessible::Property::Label(&gettext("Activity"))]);
         list.set_placeholder(Some(
             &adw::StatusPage::builder()
                 .icon_name("preferences-system-notifications-symbolic")
-                .title("No Activity")
-                .description("Mentions, replies and reactions show up here")
+                .title(gettext("No Activity"))
+                .description(gettext("Mentions, replies and reactions show up here"))
                 .css_classes(["compact"])
                 .build(),
         ));
         let mark_all = gtk::Button::builder()
-            .label("Mark All as Read")
+            .label(gettext("Mark All as Read"))
             .halign(gtk::Align::End)
             .margin_end(6)
             .margin_top(6)
@@ -316,7 +327,7 @@ impl Activity {
         content.append(&text);
         let row = gtk::ListBoxRow::builder().child(&content).build();
         if unread {
-            row.update_property(&[gtk::accessible::Property::Description("Unread")]);
+            row.update_property(&[gtk::accessible::Property::Description(&gettext("Unread"))]);
         }
         row
     }

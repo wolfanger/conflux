@@ -17,6 +17,7 @@ use teams_core::{DriveEntry, FileCard, ImageRef};
 use super::Ctx;
 use crate::backend::DownloadEvent;
 use crate::files;
+use crate::i18n::{gettext, gettext_noop, tr};
 
 /// The largest a picture shows in a message.
 const IMAGE_MAX: (i32, i32) = (360, 270);
@@ -24,10 +25,9 @@ const IMAGE_MAX: (i32, i32) = (360, 270);
 const IMAGE_DEFAULT: (i32, i32) = (320, 180);
 const FILE_CARD_WIDTH: i32 = 280;
 /// A link of a kind that is not opened (`open_link`); own text.
-const LINK_REFUSED: &str = "This link can't be opened";
-const PICTURE_FAILED: &str = "The picture could not be opened";
-/// After the file's name, for a file a click fetched as a picture that is none.
-const SAVED_TO_DOWNLOADS: &str = "was saved to Downloads";
+fn link_refused() -> String {
+    gettext("This link can't be opened")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum State {
@@ -48,8 +48,9 @@ struct Watch {
     opens: Option<&'static str>,
 }
 
-const OPEN_IN_BROWSER: &str = "Open in Browser";
-const OPEN_IN_VIEWER: &str = "Open in Image Viewer";
+/// What a click does, in English: `Watch::show` translates it.
+const OPEN_IN_BROWSER: &str = gettext_noop("Open in Browser");
+const OPEN_IN_VIEWER: &str = gettext_noop("Open in Image Viewer");
 
 impl Watch {
     fn show(&self, state: Option<&State>) {
@@ -57,31 +58,43 @@ impl Watch {
             return;
         };
         let (text, tooltip) = match (state, self.opens) {
-            (None, Some(opens)) => (self.idle.clone(), opens.to_owned()),
-            (None, None) => (self.idle.clone(), "Download".to_owned()),
+            (None, Some(opens)) => (self.idle.clone(), gettext(opens)),
+            (None, None) => (self.idle.clone(), gettext("Download")),
             (Some(State::Saving(percent)), Some(opens)) => (
-                format!("Saving {percent} %"),
-                format!("{opens} (saving {percent} %)"),
+                tr!("Saving {percent} %", percent = percent),
+                tr!(
+                    "{opens} (saving {percent} %)",
+                    opens = gettext(opens),
+                    percent = percent,
+                ),
             ),
-            (Some(State::Saving(percent)), None) => {
-                (format!("Saving {percent} %"), "Saving".to_owned())
-            }
+            (Some(State::Saving(percent)), None) => (
+                tr!("Saving {percent} %", percent = percent),
+                gettext("Saving"),
+            ),
             // A saved picture still opens in the viewer.
             (Some(State::Saved(path)), Some(OPEN_IN_VIEWER)) => (
-                "Saved".to_owned(),
-                format!("{OPEN_IN_VIEWER} (saved to {})", path.display()),
+                gettext("Saved"),
+                tr!(
+                    "Open in Image Viewer (saved to {path})",
+                    path = path.display(),
+                ),
             ),
             (Some(State::Saved(path)), _) => (
-                "Show in folder".to_owned(),
-                format!("Show in folder: {}", path.display()),
+                gettext("Show in folder"),
+                tr!("Show in folder: {path}", path = path.display()),
             ),
             (Some(State::Failed(reason)), Some(opens)) => (
-                "Save failed".to_owned(),
-                format!("{opens} (save failed: {reason})"),
+                gettext("Save failed"),
+                tr!(
+                    "{opens} (save failed: {reason})",
+                    opens = gettext(opens),
+                    reason = reason,
+                ),
             ),
             (Some(State::Failed(reason)), None) => (
-                "Save failed".to_owned(),
-                format!("Save failed: {reason}. Click to retry"),
+                gettext("Save failed"),
+                tr!("Save failed: {reason}. Click to retry", reason = reason),
             ),
         };
         label.set_label(&text);
@@ -154,7 +167,7 @@ pub(super) fn open_in_browser(widget: &impl IsA<gtk::Widget>, url: &str) {
             "refused to open a link: {}",
             crate::open_link::scheme_of(url)
         );
-        toast_near(widget.upcast_ref(), LINK_REFUSED);
+        toast_near(widget.upcast_ref(), &link_refused());
         return;
     };
     let window = widget.root().and_downcast::<gtk::Window>();
@@ -309,7 +322,7 @@ fn view_picture(
             match events.recv().await {
                 Ok(DownloadEvent::Progress(_)) => {}
                 Ok(DownloadEvent::Done(outcome)) => break outcome,
-                Err(_) => break Err("the download stopped".to_owned()),
+                Err(_) => break Err(gettext("the download stopped")),
             }
         };
         let Some(widget) = widget.upgrade() else {
@@ -322,7 +335,7 @@ fn view_picture(
                 let moved = move_to_downloads(&context, &path);
                 if let Ok(saved) = &moved {
                     let name = saved.file_name().unwrap_or_default().to_string_lossy();
-                    toast_near(&widget, &format!("{name} {SAVED_TO_DOWNLOADS}"));
+                    toast_near(&widget, &tr!("{name} was saved to Downloads", name = name));
                 }
                 let (sender, events) = async_channel::bounded(1);
                 let _ = sender.try_send(DownloadEvent::Done(moved));
@@ -330,7 +343,7 @@ fn view_picture(
             }
             Err(reason) => {
                 log::warn!("picture not fetched: {reason}");
-                toast_near(&widget, PICTURE_FAILED);
+                toast_near(&widget, &gettext("The picture could not be opened"));
             }
         }
     });
@@ -413,17 +426,20 @@ fn link_menu(
     actions.add_action(&copy);
     widget.insert_action_group("item", Some(&actions));
     let menu = gio::Menu::new();
-    menu.append(Some("Open in Browser"), Some("item.open-in-browser"));
+    menu.append(
+        Some(gettext("Open in Browser").as_str()),
+        Some("item.open-in-browser"),
+    );
     if let Some(download) = download {
         let action = gio::SimpleAction::new("download", None);
         action.connect_activate(move |_, _| download());
         actions.add_action(&action);
-        menu.append(Some("Download"), Some("item.download"));
+        menu.append(Some(gettext("Download").as_str()), Some("item.download"));
     }
-    menu.append(Some("Copy Link"), Some("item.copy-link"));
+    menu.append(Some(gettext("Copy Link").as_str()), Some("item.copy-link"));
     gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
-        .tooltip_text("More Options")
+        .tooltip_text(gettext("More Options"))
         .valign(gtk::Align::Center)
         .menu_model(&menu)
         .css_classes(["flat", "circular"])
@@ -465,7 +481,7 @@ pub fn file_card(context: &Ctx, card: &FileCard) -> gtk::Widget {
     if downloads(context, card) {
         context.downloads.watch(card, &detail, description, &main);
     } else {
-        main.set_tooltip_text(Some(OPEN_IN_BROWSER));
+        main.set_tooltip_text(Some(&gettext(OPEN_IN_BROWSER)));
     }
     {
         let (context, card) = (context.clone(), card.clone());
@@ -740,7 +756,7 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
                 picture.set_filename(Some(&file));
                 stack.set_visible_child_name("picture");
                 button.set_sensitive(true);
-                button.set_tooltip_text(Some(OPEN_IN_VIEWER));
+                button.set_tooltip_text(Some(&gettext(OPEN_IN_VIEWER)));
                 *path.borrow_mut() = Some(file);
             }
             None => button.set_visible(false),
@@ -751,15 +767,25 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
 
 /// Messages read for the Shared view, as Rusty Teams does.
 pub(super) const SHARED_SCAN: usize = 5000;
-const EMPTY_SHARED: &str = "No files or links shared here yet.";
+fn empty_shared() -> String {
+    gettext("No files or links shared here yet.")
+}
 pub(super) const SHARED_WIDTH: i32 = 520;
 pub(super) const SHARED_HEIGHT: i32 = 580;
 /// The search's own texts: Microsoft's support pages describe searching the Shared tab, but its
 /// strings are not in the sources Conflux follows (its keyword search was announced as coming,
 /// MC800850 and MC1025217).
-pub(super) const SEARCH_SHARED: &str = "Search files and links";
-const NO_RESULTS: &str = "No Results Found";
-const NO_RESULTS_HINT: &str = "Try a different search";
+pub(super) fn search_shared() -> String {
+    gettext("Search files and links")
+}
+
+fn no_results_title() -> String {
+    gettext("No Results Found")
+}
+
+fn no_results_hint() -> String {
+    gettext("Try a different search")
+}
 
 /// A list's search, the GNOME way: the header bar's button (Ctrl+F) shows the bar and its entry;
 /// Escape hides it and clears what was typed. With `capture_keys`, typing anywhere in the page
@@ -774,9 +800,9 @@ impl Search {
     pub fn new(placeholder: &str) -> Search {
         let button = gtk::ToggleButton::builder()
             .icon_name("system-search-symbolic")
-            .tooltip_text("Search (Ctrl+F)")
+            .tooltip_text(gettext("Search (Ctrl+F)"))
             .build();
-        button.update_property(&[gtk::accessible::Property::Label("Search")]);
+        button.update_property(&[gtk::accessible::Property::Label(&gettext("Search"))]);
         let entry = gtk::SearchEntry::builder().hexpand(true).build();
         let bar = gtk::SearchBar::builder()
             .child(&adw::Clamp::builder().child(&entry).build())
@@ -862,8 +888,8 @@ pub(super) fn search_shortcut(dialog: &adw::Dialog, start: impl Fn() + 'static) 
 pub(super) fn no_results() -> adw::StatusPage {
     adw::StatusPage::builder()
         .icon_name("system-search-symbolic")
-        .title(NO_RESULTS)
-        .description(NO_RESULTS_HINT)
+        .title(no_results_title())
+        .description(no_results_hint())
         .css_classes(["compact"])
         .build()
 }
@@ -880,7 +906,7 @@ pub fn show_shared(context: &Ctx, parent: &impl IsA<gtk::Widget>, target: &super
         super::library::show(context, parent, target);
         return;
     }
-    let search = Search::new(SEARCH_SHARED);
+    let search = Search::new(&search_shared());
     let (filter, stack) = shared_in_messages(context, target, &search.entry);
     search.down_into(&stack);
     let header = adw::HeaderBar::new();
@@ -892,7 +918,7 @@ pub fn show_shared(context: &Ctx, parent: &impl IsA<gtk::Widget>, target: &super
     toolbar.set_content(Some(&stack));
     search.capture_keys(&toolbar);
     let dialog = adw::Dialog::builder()
-        .title(format!("Shared in {}", target.title))
+        .title(tr!("Shared in {name}", name = target.title))
         .content_width(SHARED_WIDTH)
         .content_height(SHARED_HEIGHT)
         .child(&toolbar)
@@ -922,7 +948,11 @@ pub(super) fn shared_in_messages(
         .halign(gtk::Align::Center)
         .margin_bottom(6)
         .build();
-    for (name, label) in [("all", "All"), ("files", "Files"), ("links", "Links")] {
+    for (name, label) in [
+        ("all", gettext("All")),
+        ("files", gettext("Files")),
+        ("links", gettext("Links")),
+    ] {
         filter.add(adw::Toggle::builder().name(name).label(label).build());
     }
     filter.set_active_name(Some("all"));
@@ -930,7 +960,7 @@ pub(super) fn shared_in_messages(
     let page = adw::PreferencesPage::new();
     let empty = adw::StatusPage::builder()
         .icon_name("folder-documents-symbolic")
-        .title(EMPTY_SHARED)
+        .title(empty_shared())
         .css_classes(["compact"])
         .build();
     let stack = gtk::Stack::new();
@@ -940,12 +970,12 @@ pub(super) fn shared_in_messages(
 
     // Each row is made once, in its group; the switch and the search only show or hide rows.
     type Rows = Vec<(adw::ActionRow, files::SharedItem, String)>;
-    let mut groups: Vec<(&str, adw::PreferencesGroup, Rows)> = Vec::new();
+    let mut groups: Vec<(String, adw::PreferencesGroup, Rows)> = Vec::new();
     let now = chrono::Local::now();
     for item in files::shared_items(&records) {
         let label = files::group_label(item.created_at, now.date_naive());
         if groups.last().is_none_or(|(shown, _, _)| *shown != label) {
-            let group = adw::PreferencesGroup::builder().title(label).build();
+            let group = adw::PreferencesGroup::builder().title(&label).build();
             page.add(&group);
             groups.push((label, group, Vec::new()));
         }
@@ -1018,7 +1048,11 @@ pub(super) fn shared_row(
     let subtitle = if !channel || item.post_label.is_empty() {
         item.author.clone()
     } else {
-        format!("{} in \u{201c}{}\u{201d}", item.author, item.post_label)
+        tr!(
+            "{author} in \u{201c}{post}\u{201d}",
+            author = item.author,
+            post = item.post_label,
+        )
     };
     let row = adw::ActionRow::builder()
         .title(item.name())

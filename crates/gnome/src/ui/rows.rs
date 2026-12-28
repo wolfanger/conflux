@@ -10,6 +10,7 @@ use store::{MessageImportance, MessageRecord};
 
 use super::Ctx;
 use crate::format;
+use crate::i18n::{gettext, tr};
 use crate::markup;
 use crate::settings::ChannelPostOrder;
 
@@ -57,6 +58,24 @@ pub struct Forward {
     pub state: teams_core::ForwardState,
 }
 
+/// teams-core's `FORWARD_LOADING_TEXT`, translated.
+fn forward_loading_text() -> String {
+    gettext("Loading forwarded message")
+}
+
+/// teams-core's `FORWARD_UNAVAILABLE_TEXT`, translated.
+fn forward_unavailable_text() -> String {
+    gettext("Original message not available")
+}
+
+/// A note of the app's own in a message: as markup in italics, and as plain text.
+fn italic(text: String) -> (String, String) {
+    (
+        format!("<i>{}</i>", gtk::glib::markup_escape_text(&text)),
+        text,
+    )
+}
+
 fn forward(info: &teams_core::ForwardInfo, today: NaiveDate) -> Forward {
     let (markup, plain) = match info.state {
         teams_core::ForwardState::Ready => (
@@ -65,14 +84,8 @@ fn forward(info: &teams_core::ForwardInfo, today: NaiveDate) -> Forward {
                 .to_owned(),
             info.text(),
         ),
-        teams_core::ForwardState::Loading => (
-            format!("<i>{}</i>", teams_core::FORWARD_LOADING_TEXT),
-            teams_core::FORWARD_LOADING_TEXT.to_owned(),
-        ),
-        teams_core::ForwardState::Unavailable => (
-            format!("<i>{}</i>", teams_core::FORWARD_UNAVAILABLE_TEXT),
-            teams_core::FORWARD_UNAVAILABLE_TEXT.to_owned(),
-        ),
+        teams_core::ForwardState::Loading => italic(forward_loading_text()),
+        teams_core::ForwardState::Unavailable => italic(forward_unavailable_text()),
     };
     Forward {
         sender_id: info.sender_id.clone(),
@@ -150,7 +163,7 @@ pub fn receipt(state: &teams_core::ReceiptState) -> Option<Receipt> {
         teams_core::ReceiptState::Sent => {
             return Some(Receipt {
                 seen: false,
-                label: "Sent".to_owned(),
+                label: gettext("Sent"),
             });
         }
         teams_core::ReceiptState::Read {
@@ -158,13 +171,13 @@ pub fn receipt(state: &teams_core::ReceiptState) -> Option<Receipt> {
             total_others,
         } if *total_others > 1 => {
             if readers.len() >= *total_others {
-                "Seen by everyone".to_owned()
+                gettext("Seen by everyone")
             } else {
                 let names: Vec<&str> = readers.iter().map(|reader| reader.name.as_str()).collect();
-                format!("Seen by {}", names.join(", "))
+                tr!("Seen by {names}", names = names.join(", "))
             }
         }
-        teams_core::ReceiptState::Read { .. } => "Seen".to_owned(),
+        teams_core::ReceiptState::Read { .. } => gettext("Seen"),
         teams_core::ReceiptState::Unknown => return None,
     };
     Some(Receipt { seen: true, label })
@@ -303,7 +316,7 @@ fn is_event(record: &MessageRecord) -> bool {
 
 fn event_text(record: &MessageRecord) -> String {
     if let Some(event) = teams_core::roster_event::roster_event(record) {
-        return event.text(|_, name| name.unwrap_or("Someone").to_owned());
+        return event.text(|_, name| name.map_or_else(|| gettext("Someone"), str::to_owned));
     }
     format::one_line(&teams_core::readable_text(record))
 }
@@ -349,7 +362,7 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool, today: NaiveDate)
             .to_owned();
         let shown = !files.is_empty() || !images.is_empty() || !forwards.is_empty();
         if markup.is_empty() && !shown && record.attachments_json.len() > 2 {
-            markup.push_str("<i>[Attachment]</i>");
+            markup.push_str(&italic(gettext("[Attachment]")).0);
         }
         markup
     };
@@ -361,7 +374,7 @@ fn item(record: &MessageRecord, me: Option<&str>, first: bool, today: NaiveDate)
             .sender_name
             .clone()
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "Unknown".to_owned()),
+            .unwrap_or_else(|| gettext("Unknown")),
         time: format::clock(record.created_at),
         markup,
         plain,
@@ -495,7 +508,7 @@ pub fn today() -> NaiveDate {
 fn body_label(item: &MessageItem) -> gtk::Label {
     if item.deleted {
         let label = text_label();
-        label.set_text("This message has been deleted.");
+        label.set_text(&gettext("This message has been deleted."));
         label.add_css_class("dimmed");
         label.set_selectable(false);
         return label;
@@ -557,7 +570,7 @@ fn forwarded_label() -> gtk::Box {
             .accessible_role(gtk::AccessibleRole::Presentation)
             .build(),
     );
-    line.append(&gtk::Label::new(Some(FORWARDED)));
+    line.append(&gtk::Label::new(Some(&forwarded())));
     line
 }
 
@@ -601,7 +614,9 @@ fn forward_card(forward: &Forward) -> gtk::Box {
 }
 
 /// Rusty Teams' `message_row.forwarded`.
-pub const FORWARDED: &str = "Forwarded";
+pub fn forwarded() -> String {
+    gettext("Forwarded")
+}
 
 fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
     if item.reactions.is_empty() || item.deleted {
@@ -617,9 +632,9 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
                 reaction.count
             ))
             .tooltip_text(if reaction.mine {
-                "Remove your reaction"
+                gettext("Remove your reaction")
             } else {
-                "React"
+                gettext("React")
             })
             .action_name("msg.react")
             .action_target(&(item.id.as_str(), reaction.key.as_str()).to_variant())
@@ -684,31 +699,31 @@ fn hover_bar(
         entry
     };
     let add = |label: &str, action: &str| menu.append_item(&entry(label, action));
-    add("Reply", "msg.reply");
+    add(&gettext("Reply"), "msg.reply");
     // After Reply, as in Teams and Rusty Teams' message menu; deleted messages have no menu. In
     // a chat it asks whether this message goes or several.
     if context.backend.capabilities().forward {
         if actions == Actions::Chat {
             let forward = gio::Menu::new();
-            forward.append_item(&entry(super::forward::THIS_MESSAGE, "msg.forward"));
-            forward.append_item(&entry(super::forward::MULTIPLE_MESSAGES, "msg.select"));
-            menu.append_submenu(Some(super::forward::ACTION), &forward);
+            forward.append_item(&entry(&super::forward::this_message(), "msg.forward"));
+            forward.append_item(&entry(&super::forward::multiple_messages(), "msg.select"));
+            menu.append_submenu(Some(&super::forward::action()), &forward);
         } else {
-            add(super::forward::ACTION, "msg.forward");
+            add(&super::forward::action(), "msg.forward");
         }
     }
-    add("Copy Text", "msg.copy");
+    add(&gettext("Copy Text"), "msg.copy");
     if item.own {
         if item.editable {
-            add("Edit", "msg.edit");
+            add(&gettext("Edit"), "msg.edit");
         }
-        add("Delete", "msg.delete");
+        add(&gettext("Delete"), "msg.delete");
     }
     // Any emoji as a reaction, as Teams' "More Reactions": Teams' own key for it.
     // Made when first opened: a chooser holds every emoji, too much for each row.
     let emoji = gtk::MenuButton::builder()
         .icon_name("face-smile-symbolic")
-        .tooltip_text("More Reactions")
+        .tooltip_text(gettext("More Reactions"))
         .css_classes(["flat", "circular"])
         .build();
     let message_id = item.id.clone();
@@ -728,7 +743,7 @@ fn hover_bar(
     bar.append(&emoji);
     let more = gtk::MenuButton::builder()
         .icon_name("view-more-symbolic")
-        .tooltip_text("More Options")
+        .tooltip_text(gettext("More Options"))
         .menu_model(&menu)
         .css_classes(["flat", "circular"])
         .build();
@@ -816,7 +831,7 @@ fn deleted_line(item: &MessageItem) -> gtk::Box {
     if item.own {
         line.append(
             &gtk::Button::builder()
-                .label("Undo")
+                .label(gettext("Undo"))
                 .focus_on_click(false)
                 .valign(gtk::Align::Center)
                 .action_name("msg.undo-delete")
@@ -846,7 +861,7 @@ fn header(item: &MessageItem, show_name: bool) -> gtk::Box {
     header.append(&time);
     if item.edited {
         let edited = gtk::Label::builder()
-            .label("Edited")
+            .label(gettext("Edited"))
             .css_classes(["caption", "dimmed"])
             .build();
         header.append(&edited);
@@ -1131,7 +1146,7 @@ pub fn post_widget(
         card.append(&thread);
     }
     let reply = gtk::Button::builder()
-        .label("Reply")
+        .label(gettext("Reply"))
         .halign(gtk::Align::Start)
         // Its label (after the button's 8 px padding) lines up with the post's text.
         .margin_start(40)
@@ -1179,7 +1194,7 @@ pub fn recording_widget(text: &str, message_id: &str, url: Option<&str>) -> gtk:
             .build(),
     );
     let view = gtk::Button::builder()
-        .label(crate::recap::VIEW_RECAP)
+        .label(crate::recap::view_recap())
         .valign(gtk::Align::Center)
         .css_classes(["link", "caption"])
         .build();
@@ -1202,6 +1217,15 @@ pub fn recording_widget(text: &str, message_id: &str, url: Option<&str>) -> gtk:
 mod tests {
     use super::*;
     use chrono::{Duration, TimeZone};
+
+    #[test]
+    fn forward_notes_are_teams_cores_texts() {
+        assert_eq!(forward_loading_text(), teams_core::FORWARD_LOADING_TEXT);
+        assert_eq!(
+            forward_unavailable_text(),
+            teams_core::FORWARD_UNAVAILABLE_TEXT
+        );
+    }
 
     fn record(id: &str, sender: &str, at: DateTime<Utc>, reply_to: Option<&str>) -> MessageRecord {
         MessageRecord {

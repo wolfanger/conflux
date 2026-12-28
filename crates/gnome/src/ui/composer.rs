@@ -17,6 +17,7 @@ use teams_core::MentionInput;
 
 use super::rich_text::{self, BULLET, Format};
 use crate::backend::Body;
+use crate::i18n::{gettext, tr, trn};
 
 /// What Send hands over.
 #[derive(Debug, Clone, Default)]
@@ -68,18 +69,19 @@ impl MentionChoice {
                 .filter(|title| !title.trim().is_empty())
                 .or_else(|| person.mail.clone())
                 .unwrap_or_default(),
-            MentionCandidate::Channel { .. } => "Channel".to_owned(),
-            MentionCandidate::Team { .. } => "Team".to_owned(),
-            MentionCandidate::Tag {
-                member_count: Some(1),
-                ..
-            } => "Tag · 1 person".to_owned(),
+            MentionCandidate::Channel { .. } => gettext("Channel"),
+            MentionCandidate::Team { .. } => gettext("Team"),
             MentionCandidate::Tag {
                 member_count: Some(count),
                 ..
-            } => format!("Tag · {count} people"),
-            MentionCandidate::Tag { .. } => "Tag".to_owned(),
-            MentionCandidate::Everyone { .. } => "Everyone in this chat".to_owned(),
+            } => trn!(
+                "Tag · {count} person",
+                "Tag · {count} people",
+                *count,
+                count = count,
+            ),
+            MentionCandidate::Tag { .. } => gettext("Tag"),
+            MentionCandidate::Everyone { .. } => gettext("Everyone in this chat"),
             MentionCandidate::Bot { description, .. } => description.clone().unwrap_or_default(),
         };
         MentionChoice {
@@ -144,10 +146,10 @@ impl Composer {
             .right_margin(12)
             .css_classes(["composer-text"])
             .build();
-        view.update_property(&[gtk::accessible::Property::Label("Message")]);
+        view.update_property(&[gtk::accessible::Property::Label(&gettext("Message"))]);
         rich_text::install_tags(&view.buffer());
         let placeholder = gtk::Label::builder()
-            .label("Type a message")
+            .label(gettext("Type a message"))
             .xalign(0.0)
             .valign(gtk::Align::Start)
             .margin_top(9)
@@ -172,13 +174,13 @@ impl Composer {
         field.add_overlay(&placeholder);
         let attach_button = gtk::Button::builder()
             .icon_name("mail-attachment-symbolic")
-            .tooltip_text("Attach")
+            .tooltip_text(gettext("Attach"))
             .valign(gtk::Align::End)
             .css_classes(["circular", "flat"])
             .build();
         let send_button = gtk::Button::builder()
             .icon_name(format!("{}-send-symbolic", crate::APP_ID))
-            .tooltip_text("Send")
+            .tooltip_text(gettext("Send"))
             .valign(gtk::Align::End)
             .sensitive(false)
             .css_classes(["circular", "suggested-action"])
@@ -186,7 +188,7 @@ impl Composer {
         let emoji_chooser = gtk::EmojiChooser::new();
         let emoji_button = gtk::MenuButton::builder()
             .icon_name("face-smile-symbolic")
-            .tooltip_text("Emoji")
+            .tooltip_text(gettext("Emoji"))
             .valign(gtk::Align::End)
             .direction(gtk::ArrowType::Up)
             .popover(&emoji_chooser)
@@ -194,7 +196,7 @@ impl Composer {
             .build();
         let format_toggle = gtk::ToggleButton::builder()
             .icon_name("format-text-rich-symbolic")
-            .tooltip_text("Format (Ctrl+Shift+X)")
+            .tooltip_text(gettext("Format (Ctrl+Shift+X)"))
             .valign(gtk::Align::End)
             .css_classes(["circular", "flat"])
             .build();
@@ -206,21 +208,25 @@ impl Composer {
             .build();
         let mut format_buttons = Vec::new();
         for (format, icon, tooltip) in [
-            (Format::Bold, "format-text-bold-symbolic", "Bold (Ctrl+B)"),
+            (
+                Format::Bold,
+                "format-text-bold-symbolic",
+                gettext("Bold (Ctrl+B)"),
+            ),
             (
                 Format::Italic,
                 "format-text-italic-symbolic",
-                "Italic (Ctrl+I)",
+                gettext("Italic (Ctrl+I)"),
             ),
             (
                 Format::Underline,
                 "format-text-underline-symbolic",
-                "Underline (Ctrl+U)",
+                gettext("Underline (Ctrl+U)"),
             ),
             (
                 Format::Strike,
                 "format-text-strikethrough-symbolic",
-                "Strikethrough",
+                gettext("Strikethrough"),
             ),
         ] {
             let button = gtk::ToggleButton::builder()
@@ -233,7 +239,7 @@ impl Composer {
         }
         let code = gtk::ToggleButton::builder()
             .label("</>")
-            .tooltip_text("Code")
+            .tooltip_text(gettext("Code"))
             .css_classes(["flat"])
             .build();
         format_row.append(&code);
@@ -251,10 +257,18 @@ impl Composer {
             format_row.append(&button);
             button
         };
-        let bullets = line_button(Some("view-list-bullet-symbolic"), "", "Bulleted List");
-        let numbers = line_button(Some("view-list-ordered-symbolic"), "", "Numbered List");
-        let quote = line_button(None, "\u{275D}", "Quote");
-        let link = line_button(Some("insert-link-symbolic"), "", "Insert Link");
+        let bullets = line_button(
+            Some("view-list-bullet-symbolic"),
+            "",
+            &gettext("Bulleted List"),
+        );
+        let numbers = line_button(
+            Some("view-list-ordered-symbolic"),
+            "",
+            &gettext("Numbered List"),
+        );
+        let quote = line_button(None, "\u{275D}", &gettext("Quote"));
+        let link = line_button(Some("insert-link-symbolic"), "", &gettext("Insert Link"));
         let format_bar = gtk::Revealer::builder()
             .child(&format_row)
             .transition_type(gtk::RevealerTransitionType::SlideUp)
@@ -289,7 +303,7 @@ impl Composer {
         context_text.append(&context_detail);
         let cancel = gtk::Button::builder()
             .icon_name("window-close-symbolic")
-            .tooltip_text("Cancel")
+            .tooltip_text(gettext("Cancel"))
             .valign(gtk::Align::Center)
             .css_classes(["flat", "circular"])
             .build();
@@ -399,7 +413,7 @@ impl Composer {
             if let Some(composer) = weak.upgrade() {
                 composer.view.grab_focus();
                 if matches!(*composer.mode.borrow(), Mode::Edit { .. }) {
-                    composer.context_detail.set_label(composer.edit_hint());
+                    composer.context_detail.set_label(&composer.edit_hint());
                 }
             }
         });
@@ -740,7 +754,7 @@ impl Composer {
             self.set_body(&before);
         }
         self.context_title
-            .set_label(&format!("Replying to {author}"));
+            .set_label(&tr!("Replying to {author}", author = author));
         self.context_detail
             .set_label(&crate::format::one_line(preview));
         self.context_detail.set_visible(!preview.trim().is_empty());
@@ -754,8 +768,8 @@ impl Composer {
             Mode::Edit { before, .. } => before,
             _ => self.body(),
         };
-        self.context_title.set_label("Editing message");
-        self.context_detail.set_label(self.edit_hint());
+        self.context_title.set_label(&gettext("Editing message"));
+        self.context_detail.set_label(&self.edit_hint());
         self.context_detail.set_visible(true);
         self.set_mode(Mode::Edit { id, before });
         self.set_body(body);
@@ -1034,19 +1048,22 @@ impl Composer {
             .spacing(8)
             .build();
         let shown = gtk::Entry::builder()
-            .placeholder_text("Text to display")
+            .placeholder_text(gettext("Text to display"))
             .build();
         let address = gtk::Entry::builder()
-            .placeholder_text("Address")
+            .placeholder_text(gettext("Address"))
             .activates_default(true)
             .build();
         if selected.is_none() {
             fields.append(&shown);
         }
         fields.append(&address);
-        let dialog = adw::AlertDialog::new(Some("Insert Link"), None);
+        let dialog = adw::AlertDialog::new(Some(gettext("Insert Link").as_str()), None);
         dialog.set_extra_child(Some(&fields));
-        dialog.add_responses(&[("cancel", "Cancel"), ("insert", "Insert")]);
+        dialog.add_responses(&[
+            ("cancel", &gettext("Cancel")),
+            ("insert", &gettext("Insert")),
+        ]);
         dialog.set_response_appearance("insert", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("insert"));
         dialog.set_close_response("cancel");
@@ -1106,11 +1123,11 @@ impl Composer {
         self.view.grab_focus();
     }
 
-    fn edit_hint(&self) -> &'static str {
+    fn edit_hint(&self) -> String {
         if self.format_toggle.is_active() {
-            "Ctrl+Enter saves, Escape cancels"
+            gettext("Ctrl+Enter saves, Escape cancels")
         } else {
-            "Enter saves, Escape cancels"
+            gettext("Enter saves, Escape cancels")
         }
     }
 
@@ -1342,7 +1359,7 @@ impl Composer {
             chip.append(&text);
             let remove = gtk::Button::builder()
                 .icon_name("window-close-symbolic")
-                .tooltip_text(format!("Remove {name}"))
+                .tooltip_text(tr!("Remove {name}", name = name))
                 .valign(gtk::Align::Center)
                 .css_classes(["flat", "circular"])
                 .build();
@@ -1386,7 +1403,7 @@ impl Composer {
 
     fn choose_files(self: &Rc<Self>, button: &gtk::Button) {
         let dialog = gtk::FileDialog::builder()
-            .title("Attach")
+            .title(gettext("Attach"))
             .modal(true)
             .build();
         let window = button.root().and_downcast::<gtk::Window>();

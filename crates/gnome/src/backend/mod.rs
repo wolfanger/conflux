@@ -5,7 +5,7 @@
 mod browser_host;
 mod calendar;
 pub use calendar::{
-    DELETE_FAILED, LOAD_FAILED as CALENDAR_LOAD_FAILED, MEET_NOW_FAILED, RESPONSE_FAILED,
+    delete_failed, load_failed as calendar_load_failed, meet_now_failed, response_failed,
 };
 pub mod demo;
 mod library;
@@ -15,7 +15,7 @@ mod live_backoff;
 mod org_watch;
 mod out_of_office;
 pub use out_of_office::{
-    LOAD_FAILED as AUTOMATIC_REPLIES_LOAD_FAILED, SAVE_FAILED as AUTOMATIC_REPLIES_SAVE_FAILED,
+    load_failed as automatic_replies_load_failed, save_failed as automatic_replies_save_failed,
 };
 mod personal;
 mod personal_sync;
@@ -23,6 +23,7 @@ mod recap;
 pub use recap::RecapFile;
 mod renewal_wait;
 
+use crate::i18n::{gettext, tr};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -246,6 +247,7 @@ pub enum Event {
     /// Your Teams status, as Teams reports it.
     OwnStatus(chatsvc::PresenceStatus),
     /// A status change did not go through; the label says which ("Status", "Status message").
+    /// What did not change, in English (`gettext_noop`): the status menu translates it.
     StatusFailed(&'static str),
     /// Someone's presence changed.
     PresenceChanged,
@@ -341,7 +343,9 @@ const MENTION_CANDIDATES: usize = 8;
 /// Chats Mark All as Read marks at the same time.
 const MARK_ALL_LANES: usize = 4;
 /// What a refused Mark All as Read says, with Teams' reason (Rusty Teams' `action_failed`).
-const MARK_ALL_FAILED: &str = "Mark all as read failed";
+fn mark_all_failed() -> String {
+    gettext("Mark all as read failed")
+}
 pub(crate) type EventSender = async_channel::Sender<Event>;
 
 impl Backend {
@@ -539,7 +543,7 @@ impl Backend {
             let outcome = match (demo, engine) {
                 (true, _) => demo_download(&directory, &name, &sender).await,
                 (false, Some(engine)) => save_file(&engine, &url, &directory, &name, &sender).await,
-                (false, None) => Err("Not connected to Teams yet".to_owned()),
+                (false, None) => Err(gettext("Not connected to Teams yet")),
             };
             let _ = sender.send(DownloadEvent::Done(outcome)).await;
         });
@@ -747,7 +751,9 @@ fn emit(events: &EventSender, event: Event) {
     let _ = events.try_send(event);
 }
 
-const REACTION_FAILED: &str = "Could not send the reaction";
+fn reaction_failed() -> String {
+    gettext("Could not send the reaction")
+}
 
 /// A reaction id of the rows (`like`, `yes-tone2`, a raw emoji, an org's emoji) as Rusty Teams
 /// sends it, `api_reaction(&reaction_glyph(id))` in `crates/app-state/src/rows.rs`: the emoji
@@ -799,10 +805,10 @@ pub fn incoming_for(
         .sender_name
         .clone()
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Someone".to_owned());
+        .unwrap_or_else(|| gettext("Someone"));
     let text = crate::format::one_line(&teams_core::readable_text(record));
     let text = if text.is_empty() {
-        "Sent a message".to_owned()
+        gettext("Sent a message")
     } else {
         text
     };
@@ -820,7 +826,10 @@ pub fn incoming_for(
         let (title, body) = if one_on_one {
             (sender, text)
         } else {
-            (chat.display_title(), format!("{sender}: {text}"))
+            (
+                chat.display_title(),
+                tr!("{sender}: {text}", sender = sender, text = text),
+            )
         };
         return Some(Incoming {
             conversation_id: id.clone(),
@@ -842,7 +851,12 @@ pub fn incoming_for(
     Some(Incoming {
         conversation_id: id.clone(),
         message_id: record.message_id.clone(),
-        title: format!("{sender} mentioned you in {team} > {}", channel.name),
+        title: tr!(
+            "{sender} mentioned you in {team} > {channel}",
+            sender = sender,
+            team = team,
+            channel = channel.name,
+        ),
         body: text,
     })
 }

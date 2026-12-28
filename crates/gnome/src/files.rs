@@ -3,6 +3,7 @@
 //! list of what a chat shared, newest first in "This week" and "Earlier", and how a channel's
 //! library lists its folders and files.
 
+use crate::i18n::{gettext, tr, trn};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -78,12 +79,12 @@ pub fn size_label(bytes: u64) -> String {
     const KIB: f64 = 1024.;
     let value = bytes as f64;
     if value < KIB {
-        format!("{bytes} B")
+        tr!("{size} B", size = bytes)
     } else if value < KIB * KIB {
-        format!("{:.0} KB", value / KIB)
+        tr!("{size} KB", size = format!("{:.0}", value / KIB))
     } else {
         let megabytes = format!("{:.1}", value / (KIB * KIB));
-        format!("{} MB", megabytes.trim_end_matches(".0"))
+        tr!("{size} MB", size = megabytes.trim_end_matches(".0"))
     }
 }
 
@@ -104,19 +105,19 @@ pub fn icon_name(kind: FileKind) -> &'static str {
 /// What the card says under the name, as Rusty Teams' file cards: "PDF document · 2 MB".
 pub fn description(card: &FileCard) -> String {
     let kind = match card.kind {
-        FileKind::Word => "Word document",
-        FileKind::Excel => "Excel spreadsheet",
-        FileKind::PowerPoint => "PowerPoint",
-        FileKind::Pdf => "PDF document",
-        FileKind::Image => "Image",
-        FileKind::Video => "Video",
-        FileKind::Archive => "Archive",
-        FileKind::Loop => "Loop component",
-        FileKind::Other => "File",
+        FileKind::Word => gettext("Word document"),
+        FileKind::Excel => gettext("Excel spreadsheet"),
+        FileKind::PowerPoint => gettext("PowerPoint"),
+        FileKind::Pdf => gettext("PDF document"),
+        FileKind::Image => gettext("Image"),
+        FileKind::Video => gettext("Video"),
+        FileKind::Archive => gettext("Archive"),
+        FileKind::Loop => gettext("Loop component"),
+        FileKind::Other => gettext("File"),
     };
     match card.size {
         Some(size) => format!("{kind} \u{b7} {}", size_label(size)),
-        None => kind.to_owned(),
+        None => kind,
     }
 }
 
@@ -452,12 +453,12 @@ fn same_link(first: &str, second: &str) -> bool {
 }
 
 /// "This week" for the last seven days, else "Earlier".
-pub fn group_label(created_at: DateTime<Utc>, today: NaiveDate) -> &'static str {
+pub fn group_label(created_at: DateTime<Utc>, today: NaiveDate) -> String {
     let day = created_at.with_timezone(&Local).date_naive();
     if (today - day).num_days() <= WEEK_DAYS {
-        "This week"
+        gettext("This week")
     } else {
-        "Earlier"
+        gettext("Earlier")
     }
 }
 
@@ -484,20 +485,20 @@ pub fn library_file(
 
 /// Why SharePoint would refuse `name` for a folder, if it would ("Restrictions and limitations
 /// in OneDrive and SharePoint"); `None` when it is fine.
-pub fn folder_name_problem(name: &str) -> Option<&'static str> {
+pub fn folder_name_problem(name: &str) -> Option<String> {
     const FORBIDDEN: [char; 9] = ['"', '*', ':', '<', '>', '?', '/', '\\', '|'];
     const RESERVED: [&str; 5] = [".lock", "CON", "PRN", "AUX", "NUL"];
     if name.trim().is_empty() {
-        return Some("Enter a name");
+        return Some(gettext("Enter a name"));
     }
     if name.contains(FORBIDDEN) {
-        return Some("A name can't contain \" * : < > ? / \\ |");
+        return Some(gettext("A name can't contain \" * : < > ? / \\ |"));
     }
     if name.starts_with(' ') || name.ends_with(' ') {
-        return Some("A name can't start or end with a space");
+        return Some(gettext("A name can't start or end with a space"));
     }
     if name.ends_with('.') {
-        return Some("A name can't end with a period");
+        return Some(gettext("A name can't end with a period"));
     }
     let upper = name.to_ascii_uppercase();
     let device = |prefix: &str| {
@@ -514,17 +515,14 @@ pub fn folder_name_problem(name: &str) -> Option<&'static str> {
         || upper == "DESKTOP.INI"
         || upper.contains("_VTI_")
     {
-        return Some("SharePoint doesn't allow this name");
+        return Some(gettext("SharePoint doesn't allow this name"));
     }
     None
 }
 
 /// "1 item", "12 items".
 pub fn count_label(count: u64) -> String {
-    match count {
-        1 => "1 item".to_owned(),
-        count => format!("{count} items"),
-    }
+    trn!("{count} item", "{count} items", count, count = count)
 }
 
 /// A folder's item count, else the file's size.
@@ -550,7 +548,11 @@ pub fn entry_subtitle(entry: &DriveEntry, now: DateTime<Local>) -> String {
         .map(str::trim)
         .filter(|name| !name.is_empty());
     let modified = match (entry.modified_at, by) {
-        (Some(at), Some(name)) => format!("{} by {name}", crate::format::list_time(at, now)),
+        (Some(at), Some(name)) => tr!(
+            "{time} by {name}",
+            time = crate::format::list_time(at, now),
+            name = name,
+        ),
         (Some(at), None) => crate::format::list_time(at, now),
         (None, Some(name)) => name.to_owned(),
         (None, None) => String::new(),

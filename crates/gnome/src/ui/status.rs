@@ -16,6 +16,7 @@ use gtk::{gio, glib};
 
 use super::Ctx;
 use crate::backend::Command;
+use crate::i18n::{gettext, tr};
 use crate::status::{
     self, CHOICES, NOTE_LIMIT, NoteDuration, Shown, StatusDuration, choice_label, summary,
 };
@@ -48,10 +49,10 @@ pub struct StatusMenu {
 /// is set there is nothing to time, so the entry is greyed and its label says what to do first.
 fn duration_entry(durations: &gio::Menu, can_time: bool) -> gio::MenuItem {
     if can_time {
-        gio::MenuItem::new_submenu(Some("Duration"), durations)
+        gio::MenuItem::new_submenu(Some(&gettext("Duration")), durations)
     } else {
         gio::MenuItem::new(
-            Some("Duration (Set a Status First)"),
+            Some(&gettext("Duration (Set a Status First)")),
             Some("status.duration-unavailable"),
         )
     }
@@ -104,13 +105,13 @@ impl StatusMenu {
             .halign(gtk::Align::Start)
             .valign(gtk::Align::Start)
             .css_classes(["org-sign-in-badge"])
-            .tooltip_text(crate::orgs::SIGN_IN_PROBLEM)
+            .tooltip_text(crate::orgs::sign_in_problem())
             .visible(false)
             .build();
         button_picture.add_overlay(&sign_in_badge);
         let button = gtk::MenuButton::builder()
             .child(&button_picture)
-            .tooltip_text("Set Status")
+            .tooltip_text(gettext("Set Status"))
             .css_classes(["flat", "status-button"])
             .build();
 
@@ -158,7 +159,7 @@ impl StatusMenu {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["org-list"])
             .build();
-        org_list.update_property(&[gtk::accessible::Property::Label("Organizations")]);
+        org_list.update_property(&[gtk::accessible::Property::Label(&gettext("Organizations"))]);
         let orgs = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
@@ -185,13 +186,13 @@ impl StatusMenu {
             let choices = gio::Menu::new();
             for kind in CHOICES {
                 choices.append(
-                    Some(choice_label(kind)),
+                    Some(&gettext(choice_label(kind))),
                     Some(&format!("status.set::{}", kind.code())),
                 );
             }
             menu.append_section(None, &choices);
             for (index, duration) in StatusDuration::ALL.iter().enumerate() {
-                let item = gio::MenuItem::new(Some(duration.label()), None);
+                let item = gio::MenuItem::new(Some(&gettext(duration.label())), None);
                 item.set_action_and_target_value(
                     Some("status.duration"),
                     Some(&(index as u32).to_variant()),
@@ -199,15 +200,18 @@ impl StatusMenu {
                 durations.append_item(&item);
             }
             more.append_item(&duration_entry(&durations, true));
-            more.append(Some("Reset Status"), Some("status.reset"));
+            more.append(Some(gettext("Reset Status").as_str()), Some("status.reset"));
             menu.append_section(None, &more);
             let message = gio::Menu::new();
-            message.append(Some("Set Status Message"), Some("status.message"));
+            message.append(
+                Some(gettext("Set Status Message").as_str()),
+                Some("status.message"),
+            );
             // Teams' "Schedule out of office", under the status message. A guest org's mailbox
             // is not yours: Preferences says so.
             if !context.guest_org {
                 message.append(
-                    Some(&format!("{}…", super::out_of_office::TITLE)),
+                    Some(&gettext("Schedule Out of Office…")),
                     Some("status.out-of-office"),
                 );
             }
@@ -217,7 +221,10 @@ impl StatusMenu {
         // to personal and back. Not in the demo, as there.
         if !context.backend.demo {
             let account = gio::Menu::new();
-            account.append(Some("Switch Account"), Some("app.switch-account"));
+            account.append(
+                Some(gettext("Switch Account").as_str()),
+                Some("app.switch-account"),
+            );
             menu.append_section(None, &account);
         }
         let popover = gtk::PopoverMenu::from_model(Some(&menu));
@@ -364,7 +371,7 @@ impl StatusMenu {
     /// A change did not go through; Teams' status comes back by itself.
     pub fn failed(&self, label: &str) {
         if let Some(toast) = self.toast.borrow().as_ref() {
-            toast(&format!("{label} failed"));
+            toast(&tr!("{label} failed", label = gettext(label)));
         }
     }
 
@@ -412,15 +419,16 @@ impl StatusMenu {
         show(&self.button_dot, summary.shown);
         show(&self.header_dot, summary.shown);
         let state = match &summary.until {
-            Some(until) => format!("{} · {until}", summary.label),
+            Some(until) => tr!("{status} · {until}", status = summary.label, until = until),
             None => summary.label.clone(),
         };
         self.header_state.set_label(&state);
         if self.context.backend.capabilities().own_status {
             self.button
-                .set_tooltip_text(Some(&format!("Your status: {state}")));
+                .set_tooltip_text(Some(&tr!("Your status: {state}", state = state)));
         } else {
-            self.button.set_tooltip_text(Some("Account"));
+            self.button
+                .set_tooltip_text(Some(gettext("Account").as_str()));
         }
         let note = status.note.as_ref().map(|note| note.text.trim().to_owned());
         self.header_note
@@ -461,9 +469,9 @@ impl StatusMenu {
             .right_margin(8)
             .height_request(96)
             .build();
-        text.update_property(&[gtk::accessible::Property::Label(
+        text.update_property(&[gtk::accessible::Property::Label(&gettext(
             "What's your status message?",
-        )]);
+        ))]);
         let frame = gtk::Frame::builder().child(&text).build();
         let count = gtk::Label::builder()
             .xalign(1.0)
@@ -485,10 +493,14 @@ impl StatusMenu {
             update_count(buffer);
         });
         let show_when_messaged = gtk::CheckButton::builder()
-            .label("Show when people message me")
+            .label(gettext("Show when people message me"))
             .active(current.as_ref().is_some_and(|note| note.show_when_messaged))
             .build();
-        let labels: Vec<&str> = NoteDuration::ALL.iter().map(|d| d.label()).collect();
+        let labels: Vec<String> = NoteDuration::ALL
+            .iter()
+            .map(|d| gettext(d.label()))
+            .collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         let clear_after = gtk::DropDown::from_strings(&labels);
         let default = NoteDuration::ALL
             .iter()
@@ -498,7 +510,7 @@ impl StatusMenu {
         let clear_row = gtk::Box::builder().spacing(12).build();
         clear_row.append(
             &gtk::Label::builder()
-                .label("Clear Status Message After")
+                .label(gettext("Clear Status Message After"))
                 .xalign(0.0)
                 .hexpand(true)
                 .build(),
@@ -514,15 +526,15 @@ impl StatusMenu {
         body.append(&clear_row);
 
         let dialog = adw::AlertDialog::builder()
-            .heading("Set Status Message")
+            .heading(gettext("Set Status Message"))
             .extra_child(&body)
             .build();
-        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("cancel", &gettext("Cancel"));
         if current.is_some() {
-            dialog.add_response("clear", "Clear Message");
+            dialog.add_response("clear", &gettext("Clear Message"));
             dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
         }
-        dialog.add_response("done", "Done");
+        dialog.add_response("done", &gettext("Done"));
         dialog.set_response_appearance("done", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("done"));
         dialog.set_close_response("cancel");
@@ -583,26 +595,26 @@ fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
     );
     let mut description = Vec::new();
     if row.active {
-        description.push("Current organization".to_owned());
+        description.push(gettext("Current organization"));
     }
     if row.sign_in {
         let sign = gtk::Image::builder()
             .icon_name("dialog-warning-symbolic")
             .css_classes(["warning"])
-            .tooltip_text(crate::orgs::SIGN_IN_PROBLEM)
+            .tooltip_text(crate::orgs::sign_in_problem())
             .build();
         line.append(&sign);
-        description.push(crate::orgs::SIGN_IN_PROBLEM.to_owned());
+        description.push(crate::orgs::sign_in_problem());
     }
     // Muted: nothing to fix, unlike the sign-in warning (Rusty Teams' `live_blocked_sign`).
     if row.live_blocked {
         let sign = gtk::Image::builder()
             .icon_name("notifications-disabled-symbolic")
             .css_classes(["dimmed"])
-            .tooltip_text(crate::orgs::LIVE_BLOCKED)
+            .tooltip_text(crate::orgs::live_blocked())
             .build();
         line.append(&sign);
-        description.push(crate::orgs::LIVE_BLOCKED.to_owned());
+        description.push(crate::orgs::live_blocked());
     }
     line.append(&gtk::Box::builder().hexpand(true).build());
     if row.unread > 0 {
@@ -613,7 +625,7 @@ fn org_row(row: &crate::orgs::Row) -> gtk::ListBoxRow {
                 .css_classes(["org-unread"])
                 .build(),
         );
-        description.push(format!("{} unread", row.unread));
+        description.push(tr!("{count} unread", count = row.unread));
     }
     let item = gtk::ListBoxRow::builder().child(&line).build();
     item.update_property(&[gtk::accessible::Property::Label(&row.label)]);

@@ -6,6 +6,7 @@
 //! week is Monday to Friday, upstream's defaults. Days are cut at local midnight in the zone
 //! passed in (the system's), not at a fixed offset, so a week across a clock change stays right.
 
+use crate::i18n::{gettext, tr, trn};
 use std::collections::{HashMap, HashSet};
 
 use chatsvc::{CalendarEvent, Repeat, ResponseType, ShowAs};
@@ -30,8 +31,15 @@ pub const WORK_START_LEAD_MINUTES: i64 = 30;
 /// Reminders: 5 minutes before the start, and once more when it starts (Teams' meeting toasts).
 const REMINDER_LEAD_MINUTES: i64 = 5;
 const REMINDER_GRACE_MINUTES: i64 = 5;
-pub const NO_TITLE: &str = "(No title)";
-pub const ALL_DAY: &str = "All day";
+pub fn no_title() -> String {
+    gettext("(No title)")
+}
+
+pub fn all_day() -> String {
+    gettext("All day")
+}
+
+/// What Outlook puts before a cancelled meeting's subject.
 const CANCELED_PREFIX: &str = "Canceled: ";
 const WORK_DAYS: [Weekday; 5] = [
     Weekday::Mon,
@@ -54,12 +62,12 @@ pub enum Span {
 impl Span {
     pub const ALL: [Span; 4] = [Span::Day, Span::WorkWeek, Span::Week, Span::Month];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Span::Day => "Day",
-            Span::WorkWeek => "Work week",
-            Span::Week => "Week",
-            Span::Month => "Month",
+            Span::Day => gettext("Day"),
+            Span::WorkWeek => gettext("Work week"),
+            Span::Week => gettext("Week"),
+            Span::Month => gettext("Month"),
         }
     }
 
@@ -77,19 +85,19 @@ impl Span {
         Span::ALL.into_iter().find(|span| span.id() == id)
     }
 
-    pub fn previous_label(self) -> &'static str {
+    pub fn previous_label(self) -> String {
         match self {
-            Span::Day => "Go to previous day",
-            Span::WorkWeek | Span::Week => "Go to previous week",
-            Span::Month => "Go to previous month",
+            Span::Day => gettext("Go to previous day"),
+            Span::WorkWeek | Span::Week => gettext("Go to previous week"),
+            Span::Month => gettext("Go to previous month"),
         }
     }
 
-    pub fn next_label(self) -> &'static str {
+    pub fn next_label(self) -> String {
         match self {
-            Span::Day => "Go to next day",
-            Span::WorkWeek | Span::Week => "Go to next week",
-            Span::Month => "Go to next month",
+            Span::Day => gettext("Go to next day"),
+            Span::WorkWeek | Span::Week => gettext("Go to next week"),
+            Span::Month => gettext("Go to next month"),
         }
     }
 
@@ -485,10 +493,21 @@ pub fn category_class(
 }
 
 /// Rusty Teams' `calendar.forward.*` texts.
-pub const FORWARD_TITLE: &str = "Forward meeting";
-pub const FORWARD_SERIES_TITLE: &str = "Forward series";
-pub const FORWARD_NOTE: &str = "Add a note (optional)";
-pub const FORWARD_NO_PEOPLE: &str = "Add at least one person.";
+pub fn forward_title() -> String {
+    gettext("Forward meeting")
+}
+
+pub fn forward_series_title() -> String {
+    gettext("Forward series")
+}
+
+pub fn forward_note() -> String {
+    gettext("Add a note (optional)")
+}
+
+pub fn forward_no_people() -> String {
+    gettext("Add at least one person.")
+}
 
 /// Rusty Teams' `can_forward`: an Outlook meeting someone else organizes, not cancelled.
 pub fn can_forward(event: &CalendarEvent) -> bool {
@@ -500,13 +519,16 @@ pub fn can_forward(event: &CalendarEvent) -> bool {
 /// The Forward buttons of a meeting's details, each with whether it forwards the series:
 /// Forward, or for an occurrence of a series Forward Occurrence and Forward Series, as Rusty
 /// Teams' details.
-pub fn forward_choices(event: &CalendarEvent) -> Vec<(&'static str, bool)> {
+pub fn forward_choices(event: &CalendarEvent) -> Vec<(String, bool)> {
     if !can_forward(event) {
         Vec::new()
     } else if event.series_master_id.is_some() {
-        vec![("Forward Occurrence", false), ("Forward Series", true)]
+        vec![
+            (gettext("Forward Occurrence"), false),
+            (gettext("Forward Series"), true),
+        ]
     } else {
-        vec![("Forward", false)]
+        vec![(gettext("Forward"), false)]
     }
 }
 
@@ -521,14 +543,14 @@ pub fn forward_target(event: &CalendarEvent, series: bool) -> (String, Option<St
 
 pub fn subject(event: &CalendarEvent) -> String {
     let subject = if event.subject.trim().is_empty() {
-        NO_TITLE
+        no_title()
     } else {
-        event.subject.trim()
+        event.subject.trim().to_owned()
     };
     if event.cancelled && !subject.starts_with(CANCELED_PREFIX) {
-        format!("{CANCELED_PREFIX}{subject}")
+        tr!("Canceled: {subject}", subject = subject)
     } else {
-        subject.to_owned()
+        subject
     }
 }
 
@@ -538,7 +560,7 @@ where
     Tz::Offset: std::fmt::Display,
 {
     if is_all_day(event, zone) {
-        return ALL_DAY.to_owned();
+        return all_day();
     }
     let start = event.start.with_timezone(zone);
     let end = event.end.with_timezone(zone);
@@ -564,9 +586,9 @@ where
         let (first, end) = all_day_dates(event, zone);
         let last = end - Duration::days(1);
         return if first == last {
-            format!("{} · {ALL_DAY}", first.format("%A, %-d %B %Y"))
+            tr!("{date} · All day", date = first.format("%A, %-d %B %Y"),)
         } else {
-            format!("{} · {ALL_DAY}", range_label(first, last))
+            tr!("{date} · All day", date = range_label(first, last))
         };
     }
     let start = event.start.with_timezone(zone);
@@ -580,28 +602,38 @@ where
 /// Under the subject in the agenda: who organizes it, or that you do.
 pub fn detail(event: &CalendarEvent) -> String {
     if event.response == ResponseType::Organizer {
-        return response_label(event.response).to_owned();
+        return response_label(event.response);
     }
     event.organizer_name.clone().unwrap_or_default()
 }
 
-pub fn response_label(response: ResponseType) -> &'static str {
+pub fn response_label(response: ResponseType) -> String {
     match response {
-        ResponseType::Organizer => "Organizer",
-        ResponseType::Accepted => "Accepted",
-        ResponseType::Tentative => "Tentative",
-        ResponseType::Declined => "Declined",
-        ResponseType::NotResponded => "Didn't respond",
+        ResponseType::Organizer => gettext("Organizer"),
+        ResponseType::Accepted => gettext("Accepted"),
+        ResponseType::Tentative => gettext("Tentative"),
+        ResponseType::Declined => gettext("Declined"),
+        ResponseType::NotResponded => gettext("Didn't respond"),
     }
 }
 
-pub fn show_as_label(show_as: ShowAs) -> &'static str {
+/// chatsvc's `Repeat::label`, translated.
+pub fn repeat_label(repeat: Repeat) -> String {
+    match repeat {
+        Repeat::Never => gettext("Does not repeat"),
+        Repeat::Daily => gettext("Daily"),
+        Repeat::Weekdays => gettext("Weekdays"),
+        Repeat::Weekly => gettext("Weekly"),
+    }
+}
+
+pub fn show_as_label(show_as: ShowAs) -> String {
     match show_as {
-        ShowAs::Free => "Free",
-        ShowAs::WorkingElsewhere => "Working elsewhere",
-        ShowAs::Tentative => "Tentative",
-        ShowAs::Busy => "Busy",
-        ShowAs::OutOfOffice => "Out of office",
+        ShowAs::Free => gettext("Free"),
+        ShowAs::WorkingElsewhere => gettext("Working elsewhere"),
+        ShowAs::Tentative => gettext("Tentative"),
+        ShowAs::Busy => gettext("Busy"),
+        ShowAs::OutOfOffice => gettext("Out of office"),
     }
 }
 
@@ -628,9 +660,9 @@ pub fn join_available(event: &CalendarEvent, now: DateTime<Utc>) -> bool {
 /// "Today", "Tomorrow", else "Thursday, 17 December".
 pub fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
     if day == today {
-        "Today".to_owned()
+        gettext("Today")
     } else if today.succ_opt() == Some(day) {
-        "Tomorrow".to_owned()
+        gettext("Tomorrow")
     } else {
         day.format("%A, %-d %B").to_string()
     }
@@ -744,7 +776,7 @@ pub fn draft_from_form<Tz: TimeZone>(
 ) -> Result<MeetingDraft, String> {
     let subject = values.subject.trim();
     if subject.is_empty() {
-        return Err("Add a title.".to_owned());
+        return Err(gettext("Add a title."));
     }
     let local_start = values.date.and_time(values.start);
     let end_date = if values.end <= values.start {
@@ -754,10 +786,10 @@ pub fn draft_from_form<Tz: TimeZone>(
     };
     let local_end = end_date.and_time(values.end);
     let start =
-        utc_of(zone, local_start).ok_or_else(|| "That start time does not exist.".to_owned())?;
-    let end = utc_of(zone, local_end).ok_or_else(|| "That end time does not exist.".to_owned())?;
+        utc_of(zone, local_start).ok_or_else(|| gettext("That start time does not exist."))?;
+    let end = utc_of(zone, local_end).ok_or_else(|| gettext("That end time does not exist."))?;
     if end <= start {
-        return Err("The end must be after the start.".to_owned());
+        return Err(gettext("The end must be after the start."));
     }
     Ok(MeetingDraft {
         subject: subject.to_owned(),
@@ -789,11 +821,11 @@ pub fn end_choice_label(start: NaiveTime, end: NaiveTime) -> String {
         minutes += MINUTES_PER_DAY;
     }
     let length = if minutes < 60 {
-        format!("{minutes} min")
+        tr!("{minutes} min", minutes = minutes)
     } else if minutes % 60 == 0 {
-        format!("{} h", minutes / 60)
+        tr!("{hours} h", hours = minutes / 60)
     } else {
-        format!("{} h", minutes as f64 / 60.0)
+        tr!("{hours} h", hours = minutes as f64 / 60.0)
     };
     format!("{} ({length})", end.format("%H:%M"))
 }
@@ -834,11 +866,16 @@ where
 {
     let clock = event.start.with_timezone(zone).format("%H:%M");
     match phase {
-        Phase::Started => format!("{clock} - started"),
+        Phase::Started => tr!("{clock} - started", clock = clock),
         Phase::Soon => match ((event.start - now).num_seconds().max(0) + 59) / 60 {
-            0 => format!("{clock} - starting now"),
-            1 => format!("{clock} - starts in 1 min"),
-            minutes => format!("{clock} - starts in {minutes} min"),
+            0 => tr!("{clock} - starting now", clock = clock),
+            minutes => trn!(
+                "{clock} - starts in {minutes} min",
+                "{clock} - starts in {minutes} min",
+                minutes,
+                clock = clock,
+                minutes = minutes,
+            ),
         },
     }
 }
@@ -875,6 +912,13 @@ impl Reminders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeat_labels_are_chatsvcs() {
+        for repeat in Repeat::ALL {
+            assert_eq!(repeat_label(repeat), repeat.label());
+        }
+    }
     use chrono::FixedOffset;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -1087,7 +1131,7 @@ mod tests {
         assert!(!can_respond(&cancelled));
         let mut untitled = meeting;
         untitled.subject = " ".to_owned();
-        assert_eq!(subject(&untitled), NO_TITLE);
+        assert_eq!(subject(&untitled), no_title());
     }
 
     #[test]
@@ -1242,7 +1286,10 @@ mod tests {
     #[test]
     fn only_meetings_of_others_can_be_forwarded() {
         let mut meeting = event("a", at(2026, 12, 21, 9, 0), 30);
-        assert_eq!(forward_choices(&meeting), vec![("Forward", false)]);
+        assert_eq!(
+            forward_choices(&meeting),
+            vec![("Forward".to_owned(), false)]
+        );
         meeting.response = ResponseType::Organizer;
         assert!(forward_choices(&meeting).is_empty());
         meeting.response = ResponseType::Accepted;
@@ -1264,7 +1311,10 @@ mod tests {
         meeting.series_master_id = Some("master".to_owned());
         assert_eq!(
             forward_choices(&meeting),
-            vec![("Forward Occurrence", false), ("Forward Series", true)]
+            vec![
+                ("Forward Occurrence".to_owned(), false),
+                ("Forward Series".to_owned(), true)
+            ]
         );
         assert_eq!(
             forward_target(&meeting, false),

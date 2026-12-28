@@ -10,6 +10,7 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::account::TeamsContext;
+use crate::i18n::gettext;
 
 /// Opens the page. `chosen` gets the account kind and the typed email once Microsoft answered.
 pub fn show(
@@ -17,7 +18,7 @@ pub fn show(
     chosen: impl Fn(TeamsContext, String) + 'static,
 ) -> adw::ApplicationWindow {
     let email = adw::EntryRow::builder()
-        .title("Email Address")
+        .title(gettext("Email Address"))
         .input_purpose(gtk::InputPurpose::Email)
         .activates_default(true)
         .build();
@@ -27,7 +28,7 @@ pub fn show(
         .build();
     list.append(&email);
     let button = gtk::Button::builder()
-        .label("Continue")
+        .label(gettext("Continue"))
         .halign(gtk::Align::Center)
         .css_classes(["pill", "suggested-action"])
         .sensitive(false)
@@ -44,10 +45,10 @@ pub fn show(
         .build();
     let page = adw::StatusPage::builder()
         .icon_name(crate::APP_ID)
-        .title("Sign in to Teams")
-        .description(
+        .title(gettext("Sign in to Teams"))
+        .description(gettext(
             "Enter your email so the app can tell a work or school account from a personal one.",
-        )
+        ))
         .child(&clamp)
         .build();
     let view = adw::ToolbarView::new();
@@ -76,7 +77,7 @@ pub fn show(
                 return;
             }
             button.set_sensitive(false);
-            button.set_label("Checking…");
+            button.set_label(&gettext("Checking…"));
             email.set_sensitive(false);
             let chosen = chosen.clone();
             glib::spawn_future_local(async move {

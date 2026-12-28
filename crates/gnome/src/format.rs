@@ -1,5 +1,6 @@
 //! Time and name formatting shared by the chat list and the message view.
 
+use crate::i18n::{gettext, tr};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 
 /// Chat list time: clock time today, weekday within the last week, else the date.
@@ -9,7 +10,7 @@ pub fn list_time(at: DateTime<Utc>, now: DateTime<Local>) -> String {
     if days <= 0 {
         local.format("%H:%M").to_string()
     } else if days == 1 {
-        "Yesterday".to_owned()
+        gettext("Yesterday")
     } else if days < 7 {
         local.format("%a").to_string()
     } else if local.year() == now.year() {
@@ -30,7 +31,7 @@ pub fn post_time(at: DateTime<Utc>, today: NaiveDate) -> String {
     let clock = local.format("%H:%M");
     match (today - local.date_naive()).num_days() {
         ..=0 => clock.to_string(),
-        1 => format!("Yesterday {clock}"),
+        1 => tr!("Yesterday {clock}", clock = clock),
         2..=6 => format!("{} {clock}", local.format("%a")),
         _ if local.year() == today.year() => format!("{} {clock}", local.format("%-d %b")),
         _ => format!("{} {clock}", local.format("%-d %b %Y")),
@@ -40,8 +41,8 @@ pub fn post_time(at: DateTime<Utc>, today: NaiveDate) -> String {
 /// Day separator in the message list.
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     match (today - day).num_days() {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
+        0 => gettext("Today"),
+        1 => gettext("Yesterday"),
         2..=6 => day.format("%A").to_string(),
         _ if day.year() == today.year() => day.format("%A, %-d %B").to_string(),
         _ => day.format("%A, %-d %B %Y").to_string(),

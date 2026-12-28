@@ -14,10 +14,16 @@ use gtk::glib;
 
 use super::Ctx;
 use crate::backend::Command;
+use crate::i18n::{gettext, tr};
 use crate::out_of_office::{self, Audience, AutomaticReplies, Form};
 
-pub const TITLE: &str = "Schedule Out of Office";
-const SAVED: &str = "Automatic replies saved";
+pub fn title() -> String {
+    gettext("Schedule Out of Office")
+}
+
+fn saved() -> String {
+    gettext("Automatic replies saved")
+}
 
 /// Called when a field of the form changes.
 type Changed = Rc<dyn Fn()>;
@@ -40,11 +46,11 @@ impl Moment {
             .child(&date_label)
             .valign(gtk::Align::Center)
             .popover(&gtk::Popover::builder().child(&picker).build())
-            .tooltip_text(format!("{title} Date"))
+            .tooltip_text(tr!("{title} Date", title = title))
             .build();
         let time = gtk::DropDown::builder()
             .valign(gtk::Align::Center)
-            .tooltip_text(format!("{title} Time"))
+            .tooltip_text(tr!("{title} Time", title = title))
             .build();
         let row = adw::ActionRow::builder().title(title).build();
         row.add_suffix(&date_button);
@@ -144,6 +150,8 @@ fn message_view(label: &str) -> (gtk::TextView, gtk::Frame) {
 /// A reply that is needed: the group says so, its box gets the error colour and screen readers
 /// hear it as the box's description.
 fn mark_missing(group: &adw::PreferencesGroup, view: &gtk::TextView, problem: Option<&str>) {
+    let problem = problem.map(gettext);
+    let problem = problem.as_deref();
     group.set_description(problem);
     let frame = view.parent();
     match problem {
@@ -211,14 +219,17 @@ pub fn show(parent: &impl IsA<gtk::Widget>, context: &Ctx, done: Rc<dyn Fn(&str)
 
 fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
     let dialog = adw::Dialog::builder()
-        .title(TITLE)
+        .title(title())
         .content_width(520)
         .content_height(720)
         .build();
-    let cancel = gtk::Button::builder().label("Cancel").build();
+    let cancel = gtk::Button::builder().label(gettext("Cancel")).build();
     // The spinner takes the label's place while saving, in a button of the same size.
     let save_content = gtk::Stack::new();
-    save_content.add_named(&gtk::Label::new(Some("Save")), Some("label"));
+    save_content.add_named(
+        &gtk::Label::new(Some(gettext("Save").as_str())),
+        Some("label"),
+    );
     save_content.add_named(&adw::Spinner::new(), Some("spinner"));
     let save = gtk::Button::builder()
         .child(&save_content)
@@ -233,52 +244,55 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
     header.pack_end(&save);
 
     let on = adw::SwitchRow::builder()
-        .title("Turn On Automatic Replies")
+        .title(gettext("Turn On Automatic Replies"))
         .build();
     let main = adw::PreferencesGroup::builder()
-        .description("Replies go to people who message or email you, and Teams shows you as out of office while they are on.")
+        .description(gettext("Replies go to people who message or email you, and Teams shows you as out of office while they are on."))
         .build();
     main.add(&on);
 
-    let (internal, internal_frame) = message_view("Reply in Your Organization");
+    let (internal, internal_frame) = message_view(&gettext("Reply in Your Organization"));
     let inside = adw::PreferencesGroup::builder()
-        .title("Reply in Your Organization")
+        .title(gettext("Reply in Your Organization"))
         .build();
     inside.add(&internal_frame);
 
     let external_on = adw::SwitchRow::builder()
-        .title("Send Replies Outside My Organization")
+        .title(gettext("Send Replies Outside My Organization"))
         .build();
     let audience = adw::ComboRow::builder()
-        .title("Send To")
+        .title(gettext("Send To"))
         .model(&gtk::StringList::new(
-            &Audience::ALL.map(|audience| audience.label()),
+            &Audience::ALL
+                .map(|audience| audience.label())
+                .each_ref()
+                .map(String::as_str),
         ))
         .build();
-    let (external, external_frame) = message_view("Reply Outside Your Organization");
+    let (external, external_frame) = message_view(&gettext("Reply Outside Your Organization"));
     let outside = adw::PreferencesGroup::builder()
-        .title("Outside Your Organization")
+        .title(gettext("Outside Your Organization"))
         .build();
     outside.add(&external_on);
     outside.add(&audience);
     let outside_reply = adw::PreferencesGroup::builder()
-        .title("Reply Outside Your Organization")
+        .title(gettext("Reply Outside Your Organization"))
         .build();
     outside_reply.add(&external_frame);
     // Teams leaves the outside reply to you (copy and paste); this copies it in one click.
     let copy_reply = gtk::Button::builder()
-        .label("Copy Reply")
-        .tooltip_text("Copy the reply in your organization")
+        .label(gettext("Copy Reply"))
+        .tooltip_text(gettext("Copy the reply in your organization"))
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .build();
     outside_reply.set_header_suffix(Some(&copy_reply));
 
     let scheduled = adw::SwitchRow::builder()
-        .title("Send Replies Only During a Time Period")
+        .title(gettext("Send Replies Only During a Time Period"))
         .build();
     let period = adw::PreferencesGroup::builder()
-        .title("Time Period")
+        .title(gettext("Time Period"))
         .build();
     period.add(&scheduled);
 
@@ -290,7 +304,7 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
     page.add(&period);
 
     let loading = adw::StatusPage::builder()
-        .title("Reading Automatic Replies…")
+        .title(gettext("Reading Automatic Replies…"))
         .child(
             &adw::Spinner::builder()
                 .width_request(32)
@@ -299,13 +313,13 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
         )
         .build();
     let retry = gtk::Button::builder()
-        .label("Try Again")
+        .label(gettext("Try Again"))
         .halign(gtk::Align::Center)
         .css_classes(["pill"])
         .build();
     let failed = adw::StatusPage::builder()
         .icon_name("dialog-warning-symbolic")
-        .title("Automatic Replies Could Not Be Read")
+        .title(gettext("Automatic Replies Could Not Be Read"))
         .child(&retry)
         .build();
     let stack = gtk::Stack::new();
@@ -330,8 +344,8 @@ fn build(context: &Ctx, done: Rc<dyn Fn(&str)>) -> Rc<Dialog> {
             }
         })
     };
-    let start = Moment::new("Start", changed.clone());
-    let end = Moment::new("End", changed.clone());
+    let start = Moment::new(&gettext("Start"), changed.clone());
+    let end = Moment::new(&gettext("End"), changed.clone());
     period.add(&start.row);
     period.add(&end.row);
 
@@ -434,7 +448,7 @@ impl Dialog {
             let answer = reply
                 .recv()
                 .await
-                .unwrap_or_else(|_| Err(crate::backend::AUTOMATIC_REPLIES_LOAD_FAILED.to_owned()));
+                .unwrap_or_else(|_| Err(crate::backend::automatic_replies_load_failed()));
             let Some(this) = weak.upgrade() else {
                 return;
             };
@@ -537,7 +551,9 @@ impl Dialog {
         mark_missing(&self.inside, &self.internal, internal);
         mark_missing(&self.external_group, &self.external, external);
         let problem = problem.filter(|_| internal.is_none() && external.is_none());
-        self.end.row.set_subtitle(problem.unwrap_or_default());
+        self.end
+            .row
+            .set_subtitle(&gettext(problem.unwrap_or_default()));
         if problem.is_some() {
             self.end.row.add_css_class("error");
         } else {
@@ -566,7 +582,7 @@ impl Dialog {
         self.set_saving(true);
         self.save_content.set_visible_child_name("spinner");
         self.save
-            .update_property(&[gtk::accessible::Property::Label("Saving")]);
+            .update_property(&[gtk::accessible::Property::Label(&gettext("Saving"))]);
         let (done, reply) = async_channel::bounded(1);
         self.context
             .backend
@@ -576,7 +592,7 @@ impl Dialog {
             let answer = reply
                 .recv()
                 .await
-                .unwrap_or_else(|_| Err(crate::backend::AUTOMATIC_REPLIES_SAVE_FAILED.to_owned()));
+                .unwrap_or_else(|_| Err(crate::backend::automatic_replies_save_failed()));
             let Some(this) = weak.upgrade() else {
                 return;
             };
@@ -584,13 +600,13 @@ impl Dialog {
                 Ok(()) => {
                     this.dialog.set_can_close(true);
                     this.dialog.close();
-                    (this.done)(SAVED);
+                    (this.done)(&saved());
                 }
                 Err(problem) => {
                     this.set_saving(false);
                     this.save_content.set_visible_child_name("label");
                     this.save
-                        .update_property(&[gtk::accessible::Property::Label("Save")]);
+                        .update_property(&[gtk::accessible::Property::Label(&gettext("Save"))]);
                     this.refresh();
                     this.toasts.add_toast(
                         adw::Toast::builder()

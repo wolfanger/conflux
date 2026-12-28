@@ -19,10 +19,11 @@ use tokio::sync::{Notify, mpsc, watch};
 use super::browser_host::BrowserHost;
 use super::renewal_wait::RenewalWait;
 use super::{
-    Backend, Body, Command, Connection, Event, EventSender, Events, REACTION_FAILED, Tasks, emit,
-    incoming_for, teams_reaction,
+    Backend, Body, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for,
+    reaction_failed, teams_reaction,
 };
 use crate::account::TeamsContext;
+use crate::i18n::{gettext, gettext_noop, tr};
 use crate::orgs::{Org, Orgs};
 
 type Engine = SyncEngine<Graph>;
@@ -1337,36 +1338,42 @@ async fn handle_commands(
                     conversation_id,
                     body,
                     files,
-                    error: NOT_CONNECTED.to_owned(),
+                    error: not_connected(),
                 },
             ),
             Command::NewChat { body, .. } => emit(
                 &events,
                 Event::NewChatFailed {
                     body,
-                    error: NOT_CONNECTED.to_owned(),
+                    error: not_connected(),
                 },
             ),
-            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => {
-                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")))
-            }
+            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => emit(
+                &events,
+                Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
+            ),
             Command::Forward { done, .. } => {
-                let _ = done.try_send(Err(NOT_CONNECTED.to_owned()));
+                let _ = done.try_send(Err(not_connected()));
             }
             Command::LoadAutomaticReplies { done } => {
                 let _ = done.try_send(Err(format!(
-                    "{}: {NOT_CONNECTED}",
-                    super::AUTOMATIC_REPLIES_LOAD_FAILED
+                    "{}: {}",
+                    super::automatic_replies_load_failed(),
+                    not_connected(),
                 )));
             }
             Command::SetAutomaticReplies { done, .. } => {
                 let _ = done.try_send(Err(format!(
-                    "{}: {NOT_CONNECTED}",
-                    super::AUTOMATIC_REPLIES_SAVE_FAILED
+                    "{}: {}",
+                    super::automatic_replies_save_failed(),
+                    not_connected(),
                 )));
             }
             Command::MarkAllRead { done, .. } => {
-                emit(&events, Event::Failed(format!("Not done: {NOT_CONNECTED}")));
+                emit(
+                    &events,
+                    Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
+                );
                 let _ = done.try_send(());
             }
             Command::Typing { .. } | Command::LoadOlderChats { .. } => {}
@@ -1384,7 +1391,9 @@ async fn handle_commands(
     }
 }
 
-const NOT_CONNECTED: &str = "not connected to Teams yet";
+fn not_connected() -> String {
+    gettext("not connected to Teams yet")
+}
 
 async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
     match command {
@@ -1493,7 +1502,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 log::warn!("channels not marked read: {error}");
                 emit(
                     events,
-                    Event::Failed(shorten(&format!("{}: {error}", super::MARK_ALL_FAILED))),
+                    Event::Failed(shorten(&format!("{}: {error}", super::mark_all_failed()))),
                 );
             }
             emit(events, Event::SidebarChanged);
@@ -1526,7 +1535,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 }
                 Err(error) => {
                     log::warn!("read receipts setting not saved: {error}");
-                    emit(events, Event::Failed(SETTING_FAILED.to_owned()));
+                    emit(events, Event::Failed(setting_failed()));
                     false
                 }
             };
@@ -1535,14 +1544,14 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
         Command::SetAvailability(forced) => {
             if let Err(error) = engine.set_own_availability(forced).await {
                 log::warn!("status not set: {error}");
-                emit(events, Event::StatusFailed("Status"));
+                emit(events, Event::StatusFailed(gettext_noop("Status")));
                 let _ = engine.refresh_own_status().await;
             }
         }
         Command::SetStatusNote(note) => {
             if let Err(error) = engine.set_own_status_note(note).await {
                 log::warn!("status message not set: {error}");
-                emit(events, Event::StatusFailed("Status message"));
+                emit(events, Event::StatusFailed(gettext_noop("Status message")));
                 let _ = engine.refresh_own_status().await;
             }
         }
@@ -1583,7 +1592,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             };
             if let Err(error) = done {
                 log::warn!("reaction not sent: {error}");
-                emit(events, Event::Failed(REACTION_FAILED.to_owned()));
+                emit(events, Event::Failed(reaction_failed()));
             }
         }
         Command::Edit {
@@ -1596,7 +1605,7 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
                 .await
             {
                 log::warn!("message not edited: {error}");
-                emit(events, Event::Failed(EDIT_FAILED.to_owned()));
+                emit(events, Event::Failed(edit_failed()));
             }
         }
         Command::Delete {
@@ -1615,7 +1624,11 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
             };
             if let Err(error) = done {
                 log::warn!("delete not done: {error}");
-                let text = if undo { RESTORE_FAILED } else { DELETE_FAILED };
+                let text = if undo {
+                    restore_failed()
+                } else {
+                    delete_failed()
+                };
                 emit(events, Event::Failed(text.to_owned()));
             }
         }
@@ -1703,8 +1716,14 @@ async fn run_command(engine: &Engine, events: &EventSender, command: Command) {
     }
 }
 
-const EDIT_FAILED: &str = "Could not edit the message";
-const SETTING_FAILED: &str = "Could not save the setting";
+fn edit_failed() -> String {
+    gettext("Could not edit the message")
+}
+
+fn setting_failed() -> String {
+    gettext("Could not save the setting")
+}
+
 /// When your status is read again after automatic replies were saved: at once, and twice more
 /// while Teams catches up with the mailbox.
 const AUTOMATIC_REPLIES_STATUS_READS: [Duration; 3] = [
@@ -1712,8 +1731,13 @@ const AUTOMATIC_REPLIES_STATUS_READS: [Duration; 3] = [
     Duration::from_secs(15),
     Duration::from_secs(60),
 ];
-const DELETE_FAILED: &str = "Could not delete the message";
-const RESTORE_FAILED: &str = "Could not restore the message";
+fn delete_failed() -> String {
+    gettext("Could not delete the message")
+}
+
+fn restore_failed() -> String {
+    gettext("Could not restore the message")
+}
 
 /// Where a message goes.
 enum Placement<'a> {
@@ -1806,7 +1830,7 @@ async fn send_uploading(
             .map_err(|error| failed(&error))?;
         let mut reference = uploaded
             .reference()
-            .ok_or_else(|| failed(&"the upload has no id"))?;
+            .ok_or_else(|| failed(&gettext("the upload has no id")))?;
         if let Some(link) = link.filter(|link| !link.is_empty()) {
             reference.content_url = link;
         }

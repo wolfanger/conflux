@@ -13,14 +13,24 @@ use super::call::CallUi;
 use super::device_row::DeviceRow;
 use crate::backend::Command;
 use crate::calls::effects;
+use crate::i18n::{gettext, gettext_noop, tr};
 use crate::settings::{self, ChannelPostOrder, Settings};
 
-const MUSIC_MODE_NOTE: &str = "Off while music mode is on";
-const NOISE_DETAIL: &str = "Removes background noise from your microphone";
+fn music_mode_note() -> String {
+    gettext("Off while music mode is on")
+}
+
+fn noise_detail() -> String {
+    gettext("Removes background noise from your microphone")
+}
+
 /// Rusty Teams' Settings › Chats › Channel posts, in the order of its choices.
 const CHANNEL_POST_ORDERS: [(&str, ChannelPostOrder); 2] = [
-    ("Newest Activity First", ChannelPostOrder::NewestFirst),
-    ("Oldest First", ChannelPostOrder::OldestFirst),
+    (
+        gettext_noop("Newest Activity First"),
+        ChannelPostOrder::NewestFirst,
+    ),
+    (gettext_noop("Oldest First"), ChannelPostOrder::OldestFirst),
 ];
 
 /// Teams' Read receipts setting as Preferences saves it, after Rusty Teams' `save_chat_setting`:
@@ -116,7 +126,7 @@ pub fn show(
     on_change: impl Fn() + 'static,
 ) {
     let dialog = adw::PreferencesDialog::builder()
-        .title("Preferences")
+        .title(gettext("Preferences"))
         .search_enabled(true)
         .build();
     // A personal account has no channels and no calls here: nothing for them shows.
@@ -145,36 +155,36 @@ fn general_page(
 ) -> adw::PreferencesPage {
     let current = settings.borrow().clone();
     let autostart = switch_row(
-        &format!("Auto-Start {}", crate::APP_NAME),
+        &tr!("Auto-Start {app}", app = crate::APP_NAME),
         None,
         current.autostart,
     );
     let background = switch_row(
-        "Open Application in Background",
+        &gettext("Open Application in Background"),
         None,
         current.open_in_background,
     );
     background.set_sensitive(current.autostart);
     // With a tray icon this is Rusty Teams' "close to tray" (`close_to_tray_detail`).
     let keep_running = switch_row(
-        "On Close, Keep the Application Running",
-        Some(if crate::tray::available() {
-            "Closing the window hides it to the tray"
+        &gettext("On Close, Keep the Application Running"),
+        Some(&if crate::tray::available() {
+            gettext("Closing the window hides it to the tray")
         } else if context.backend.capabilities().calls {
-            "Closing the window keeps chats and calls coming in"
+            gettext("Closing the window keeps chats and calls coming in")
         } else {
-            "Closing the window keeps chats coming in"
+            gettext("Closing the window keeps chats coming in")
         }),
         current.run_in_background,
     );
     let application = adw::PreferencesGroup::builder()
-        .title("Application")
+        .title(gettext("Application"))
         .build();
     application.add(&autostart);
     application.add(&background);
     application.add(&keep_running);
     let page = adw::PreferencesPage::builder()
-        .title("General")
+        .title(gettext("General"))
         .icon_name("preferences-system-symbolic")
         .build();
     page.add(&application);
@@ -204,10 +214,13 @@ fn general_page(
     }
 
     let post_order = adw::ComboRow::builder()
-        .title("Channel Posts")
-        .subtitle("Order of posts in a channel's Posts feed")
+        .title(gettext("Channel Posts"))
+        .subtitle(gettext("Order of posts in a channel's Posts feed"))
         .model(&gtk::StringList::new(
-            &CHANNEL_POST_ORDERS.map(|(label, _)| label),
+            &CHANNEL_POST_ORDERS
+                .map(|(label, _)| gettext(label))
+                .each_ref()
+                .map(String::as_str),
         ))
         .selected(
             CHANNEL_POST_ORDERS
@@ -228,8 +241,13 @@ fn general_page(
     }
     // Rusty Teams' Settings › Chats › Read receipts: a Teams setting, kept in the account.
     let read_receipts = switch_row(
-        "Read Receipts",
-        Some("Let people know when you've seen their messages and know when they've seen yours"),
+        &gettext("Read Receipts"),
+        Some(
+            gettext(
+                "Let people know when you've seen their messages and know when they've seen yours",
+            )
+            .as_str(),
+        ),
         context.read_receipts.shown(context),
     );
     {
@@ -242,7 +260,7 @@ fn general_page(
         context.read_receipts.show_on(&read_receipts, handler);
     }
     let chats = adw::PreferencesGroup::builder()
-        .title("Chats and Channels")
+        .title(gettext("Chats and Channels"))
         .build();
     chats.add(&read_receipts);
     chats.add(&post_order);
@@ -251,11 +269,13 @@ fn general_page(
 
     // Teams' Settings › General › Out of office: automatic replies, kept in the home mailbox.
     let schedule = adw::ActionRow::builder()
-        .title(super::out_of_office::TITLE)
+        .title(super::out_of_office::title())
         .subtitle(if context.guest_org {
-            "Automatic replies are set in your home organization. Switch to it to change them."
+            gettext(
+                "Automatic replies are set in your home organization. Switch to it to change them.",
+            )
         } else {
-            "Automatic replies, and Teams shows you as out of office"
+            gettext("Automatic replies, and Teams shows you as out of office")
         })
         .activatable(!context.guest_org)
         .sensitive(!context.guest_org)
@@ -283,7 +303,7 @@ fn general_page(
         });
     }
     let out_of_office = adw::PreferencesGroup::builder()
-        .title("Out of Office")
+        .title(gettext("Out of Office"))
         .build();
     out_of_office.add(&schedule);
     out_of_office.set_visible(context.backend.capabilities().own_status);
@@ -291,13 +311,13 @@ fn general_page(
 
     if !context.backend.demo {
         let sign_in = adw::ButtonRow::builder()
-            .title("Show Sign-In Window")
+            .title(gettext("Show Sign-In Window"))
             .build();
         let backend = context.backend.clone();
         sign_in.connect_activated(move |_| backend.send(Command::ShowSignIn));
         let account = adw::PreferencesGroup::builder()
-            .title("Account")
-            .description("Teams runs in a separate browser profile in the background. Its window opens when Microsoft asks you to sign in.")
+            .title(gettext("Account"))
+            .description(gettext("Teams runs in a separate browser profile in the background. Its window opens when Microsoft asks you to sign in."))
             .build();
         account.add(&sign_in);
         page.add(&account);
@@ -310,11 +330,11 @@ fn notifications_page(
     capabilities: crate::account::Capabilities,
 ) -> adw::PreferencesPage {
     let notifications = switch_row(
-        "Desktop Notifications",
-        Some(if capabilities.calls {
-            "New chat messages and @mentions in channels. Incoming calls always ring."
+        &gettext("Desktop Notifications"),
+        Some(&if capabilities.calls {
+            gettext("New chat messages and @mentions in channels. Incoming calls always ring.")
         } else {
-            "New chat messages."
+            gettext("New chat messages.")
         }),
         settings.borrow().notifications,
     );
@@ -327,14 +347,14 @@ fn notifications_page(
     });
     let group = adw::PreferencesGroup::builder()
         .title(if capabilities.activity {
-            "Notifications and Activity"
+            gettext("Notifications and Activity")
         } else {
-            "Notifications"
+            gettext("Notifications")
         })
         .build();
     group.add(&notifications);
     let page = adw::PreferencesPage::builder()
-        .title("Notifications")
+        .title(gettext("Notifications"))
         .name("notifications")
         .icon_name("preferences-system-notifications-symbolic")
         .build();
@@ -347,7 +367,7 @@ fn notifications_page(
 /// soft focus strength while it is on.
 fn effect_rows(calls: &Rc<CallUi>) -> Vec<gtk::Widget> {
     let background = adw::ActionRow::builder()
-        .title("Background")
+        .title(gettext("Background"))
         .activatable(true)
         .build();
     background.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
@@ -367,16 +387,25 @@ fn effect_rows(calls: &Rc<CallUi>) -> Vec<gtk::Widget> {
     }
     let effects = calls.look().effects;
     let mirror = switch_row(
-        "Mirror My Video",
-        Some("Only in your own view; others see you as you are"),
+        &gettext("Mirror My Video"),
+        Some(gettext("Only in your own view; others see you as you are").as_str()),
         effects.mirror,
     );
-    let framing = switch_row("Auto Framing", None, effects.auto_framing);
-    let brightness = switch_row("Adjust Brightness", None, effects.adjust_brightness);
-    let soft_focus = switch_row("Soft Focus", None, effects.soft_focus);
-    let levels = gtk::StringList::new(&effects::SOFT_FOCUS_LEVELS.map(|(label, _)| label));
+    let framing = switch_row(&gettext("Auto Framing"), None, effects.auto_framing);
+    let brightness = switch_row(
+        &gettext("Adjust Brightness"),
+        None,
+        effects.adjust_brightness,
+    );
+    let soft_focus = switch_row(&gettext("Soft Focus"), None, effects.soft_focus);
+    let levels = gtk::StringList::new(
+        &effects::SOFT_FOCUS_LEVELS
+            .map(|(label, _)| gettext(label))
+            .each_ref()
+            .map(String::as_str),
+    );
     let strength = adw::ComboRow::builder()
-        .title("Soft Focus Strength")
+        .title(gettext("Soft Focus Strength"))
         .model(&levels)
         .selected(effects::soft_focus_level(effects.soft_focus_strength) as u32)
         .visible(effects.soft_focus)
@@ -471,11 +500,13 @@ fn effect_rows(calls: &Rc<CallUi>) -> Vec<gtk::Widget> {
 fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     let speaker = {
         let calls = calls.clone();
-        DeviceRow::new("Speaker", move |choice| calls.set_output(choice))
+        DeviceRow::new(&gettext("Speaker"), move |choice| calls.set_output(choice))
     };
     let microphone = {
         let calls = calls.clone();
-        DeviceRow::new("Microphone", move |choice| calls.set_input(choice))
+        DeviceRow::new(&gettext("Microphone"), move |choice| {
+            calls.set_input(choice)
+        })
     };
     let ringer = RingerRow::new(calls);
     let empty = calling::DeviceLists::default();
@@ -483,7 +514,7 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     ringer.fill(&empty.output_entries());
     microphone.fill(empty.input_entries(), &DeviceChoice::SystemDefault);
     let test_call = adw::ButtonRow::builder()
-        .title("Make a Test Call")
+        .title(gettext("Make a Test Call"))
         .start_icon_name("call-start-symbolic")
         .build();
     {
@@ -491,7 +522,7 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         test_call.connect_activated(move |_| calls.test_call());
     }
     let audio = adw::PreferencesGroup::builder()
-        .title("Audio Devices")
+        .title(gettext("Audio Devices"))
         .build();
     audio.add(&speaker.row);
     audio.add(&ringer.row);
@@ -500,14 +531,18 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
 
     let mic = calls.mic();
     let noise = switch_row(
-        "Noise Suppression",
-        Some(NOISE_DETAIL),
+        &gettext("Noise Suppression"),
+        Some(&noise_detail()),
         mic.noise_suppression,
     );
-    let gain = switch_row("Automatically Adjust Mic Sensitivity", None, mic.auto_gain);
-    let music = switch_row("Music Mode", None, mic.music_mode);
+    let gain = switch_row(
+        &gettext("Automatically Adjust Mic Sensitivity"),
+        None,
+        mic.auto_gain,
+    );
+    let music = switch_row(&gettext("Music Mode"), None, mic.music_mode);
     let processing = adw::PreferencesGroup::builder()
-        .title("Audio Settings")
+        .title(gettext("Audio Settings"))
         .build();
     processing.add(&noise);
     processing.add(&gain);
@@ -516,10 +551,10 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         let noise = noise.clone();
         move |music_mode: bool| {
             noise.set_sensitive(!music_mode);
-            noise.set_subtitle(if music_mode {
-                MUSIC_MODE_NOTE
+            noise.set_subtitle(&if music_mode {
+                music_mode_note()
             } else {
-                NOISE_DETAIL
+                noise_detail()
             });
         }
     };
@@ -544,13 +579,13 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
     }
 
     let page = adw::PreferencesPage::builder()
-        .title("Devices")
+        .title(gettext("Devices"))
         .icon_name("audio-headphones-symbolic")
         .build();
     let test = Rc::new(calls.camera_test());
     let camera = {
         let (calls, test) = (calls.clone(), test.clone());
-        DeviceRow::new("Camera", move |choice| {
+        DeviceRow::new(&gettext("Camera"), move |choice| {
             calls.set_camera(choice);
             test.restart();
         })
@@ -559,7 +594,9 @@ fn devices_page(context: &Ctx, calls: &Rc<CallUi>) -> adw::PreferencesPage {
         calling::camera::camera_entries(&[]),
         &DeviceChoice::SystemDefault,
     );
-    let video = adw::PreferencesGroup::builder().title("Video").build();
+    let video = adw::PreferencesGroup::builder()
+        .title(gettext("Video"))
+        .build();
     video.add(&camera.row);
     for row in effect_rows(calls) {
         video.add(&row);
@@ -612,8 +649,8 @@ impl RingerRow {
     fn new(calls: &Rc<CallUi>) -> RingerRow {
         let this = RingerRow {
             row: adw::ComboRow::builder()
-                .title(crate::calls::ringer::TITLE)
-                .subtitle(crate::calls::ringer::DETAIL)
+                .title(crate::calls::ringer::title())
+                .subtitle(crate::calls::ringer::detail())
                 .build(),
             calls: calls.clone(),
             options: Rc::default(),

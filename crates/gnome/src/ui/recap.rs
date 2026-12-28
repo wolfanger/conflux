@@ -15,6 +15,7 @@ use gtk::gio;
 
 use super::{Ctx, Target};
 use crate::backend::{DownloadEvent, RecapFile};
+use crate::i18n::{gettext, tr};
 use crate::recap::{self, SaveState};
 
 const WIDTH: i32 = 640;
@@ -54,7 +55,7 @@ struct RecapDialog {
     /// one still saving is not started again.
     saves: RefCell<HashMap<(String, RecapFile), SaveState>>,
     /// The download buttons' contents and labels, relabelled as a download goes.
-    downloads: RefCell<HashMap<RecapFile, (adw::ButtonContent, &'static str)>>,
+    downloads: RefCell<HashMap<RecapFile, (adw::ButtonContent, String)>>,
     deleted: Deleted,
 }
 
@@ -72,12 +73,18 @@ pub fn show(
     let picker = gtk::DropDown::builder()
         .halign(gtk::Align::Center)
         .margin_bottom(6)
-        .tooltip_text("Meeting")
+        .tooltip_text(gettext("Meeting"))
         .build();
     let page = adw::PreferencesPage::new();
-    let recording = adw::PreferencesGroup::builder().title("Recording").build();
-    let transcript = adw::PreferencesGroup::builder().title("Transcript").build();
-    let attendance = adw::PreferencesGroup::builder().title("Attendance").build();
+    let recording = adw::PreferencesGroup::builder()
+        .title(gettext("Recording"))
+        .build();
+    let transcript = adw::PreferencesGroup::builder()
+        .title(gettext("Transcript"))
+        .build();
+    let attendance = adw::PreferencesGroup::builder()
+        .title(gettext("Attendance"))
+        .build();
     page.add(&recording);
     page.add(&transcript);
     page.add(&attendance);
@@ -87,14 +94,14 @@ pub fn show(
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&page));
     let header = adw::HeaderBar::builder()
-        .title_widget(&adw::WindowTitle::new(recap::TITLE, &target.title))
+        .title_widget(&adw::WindowTitle::new(&recap::title(), &target.title))
         .build();
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
     toolbar.add_top_bar(&picker);
     toolbar.set_content(Some(&toasts));
     let dialog = adw::Dialog::builder()
-        .title(format!("{} of {}", recap::TITLE, target.title))
+        .title(tr!("Recap of {name}", name = target.title))
         .content_width(WIDTH)
         .content_height(HEIGHT)
         .child(&toolbar)
@@ -156,7 +163,9 @@ fn files_group(context: &Ctx, chat_id: &str) -> Option<adw::PreferencesGroup> {
     if items.is_empty() {
         return None;
     }
-    let group = adw::PreferencesGroup::builder().title("Files").build();
+    let group = adw::PreferencesGroup::builder()
+        .title(gettext("Files"))
+        .build();
     let now = Local::now();
     for item in &items {
         group.add(&super::files::shared_row(context, item, false, now));
@@ -224,7 +233,7 @@ fn card(details: &RecordingDetails) -> gtk::Widget {
             .build(),
     );
     if details.audio_only {
-        labels.append(&gtk::Label::new(Some(recap::AUDIO_ONLY)));
+        labels.append(&gtk::Label::new(Some(&recap::audio_only())));
     }
     let overlay = gtk::Overlay::builder()
         .width_request(CARD_WIDTH)
@@ -337,7 +346,7 @@ impl RecapDialog {
         label.set_hexpand(true);
         row.append(&label);
         let retry = gtk::Button::builder()
-            .label("Retry")
+            .label(gettext("Retry"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
@@ -353,8 +362,10 @@ impl RecapDialog {
 
     fn show_recording(self: &Rc<Self>) {
         let widget = match &*self.details.borrow() {
-            None => dim("Loading recording…"),
-            Some(Err(reason)) => self.failure(format!("Recording not available: {reason}")),
+            None => dim(&gettext("Loading recording…")),
+            Some(Err(reason)) => {
+                self.failure(tr!("Recording not available: {reason}", reason = reason))
+            }
             Some(Ok(details)) => self.recording_view(details),
         };
         self.recording
@@ -386,7 +397,7 @@ impl RecapDialog {
                     .build(),
             );
         }
-        let (play, _) = action_button("media-playback-start-symbolic", "Play");
+        let (play, _) = action_button("media-playback-start-symbolic", &gettext("Play"));
         let weak = Rc::downgrade(self);
         play.connect_clicked(move |button| {
             if let Some(occurrence) = weak.upgrade().and_then(|this| this.selected_occurrence()) {
@@ -394,13 +405,13 @@ impl RecapDialog {
             }
         });
         column.append(&play);
-        column.append(&self.download_button(RecapFile::Recording, "Download"));
+        column.append(&self.download_button(RecapFile::Recording, gettext("Download")));
         let me = self.context.me();
         let organizer = self
             .selected_occurrence()
             .and_then(|occurrence| occurrence.organizer_id);
         if me.is_some() && organizer == me {
-            let (delete, _) = action_button("user-trash-symbolic", "Delete");
+            let (delete, _) = action_button("user-trash-symbolic", &gettext("Delete"));
             delete.add_css_class("destructive-action");
             let weak = Rc::downgrade(self);
             delete.connect_clicked(move |_| {
@@ -419,9 +430,12 @@ impl RecapDialog {
         wrap.upcast()
     }
 
-    fn download_button(self: &Rc<Self>, file: RecapFile, label: &'static str) -> gtk::Button {
-        let (button, content) = action_button("folder-download-symbolic", label);
-        content.set_label(&recap::download_text(label, self.save_state(file).as_ref()));
+    fn download_button(self: &Rc<Self>, file: RecapFile, label: String) -> gtk::Button {
+        let (button, content) = action_button("folder-download-symbolic", &label);
+        content.set_label(&recap::download_text(
+            &label,
+            self.save_state(file).as_ref(),
+        ));
         self.downloads.borrow_mut().insert(file, (content, label));
         let weak = Rc::downgrade(self);
         button.connect_clicked(move |_| {
@@ -437,11 +451,11 @@ impl RecapDialog {
         let downloads = gtk::Box::builder().spacing(4).build();
         downloads.append(&self.download_button(
             RecapFile::Transcript(TranscriptFormat::Vtt),
-            "Download .vtt",
+            gettext("Download .vtt"),
         ));
         downloads.append(&self.download_button(
             RecapFile::Transcript(TranscriptFormat::Docx),
-            "Download .docx",
+            gettext("Download .docx"),
         ));
         self.transcript.set_header_suffix(Some(&downloads));
     }
@@ -528,9 +542,9 @@ impl RecapDialog {
     }
 
     fn confirm_delete(self: &Rc<Self>) {
-        let alert = adw::AlertDialog::new(Some(recap::DELETE_QUESTION), None);
-        alert.add_response("cancel", "Cancel");
-        alert.add_response("delete", "Delete");
+        let alert = adw::AlertDialog::new(Some(&recap::delete_question()), None);
+        alert.add_response("cancel", &gettext("Cancel"));
+        alert.add_response("delete", &gettext("Delete"));
         alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
         alert.set_default_response(Some("cancel"));
         alert.set_close_response("cancel");
@@ -557,7 +571,7 @@ impl RecapDialog {
             if let Err(reason) = outcome {
                 this.toasts.add_toast(
                     adw::Toast::builder()
-                        .title(format!("Recording not deleted: {reason}"))
+                        .title(tr!("Recording not deleted: {reason}", reason = reason))
                         .use_markup(false)
                         .build(),
                 );
@@ -579,9 +593,11 @@ impl RecapDialog {
 
     fn show_transcript(self: &Rc<Self>) {
         let widget = match &*self.turns.borrow() {
-            None => dim("Loading transcript…"),
-            Some(Err(reason)) => self.failure(format!("Transcript not available: {reason}")),
-            Some(Ok(turns)) if turns.is_empty() => dim(recap::NO_TRANSCRIPT),
+            None => dim(&gettext("Loading transcript…")),
+            Some(Err(reason)) => {
+                self.failure(tr!("Transcript not available: {reason}", reason = reason))
+            }
+            Some(Ok(turns)) if turns.is_empty() => dim(&recap::no_transcript()),
             Some(Ok(turns)) => transcript_view(turns.clone()),
         };
         self.replace("transcript", &self.transcript.clone(), widget);
@@ -589,10 +605,12 @@ impl RecapDialog {
 
     fn show_attendance(&self) {
         let widget = match &*self.attendees.borrow() {
-            None => dim("Loading attendance…"),
-            Some(Err(_)) => dim(recap::ATTENDANCE_FAILED),
-            Some(Ok(Attendance::TurnedOff)) => dim(recap::ATTENDANCE_OFF),
-            Some(Ok(Attendance::Report(records))) if records.is_empty() => dim(recap::NO_ATTENDEES),
+            None => dim(&gettext("Loading attendance…")),
+            Some(Err(_)) => dim(&recap::attendance_failed()),
+            Some(Ok(Attendance::TurnedOff)) => dim(&recap::attendance_off()),
+            Some(Ok(Attendance::Report(records))) if records.is_empty() => {
+                dim(&recap::no_attendees())
+            }
             Some(Ok(Attendance::Report(records))) => attendance_view(records),
         };
         self.replace("attendance", &self.attendance.clone(), widget);
@@ -602,7 +620,7 @@ impl RecapDialog {
 /// The search, then each turn: when, who (bold) and what, the search's hits marked.
 fn transcript_view(turns: Vec<TranscriptTurn>) -> gtk::Widget {
     let search = gtk::SearchEntry::builder()
-        .placeholder_text(recap::SEARCH_PLACEHOLDER)
+        .placeholder_text(recap::search_placeholder())
         .halign(gtk::Align::Start)
         .width_request(SEARCH_WIDTH)
         .build();
@@ -654,7 +672,7 @@ fn transcript_view(turns: Vec<TranscriptTurn>) -> gtk::Widget {
         list.append(&row);
         rows.push((row, speaker, text));
     }
-    let no_lines = dim(recap::NO_LINES);
+    let no_lines = dim(&recap::no_lines());
     no_lines.set_visible(false);
     {
         let (list, no_lines) = (list.clone(), no_lines.clone());
@@ -700,12 +718,17 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
             .css_classes(classes.to_vec())
             .build()
     };
-    for (column, title) in ["Name", "Joined", "Left", "Duration"]
-        .into_iter()
-        .enumerate()
+    for (column, title) in [
+        gettext("Name"),
+        gettext("Joined"),
+        gettext("Left"),
+        gettext("Duration"),
+    ]
+    .into_iter()
+    .enumerate()
     {
         grid.attach(
-            &cell(title, &["caption", "dimmed"], column == 0),
+            &cell(&title, &["caption", "dimmed"], column == 0),
             column as i32,
             0,
             1,

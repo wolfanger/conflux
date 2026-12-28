@@ -20,10 +20,11 @@ use store::{
 use tokio::sync::mpsc;
 
 use super::{
-    Backend, Command, Connection, Event, EventSender, Events, REACTION_FAILED, Tasks,
-    chat_takes_reaction, emit, incoming_for,
+    Backend, Command, Connection, Event, EventSender, Events, Tasks, chat_takes_reaction, emit,
+    incoming_for, reaction_failed,
 };
 use crate::account::TeamsContext;
+use crate::i18n::gettext;
 use crate::orgs::{Org, Orgs};
 
 pub const ME: &str = "demo-me";
@@ -500,7 +501,7 @@ async fn run(
             } if !chat_takes_reaction(&reaction)
                 && store.chat(&conversation_id).ok().flatten().is_some() =>
             {
-                emit(&events, Event::Failed(REACTION_FAILED.to_owned()));
+                emit(&events, Event::Failed(reaction_failed()));
             }
             Command::React {
                 conversation_id,
@@ -582,7 +583,7 @@ async fn run(
                     .filter_map(|id| found.remove(id))
                     .collect();
                 let outcome = if originals.is_empty() {
-                    Err("the message is gone".to_owned())
+                    Err(gettext("the message is gone"))
                 } else {
                     let comment_html = if comment.trim().is_empty() {
                         String::new()

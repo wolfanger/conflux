@@ -11,12 +11,28 @@ use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 
 use super::{Backend, Engine};
 use crate::calendar::{self, Invitee, MeetingDraft};
+use crate::i18n::{gettext, tr};
 
-pub const LOAD_FAILED: &str = "We couldn't load your calendar.";
-pub const RESPONSE_FAILED: &str = "Could not send your response";
-pub const DELETE_FAILED: &str = "Could not delete the meeting";
-pub const MEET_NOW_FAILED: &str = "Could not start the meeting";
-const NOT_CONNECTED: &str = "Not connected to Teams yet";
+pub fn load_failed() -> String {
+    gettext("We couldn't load your calendar.")
+}
+
+pub fn response_failed() -> String {
+    gettext("Could not send your response")
+}
+
+pub fn delete_failed() -> String {
+    gettext("Could not delete the meeting")
+}
+
+pub fn meet_now_failed() -> String {
+    gettext("Could not start the meeting")
+}
+
+fn not_connected() -> String {
+    gettext("Not connected to Teams yet")
+}
+
 /// Upstream's subject for Meet now.
 const MEET_NOW_SUBJECT: &str = "Meet now";
 /// The cache keeps three months back and a year ahead, as Rusty Teams does.
@@ -28,7 +44,7 @@ impl Backend {
         self.engine
             .as_ref()
             .and_then(|engine| engine.borrow().clone())
-            .ok_or_else(|| NOT_CONNECTED.to_owned())
+            .ok_or_else(not_connected)
     }
 
     /// What the cache has for the range, to show before the network answers.
@@ -69,7 +85,7 @@ impl Backend {
             Ok(events)
         })
         .await
-        .unwrap_or_else(|| Err(LOAD_FAILED.to_owned()))
+        .unwrap_or_else(|| Err(load_failed()))
     }
 
     /// The event with its attendees, location and description, which the list leaves out.
@@ -88,7 +104,7 @@ impl Backend {
             Ok(event)
         })
         .await
-        .unwrap_or_else(|| Err(LOAD_FAILED.to_owned()))
+        .unwrap_or_else(|| Err(load_failed()))
     }
 
     /// Accept, Tentative or Decline, sent to the organizer as Teams does by default.
@@ -108,7 +124,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err(RESPONSE_FAILED.to_owned()))
+        .unwrap_or_else(|| Err(response_failed()))
     }
 
     /// Deletes the event; for a meeting you organize, Teams sends the cancellation.
@@ -130,7 +146,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err(DELETE_FAILED.to_owned()))
+        .unwrap_or_else(|| Err(delete_failed()))
     }
 
     /// Creates a Teams meeting and invites the people. Their addresses are looked up when only
@@ -165,7 +181,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err("The request was cancelled.".to_owned()))
+        .unwrap_or_else(|| Err(gettext("The request was cancelled.")))
     }
 
     /// Forwards a meeting someone else organizes to more people, with an optional note: the
@@ -192,7 +208,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err("The request was cancelled.".to_owned()))
+        .unwrap_or_else(|| Err(gettext("The request was cancelled.")))
     }
 
     /// The mailbox's Outlook categories with a color: name to color preset, as Rusty Teams'
@@ -230,7 +246,7 @@ impl Backend {
                 .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or_else(|| Err(MEET_NOW_FAILED.to_owned()))
+        .unwrap_or_else(|| Err(meet_now_failed()))
     }
 }
 
@@ -606,7 +622,7 @@ async fn attendees(
             .mail
             .clone()
             .or(looked_up)
-            .ok_or_else(|| format!("No email address found for {}.", invitee.name))?;
+            .ok_or_else(|| tr!("No email address found for {name}.", name = invitee.name))?;
         attendees.push(chatsvc::Attendee {
             name: invitee.name.clone(),
             address,
