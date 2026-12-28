@@ -126,7 +126,8 @@ impl Moment {
     }
 }
 
-fn message_view(label: &str) -> (gtk::TextView, gtk::Frame) {
+/// A text field of a few lines for a message, with its frame.
+pub(super) fn message_view(label: &str) -> (gtk::TextView, gtk::Frame) {
     let view = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
         .accepts_tab(false)

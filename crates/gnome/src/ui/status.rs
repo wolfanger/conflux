@@ -205,7 +205,7 @@ impl StatusMenu {
             menu.append_section(None, &more);
             let message = gio::Menu::new();
             message.append(
-                Some(gettext("Set Status Message").as_str()),
+                Some(gettext("Set Status Message…").as_str()),
                 Some("status.message"),
             );
             // Teams' "Schedule out of office", under the status message. A guest org's mailbox
@@ -450,126 +450,141 @@ impl StatusMenu {
         self.reset.set_enabled(status.forced.is_some());
     }
 
-    /// Teams' "Set Status Message" dialog.
+    /// Teams' "Set Status Message" dialog, built like Schedule Out of Office.
     fn message_dialog(self: &Rc<Self>) {
         let current = self.status.borrow().note.clone();
-        let buffer = gtk::TextBuffer::new(None);
-        buffer.set_text(
-            current
-                .as_ref()
-                .map(|note| note.text.as_str())
-                .unwrap_or(""),
-        );
-        let text = gtk::TextView::builder()
-            .buffer(&buffer)
-            .wrap_mode(gtk::WrapMode::WordChar)
-            .accepts_tab(false)
-            .top_margin(8)
-            .bottom_margin(8)
-            .left_margin(8)
-            .right_margin(8)
-            .height_request(96)
+        let dialog = adw::Dialog::builder()
+            .title(gettext("Set Status Message"))
+            .content_width(460)
             .build();
-        text.update_property(&[gtk::accessible::Property::Label(&gettext(
-            "What's your status message?",
-        ))]);
-        let frame = gtk::Frame::builder().child(&text).build();
+        let cancel = gtk::Button::builder().label(gettext("Cancel")).build();
+        let save = gtk::Button::builder()
+            .label(gettext("Save"))
+            .css_classes(["suggested-action"])
+            .build();
+        let header = adw::HeaderBar::builder()
+            .show_start_title_buttons(false)
+            .show_end_title_buttons(false)
+            .build();
+        header.pack_start(&cancel);
+        header.pack_end(&save);
+
+        let (text, frame) = super::out_of_office::message_view(&gettext("Status Message"));
+        let buffer = text.buffer();
+        buffer.set_text(current.as_ref().map_or("", |note| note.text.as_str()));
         let count = gtk::Label::builder()
             .xalign(1.0)
+            .margin_top(6)
             .css_classes(["caption", "dimmed", "numeric"])
             .build();
-        let update_count = {
-            let count = count.clone();
+        let message = adw::PreferencesGroup::new();
+        message.add(&frame);
+        message.add(&count);
+
+        let show_when_messaged = adw::SwitchRow::builder()
+            .title(gettext("Show When People Message Me"))
+            .active(current.as_ref().is_some_and(|note| note.show_when_messaged))
+            .build();
+        let labels = NoteDuration::ALL.map(|duration| gettext(duration.label()));
+        let default = NoteDuration::ALL
+            .iter()
+            .position(|duration| *duration == NoteDuration::DEFAULT)
+            .unwrap_or(0);
+        let clear_after = adw::ComboRow::builder()
+            .title(gettext("Clear Status Message After"))
+            .model(&gtk::StringList::new(
+                &labels.each_ref().map(String::as_str),
+            ))
+            .selected(default as u32)
+            .build();
+        let options = adw::PreferencesGroup::new();
+        options.add(&show_when_messaged);
+        options.add(&clear_after);
+
+        let page = adw::PreferencesPage::new();
+        page.add(&message);
+        page.add(&options);
+        // Not a warning colour: a cleared message is written again in a moment.
+        let clear = adw::ButtonRow::builder()
+            .title(gettext("Clear Message"))
+            .build();
+        if current.is_some() {
+            let group = adw::PreferencesGroup::new();
+            group.add(&clear);
+            page.add(&group);
+        }
+        let view = adw::ToolbarView::builder().content(&page).build();
+        view.add_top_bar(&header);
+        dialog.set_child(Some(&view));
+
+        let had_message = current.is_some();
+        let typed = |buffer: &gtk::TextBuffer| {
+            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+            status::clamp_note(text.trim())
+        };
+        let update = {
+            let save = save.clone();
             move |buffer: &gtk::TextBuffer| {
-                let used = buffer.char_count();
-                count.set_label(&format!("{used}/{NOTE_LIMIT}"));
+                count.set_label(&format!("{}/{NOTE_LIMIT}", buffer.char_count()));
+                // Saving no text clears the message there was; without one there is nothing to do.
+                save.set_sensitive(had_message || !typed(buffer).is_empty());
             }
         };
-        update_count(&buffer);
+        update(&buffer);
         buffer.connect_changed(move |buffer| {
             if buffer.char_count() as usize > NOTE_LIMIT {
                 let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
                 buffer.set_text(&status::clamp_note(&text));
             }
-            update_count(buffer);
+            update(buffer);
         });
-        let show_when_messaged = gtk::CheckButton::builder()
-            .label(gettext("Show when people message me"))
-            .active(current.as_ref().is_some_and(|note| note.show_when_messaged))
-            .build();
-        let labels: Vec<String> = NoteDuration::ALL
-            .iter()
-            .map(|d| gettext(d.label()))
-            .collect();
-        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-        let clear_after = gtk::DropDown::from_strings(&labels);
-        let default = NoteDuration::ALL
-            .iter()
-            .position(|duration| *duration == NoteDuration::DEFAULT)
-            .unwrap_or(0);
-        clear_after.set_selected(default as u32);
-        let clear_row = gtk::Box::builder().spacing(12).build();
-        clear_row.append(
-            &gtk::Label::builder()
-                .label(gettext("Clear Status Message After"))
-                .xalign(0.0)
-                .hexpand(true)
-                .build(),
-        );
-        clear_row.append(&clear_after);
-        let body = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .build();
-        body.append(&frame);
-        body.append(&count);
-        body.append(&show_when_messaged);
-        body.append(&clear_row);
-
-        let dialog = adw::AlertDialog::builder()
-            .heading(gettext("Set Status Message"))
-            .extra_child(&body)
-            .build();
-        dialog.add_response("cancel", &gettext("Cancel"));
-        if current.is_some() {
-            dialog.add_response("clear", &gettext("Clear Message"));
-            dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
-        }
-        dialog.add_response("done", &gettext("Done"));
-        dialog.set_response_appearance("done", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("done"));
-        dialog.set_close_response("cancel");
-        let weak = Rc::downgrade(self);
-        dialog.connect_response(None, move |_, response| {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            match response {
-                "clear" => this.set_note(None),
-                "done" => {
-                    let typed = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-                    let typed = status::clamp_note(typed.trim());
-                    if typed.is_empty() {
-                        if current.is_some() {
-                            this.set_note(None);
-                        }
-                        return;
-                    }
-                    let duration = NoteDuration::ALL
-                        .get(clear_after.selected() as usize)
-                        .copied()
-                        .unwrap_or(NoteDuration::DEFAULT);
-                    this.set_note(Some(StatusNote {
-                        text: typed,
-                        show_when_messaged: show_when_messaged.is_active(),
-                        expires_at: duration.expires_at(Local::now()),
-                    }));
+        cancel.connect_clicked({
+            let dialog = dialog.downgrade();
+            move |_| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
                 }
-                _ => {}
             }
         });
+        clear.connect_activated({
+            let (dialog, weak) = (dialog.downgrade(), Rc::downgrade(self));
+            move |_| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.set_note(None);
+                }
+            }
+        });
+        save.connect_clicked({
+            let (dialog, weak) = (dialog.downgrade(), Rc::downgrade(self));
+            move |_| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
+                }
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                let text = typed(&buffer);
+                if text.is_empty() {
+                    this.set_note(None);
+                    return;
+                }
+                let duration = NoteDuration::ALL
+                    .get(clear_after.selected() as usize)
+                    .copied()
+                    .unwrap_or(NoteDuration::DEFAULT);
+                this.set_note(Some(StatusNote {
+                    text,
+                    show_when_messaged: show_when_messaged.is_active(),
+                    expires_at: duration.expires_at(Local::now()),
+                }));
+            }
+        });
+        dialog.set_default_widget(Some(&save));
+        dialog.set_focus(Some(&text));
         dialog.present(Some(&self.button));
-        text.grab_focus();
     }
 }
 
