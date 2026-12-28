@@ -347,6 +347,14 @@ pub fn days<Tz: TimeZone>(events: &[CalendarEvent], dates: &[NaiveDate], zone: &
                 } else {
                     MINUTES_PER_DAY
                 };
+                // On the day the clock goes back, a meeting across the repeated hour can end at an
+                // earlier clock time than it starts: it keeps its real length.
+                let end_minute = if end_minute > start_minute {
+                    end_minute
+                } else {
+                    start_minute
+                        + (event.end.min(day_end) - event.start.max(day_start)).num_minutes()
+                };
                 let end_minute = end_minute.min(MINUTES_PER_DAY);
                 spans.push((index, start_minute, end_minute.max(start_minute + 1)));
             }
@@ -1350,6 +1358,22 @@ mod tests {
             time_label(&long, &Utc, Clock::Hours24),
             "Tue 15 Dec 10:00 – Thu 17 Dec 00:00"
         );
+    }
+
+    #[test]
+    fn a_meeting_across_the_repeated_hour_keeps_its_real_length() {
+        // At 03:00 (01:00 UTC) the clock goes back to 02:00.
+        let berlin = chatsvc::ical::resolve_tzid("W. Europe Standard Time").unwrap();
+        let day = date(2026, 10, 25);
+        let block = |minute: u32, length: i64| {
+            let events = [event("a", at(2026, 10, 25, 0, minute), length)];
+            let block = days(&events, &[day], &berlin)[0].blocks[0].clone();
+            (block.start_minute, block.end_minute)
+        };
+        // 02:30 to 02:15, 02:30 to 02:30, and 02:30 to 03:30, which the hour labels can show.
+        assert_eq!(block(30, 45), (150, 195));
+        assert_eq!(block(30, 60), (150, 210));
+        assert_eq!(block(30, 120), (150, 210));
     }
 
     #[test]
