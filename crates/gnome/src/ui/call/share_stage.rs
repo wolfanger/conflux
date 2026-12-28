@@ -403,9 +403,6 @@ impl ShareStage {
             .height_request(240)
             .content(&view)
             .build();
-        if call_window.has_css_class("devel") {
-            window.add_css_class("devel");
-        }
         let weak: Weak<ShareStage> = Rc::downgrade(self);
         window.connect_close_request(move |_| {
             if let Some(this) = weak.upgrade() {

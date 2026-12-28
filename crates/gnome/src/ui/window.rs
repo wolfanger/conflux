@@ -127,9 +127,6 @@ impl Window {
         // Gives the window `win.show-help-overlay` (Ctrl+?).
         #[allow(deprecated)]
         window.set_help_overlay(super::shortcuts::window(personal).as_ref());
-        if context.backend.demo {
-            window.add_css_class("devel");
-        }
 
         let status = StatusMenu::new(context.clone());
         let calls = CallUi::new(app, context.clone());

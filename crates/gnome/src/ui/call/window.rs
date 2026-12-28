@@ -400,9 +400,6 @@ impl CallWindow {
             .width_request(360)
             .height_request(400)
             .build();
-        if context.backend.demo {
-            window.add_css_class("devel");
-        }
         window.add_css_class("call-window");
 
         let title = adw::WindowTitle::new(&info.title, "");
