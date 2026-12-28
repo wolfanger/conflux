@@ -52,7 +52,7 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
 - Activity, as Teams' feed: mentions, replies, reactions, missed calls and more, new ones in
   bold with a count on the tab; opening one shows the message and marks it read; Mark All as Read
 - Search (Ctrl+F): chats and channels by name, and the messages holding every word typed
-  (in the cache, newest first; `from:name` for a sender). A found message opens marked
+  (in the cache, best match first; `from:name` for a sender). A found message opens marked
 - Teams and channels, collapsible, unread channels in bold
 - Messages: day separators, sender grouping, own messages on the right, rich text (bold, italics,
   links, lists, code, quotes, tables as text), reactions, edited and importance labels

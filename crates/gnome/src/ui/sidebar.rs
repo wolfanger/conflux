@@ -659,8 +659,9 @@ impl Sidebar {
         *self.on_found.borrow_mut() = Some(Box::new(handler));
     }
 
-    /// Messages that hold every word searched for (from the cache, newest first), listed
-    /// under the chats. Two letters at least: one finds nearly everything.
+    /// Messages that hold every word searched for (from the cache, best match first, newer ones
+    /// ahead of older ones), listed under the chats. Two letters at least: one finds nearly
+    /// everything.
     fn find_messages(&self) {
         let query = self.query.borrow().clone();
         let hits = if query.chars().count() < 2 {
@@ -669,7 +670,7 @@ impl Sidebar {
             self.context
                 .backend
                 .store
-                .search_messages(&query, None, FOUND_LIMIT)
+                .best_messages(&query, FOUND_LIMIT)
                 .unwrap_or_else(|error| {
                     log::warn!("messages not searched: {error}");
                     Vec::new()
