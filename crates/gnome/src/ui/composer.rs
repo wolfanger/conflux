@@ -612,7 +612,6 @@ impl Composer {
         *self.on_send.borrow_mut() = Some(Box::new(handler));
     }
 
-    /// Called as you type a new message (not while editing).
     /// The text box took the focus.
     pub fn connect_focused(&self, handler: impl Fn() + 'static) {
         let focus = gtk::EventControllerFocus::new();
@@ -620,6 +619,7 @@ impl Composer {
         self.view.add_controller(focus);
     }
 
+    /// Called as you type a new message (not while editing).
     pub fn connect_typing(&self, handler: impl Fn() + 'static) {
         *self.on_typing.borrow_mut() = Some(Box::new(handler));
     }
