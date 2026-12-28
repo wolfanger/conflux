@@ -30,7 +30,10 @@ Sign-in works like Rusty Teams on Linux: a Chromium- or Firefox-based browser ru
 its own profile (`conflux-chrome` or `-firefox`) and shows a window only when Microsoft
 asks you to sign in. The cache is in `~/.local/share/conflux`, preferences in
 `~/.config/conflux`, so nothing is shared with an installed Rusty Teams.
-`--account work` gives a second, separate account (`conflux-work`).
+`--account work` opens a second account with a folder and a sign-in of its own (`conflux-work`).
+Only one account runs at a time: every start uses the same application ID, so while Conflux runs,
+also in the background, another start only brings its window to the front, whatever `--account`
+says. Quit Conflux first (Ctrl+Q).
 
 Personal Microsoft accounts (Teams Free on `teams.live.com`) work as in Rusty Teams (ADR 0031):
 each account folder is either work or personal, kept in `account-context.json` there. The first
@@ -59,8 +62,9 @@ shows it and deletes nothing.
 The account's folder and its account files are for your user only (modes 0700 and 0600).
 
 A personal account has its own browser profile (`conflux-chrome-personal`), cache
-(`cache-personal.sqlite3`) and pictures (`images-personal`), so a work and a personal account run
-side by side with `--account`, e.g. `conflux --account home --personal`.
+(`cache-personal.sqlite3`) and pictures (`images-personal`). To keep a work and a personal account
+both signed in, give one of them its own folder, e.g. `conflux --account home --personal`, and
+quit Conflux to change between them.
 
 ## What works
 
