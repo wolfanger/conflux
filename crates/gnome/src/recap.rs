@@ -10,7 +10,7 @@ use crate::i18n::{gettext, tr, trn};
 use std::collections::VecDeque;
 
 use chatsvc::{Occurrence, RecordingDetails, TranscriptTurn};
-use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 
 pub fn title() -> String {
     gettext("Recap")
@@ -113,16 +113,16 @@ pub fn span_label(seconds: u64) -> String {
 
 /// "Yesterday, 10:00": the day the message list uses and the clock time; the recording's name
 /// when its start is unknown.
-pub fn occurrence_label(
+pub fn occurrence_label<Tz: TimeZone>(
     occurrence: &Occurrence,
     today: NaiveDate,
-    offset: FixedOffset,
+    zone: &Tz,
     clock: Clock,
 ) -> String {
     occurrence.started_at.map_or_else(
         || occurrence.recording_name.clone().unwrap_or_default(),
         |started_at| {
-            let local = started_at.with_timezone(&offset);
+            let local = started_at.with_timezone(zone);
             format!(
                 "{}, {}",
                 day_label(local.date_naive(), today),
@@ -132,10 +132,10 @@ pub fn occurrence_label(
     )
 }
 
-pub fn time_label(time: Option<DateTime<Utc>>, offset: FixedOffset, clock: Clock) -> String {
+pub fn time_label<Tz: TimeZone>(time: Option<DateTime<Utc>>, zone: &Tz, clock: Clock) -> String {
     time.map_or_else(
         || "-".to_owned(),
-        |time| clock.time(time.with_timezone(&offset).time()),
+        |time| clock.time(time.with_timezone(zone).time()),
     )
 }
 
@@ -425,6 +425,7 @@ pub mod demo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{FixedOffset, MappedLocalTime, NaiveDateTime, NaiveTime};
 
     fn turn(speaker: &str, text: &str) -> TranscriptTurn {
         TranscriptTurn {
@@ -492,7 +493,7 @@ mod tests {
 
     #[test]
     fn occurrences_are_named_by_day_and_time() {
-        let offset = FixedOffset::east_opt(3600).unwrap();
+        let offset = &FixedOffset::east_opt(3600).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         let mut named = occurrence(Some("Sync.mp4"));
         assert_eq!(
@@ -513,6 +514,56 @@ mod tests {
             "10:00\u{a0}AM"
         );
         assert_eq!(time_label(None, offset, Clock::Hours24), "-");
+    }
+
+    /// One hour ahead of UTC, two until summer time ended on 25 October 2026 at 01:00 UTC.
+    #[derive(Clone)]
+    struct Berlin;
+
+    impl TimeZone for Berlin {
+        type Offset = FixedOffset;
+
+        fn from_offset(_: &FixedOffset) -> Berlin {
+            Berlin
+        }
+
+        fn offset_from_local_date(&self, date: &NaiveDate) -> MappedLocalTime<FixedOffset> {
+            self.offset_from_local_datetime(&date.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_local_datetime(&self, at: &NaiveDateTime) -> MappedLocalTime<FixedOffset> {
+            MappedLocalTime::Single(self.offset_from_utc_datetime(at))
+        }
+
+        fn offset_from_utc_date(&self, date: &NaiveDate) -> FixedOffset {
+            self.offset_from_utc_datetime(&date.and_time(NaiveTime::MIN))
+        }
+
+        fn offset_from_utc_datetime(&self, at: &NaiveDateTime) -> FixedOffset {
+            let change: DateTime<Utc> = "2026-10-25T01:00:00Z".parse().unwrap();
+            let hours = if *at < change.naive_utc() { 2 } else { 1 };
+            FixedOffset::east_opt(hours * 3600).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_meeting_before_the_clocks_changed_keeps_its_time() {
+        let mut meeting = occurrence(None);
+        let today = NaiveDate::from_ymd_opt(2026, 10, 27).unwrap();
+        meeting.started_at = "2026-10-23T08:00:00Z".parse().ok();
+        assert_eq!(
+            occurrence_label(&meeting, today, &Berlin, Clock::Hours24),
+            "Friday, 10:00"
+        );
+        assert_eq!(
+            time_label(meeting.started_at, &Berlin, Clock::Hours24),
+            "10:00"
+        );
+        meeting.started_at = "2026-10-26T09:00:00Z".parse().ok();
+        assert_eq!(
+            occurrence_label(&meeting, today, &Berlin, Clock::Hours24),
+            "Yesterday, 10:00"
+        );
     }
 
     #[test]

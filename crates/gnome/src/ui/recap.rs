@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use chatsvc::{Attendance, Occurrence, RecordingDetails, TranscriptFormat, TranscriptTurn};
-use chrono::{Local, Offset as _, Utc};
+use chrono::{Local, Utc};
 use gtk::gio;
 
 use super::{Ctx, Target};
@@ -263,14 +263,13 @@ impl RecapDialog {
     }
 
     fn fill_picker(&self) {
-        let now = Local::now();
-        let (offset, today) = (now.offset().fix(), now.date_naive());
+        let today = Local::now().date_naive();
         let clock = Clock::current();
         let labels: Vec<String> = self
             .occurrences
             .borrow()
             .iter()
-            .map(|occurrence| recap::occurrence_label(occurrence, today, offset, clock))
+            .map(|occurrence| recap::occurrence_label(occurrence, today, &Local, clock))
             .collect();
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         self.filling.set(true);
@@ -702,7 +701,6 @@ fn transcript_view(turns: Vec<TranscriptTurn>) -> gtk::Widget {
 
 /// Name, Joined, Left and Duration of everyone who attended.
 fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
-    let offset = Local::now().offset().fix();
     let grid = gtk::Grid::builder()
         .column_spacing(12)
         .row_spacing(6)
@@ -742,8 +740,8 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
         let row = row as i32 + 1;
         grid.attach(&cell(&record.name, &[], true), 0, row, 1, 1);
         let rest = [
-            recap::time_label(record.joined_at, offset, clock),
-            recap::time_label(record.left_at, offset, clock),
+            recap::time_label(record.joined_at, &Local, clock),
+            recap::time_label(record.left_at, &Local, clock),
             recap::span_label(record.duration_seconds),
         ];
         for (column, text) in rest.iter().enumerate() {
