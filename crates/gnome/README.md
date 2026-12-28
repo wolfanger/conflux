@@ -280,7 +280,9 @@ side by side with `--account`, e.g. `conflux --account home --personal`.
   you talk to them, then Transfer or Resume)
 - Other people's presence: a dot on 1:1 chats in the list (not muted ones), live, with the
   status as its tooltip and under the name in the chat header ("Available", "In a call"); the
-  last one known shows at start
+  last one known shows at start. Each state has its own shape as well as its colour: a disc for
+  available, a square for busy, a bar for do not disturb, clock hands for away, an arrow for out
+  of office, a ring for offline. Screen readers hear it with a chat's unread and muted signs
 - Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
   Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
   status message. They are saved to the Teams account, so every Teams client shows them

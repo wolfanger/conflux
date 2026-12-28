@@ -106,6 +106,36 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
     }
 }
 
+/// Someone's presence on their chat's row.
+struct PresenceDot {
+    user_id: String,
+    dot: glib::WeakRef<gtk::Box>,
+    row: glib::WeakRef<gtk::ListBoxRow>,
+    unread: bool,
+    muted: bool,
+}
+
+/// What a chat's row shows by signs only, for screen readers: "Unread, Muted, Available".
+fn spoken_signs(unread: bool, muted: bool, presence: Option<&str>) -> String {
+    let mut signs = Vec::new();
+    if unread {
+        signs.push(gettext("Unread"));
+    }
+    if muted {
+        signs.push(gettext("Muted"));
+    }
+    signs.extend(presence.filter(|label| !label.is_empty()).map(gettext));
+    signs.join(", ")
+}
+
+fn describe(row: &gtk::ListBoxRow, signs: &str) {
+    if signs.is_empty() {
+        row.reset_property(gtk::AccessibleProperty::Description);
+    } else {
+        row.update_property(&[gtk::accessible::Property::Description(signs)]);
+    }
+}
+
 fn team_items(data: &SidebarData) -> Vec<TeamItem> {
     data.teams
         .iter()
@@ -277,7 +307,7 @@ pub struct Sidebar {
     on_found: RefCell<Option<FoundHandler>>,
     presence: RefCell<std::collections::HashMap<String, crate::status::Seen>>,
     /// The dots in the list, to repaint them without rebuilding the rows.
-    dots: RefCell<Vec<(String, glib::WeakRef<gtk::Box>)>>,
+    dots: RefCell<Vec<PresenceDot>>,
     watched: RefCell<HashSet<String>>,
 }
 
@@ -784,6 +814,14 @@ impl Sidebar {
     }
 
     fn chat_row(&self, item: &ChatItem) -> gtk::Widget {
+        let row = gtk::ListBoxRow::new();
+        row.update_property(&[gtk::accessible::Property::Label(&tr!(
+            "{name}, {time}: {text}",
+            name = item.title,
+            time = item.time,
+            text = item.preview,
+        ))]);
+        describe(&row, &spoken_signs(item.unread, item.muted, None));
         let avatar = if item.meeting {
             let avatar = adw::Avatar::new(40, Some(&item.title), false);
             avatar.set_icon_name(Some("x-office-calendar-symbolic"));
@@ -796,10 +834,15 @@ impl Sidebar {
             Some(user_id) => {
                 let dot = super::status::dot(12);
                 let overlay = super::status::with_dot(&avatar, &dot);
-                self.paint_dot(user_id, &dot);
-                self.dots
-                    .borrow_mut()
-                    .push((user_id.clone(), dot.downgrade()));
+                let dot = PresenceDot {
+                    user_id: user_id.clone(),
+                    dot: dot.downgrade(),
+                    row: row.downgrade(),
+                    unread: item.unread,
+                    muted: item.muted,
+                };
+                self.paint_dot(&dot);
+                self.dots.borrow_mut().push(dot);
                 overlay.upcast()
             }
             None => avatar.upcast(),
@@ -858,13 +901,14 @@ impl Sidebar {
             .build();
         text.append(&top);
         text.append(&bottom);
-        let row = gtk::Box::builder()
+        let content = gtk::Box::builder()
             .spacing(12)
             .margin_top(6)
             .margin_bottom(6)
             .build();
-        row.append(&avatar);
-        row.append(&text);
+        content.append(&avatar);
+        content.append(&text);
+        row.set_child(Some(&content));
         row.upcast()
     }
 
@@ -922,15 +966,20 @@ impl Sidebar {
     }
 
     /// Reads the sidebar from the cache and updates both lists.
-    fn paint_dot(&self, user_id: &str, dot: &gtk::Box) {
-        match self.presence.borrow().get(user_id) {
-            Some(seen) if seen.badge => {
-                super::status::show(dot, seen.shown);
-                dot.set_visible(true);
-                dot.set_tooltip_text(Some(&gettext(seen.label)));
-            }
-            _ => dot.set_visible(false),
+    /// The dot's colour and shape, and the words for it in the row's description.
+    fn paint_dot(&self, presence: &PresenceDot) {
+        let (Some(dot), Some(row)) = (presence.dot.upgrade(), presence.row.upgrade()) else {
+            return;
+        };
+        let seen = self.presence.borrow().get(&presence.user_id).copied();
+        let seen = seen.filter(|seen| seen.badge);
+        if let Some(seen) = seen {
+            super::status::show(&dot, seen.shown);
+            dot.set_tooltip_text(Some(&gettext(seen.label)));
         }
+        dot.set_visible(seen.is_some());
+        let label = seen.map(|seen| seen.label);
+        describe(&row, &spoken_signs(presence.unread, presence.muted, label));
     }
 
     /// Someone's presence changed: repaints the dots.
@@ -944,11 +993,9 @@ impl Sidebar {
         *self.presence.borrow_mut() = self.context.backend.presences(&users);
         self.dots
             .borrow_mut()
-            .retain(|(_, dot)| dot.upgrade().is_some());
-        for (user_id, dot) in self.dots.borrow().iter() {
-            if let Some(dot) = dot.upgrade() {
-                self.paint_dot(user_id, &dot);
-            }
+            .retain(|presence| presence.dot.upgrade().is_some());
+        for presence in self.dots.borrow().iter() {
+            self.paint_dot(presence);
         }
     }
 
@@ -1286,10 +1333,12 @@ fn channel_row(channel: &ChannelItem) -> gtk::ListBoxRow {
         // Under the team's name: its avatar (28) and the gap (12).
         .margin_start(40)
         .build();
+    let row = gtk::ListBoxRow::builder().child(&label).build();
     if channel.unread {
         label.add_css_class("heading");
+        describe(&row, &spoken_signs(true, false, None));
     }
-    gtk::ListBoxRow::builder().child(&label).build()
+    row
 }
 
 /// A search snippet with its matched words in bold.
@@ -1313,7 +1362,18 @@ fn snippet_markup(snippet: &str) -> String {
 
 #[cfg(test)]
 mod mark_all_tests {
-    use super::{ChatItem, to_mark_read};
+    use super::{ChatItem, spoken_signs, to_mark_read};
+
+    #[test]
+    fn screen_readers_hear_the_signs_of_a_chat() {
+        assert_eq!(spoken_signs(false, false, None), "");
+        assert_eq!(
+            spoken_signs(true, true, Some("Away")),
+            "Unread, Muted, Away"
+        );
+        // Teams reported a presence the app has no words for.
+        assert_eq!(spoken_signs(true, false, Some("")), "Unread");
+    }
 
     fn chat(id: &str, unread: bool, muted: bool) -> ChatItem {
         ChatItem {

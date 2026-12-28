@@ -298,35 +298,48 @@ button.call-reaction {
 }
 
 /* Presence dots: Teams' meaning (available green, busy and do not disturb red, away yellow,
-   out of office purple, offline a grey ring) in libadwaita's colours, which follow the style. */
+   out of office purple, offline a grey ring) in libadwaita's colours, which follow the style.
+   Each has its own shape too: a disc, a square, a bar, clock hands, an arrow, a ring.
+   The gap around a dot has the colour behind the picture: the sidebar or the popover, tinted as
+   libadwaita tints a row or a flat button under the pointer, pressed or selected. */
+.sidebar-pane { --behind: var(--sidebar-bg-color); }
+.sidebar-pane:backdrop { --behind: var(--sidebar-backdrop-color); }
+popover { --behind: var(--popover-bg-color); --tint: 0%; }
+.navigation-sidebar > row:hover, .status-button > button:hover { --tint: 7%; }
+.navigation-sidebar > row:selected, .status-button > button:checked { --tint: 10%; }
+.navigation-sidebar > row:selected:hover, .status-button > button:checked:hover { --tint: 13%; }
+.navigation-sidebar > row:active, .status-button > button:active { --tint: 16%; }
+.navigation-sidebar > row:selected:active { --tint: 19%; }
 .presence-dot {
+  --gap: color-mix(in srgb, currentColor var(--tint, 0%), var(--behind, var(--window-bg-color)));
   border-radius: 9999px;
-  box-shadow: 0 0 0 2px var(--headerbar-bg-color);
-  background: alpha(currentColor, 0.35);
+  box-shadow: 0 0 0 2px var(--gap);
+  background: color-mix(in srgb, currentColor 35%, var(--gap)) no-repeat center;
+  transition: box-shadow 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
-popover .presence-dot {
-  box-shadow: 0 0 0 2px var(--popover-bg-color);
-}
-.presence-dot.available { background: var(--success-bg-color); }
-.presence-dot.busy { background: var(--error-bg-color); }
+.presence-dot.available { background-color: var(--success-bg-color); }
+.presence-dot.busy { border-radius: 3px; background-color: var(--error-bg-color); }
 .presence-dot.do-not-disturb {
-  background: var(--error-bg-color);
-  background-image: linear-gradient(to bottom, transparent 42%, var(--error-fg-color) 42%,
-      var(--error-fg-color) 58%, transparent 58%);
-  background-size: 60% 100%;
-  background-repeat: no-repeat;
-  background-position: center;
+  background-color: var(--error-bg-color);
+  background-image: image(var(--error-fg-color));
+  background-size: 60% 2px;
 }
-.presence-dot.away { background: var(--warning-bg-color); }
-.presence-dot.out-of-office { background: var(--purple-3); }
+.presence-dot.away {
+  background-color: var(--warning-bg-color);
+  background-image: image(var(--warning-fg-color)), image(var(--warning-fg-color));
+  background-size: 2px 45%, 35% 2px;
+  background-position: 45% 25%, 75% 60%;
+}
+.presence-dot.out-of-office {
+  background-color: var(--purple-3);
+  background-image: conic-gradient(from 60deg at 0% 50%, white 60deg, transparent 0);
+  background-size: 50% 60%;
+  background-position: 40% 50%;
+}
 .presence-dot.offline {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--window-fg-color) 55%, transparent),
-      0 0 0 2px var(--headerbar-bg-color);
-}
-popover .presence-dot.offline {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--window-fg-color) 55%, transparent),
-      0 0 0 2px var(--popover-bg-color);
+  background-color: var(--gap);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 55%, transparent),
+      0 0 0 2px var(--gap);
 }
 .status-button { padding: 2px; min-width: 30px; }
 /* The organizations in the account menu. */
