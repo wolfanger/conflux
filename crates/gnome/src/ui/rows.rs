@@ -642,6 +642,29 @@ pub fn focus_after(
     }
 }
 
+/// A gap appeared in the history, and the messages `behind` it are not shown until older pages
+/// reach them: whether all those in view are.
+pub fn all_behind_gap<'a>(
+    in_view: impl Iterator<Item = &'a Row>,
+    behind: &HashSet<String>,
+) -> bool {
+    let mut messages = in_view.filter_map(Row::message_id).peekable();
+    messages.peek().is_some() && messages.all(|id| behind.contains(id))
+}
+
+/// The index for `focus_after` when `shown`, the focused row, may have gone behind a gap: the
+/// last row when the view goes to the newest messages (`view_gone`), else the oldest message
+/// left, under its day line, where the view stays.
+pub fn index_at_gap(shown: &Row, index: usize, behind: &HashSet<String>, view_gone: bool) -> usize {
+    if view_gone {
+        usize::MAX
+    } else if shown.message_id().is_some_and(|id| behind.contains(id)) {
+        1
+    } else {
+        index
+    }
+}
+
 pub fn today() -> NaiveDate {
     Local::now().date_naive()
 }
@@ -1880,6 +1903,44 @@ mod tests {
             focus_after(None, false, &rows, &Row::Day("Today".into()), None, 3),
             FocusAfter::Row(0)
         );
+    }
+
+    #[test]
+    fn a_gap_takes_the_reader_to_the_newest_messages() {
+        let rows = four_rows();
+        let behind = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+        // The first two went, and with them all that was in view: to the last row.
+        let gone: HashSet<String> = behind(&["1", "2"]);
+        let left = [&rows[..1], &rows[3..]].concat();
+        assert!(all_behind_gap(rows[..3].iter(), &gone));
+        let index = index_at_gap(&rows[1], 1, &gone, true);
+        assert_eq!(
+            focus_after(None, false, &left, &rows[1], None, index),
+            FocusAfter::Row(2)
+        );
+        // Also from the day line, which is another one then.
+        let index = index_at_gap(&rows[0], 0, &gone, true);
+        let other_day = [vec![Row::Day("Friday".into())], left[1..].to_vec()].concat();
+        assert_eq!(
+            focus_after(None, false, &other_day, &rows[0], None, index),
+            FocusAfter::Row(2)
+        );
+        // One in view is left: the view stays there, and the focus goes to the oldest left.
+        assert!(!all_behind_gap(rows[..4].iter(), &gone));
+        let index = index_at_gap(&rows[2], 2, &gone, false);
+        assert_eq!(
+            focus_after(None, false, &left, &rows[2], None, index),
+            FocusAfter::Row(1)
+        );
+        // A focused message that is still listed is found by itself.
+        let index = index_at_gap(&rows[4], 4, &gone, false);
+        assert_eq!(
+            focus_after(None, false, &left, &rows[4], None, index),
+            FocusAfter::Row(2)
+        );
+        // The gap was there before, or no message is in view: nothing to do.
+        assert!(!all_behind_gap(rows[3..].iter(), &gone));
+        assert!(!all_behind_gap(rows[..1].iter(), &gone));
     }
 
     #[test]

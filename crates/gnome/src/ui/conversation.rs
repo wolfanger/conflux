@@ -1,7 +1,7 @@
 //! The open chat or channel: message list and composer.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -660,10 +660,20 @@ impl Conversation {
             }
         };
         let read = records.len();
+        // The messages behind a gap, which are not shown.
+        let mut behind = HashSet::new();
         let records = if target.channel {
             records
         } else {
-            self.without_gap(&target.id, records)
+            let ids: Vec<String> = records.iter().map(|r| r.message_id.clone()).collect();
+            let records = self.without_gap(&target.id, records);
+            if records.len() < read {
+                behind.extend(ids);
+                for record in &records {
+                    behind.remove(&record.message_id);
+                }
+            }
+            records
         };
         let me = self.context.me();
         let mut rows = if target.channel {
@@ -709,7 +719,26 @@ impl Conversation {
         } else {
             Vec::new()
         };
-        let focused = self.focused_row();
+        let mut focused = self.focused_row();
+        if !behind.is_empty() {
+            let view_gone = {
+                let rows = self.rows.borrow();
+                let in_view = self.rows_in_view();
+                let in_view = in_view
+                    .iter()
+                    .filter_map(|(row, _)| rows.get(usize::try_from(row.index()).ok()?));
+                rows::all_behind_gap(in_view, &behind)
+            };
+            if view_gone {
+                // Nothing of what was read is left: on to the newest messages.
+                self.stick.set(true);
+                self.anchor.set(None);
+            }
+            if let Some(focused) = &mut focused {
+                focused.index =
+                    rows::index_at_gap(&focused.shown, focused.index, &behind, view_gone);
+            }
+        }
         let (prefix, suffix) = splice_diff(&self.model, &mut self.rows.borrow_mut(), rows);
         self.focus_again(focused);
         if pruned.is_some() {
