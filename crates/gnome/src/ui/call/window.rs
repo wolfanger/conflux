@@ -427,8 +427,9 @@ impl CallWindow {
         header.pack_start(&recording);
         let people = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
-            // The tiles only show who is there; focus belongs to the controls.
-            .can_focus(false)
+            // The tiles only show who is there: neither they nor the grid take the focus, only
+            // a tile's Options button does.
+            .focusable(false)
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .homogeneous(true)
@@ -2227,6 +2228,11 @@ impl CallWindow {
                 *old = new;
             }
         } else {
+            // Someone came or left: the keyboard stays on the Options button it was on.
+            let focused = shown
+                .iter()
+                .find(|(_, widgets)| widgets.menu.focus_child().is_some())
+                .map(|(tile, _)| tile.mri.clone());
             while let Some(child) = self.people.first_child() {
                 self.people.remove(&child);
             }
@@ -2241,8 +2247,16 @@ impl CallWindow {
                 .into_iter()
                 .map(|tile| {
                     let (widget, widgets) = self.tile_widget(&tile, size);
-                    self.people.append(&widget);
+                    self.people.append(
+                        &gtk::FlowBoxChild::builder()
+                            .focusable(false)
+                            .child(&widget)
+                            .build(),
+                    );
                     Self::update_tile(&widgets, &tile);
+                    if focused.as_ref() == Some(&tile.mri) {
+                        widgets.menu.grab_focus();
+                    }
                     (tile, widgets)
                 })
                 .collect();
