@@ -585,7 +585,17 @@ impl Backend {
         .flatten()
     }
 
-    /// People in your organization's directory whose name or address matches, for New chat.
+    /// The message box of a channel took the focus: reads who can be named there, so the first
+    /// "@" does not wait for it. The engine keeps the answer for a while.
+    pub fn prefetch_mentions(&self, channel_id: &str) {
+        let engine = self.engine.as_ref();
+        let Some(engine) = engine.and_then(|engine| engine.borrow().clone()) else {
+            return;
+        };
+        let channel_id = channel_id.to_owned();
+        crate::runtime::spawn(async move { engine.prefetch_channel_mentions(&channel_id).await });
+    }
+
     /// Who and what an "@" may name, ranked by teams-core as in Rusty Teams' message box: the
     /// members (and Everyone in a group chat); in a channel also the channel, its team and the
     /// team's tags; then people from the directory.

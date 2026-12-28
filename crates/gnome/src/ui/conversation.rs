@@ -327,6 +327,15 @@ impl Conversation {
                     conversation.mention_people(query, reply);
                 }
             });
+        let focused = Rc::downgrade(&conversation);
+        conversation.composer.connect_focused(move || {
+            if let Some(conversation) = focused.upgrade()
+                && let Some(target) = conversation.target()
+                && target.channel
+            {
+                conversation.context.backend.prefetch_mentions(&target.id);
+            }
+        });
         conversation.composer.connect_send(move |outgoing| {
             let Some(conversation) = weak.upgrade() else {
                 return false;
