@@ -995,14 +995,15 @@ fn show_while_used(
 
     let motion = gtk::EventControllerMotion::new();
     // Not on entering: after a menu of the bar closed, GTK still has the pointer inside and
-    // tells of no second entry.
+    // tells of no second entry. But not when GTK does not have it inside: after a row was made
+    // again under the pointer it moves here untold, and its leaving would not be told either.
     motion.connect_motion(glib::clone!(
         #[strong]
         hovered,
         #[strong]
         update,
-        move |_, _, _| {
-            if !hovered.replace(true) {
+        move |motion, _, _| {
+            if motion.contains_pointer() && !hovered.replace(true) {
                 update();
             }
         }
