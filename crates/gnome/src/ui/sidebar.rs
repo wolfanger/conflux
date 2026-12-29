@@ -12,6 +12,7 @@ use store::{ChatRecord, Sidebar as SidebarData};
 use super::{Ctx, Target, splice_diff};
 use crate::format::{self, Clock};
 use crate::i18n::{gettext, pgettext, tr, trn};
+use crate::status::presence_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChatItem {
@@ -124,7 +125,11 @@ fn spoken_signs(unread: bool, muted: bool, presence: Option<&str>) -> String {
     if muted {
         signs.push(pgettext("muted chat", "Muted"));
     }
-    signs.extend(presence.filter(|label| !label.is_empty()).map(gettext));
+    signs.extend(
+        presence
+            .filter(|label| !label.is_empty())
+            .map(presence_text),
+    );
     signs.join(", ")
 }
 
@@ -970,7 +975,7 @@ impl Sidebar {
         let seen = seen.filter(|seen| seen.badge);
         if let Some(seen) = seen {
             super::status::show(&dot, seen.shown);
-            dot.set_tooltip_text(Some(&gettext(seen.label)));
+            dot.set_tooltip_text(Some(&presence_text(seen.label)));
         }
         dot.set_visible(seen.is_some());
         let label = seen.map(|seen| seen.label);

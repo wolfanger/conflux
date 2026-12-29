@@ -7,7 +7,7 @@
 //! passed in (the system's), not at a fixed offset, so a week across a clock change stays right.
 
 use crate::format::{self, Clock};
-use crate::i18n::{gettext, tr, trn};
+use crate::i18n::{gettext, pgettext, tr, trn};
 use std::collections::{HashMap, HashSet};
 
 use chatsvc::{CalendarEvent, Repeat, ResponseType, ShowAs};
@@ -638,7 +638,7 @@ pub fn response_label(response: ResponseType) -> String {
     match response {
         ResponseType::Organizer => gettext("Organizer"),
         ResponseType::Accepted => gettext("Accepted"),
-        ResponseType::Tentative => gettext("Tentative"),
+        ResponseType::Tentative => pgettext("answer to an invitation", "Tentative"),
         ResponseType::Declined => gettext("Declined"),
         ResponseType::NotResponded => gettext("Didn't respond"),
     }
@@ -658,8 +658,8 @@ pub fn show_as_label(show_as: ShowAs) -> String {
     match show_as {
         ShowAs::Free => gettext("Free"),
         ShowAs::WorkingElsewhere => gettext("Working elsewhere"),
-        ShowAs::Tentative => gettext("Tentative"),
-        ShowAs::Busy => gettext("Busy"),
+        ShowAs::Tentative => pgettext("calendar availability", "Tentative"),
+        ShowAs::Busy => pgettext("calendar availability", "Busy"),
         ShowAs::OutOfOffice => gettext("Out of office"),
     }
 }

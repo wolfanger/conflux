@@ -13,7 +13,7 @@ use gtk::pango;
 use super::Ctx;
 use crate::backend::Command;
 use crate::format::{self, Clock};
-use crate::i18n::{gettext, tr, trn};
+use crate::i18n::{gettext, pgettext, tr, trn};
 
 /// A picked item: the conversation and, when known, the message to show.
 type OpenHandler = Box<dyn Fn(&str, Option<&str>)>;
@@ -60,13 +60,16 @@ pub fn kind_of(item: &ActivityItem) -> Kind {
 
 /// What happened, in Teams' words (as Rusty Teams' activity panel writes them).
 pub fn headline(item: &ActivityItem) -> String {
-    let actor = match item.source_user_name.trim() {
-        "" => item
-            .source_app_name
-            .clone()
-            .unwrap_or_else(|| gettext("Someone")),
-        name => name.to_owned(),
+    let known = match item.source_user_name.trim() {
+        "" => item.source_app_name.clone(),
+        name => Some(name.to_owned()),
     };
+    let actor = known.clone().unwrap_or_else(|| gettext("Someone"));
+    // Translators: stands for an unknown caller after other words, as in "Missed call from
+    // Someone": write it as it is written inside a sentence.
+    let caller = || known.unwrap_or_else(|| pgettext("inside a sentence", "Someone"));
+    // How many people {names} is, for the verb.
+    let people = item.count.max(1);
     let names = match item.count {
         0 | 1 => actor.clone(),
         count => trn!(
@@ -78,19 +81,46 @@ pub fn headline(item: &ActivityItem) -> String {
         ),
     };
     match (kind_of(item), item.activity_subtype.as_str()) {
-        (Kind::Mention, _) => tr!("{names} mentioned you", names = names),
+        (Kind::Mention, _) => trn!(
+            "{names} mentioned you",
+            "{names} mentioned you",
+            people,
+            names = names,
+        ),
         (Kind::Reply, _) if item.activity_type == "replyInChat" => {
-            tr!("{names} replied to your message", names = names)
+            trn!(
+                "{names} replied to your message",
+                "{names} replied to your message",
+                people,
+                names = names,
+            )
         }
-        (Kind::Reply, _) => tr!("{names} replied to your post", names = names),
-        (Kind::Reaction, _) => tr!("{names} reacted to your message", names = names),
-        (Kind::MissedCall, _) => tr!("Missed call from {actor}", actor = actor),
-        (Kind::Call, "voicemail") => tr!("Voicemail from {actor}", actor = actor),
+        (Kind::Reply, _) => trn!(
+            "{names} replied to your post",
+            "{names} replied to your post",
+            people,
+            names = names,
+        ),
+        (Kind::Reaction, _) => trn!(
+            "{names} reacted to your message",
+            "{names} reacted to your message",
+            people,
+            names = names,
+        ),
+        (Kind::MissedCall, _) => tr!("Missed call from {actor}", actor = caller()),
+        (Kind::Call, "voicemail") => tr!("Voicemail from {actor}", actor = caller()),
         (Kind::Call, "missedMeetingNudge") => {
             tr!("{actor} asked you to join a meeting", actor = actor)
         }
-        (Kind::Posted, "channelReplyMessage") => tr!("{names} replied", names = names),
-        (Kind::Posted, _) => tr!("{names} posted a new message", names = names),
+        (Kind::Posted, "channelReplyMessage") => {
+            trn!("{names} replied", "{names} replied", people, names = names,)
+        }
+        (Kind::Posted, _) => trn!(
+            "{names} posted a new message",
+            "{names} posted a new message",
+            people,
+            names = names,
+        ),
         (Kind::Team, _) => tr!("{actor} added you to a team", actor = actor),
         _ => actor,
     }
@@ -382,6 +412,18 @@ mod tests {
         assert_eq!(
             headline(&item("call", "missedCall", 1)),
             "Missed call from Ana Costa"
+        );
+        let nameless = |activity_type, subtype| ActivityItem {
+            source_user_name: String::new(),
+            ..item(activity_type, subtype, 1)
+        };
+        assert_eq!(
+            headline(&nameless("replyInChat", "")),
+            "Someone replied to your message"
+        );
+        assert_eq!(
+            headline(&nameless("call", "missedCall")),
+            "Missed call from Someone"
         );
     }
 

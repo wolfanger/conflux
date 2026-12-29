@@ -704,7 +704,7 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         return;
     }
     state.switching.set(true);
-    window.show_switching(&orgs::label(&org));
+    window.show_switching(&tr!("Switching to {name}…", name = orgs::label(&org)));
     let (app, state) = (app.clone(), state.clone());
     glib::spawn_future_local(async move {
         // Lets the progress show before the old session stops.
@@ -792,7 +792,7 @@ fn switch_to_personal(state: &Rc<State>) {
     // Kept only once the personal sign-in works; until then the next start is work again.
     state.personal_trial.set(true);
     state.switching.set(true);
-    window.show_switching(&gettext("your personal account"));
+    window.show_switching(&gettext("Switching to your personal account…"));
     // What the work backend still sends is dropped.
     let generation = state.generation.get() + 1;
     state.generation.set(generation);
@@ -1165,7 +1165,7 @@ fn show_about(state: &State) {
         .build();
     // Translators: your name (and email), one translator per line; the About dialog lists them.
     let translators = gettext("translator-credits");
-    if translators != "translator-credits" {
+    if translators != "translator-credits" && !translators.trim().is_empty() {
         about.set_translator_credits(&translators);
     }
     about.add_credit_section(

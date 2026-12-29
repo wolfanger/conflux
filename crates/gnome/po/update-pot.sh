@@ -10,7 +10,7 @@ GNOME="$(dirname "$PO")"
 cd "$GNOME"
 
 # Sources that mark texts, relative to crates/gnome, in a stable order.
-grep -rlE '\b(gettext|ngettext|pgettext|gettext_noop)\(|\b(tr|trn)!\(' src --include='*.rs' \
+grep -rlE '\b(gettext|ngettext|pgettext|gettext_noop|pgettext_noop)\(|\b(tr|trn)!\(' src --include='*.rs' \
   | grep -v '^src/i18n\.rs$' | LC_ALL=C sort > "$PO/POTFILES"
 printf '%s\n' data/io.github.wolfanger.Conflux.desktop data/io.github.wolfanger.Conflux.metainfo.xml \
   >> "$PO/POTFILES"
@@ -26,7 +26,7 @@ trap 'rm -f "$PO/.rust-files" "$PO/.data-files"' EXIT
 # tr!/trn! fill named placeholders ({name}) after translation: translators keep them as written
 # but may move them.
 xgettext "${common[@]}" --language=Rust -k \
-  -kgettext -kgettext_noop -kngettext:1,2 -kpgettext:1c,2 -k'tr!' -k'trn!:1,2' \
+  -kgettext -kgettext_noop -kngettext:1,2 -kpgettext:1c,2 -kpgettext_noop:1c,2 -k'tr!' -k'trn!:1,2' \
   -f "$PO/.rust-files" -o "$PO/conflux.pot"
 xgettext "${common[@]}" -j -f "$PO/.data-files" -o "$PO/conflux.pot"
 

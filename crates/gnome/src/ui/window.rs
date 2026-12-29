@@ -947,11 +947,10 @@ impl Window {
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
-    /// Progress while the window switches to `name`.
-    pub fn show_switching(&self, name: &str) {
+    /// Progress while the window switches, `title` saying to what.
+    pub fn show_switching(&self, title: &str) {
         self.cancel_lookup();
-        self.switching
-            .set_title(&tr!("Switching to {name}…", name = name));
+        self.switching.set_title(title);
         self.root_stack.set_visible_child_name("switching");
     }
 
@@ -1105,7 +1104,8 @@ impl Window {
             .backend
             .presences(std::slice::from_ref(&user_id));
         let label = presences.get(&user_id).map_or("", |seen| seen.label);
-        self.title.set_subtitle(&gettext(label));
+        self.title
+            .set_subtitle(&crate::status::presence_text(label));
     }
 
     /// Opens a conversation by id, e.g. from a notification.

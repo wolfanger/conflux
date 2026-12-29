@@ -214,13 +214,17 @@ pub fn quick_reactions() -> impl Iterator<Item = (&'static str, String)> {
         .map(|key| (*key, reaction_emoji(key)))
 }
 
-/// "Like", "Heart", "Laugh", "Surprised": the names Teams shows on its quick reactions.
-fn reaction_name(key: &str) -> String {
-    let mut chars = key.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
+/// "Like", "Heart", "Laugh", "Surprised": the names Teams shows on its quick reactions, and
+/// "Applause" on those of a call. Only for the screen: Teams gets the id.
+pub fn reaction_name(key: &str) -> String {
+    match key {
+        "like" => pgettext("reaction", "Like"),
+        "heart" => pgettext("reaction", "Heart"),
+        "applause" => pgettext("reaction", "Applause"),
+        "laugh" => pgettext("reaction", "Laugh"),
+        "surprised" => pgettext("reaction", "Surprised"),
+        other => format::capitalized(other),
+    }
 }
 
 /// An emoji as drawn: symbols older than the emoji blocks, such as ❤ (U+2764), are drawn as
@@ -1648,6 +1652,18 @@ pub fn recording_widget(text: &str, message_id: &str, url: Option<&str>) -> gtk:
 mod tests {
     use super::*;
     use chrono::{Duration, TimeZone};
+
+    /// The names are for the screen: Teams gets the ids (`calling::Reaction::name`).
+    #[test]
+    fn every_offered_reaction_has_a_name() {
+        let quick = quick_reactions().map(|(key, _)| reaction_name(key));
+        assert_eq!(
+            quick.collect::<Vec<_>>(),
+            ["Like", "Heart", "Laugh", "Surprised"]
+        );
+        let call = calling::Reaction::ALL.map(|reaction| reaction_name(reaction.name()));
+        assert_eq!(call, ["Like", "Heart", "Applause", "Laugh", "Surprised"]);
+    }
 
     #[test]
     fn forward_notes_are_teams_cores_texts() {

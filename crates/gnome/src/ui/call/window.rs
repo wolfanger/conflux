@@ -32,7 +32,7 @@ use crate::calls::sounds::{Player, Tone};
 use crate::calls::{CallInfo, CallKind};
 use crate::i18n::{gettext, gettext_noop, pgettext, tr};
 use crate::ui::conversation::Conversation;
-use crate::ui::{Ctx, Target};
+use crate::ui::{Ctx, Target, rows};
 
 /// A reaction floats this long, as in Teams.
 const REACTION_SECONDS: u32 = 3;
@@ -776,15 +776,16 @@ impl CallWindow {
         ))]);
         let reactions = gtk::Box::builder().spacing(4).build();
         for reaction in calling::Reaction::ALL {
+            let name = rows::reaction_name(reaction.name());
             let button = gtk::Button::builder()
                 .label(model::reaction_emoji(&reaction))
-                .tooltip_text(reaction.name())
+                .tooltip_text(&name)
                 .action_name("call.react")
                 .action_target(&reaction.name().to_variant())
                 .css_classes(["flat", "call-reaction"])
                 .build();
             button.reset_relation(gtk::AccessibleRelation::LabelledBy);
-            button.update_property(&[gtk::accessible::Property::Label(reaction.name())]);
+            button.update_property(&[gtk::accessible::Property::Label(&name)]);
             reactions.append(&button);
         }
         let react = gtk::MenuButton::builder()

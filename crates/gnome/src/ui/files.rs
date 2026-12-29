@@ -1161,7 +1161,7 @@ pub(super) fn shared_row(
                 row.add_suffix(&state);
                 context.downloads.watch(card, &state, String::new(), &row);
             } else {
-                row.set_tooltip_text(Some(OPEN_IN_BROWSER));
+                row.set_tooltip_text(Some(&gettext(OPEN_IN_BROWSER)));
             }
             let menu = link_menu(
                 &row,
@@ -1178,7 +1178,7 @@ pub(super) fn shared_row(
             row.add_suffix(&menu);
         }
         files::Content::Link(url) => {
-            row.set_tooltip_text(Some(OPEN_IN_BROWSER));
+            row.set_tooltip_text(Some(&gettext(OPEN_IN_BROWSER)));
             row.add_suffix(&link_menu(&row, url, url, None));
             let url = url.clone();
             row.connect_activated(move |row| open_in_browser(row, &url));
@@ -1218,7 +1218,7 @@ pub(super) fn library_file_row(
         row.add_suffix(&state);
         context.downloads.watch(&card, &state, String::new(), row);
     } else {
-        row.set_tooltip_text(Some(OPEN_IN_BROWSER));
+        row.set_tooltip_text(Some(&gettext(OPEN_IN_BROWSER)));
     }
     {
         let (context, card, entry) = (context.clone(), card.clone(), entry.clone());

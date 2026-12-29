@@ -4,7 +4,7 @@
 //! account, so it is the same in every Teams client.
 
 use crate::format::{Clock, weekday_short};
-use crate::i18n::{gettext, gettext_noop, tr};
+use crate::i18n::{gettext_noop, pgettext, pgettext_noop, tr};
 use chatsvc::{ForcedAvailability, ForcedKind, PresenceStatus, StatusNote};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone, Utc};
 use teams_core::{Activity, Availability, Presence};
@@ -67,13 +67,13 @@ pub fn shown_for(kind: ForcedKind) -> Shown {
     }
 }
 
-/// The labels here are English, marked for translation: `gettext` them where they are shown.
+/// The labels here are English, marked for translation: `presence_text` them where they are shown.
 ///
 /// The label in the list of choices.
 pub fn choice_label(kind: ForcedKind) -> &'static str {
     match kind {
-        ForcedKind::Away => gettext_noop("Appear away"),
-        ForcedKind::Offline => gettext_noop("Appear offline"),
+        ForcedKind::Away => pgettext_noop("presence", "Appear away"),
+        ForcedKind::Offline => pgettext_noop("presence", "Appear offline"),
         other => state_label(other),
     }
 }
@@ -81,13 +81,21 @@ pub fn choice_label(kind: ForcedKind) -> &'static str {
 /// The label of a status once it is set.
 pub fn state_label(kind: ForcedKind) -> &'static str {
     match kind {
-        ForcedKind::Available => gettext_noop("Available"),
-        ForcedKind::Busy => gettext_noop("Busy"),
-        ForcedKind::DoNotDisturb => gettext_noop("Do not disturb"),
-        ForcedKind::BeRightBack => gettext_noop("Be right back"),
-        ForcedKind::Away => gettext_noop("Away"),
-        ForcedKind::Offline => gettext_noop("Offline"),
+        ForcedKind::Available => pgettext_noop("presence", "Available"),
+        ForcedKind::Busy => pgettext_noop("presence", "Busy"),
+        ForcedKind::DoNotDisturb => pgettext_noop("presence", "Do not disturb"),
+        ForcedKind::BeRightBack => pgettext_noop("presence", "Be right back"),
+        ForcedKind::Away => pgettext_noop("presence", "Away"),
+        ForcedKind::Offline => pgettext_noop("presence", "Offline"),
     }
+}
+
+/// A presence label as it is shown. The context keeps "Busy" apart from the calendar's.
+pub fn presence_text(label: &str) -> String {
+    if label.is_empty() {
+        return String::new();
+    }
+    pgettext("presence", label)
 }
 
 /// Someone else's presence as the chat list and header show it: the dot and the words, after
@@ -115,12 +123,12 @@ impl Seen {
 impl Shown {
     pub fn label(self) -> &'static str {
         match self {
-            Shown::Available => gettext_noop("Available"),
-            Shown::Busy => gettext_noop("Busy"),
-            Shown::DoNotDisturb => gettext_noop("Do not disturb"),
-            Shown::Away => gettext_noop("Away"),
-            Shown::OutOfOffice => gettext_noop("Out of office"),
-            Shown::Offline => gettext_noop("Offline"),
+            Shown::Available => pgettext_noop("presence", "Available"),
+            Shown::Busy => pgettext_noop("presence", "Busy"),
+            Shown::DoNotDisturb => pgettext_noop("presence", "Do not disturb"),
+            Shown::Away => pgettext_noop("presence", "Away"),
+            Shown::OutOfOffice => pgettext_noop("presence", "Out of office"),
+            Shown::Offline => pgettext_noop("presence", "Offline"),
             Shown::Unknown => "",
         }
     }
@@ -162,10 +170,12 @@ pub fn shown_of(presence: &Presence) -> Shown {
 
 fn activity_label(activity: Activity) -> &'static str {
     match activity {
-        Activity::InACall => gettext_noop("In a call"),
-        Activity::InAConferenceCall | Activity::InAMeeting => gettext_noop("In a meeting"),
-        Activity::Presenting => gettext_noop("Presenting"),
-        Activity::OutOfOffice => gettext_noop("Out of office"),
+        Activity::InACall => pgettext_noop("presence", "In a call"),
+        Activity::InAConferenceCall | Activity::InAMeeting => {
+            pgettext_noop("presence", "In a meeting")
+        }
+        Activity::Presenting => pgettext_noop("presence", "Presenting"),
+        Activity::OutOfOffice => pgettext_noop("presence", "Out of office"),
     }
 }
 
@@ -209,7 +219,7 @@ where
 {
     if let Some(forced) = status.forced {
         return Summary {
-            label: gettext(state_label(forced.kind)),
+            label: presence_text(state_label(forced.kind)),
             shown: shown_for(forced.kind),
             until: forced.expires_at.map(|at| until_label(at, now, clock)),
         };
@@ -228,22 +238,24 @@ where
         }
     };
     let label = match (activity, shown) {
-        (Some(Activity::InACall), _) => gettext_noop("In a call"),
+        (Some(Activity::InACall), _) => pgettext_noop("presence", "In a call"),
         (Some(Activity::InAConferenceCall | Activity::InAMeeting), _) => {
-            gettext_noop("In a meeting")
+            pgettext_noop("presence", "In a meeting")
         }
-        (Some(Activity::Presenting), _) => gettext_noop("Presenting"),
-        (_, Shown::OutOfOffice) => gettext_noop("Out of office"),
-        (_, Shown::Available) => gettext_noop("Available"),
-        (_, Shown::Busy) => gettext_noop("Busy"),
-        (_, Shown::DoNotDisturb) => gettext_noop("Do not disturb"),
-        (_, Shown::Away) if status.availability == "BeRightBack" => gettext_noop("Be right back"),
-        (_, Shown::Away) => gettext_noop("Away"),
-        (_, Shown::Offline) => gettext_noop("Offline"),
-        (_, Shown::Unknown) => gettext_noop("Set status"),
+        (Some(Activity::Presenting), _) => pgettext_noop("presence", "Presenting"),
+        (_, Shown::OutOfOffice) => pgettext_noop("presence", "Out of office"),
+        (_, Shown::Available) => pgettext_noop("presence", "Available"),
+        (_, Shown::Busy) => pgettext_noop("presence", "Busy"),
+        (_, Shown::DoNotDisturb) => pgettext_noop("presence", "Do not disturb"),
+        (_, Shown::Away) if status.availability == "BeRightBack" => {
+            pgettext_noop("presence", "Be right back")
+        }
+        (_, Shown::Away) => pgettext_noop("presence", "Away"),
+        (_, Shown::Offline) => pgettext_noop("presence", "Offline"),
+        (_, Shown::Unknown) => pgettext_noop("presence", "Set status"),
     };
     Summary {
-        label: gettext(label),
+        label: presence_text(label),
         shown,
         until: None,
     }

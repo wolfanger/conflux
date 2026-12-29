@@ -119,7 +119,7 @@ fn notice_template(key: &str) -> Option<String> {
         RESUME_FAILED_NOTICE => gettext("Could not resume the call"),
         TRANSFER_NOT_ALLOWED_NOTICE => gettext("This call cannot be transferred"),
         TRANSFER_CALL_FAILED_NOTICE => gettext("Could not transfer the call"),
-        TRANSFERRING_NOTICE => gettext("Transferring to %{detail}..."),
+        TRANSFERRING_NOTICE => gettext("Transferring to %{detail}…"),
         WHITEBOARDS_MEETINGS_ONLY_NOTICE => gettext("Whiteboards belong to meetings"),
         WHITEBOARD_OPEN_FAILED_NOTICE => gettext("The whiteboard could not be opened"),
         REACTION_FAILED_NOTICE => gettext("Could not send the reaction"),

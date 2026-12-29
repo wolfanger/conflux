@@ -19,7 +19,8 @@ use crate::backend::Command;
 use crate::format::Clock;
 use crate::i18n::{gettext, tr, trn};
 use crate::status::{
-    self, CHOICES, NOTE_LIMIT, NoteDuration, Shown, StatusDuration, choice_label, summary,
+    self, CHOICES, NOTE_LIMIT, NoteDuration, Shown, StatusDuration, choice_label, presence_text,
+    summary,
 };
 
 pub struct StatusMenu {
@@ -187,7 +188,7 @@ impl StatusMenu {
             let choices = gio::Menu::new();
             for kind in CHOICES {
                 choices.append(
-                    Some(&gettext(choice_label(kind))),
+                    Some(&presence_text(choice_label(kind))),
                     Some(&format!("status.set::{}", kind.code())),
                 );
             }

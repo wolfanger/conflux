@@ -14,7 +14,7 @@ use gtk::glib;
 use super::CalendarUi;
 use crate::calendar;
 use crate::format::Clock;
-use crate::i18n::{gettext, tr};
+use crate::i18n::{gettext, pgettext, tr};
 
 pub fn show(ui: &Rc<CalendarUi>, event: &CalendarEvent) {
     let dialog = adw::Dialog::builder()
@@ -163,7 +163,10 @@ fn fill(
             .build();
         for (name, label) in [
             ("accept", gettext("Accept")),
-            ("tentative", gettext("Tentative")),
+            (
+                "tentative",
+                pgettext("answer to an invitation", "Tentative"),
+            ),
             ("decline", gettext("Decline")),
         ] {
             answers.add(adw::Toggle::builder().name(name).label(label).build());

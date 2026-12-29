@@ -21,7 +21,7 @@ use ksni::{Category, MenuItem, ToolTip, TrayMethods as _};
 
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
-use crate::status::{self, CHOICES, StatusDuration, choice_label};
+use crate::status::{self, CHOICES, StatusDuration, choice_label, presence_text};
 
 /// A tray host shows the icon: a StatusNotifierWatcher took the item.
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -161,7 +161,7 @@ fn status_menu(state: &State) -> MenuItem<Item> {
         .into_iter()
         .map(|kind| {
             CheckmarkItem {
-                label: gettext(choice_label(kind)),
+                label: presence_text(choice_label(kind)),
                 checked: state.forced == Some(kind),
                 activate: Box::new(move |item: &mut Item| item.send(Command::SetStatus(kind))),
                 ..Default::default()
