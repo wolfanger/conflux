@@ -129,6 +129,12 @@ messages; calls always ring. The **Devices** page has your speaker, microphone a
 
 <img src="crates/gnome/data/screenshots/usage/preferences.png" alt="The General page of Preferences with Start on Login, Run in Background, Desktop Notifications, Read Receipts, Channel Posts and Schedule Out of Office" width="460">
 
+### Languages
+
+Conflux is available in English, French, German, Italian and Spanish. It follows the language of
+GNOME: **Settings › System › Region & Language**. If a translation is wrong or sounds odd, please
+[open an issue](https://github.com/wolfanger/conflux/issues) with the text and what it should say.
+
 ### Keyboard shortcuts
 
 **Keyboard Shortcuts** in the main menu (Ctrl+?) lists them all. The main ones:

@@ -519,14 +519,22 @@ ui/call/  call window, rings, devices       calls/launcher.rs  CallEngine (crate
 - Texts go through gettext (`src/i18n.rs`, text domain `conflux`): `gettext("…")`,
   `pgettext("context", "…")` for a short word that could mean two things, `tr!("Hello, {name}",
   name = …)` for named placeholders that are filled after translation, and `trn!(one, many, n, …)`
-  for plurals. A `const` text is a function or a `gettext_noop("…")` key translated where it is
-  shown. Demo content, log messages and Teams protocol values stay English.
+  for plurals. A `const` text is a function or a `gettext_noop("…")` key (with a context,
+  `pgettext_noop("context", "…")`) translated where it is shown. Demo content, log messages and
+  Teams protocol values stay English.
 - `format.rs` writes every time and date on screen: times follow GNOME's 12/24-hour setting
   (Settings › System › Date & Time) as it changes, names of days and months the region format
   (`LC_TIME`; Settings › System › Region & Language › Formats), which can be another language
-  than the app's. What goes to Teams or to disk never comes from there.
+  than the app's. `format::decimal` gives a number the region's decimal separator. What goes to
+  Teams or to disk never comes from there.
 
 ## Translating
+
+Conflux is translated into French, German, Italian and Spanish (`po/LINGUAS`); any other
+language shows English. It follows GNOME's language (Settings › System › Region & Language). A
+wrong or odd translation is a bug: report it in an
+[issue](https://github.com/wolfanger/conflux/issues) with the language, the text and where it
+shows.
 
 The texts are in `po/conflux.pot`, made from the sources, the desktop file and the metainfo.
 After changing texts, regenerate it (needs an xgettext that reads Rust; tested with GNU
@@ -536,14 +544,18 @@ gettext 1.0):
 crates/gnome/po/update-pot.sh
 ```
 
-To add a language, e.g. Italian:
+To add a language, e.g. Dutch, and to bring one up to date:
 
 ```sh
 cd crates/gnome/po
-msginit -l it_IT.UTF-8 -i conflux.pot -o it.po   # then translate it.po
-echo it >> LINGUAS
-msgmerge -U it.po conflux.pot                    # later, after update-pot.sh
+msginit -l nl_NL.UTF-8 -i conflux.pot -o nl.po   # then translate nl.po
+echo nl >> LINGUAS
+msgmerge -U nl.po conflux.pot                    # later, after update-pot.sh
+msgfmt --check --check-accelerators=_ -o /dev/null nl.po
 ```
+
+`cargo test -p conflux` fails when a language in `LINGUAS` misses a text or a placeholder. Leave
+`translator-credits` empty, or fill it with the names of the translators for the About dialog.
 
 Keep `{name}` placeholders as they are; their order may change. `install.sh` compiles every
 language in `LINGUAS` to `share/locale/<language>/LC_MESSAGES/conflux.mo` and merges the
