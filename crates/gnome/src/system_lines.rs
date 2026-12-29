@@ -2,9 +2,10 @@
 //! recordings. teams-core writes them in English; here the same sentences are built again from the
 //! event's data, and untranslated they are teams-core's word for word (the tests compare them).
 //! Only for the screen: teams-core's English stays in the cache, in quotes and in what goes to
-//! Teams.
+//! Teams. The chat list's line is kept as finished English text, so its fixed texts are known by the
+//! whole text (`chat_list_line`).
 
-use store::{ChatRecord, MessageRecord, Store};
+use store::{ChatRecord, MessageRecord};
 use teams_core::roster_event::{RosterChange, RosterEvent, SharedHistory, roster_event};
 use teams_core::{CallEvent, CallPhase, CallType, call_event};
 
@@ -18,18 +19,51 @@ pub fn line(record: &MessageRecord) -> Option<String> {
     call_event(record).map(|event| call_line(&event))
 }
 
-/// The chat list's line when the chat's last message is a system event. The cache keeps only the
-/// English line; its event is the message sent at that time, when the cache has that too. None:
-/// the line shows as it is kept.
-pub fn chat_list_line(store: &Store, chat: &ChatRecord) -> Option<String> {
+/// The chat list's line in the user's language, when the cache keeps one of teams-core's fixed
+/// English texts (the `*_PREVIEW` constants of its `preview.rs`); none for any other line, which
+/// shows as it is kept. As Rusty Teams' `localized_preview`, by the whole text only.
+///
+/// The line of an event has no sender (`ChatPreview::from_record`), so the same words from a person
+/// stay as written. Nothing in the chat's row tells a file's "Sent a file" from a person who wrote
+/// just that: theirs is translated too, as in Rusty Teams.
+pub fn chat_list_line(chat: &ChatRecord) -> Option<String> {
     let kept = chat.last_message_preview.as_deref()?;
-    if chat.last_message_sender_id.is_some() || !teams_core::is_event_preview(kept) {
+    let written = chat
+        .last_message_sender_id
+        .as_deref()
+        .is_some_and(|sender| !sender.is_empty());
+    if written && teams_core::is_event_preview(kept) {
         return None;
     }
-    let until = chat.preview_at? + chrono::Duration::milliseconds(1);
-    let messages = store.messages(&chat.id, Some(until), 1).ok()?;
-    let (english, line) = short_line(messages.first()?)?;
-    (english == kept).then_some(line)
+    fixed_line(kept)
+}
+
+fn fixed_line(english: &str) -> Option<String> {
+    Some(match english {
+        // `message_preview`: a message without text, by what it holds.
+        // Translators: after who sent it, "You: Sent an image" or "Ann: Sent an image".
+        teams_core::IMAGE_PREVIEW => gettext("Sent an image"),
+        teams_core::GIF_PREVIEW => gettext("📷 GIF"),
+        teams_core::VIDEO_PREVIEW => gettext("🎥 Video"),
+        // `fixed_label`: by the kind of its attachments; the card's is `attachment_label`'s.
+        // Translators: after who sent it, "You: Sent a file" or "Ann: Sent a file".
+        teams_core::FILE_PREVIEW => gettext("Sent a file"),
+        // Translators: after who sent it, "You: Sent a card" or "Ann: Sent a card".
+        teams_core::CARD_PREVIEW => gettext("Sent a card"),
+        // Translators: after who did it, "You: Forwarded a message" or "Ann: Forwarded a message".
+        teams_core::FORWARD_PREVIEW => gettext("Forwarded a message"),
+        teams_core::AUDIO_PREVIEW => gettext("🎙 Audio message"),
+        teams_core::LOOP_PREVIEW => gettext("Loop component"),
+        // `call_phase_preview`: recordings and transcripts.
+        teams_core::RECORDING_STARTED_PREVIEW => gettext("Recording has started"),
+        teams_core::RECORDING_STOPPED_PREVIEW => gettext("Recording has stopped"),
+        teams_core::RECORDING_READY_PREVIEW => gettext("Recording is ready"),
+        teams_core::TRANSCRIPT_PREVIEW => gettext("Transcript is available"),
+        // `added_preview`: people who were added or came by themselves.
+        teams_core::USER_ADDED_PREVIEW => gettext("User added"),
+        teams_core::USER_JOINED_PREVIEW => gettext("User joined"),
+        _ => return None,
+    })
 }
 
 fn roster_line(event: &RosterEvent) -> String {
@@ -190,43 +224,6 @@ fn duration(seconds: u64) -> String {
     parts.join(" ")
 }
 
-/// An event's line in the chat list, shorter than in the chat: teams-core's English, which the
-/// cache keeps, and the one to show. Only these events change the chat list's line.
-fn short_line(record: &MessageRecord) -> Option<(&'static str, String)> {
-    use teams_core::*;
-    if let Some(event) = roster_event::roster_event(record) {
-        if event.change != RosterChange::Added {
-            return None;
-        }
-        // Someone who added only themselves joined; a member without an id is someone else.
-        let joined = event.unknown_members == 0
-            && event.initiator_id.is_some()
-            && !event.member_ids.is_empty()
-            && event
-                .member_ids
-                .iter()
-                .all(|id| Some(id) == event.initiator_id.as_ref());
-        return Some(if joined {
-            (USER_JOINED_PREVIEW, gettext("User joined"))
-        } else {
-            (USER_ADDED_PREVIEW, gettext("User added"))
-        });
-    }
-    match call_event(record)?.phase {
-        CallPhase::RecordingStarted => {
-            Some((RECORDING_STARTED_PREVIEW, gettext("Recording has started")))
-        }
-        CallPhase::RecordingStopped => {
-            Some((RECORDING_STOPPED_PREVIEW, gettext("Recording has stopped")))
-        }
-        CallPhase::RecordingSaved => Some((RECORDING_READY_PREVIEW, gettext("Recording is ready"))),
-        CallPhase::TranscriptStarted => {
-            Some((TRANSCRIPT_PREVIEW, gettext("Transcript is available")))
-        }
-        CallPhase::Started | CallPhase::Ended => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};
@@ -348,57 +345,59 @@ mod tests {
         assert_eq!(line(&MessageRecord::default()), None);
     }
 
+    /// Every fixed chat list text of teams-core, by the names in its source: a new one there, or
+    /// other words, must be taken up in `fixed_line`.
     #[test]
-    fn short_lines_are_teams_cores_in_english() {
-        let calls = PHASES.map(|phase| call(phase, CallType::Meeting, None).to_json());
-        let rosters = CHANGES.map(|change| roster(change, 1, true).to_json());
-        let mut joined = roster(RosterChange::Added, 1, true);
-        joined.member_ids = vec!["ann".into()];
-        let events = calls.into_iter().chain(rosters).chain([joined.to_json()]);
-        let lines: Vec<&str> = events
-            .filter_map(|event| short_line(&record(event)))
-            .map(|(english, line)| {
-                assert!(teams_core::is_event_preview(english));
-                assert_eq!(line, english);
-                english
+    fn the_fixed_chat_list_texts_are_teams_cores() {
+        let source = include_str!("../../core/src/preview.rs");
+        let texts: Vec<String> = source
+            .lines()
+            .filter_map(|line| line.strip_prefix("pub const "))
+            .filter_map(|line| line.split_once("_PREVIEW: &str = \""))
+            .map(|(_, text)| {
+                let text = text.strip_suffix("\";").expect("a text on one line");
+                match text.strip_prefix("\\u{").and_then(|t| t.split_once('}')) {
+                    Some((code, rest)) => {
+                        let sign = u32::from_str_radix(code, 16).ok().and_then(char::from_u32);
+                        format!("{}{rest}", sign.expect("a character"))
+                    }
+                    None => text.to_owned(),
+                }
             })
             .collect();
-        assert_eq!(
-            lines,
-            [
-                "Recording has started",
-                "Recording has stopped",
-                "Recording is ready",
-                "Transcript is available",
-                "User added",
-                "User joined",
-            ]
-        );
+        assert_eq!(texts.len(), 14, "{texts:?}");
+        for text in &texts {
+            assert_eq!(fixed_line(text).as_ref(), Some(text));
+        }
+        let events = texts
+            .iter()
+            .filter(|text| teams_core::is_event_preview(text))
+            .count();
+        assert_eq!(events, 6);
     }
 
     #[test]
-    fn the_chat_list_takes_its_line_from_the_cached_event_only() {
-        let store = Store::open_in_memory().unwrap();
-        let event = record(call(CallPhase::RecordingSaved, CallType::Meeting, None).to_json());
-        let chat = |line: &str, sender: Option<&str>| ChatRecord {
-            id: "chat".into(),
-            preview_at: Some(event.created_at),
-            last_message_preview: Some(line.into()),
-            last_message_sender_id: sender.map(str::to_owned),
-            ..ChatRecord::default()
+    fn only_a_whole_fixed_text_is_translated_in_the_chat_list() {
+        let line = |text: &str, sender: Option<&str>| {
+            chat_list_line(&ChatRecord {
+                last_message_preview: Some(text.into()),
+                last_message_sender_id: sender.map(str::to_owned),
+                ..ChatRecord::default()
+            })
         };
-        let ready = chat("Recording is ready", None);
-        // Only the English line is known.
-        assert_eq!(chat_list_line(&store, &ready), None);
-        store.upsert_messages(std::slice::from_ref(&event)).unwrap();
-        assert_eq!(
-            chat_list_line(&store, &ready).as_deref(),
-            Some("Recording is ready")
-        );
-        // Another event's line, the same words from a person, and any other text.
-        assert_eq!(chat_list_line(&store, &chat("User added", None)), None);
-        let written = chat("Recording is ready", Some("ann"));
-        assert_eq!(chat_list_line(&store, &written), None);
-        assert_eq!(chat_list_line(&store, &chat("Lunch?", None)), None);
+        assert!(line("Sent a file", Some("ann")).is_some());
+        assert!(line("Recording is ready", None).is_some());
+        // Written by a person: an event's line has no sender.
+        assert_eq!(line("Recording is ready", Some("ann")), None);
+        for text in [
+            "Sent a file.",
+            "sent a file",
+            "Sent a file to Bea",
+            "Lunch?",
+            "",
+        ] {
+            assert_eq!(line(text, Some("ann")), None, "{text}");
+        }
+        assert_eq!(chat_list_line(&ChatRecord::default()), None);
     }
 }

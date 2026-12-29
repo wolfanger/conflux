@@ -50,8 +50,7 @@ enum TeamRow {
     Channel(Target),
 }
 
-/// `event`: the line of the system event the chat's last message is (`system_lines`).
-fn chat_item(chat: &ChatRecord, me: Option<&str>, event: Option<String>) -> ChatItem {
+fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
     let one_on_one = chat.kind.eq_ignore_ascii_case("oneOnOne");
     let other = chat
         .members
@@ -62,11 +61,12 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>, event: Option<String>) -> Chat
     if title == "Chat" {
         title = other.map_or_else(|| gettext("Chat"), |other| other.display_name.clone());
     }
-    let text = event
-        .as_deref()
-        .or(chat.last_message_preview.as_deref())
-        .map(format::one_line)
-        .unwrap_or_default();
+    let text = system_lines::chat_list_line(chat).unwrap_or_else(|| {
+        chat.last_message_preview
+            .as_deref()
+            .map(format::one_line)
+            .unwrap_or_default()
+    });
     let mine = me.is_some() && chat.last_message_sender_id.as_deref() == me;
     let preview = if chat.last_message_deleted {
         gettext("This message has been deleted.")
@@ -181,7 +181,7 @@ pub struct Place {
 /// Rusty Teams' `candidates_from`.
 pub fn places(data: &SidebarData, me: Option<&str>) -> Vec<Place> {
     let chats = data.chats.iter().map(|chat| {
-        let item = chat_item(chat, me, None);
+        let item = chat_item(chat, me);
         Place {
             label: item.title.clone(),
             kind: if chat.kind.eq_ignore_ascii_case("oneOnOne") {
@@ -1017,10 +1017,7 @@ impl Sidebar {
         let items: Vec<ChatItem> = data
             .chats
             .iter()
-            .map(|chat| {
-                let event = system_lines::chat_list_line(&self.context.backend.store, chat);
-                chat_item(chat, me.as_deref(), event)
-            })
+            .map(|chat| chat_item(chat, me.as_deref()))
             .collect();
         let users: Vec<String> = items
             .iter()
@@ -1273,7 +1270,7 @@ impl Sidebar {
             });
         }
         let chat = store.chat(id).ok().flatten()?;
-        let item = chat_item(&chat, self.context.me().as_deref(), None);
+        let item = chat_item(&chat, self.context.me().as_deref());
         Some(Target {
             id: item.id,
             title: item.title,
