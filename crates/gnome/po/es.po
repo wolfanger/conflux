@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-29 09:24+0100\n"
-"PO-Revision-Date: 2026-12-29 09:24+0100\n"
+"POT-Creation-Date: 2026-12-29 09:49+0100\n"
+"PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Spanish\n"
 "Language: es\n"
@@ -196,10 +196,10 @@ msgstr "Microsoft no indica qué tipo de cuenta es {email}."
 #: src/application.rs:348 src/application.rs:394 src/application.rs:452
 #: src/application.rs:910 src/ui/calendar/forward.rs:45
 #: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
-#: src/ui/call/join.rs:632 src/ui/call/window.rs:2271
-#: src/ui/call/window.rs:2819 src/ui/composer.rs:325 src/ui/composer.rs:1094
+#: src/ui/call/join.rs:632 src/ui/call/window.rs:2272
+#: src/ui/call/window.rs:2820 src/ui/composer.rs:327 src/ui/composer.rs:1096
 #: src/ui/conversation.rs:171 src/ui/forward.rs:423 src/ui/library.rs:453
-#: src/ui/out_of_office.rs:234 src/ui/recap.rs:547 src/ui/status.rs:459
+#: src/ui/out_of_office.rs:234 src/ui/recap.rs:557 src/ui/status.rs:459
 msgid "Cancel"
 msgstr "Cancelar"
 
@@ -218,9 +218,9 @@ msgid ""
 "again. Preferences and downloaded files stay. Some of its notifications may "
 "stay in the notification list until you clear them."
 msgstr ""
-"Esto elimina la copia de los chats guardada en este equipo, el inicio de "
-"sesión y los borradores sin enviar. No se elimina nada de Teams: los chats "
-"se cargarán de nuevo cuando vuelva a iniciar sesión. Se conservan las "
+"Esto elimina la copia de los chats guardada en este dispositivo, el inicio "
+"de sesión y los borradores sin enviar. No se elimina nada de Teams: los "
+"chats se cargarán de nuevo cuando vuelva a iniciar sesión. Se conservan las "
 "preferencias y los archivos descargados. Es posible que algunas "
 "notificaciones sigan en la lista de notificaciones hasta que las borre."
 
@@ -230,9 +230,9 @@ msgid ""
 "{old} is signed in on this computer. To sign in as {new}, {app} has to "
 "remove {old} first. If both are the same account, choose Cancel."
 msgstr ""
-"La sesión de {old} está iniciada en este equipo. Para iniciar sesión como "
-"{new}, {app} tiene que quitar antes {old}. Si ambas son la misma cuenta, "
-"elija «Cancelar»."
+"La sesión de {old} está iniciada en este dispositivo. Para iniciar sesión "
+"como {new}, {app} tiene que quitar antes {old}. Si ambas son la misma "
+"cuenta, elija «Cancelar»."
 
 #: src/application.rs:385
 #, rust-format
@@ -240,8 +240,8 @@ msgid ""
 "{app} cannot tell whose account is on this computer. If it is not {new}, it "
 "has to be removed first."
 msgstr ""
-"{app} no puede determinar de quién es la cuenta de este equipo. Si no es "
-"{new}, hay que quitarla antes."
+"{app} no puede determinar de quién es la cuenta de este dispositivo. Si no "
+"es {new}, hay que quitarla antes."
 
 #: src/application.rs:391
 msgid "Remove the Other Account?"
@@ -466,7 +466,7 @@ msgstr "No se pudo enviar la reacción"
 
 #: src/backend/mod.rs:821 src/system_lines.rs:73 src/system_lines.rs:101
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:45
-#: src/ui/call/model.rs:668 src/ui/call/model.rs:859 src/ui/call/window.rs:3183
+#: src/ui/call/model.rs:668 src/ui/call/model.rs:859 src/ui/call/window.rs:3184
 msgid "Someone"
 msgstr "Alguien"
 
@@ -524,195 +524,195 @@ msgstr "(Sin título)"
 msgid "All day"
 msgstr "Todo el día"
 
-#: src/calendar.rs:68
+#: src/calendar.rs:77
 msgid "Day"
 msgstr "Día"
 
-#: src/calendar.rs:69
+#: src/calendar.rs:78
 msgid "Work Week"
 msgstr "Semana laboral"
 
-#: src/calendar.rs:70
+#: src/calendar.rs:79
 msgid "Week"
 msgstr "Semana"
 
-#: src/calendar.rs:71
+#: src/calendar.rs:80
 msgid "Month"
 msgstr "Mes"
 
-#: src/calendar.rs:91
+#: src/calendar.rs:100
 msgid "Go to previous day"
 msgstr "Ir al día anterior"
 
-#: src/calendar.rs:92
+#: src/calendar.rs:101
 msgid "Go to previous week"
 msgstr "Ir a la semana anterior"
 
-#: src/calendar.rs:93
+#: src/calendar.rs:102
 msgid "Go to previous month"
 msgstr "Ir al mes anterior"
 
-#: src/calendar.rs:99
+#: src/calendar.rs:108
 msgid "Go to next day"
 msgstr "Ir al día siguiente"
 
-#: src/calendar.rs:100
+#: src/calendar.rs:109
 msgid "Go to next week"
 msgstr "Ir a la semana siguiente"
 
-#: src/calendar.rs:101
+#: src/calendar.rs:110
 msgid "Go to next month"
 msgstr "Ir al mes siguiente"
 
-#: src/calendar.rs:181
+#: src/calendar.rs:190
 #, rust-format
 msgid "{first}–{last}"
 msgstr "{first}–{last}"
 
-#: src/calendar.rs:512
+#: src/calendar.rs:521
 msgid "Forward meeting"
 msgstr "Reenviar reunión"
 
-#: src/calendar.rs:516
+#: src/calendar.rs:525
 msgid "Forward series"
 msgstr "Reenviar serie"
 
-#: src/calendar.rs:520
+#: src/calendar.rs:529
 msgid "Add a note (optional)"
 msgstr "Añadir una nota (opcional)"
 
-#: src/calendar.rs:524
+#: src/calendar.rs:533
 msgid "Add at least one person."
 msgstr "Añada al menos a una persona."
 
-#: src/calendar.rs:542
+#: src/calendar.rs:551
 msgid "Forward Occurrence"
 msgstr "Reenviar repetición"
 
-#: src/calendar.rs:543
+#: src/calendar.rs:552
 msgid "Forward Series"
 msgstr "Reenviar serie"
 
-#: src/calendar.rs:546 src/ui/calendar/forward.rs:47 src/ui/forward.rs:43
+#: src/calendar.rs:555 src/ui/calendar/forward.rs:47 src/ui/forward.rs:43
 msgid "Forward"
 msgstr "Reenviar"
 
 #. Translators: {subject} is the cancelled meeting's subject.
-#: src/calendar.rs:567
+#: src/calendar.rs:576
 #, rust-format
 msgid "Canceled: {subject}"
-msgstr "Cancelada: {subject}"
+msgstr "Cancelado: {subject}"
 
-#: src/calendar.rs:616 src/calendar.rs:618
+#: src/calendar.rs:633 src/calendar.rs:635
 #, rust-format
 msgid "{date} · All day"
 msgstr "{date} · Todo el día"
 
-#: src/calendar.rs:639 src/ui/calendar/event.rs:228
+#: src/calendar.rs:656 src/ui/calendar/event.rs:233
 msgid "Organizer"
 msgstr "Organizador"
 
-#: src/calendar.rs:640
+#: src/calendar.rs:657
 msgid "Accepted"
 msgstr "Aceptada"
 
-#: src/calendar.rs:641 src/ui/calendar/event.rs:168
+#: src/calendar.rs:658 src/ui/calendar/event.rs:173
 msgctxt "answer to an invitation"
 msgid "Tentative"
 msgstr "Provisional"
 
-#: src/calendar.rs:642
+#: src/calendar.rs:659
 msgid "Declined"
 msgstr "Rechazada"
 
-#: src/calendar.rs:643
+#: src/calendar.rs:660
 msgid "Didn't respond"
 msgstr "Sin respuesta"
 
-#: src/calendar.rs:650
+#: src/calendar.rs:667
 msgid "Does not repeat"
 msgstr "No se repite"
 
-#: src/calendar.rs:651
+#: src/calendar.rs:668
 msgid "Daily"
 msgstr "Cada día"
 
-#: src/calendar.rs:652
+#: src/calendar.rs:669
 msgid "Weekdays"
-msgstr "Días laborables"
+msgstr "Cada día laborable"
 
-#: src/calendar.rs:653
+#: src/calendar.rs:670
 msgid "Weekly"
 msgstr "Cada semana"
 
-#: src/calendar.rs:659
+#: src/calendar.rs:676
 msgid "Free"
 msgstr "Libre"
 
-#: src/calendar.rs:660
+#: src/calendar.rs:677
 msgid "Working elsewhere"
 msgstr "Trabajando en otro lugar"
 
-#: src/calendar.rs:661
+#: src/calendar.rs:678
 msgctxt "calendar availability"
 msgid "Tentative"
 msgstr "Provisional"
 
-#: src/calendar.rs:662
+#: src/calendar.rs:679
 msgctxt "calendar availability"
 msgid "Busy"
 msgstr "Ocupado"
 
-#: src/calendar.rs:663
+#: src/calendar.rs:680
 msgid "Out of office"
 msgstr "Fuera de la oficina"
 
-#: src/calendar.rs:690 src/format.rs:228 src/status.rs:310 src/status.rs:351
+#: src/calendar.rs:707 src/format.rs:228 src/status.rs:310 src/status.rs:351
 #: src/ui/calendar/mod.rs:169
 msgid "Today"
 msgstr "Hoy"
 
-#: src/calendar.rs:692
+#: src/calendar.rs:709
 msgid "Tomorrow"
 msgstr "Mañana"
 
-#: src/calendar.rs:806
+#: src/calendar.rs:823
 msgid "Add a title."
 msgstr "Añada un título."
 
-#: src/calendar.rs:816 src/out_of_office.rs:26
+#: src/calendar.rs:833 src/out_of_office.rs:26
 msgid "That start time does not exist."
 msgstr "Esa hora de inicio no existe."
 
-#: src/calendar.rs:817 src/out_of_office.rs:27
+#: src/calendar.rs:834 src/out_of_office.rs:27
 msgid "That end time does not exist."
 msgstr "Esa hora de fin no existe."
 
-#: src/calendar.rs:819 src/out_of_office.rs:25
+#: src/calendar.rs:836 src/out_of_office.rs:25
 msgid "The end must be after the start."
 msgstr "El fin debe ser posterior al inicio."
 
-#: src/calendar.rs:851 src/recap.rs:108
+#: src/calendar.rs:868 src/recap.rs:108
 #, rust-format
 msgid "{minutes} min"
 msgstr "{minutes} min"
 
-#: src/calendar.rs:853 src/calendar.rs:855 src/recap.rs:109
+#: src/calendar.rs:870 src/calendar.rs:872 src/recap.rs:109
 #, rust-format
 msgid "{hours} h"
 msgstr "{hours} h"
 
-#: src/calendar.rs:894
+#: src/calendar.rs:911
 #, rust-format
 msgid "{clock} - started"
 msgstr "{clock} - ya ha empezado"
 
-#: src/calendar.rs:896
+#: src/calendar.rs:913
 #, rust-format
 msgid "{clock} - starting now"
 msgstr "{clock} - empieza ahora"
 
-#: src/calendar.rs:898
+#: src/calendar.rs:915
 #, rust-format
 msgid "{clock} - starts in {minutes} min"
 msgid_plural "{clock} - starts in {minutes} min"
@@ -795,11 +795,11 @@ msgstr ""
 
 #: src/calls/mod.rs:664
 msgid "Default device"
-msgstr "Dispositivo predeterminado"
+msgstr "Predeterminado"
 
 #: src/calls/mod.rs:665
 msgid "Default camera"
-msgstr "Cámara predeterminada"
+msgstr "Predeterminada"
 
 #: src/calls/mod.rs:673
 msgid "Entire screen"
@@ -862,7 +862,7 @@ msgstr "Documento PDF"
 msgid "Image"
 msgstr "Imagen"
 
-#: src/files.rs:117 src/ui/preferences.rs:586
+#: src/files.rs:117 src/ui/preferences.rs:621
 msgid "Video"
 msgstr "Vídeo"
 
@@ -1084,7 +1084,7 @@ msgstr "No se pudo cargar la asistencia."
 msgid "Delete This Recording for Everyone?"
 msgstr "¿Eliminar esta grabación para todos?"
 
-#: src/recap.rs:49 src/ui/call/window.rs:871
+#: src/recap.rs:49 src/ui/call/window.rs:872
 msgid "Search transcript"
 msgstr "Buscar en la transcripción"
 
@@ -1236,12 +1236,13 @@ msgstr "No se pudieron restaurar algunos archivos de la cuenta"
 
 #: src/switch_account.rs:404
 msgid "the account on this computer is not the one you chose to remove"
-msgstr "la cuenta de este equipo no es la que eligió quitar"
+msgstr "la cuenta de este dispositivo no es la que eligió quitar"
 
 #: src/switch_account.rs:429
 #, rust-format
 msgid "could not check whose account is on this computer: {error}"
-msgstr "no se pudo comprobar de quién es la cuenta de este equipo: {error}"
+msgstr ""
+"no se pudo comprobar de quién es la cuenta de este dispositivo: {error}"
 
 #: src/switch_account.rs:448
 #, rust-format
@@ -1465,7 +1466,7 @@ msgstr "{status} · {until}"
 msgid "Open"
 msgstr "Abrir"
 
-#: src/tray.rs:150 src/ui/preferences.rs:345
+#: src/tray.rs:150 src/ui/preferences.rs:380
 msgid "Notifications"
 msgstr "Notificaciones"
 
@@ -1473,7 +1474,7 @@ msgstr "Notificaciones"
 msgid "Quit"
 msgstr "Salir"
 
-#: src/tray.rs:192 src/ui/recap.rs:725 src/ui/status.rs:54
+#: src/tray.rs:192 src/ui/recap.rs:735 src/ui/status.rs:54
 msgid "Duration"
 msgstr "Duración"
 
@@ -1591,89 +1592,89 @@ msgstr "Detalles de la reunión"
 msgid "{when} · Series"
 msgstr "{when} · Serie"
 
-#: src/ui/calendar/event.rs:100 src/ui/calendar/mod.rs:1081
-#: src/ui/calendar/mod.rs:1168 src/ui/call/join.rs:398 src/ui/window.rs:181
-#: src/ui/window.rs:1982 src/ui/window.rs:1987
+#: src/ui/calendar/event.rs:105 src/ui/calendar/mod.rs:1092
+#: src/ui/calendar/mod.rs:1179 src/ui/call/join.rs:398 src/ui/window.rs:181
+#: src/ui/window.rs:1983 src/ui/window.rs:1989
 msgid "Join"
 msgstr "Unirse"
 
-#: src/ui/calendar/event.rs:115
+#: src/ui/calendar/event.rs:120
 msgid "Copy Join Info"
 msgstr "Copiar datos para unirse"
 
-#: src/ui/calendar/event.rs:125
+#: src/ui/calendar/event.rs:130
 msgid "Join info copied"
 msgstr "Datos para unirse copiados"
 
-#: src/ui/calendar/event.rs:136
+#: src/ui/calendar/event.rs:141
 msgid "Chat With Participants"
 msgstr "Chatear con los participantes"
 
-#: src/ui/calendar/event.rs:159
+#: src/ui/calendar/event.rs:164
 msgid "RSVP"
 msgstr "Su respuesta"
 
-#: src/ui/calendar/event.rs:165 src/ui/call/ring.rs:26
-#: src/ui/call/window.rs:3104
+#: src/ui/calendar/event.rs:170 src/ui/call/ring.rs:26
+#: src/ui/call/window.rs:3105
 msgid "Accept"
 msgstr "Aceptar"
 
-#: src/ui/calendar/event.rs:170 src/ui/call/mod.rs:912 src/ui/call/ring.rs:87
+#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:912 src/ui/call/ring.rs:87
 msgid "Decline"
 msgstr "Rechazar"
 
-#: src/ui/calendar/event.rs:223
+#: src/ui/calendar/event.rs:228
 msgid "Attendees"
 msgstr "Asistentes"
 
-#: src/ui/calendar/event.rs:245
+#: src/ui/calendar/event.rs:250
 #, rust-format
 msgid "{accepted} of {total} accepted"
 msgstr "Aceptada por {accepted} de {total}"
 
-#: src/ui/calendar/event.rs:254
+#: src/ui/calendar/event.rs:259
 #, rust-format
 msgid "{response} · {attendance}"
 msgstr "{response} · {attendance}"
 
-#: src/ui/calendar/event.rs:257
+#: src/ui/calendar/event.rs:262
 msgid "Required"
 msgstr "Asistencia obligatoria"
 
-#: src/ui/calendar/event.rs:259
+#: src/ui/calendar/event.rs:264
 msgid "Optional"
 msgstr "Asistencia opcional"
 
-#: src/ui/calendar/event.rs:282 src/ui/calendar/new_meeting.rs:164
+#: src/ui/calendar/event.rs:287 src/ui/calendar/new_meeting.rs:164
 msgid "Details"
 msgstr "Detalles"
 
-#: src/ui/calendar/event.rs:368
+#: src/ui/calendar/event.rs:376
 msgid "Cancel Meeting"
 msgstr "Cancelar la reunión"
 
-#: src/ui/calendar/event.rs:370 src/ui/recap.rs:415 src/ui/recap.rs:548
+#: src/ui/calendar/event.rs:378 src/ui/recap.rs:415 src/ui/recap.rs:558
 #: src/ui/rows.rs:891
 msgid "Delete"
 msgstr "Eliminar"
 
-#: src/ui/calendar/event.rs:382
+#: src/ui/calendar/event.rs:390
 msgid "Cancel Meeting?"
 msgstr "¿Cancelar la reunión?"
 
-#: src/ui/calendar/event.rs:383
+#: src/ui/calendar/event.rs:391
 msgid "Everyone invited gets a cancellation."
-msgstr "Todas las personas invitadas recibirán una cancelación."
+msgstr "Todas las personas invitadas recibirán un aviso de cancelación."
 
-#: src/ui/calendar/event.rs:387
+#: src/ui/calendar/event.rs:395
 msgid "Delete?"
 msgstr "¿Eliminar?"
 
-#: src/ui/calendar/event.rs:388
+#: src/ui/calendar/event.rs:396
 msgid "It is removed from your calendar."
 msgstr "Se quitará de su calendario."
 
-#: src/ui/calendar/event.rs:392
+#: src/ui/calendar/event.rs:400
 msgid "Keep"
 msgstr "Conservar"
 
@@ -1695,7 +1696,7 @@ msgid "Forward To"
 msgstr "Reenviar a"
 
 #: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:271
-#: src/ui/call/window.rs:2272
+#: src/ui/call/window.rs:2273
 msgid "Remove"
 msgstr "Quitar"
 
@@ -1720,27 +1721,34 @@ msgstr "Siguiente"
 msgid "New Meeting"
 msgstr "Reunión nueva"
 
-#: src/ui/calendar/mod.rs:214 src/ui/window.rs:192 src/ui/window.rs:1961
+#: src/ui/calendar/mod.rs:214 src/ui/window.rs:193 src/ui/window.rs:1962
 msgid "Meet Now"
 msgstr "Reunirse ahora"
 
-#: src/ui/calendar/mod.rs:921
+#. Translators: beside the all-day events, in a column as narrow as "12:00": a short
+#. word fits best. A longer text goes over several lines.
+#: src/ui/calendar/mod.rs:251
+msgctxt "calendar row"
+msgid "All day"
+msgstr "Todo el día"
+
+#: src/ui/calendar/mod.rs:932
 #, rust-format
 msgid "+{count} more"
 msgid_plural "+{count} more"
 msgstr[0] "+{count} más"
 msgstr[1] "+{count} más"
 
-#: src/ui/calendar/mod.rs:1022
+#: src/ui/calendar/mod.rs:1033
 msgid "No meetings in the next 7 days"
 msgstr "No hay reuniones en los próximos 7 días"
 
-#: src/ui/calendar/mod.rs:1057
+#: src/ui/calendar/mod.rs:1068
 #, rust-format
 msgid "{time} · {detail}"
 msgstr "{time} · {detail}"
 
-#: src/ui/calendar/mod.rs:1105
+#: src/ui/calendar/mod.rs:1116
 msgid "This meeting can't be joined from here"
 msgstr "No es posible unirse a esta reunión desde aquí"
 
@@ -1781,13 +1789,13 @@ msgstr "Repetir"
 msgid "Show as"
 msgstr "Mostrar como"
 
-#: src/ui/calendar/new_meeting.rs:291 src/ui/composer.rs:198
+#: src/ui/calendar/new_meeting.rs:291 src/ui/composer.rs:200
 #: src/ui/shortcuts.rs:39
 msgid "Send"
 msgstr "Enviar"
 
 #: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:549
-#: src/ui/call/window.rs:3367 src/ui/preferences.rs:357
+#: src/ui/call/window.rs:3368 src/ui/preferences.rs:392
 msgid "Background"
 msgstr "Fondo"
 
@@ -1910,7 +1918,8 @@ msgstr "Desactivar el vídeo entrante"
 #: src/ui/call/health.rs:45
 msgid "Your computer is overloaded. Turning off video effects may help."
 msgstr ""
-"Su equipo está sobrecargado. Desactivar los efectos de vídeo puede ayudar."
+"Este dispositivo está sobrecargado. Desactivar los efectos de vídeo puede "
+"ayudar."
 
 #: src/ui/call/health.rs:49
 msgid "Turn Off Effects"
@@ -1920,79 +1929,85 @@ msgstr "Desactivar los efectos"
 msgid "Turn On Incoming Video"
 msgstr "Activar el vídeo entrante"
 
-#: src/ui/call/health.rs:134
+#. Translators: also in "Call health: {level}".
+#: src/ui/call/health.rs:135
+msgctxt "call health"
 msgid "Good"
 msgstr "Buena"
 
-#: src/ui/call/health.rs:135
+#. Translators: also in "Call health: {level}".
+#: src/ui/call/health.rs:137
+msgctxt "call health"
 msgid "Poor"
 msgstr "Deficiente"
 
-#: src/ui/call/health.rs:136
+#. Translators: also in "Call health: {level}".
+#: src/ui/call/health.rs:139
+msgctxt "call health"
 msgid "Bad"
 msgstr "Mala"
 
-#: src/ui/call/health.rs:143
+#: src/ui/call/health.rs:146
 #, rust-format
 msgid "{rate} Mbps"
 msgstr "{rate} Mbps"
 
-#: src/ui/call/health.rs:147
+#: src/ui/call/health.rs:150
 #, rust-format
 msgid "{rate} kbps"
 msgstr "{rate} kbps"
 
-#: src/ui/call/health.rs:153
+#: src/ui/call/health.rs:156
 #, rust-format
 msgid "{value} ms"
 msgstr "{value} ms"
 
-#: src/ui/call/health.rs:156
+#: src/ui/call/health.rs:159
 msgid "Packet loss"
 msgstr "Pérdida de paquetes"
 
-#: src/ui/call/health.rs:158
+#: src/ui/call/health.rs:161
 #, rust-format
 msgid "{percent}%"
 msgstr "{percent} %"
 
-#: src/ui/call/health.rs:162
+#: src/ui/call/health.rs:165
 msgid "Round trip"
 msgstr "Tiempo de ida y vuelta"
 
-#: src/ui/call/health.rs:163
+#: src/ui/call/health.rs:166
 msgid "Jitter"
 msgstr "Fluctuación"
 
-#: src/ui/call/health.rs:164
+#: src/ui/call/health.rs:167
 msgctxt "data rate"
 msgid "Sent"
 msgstr "Enviado"
 
-#: src/ui/call/health.rs:166
+#: src/ui/call/health.rs:169
 msgctxt "data rate"
 msgid "Received"
 msgstr "Recibido"
 
-#: src/ui/call/health.rs:174
+#: src/ui/call/health.rs:177
 msgid "Transport: DTLS-SRTP"
 msgstr "Transporte: DTLS-SRTP"
 
-#: src/ui/call/health.rs:175
+#: src/ui/call/health.rs:178
 #, rust-format
 msgid "Transport: DTLS-SRTP ({cipher})"
 msgstr "Transporte: DTLS-SRTP ({cipher})"
 
-#: src/ui/call/health.rs:183
+#: src/ui/call/health.rs:186
 #, rust-format
 msgid "Media: direct to {name}"
 msgstr "Audio y vídeo: conexión directa con {name}"
 
-#: src/ui/call/health.rs:184
+#: src/ui/call/health.rs:187
 msgid "Media: via Microsoft media server"
 msgstr "Audio y vídeo: a través del servidor multimedia de Microsoft"
 
-#: src/ui/call/health.rs:379
+#: src/ui/call/health.rs:382
 #, rust-format
 msgid "Call health: {level}"
 msgstr "Calidad de la llamada: {level}"
@@ -2023,20 +2038,20 @@ msgstr "ID de reunión"
 
 #: src/ui/call/join.rs:370
 msgid "Passcode (if the invitation has one)"
-msgstr "Código de acceso (si figura en la invitación)"
+msgstr "Código de acceso (si lo hay)"
 
-#: src/ui/call/join.rs:565 src/ui/call/window.rs:692 src/ui/call/window.rs:3353
-#: src/ui/preferences.rs:576
+#: src/ui/call/join.rs:565 src/ui/call/window.rs:693 src/ui/call/window.rs:3354
+#: src/ui/preferences.rs:611
 msgid "Camera"
 msgstr "Cámara"
 
-#: src/ui/call/join.rs:574 src/ui/call/window.rs:723 src/ui/call/window.rs:3322
-#: src/ui/preferences.rs:495
+#: src/ui/call/join.rs:574 src/ui/call/window.rs:724 src/ui/call/window.rs:3323
+#: src/ui/preferences.rs:530
 msgid "Microphone"
 msgstr "Micrófono"
 
-#: src/ui/call/join.rs:580 src/ui/call/window.rs:729 src/ui/call/window.rs:3336
-#: src/ui/preferences.rs:491
+#: src/ui/call/join.rs:580 src/ui/call/window.rs:730 src/ui/call/window.rs:3337
+#: src/ui/preferences.rs:526
 msgid "Speaker"
 msgstr "Altavoz"
 
@@ -2052,7 +2067,7 @@ msgstr "Apagar la cámara"
 msgid "Turn Camera On"
 msgstr "Encender la cámara"
 
-#: src/ui/call/join.rs:713 src/ui/call/window.rs:2539
+#: src/ui/call/join.rs:713 src/ui/call/window.rs:2540
 msgid "Mute"
 msgstr "Silenciar"
 
@@ -2093,7 +2108,7 @@ msgstr "No se pudo completar la transferencia"
 msgid "The consultation ended"
 msgstr "La consulta ha terminado"
 
-#: src/ui/call/mod.rs:245 src/ui/window.rs:995 src/ui/window.rs:999
+#: src/ui/call/mod.rs:245 src/ui/window.rs:996 src/ui/window.rs:1000
 msgid "Sign In"
 msgstr "Iniciar sesión"
 
@@ -2120,7 +2135,7 @@ msgstr "Llamada transferida a {name}"
 msgid "Calling…"
 msgstr "Llamando…"
 
-#: src/ui/call/model.rs:25 src/ui/call/window.rs:1171
+#: src/ui/call/model.rs:25 src/ui/call/window.rs:1172
 msgid "Joining…"
 msgstr "Uniéndose…"
 
@@ -2128,7 +2143,7 @@ msgstr "Uniéndose…"
 msgid "Ringing"
 msgstr "Sonando"
 
-#: src/ui/call/model.rs:33 src/ui/window.rs:984
+#: src/ui/call/model.rs:33 src/ui/window.rs:985
 msgid "Connecting…"
 msgstr "Conectando…"
 
@@ -2146,7 +2161,7 @@ msgstr "Está en espera"
 
 #: src/ui/call/model.rs:49
 msgid "Waiting in the lobby…"
-msgstr "Esperando en la sala de espera…"
+msgstr "En la sala de espera…"
 
 #: src/ui/call/model.rs:53
 msgid "No microphone found"
@@ -2400,7 +2415,7 @@ msgstr ""
 
 #: src/ui/call/model.rs:164
 msgid "Computer sound could not start, sharing without it"
-msgstr "No se pudo iniciar el sonido del equipo; se comparte sin él"
+msgstr "No se pudo iniciar el sonido del sistema; se comparte sin él"
 
 #: src/ui/call/model.rs:167
 msgid "Microphone processing could not start, using the standard microphone"
@@ -2678,27 +2693,27 @@ msgstr "Transferir llamada"
 msgid "Search people"
 msgstr "Buscar personas"
 
-#: src/ui/call/transfer.rs:58
+#: src/ui/call/transfer.rs:59
 msgid "Consult First"
 msgstr "Consultar antes"
 
-#: src/ui/call/transfer.rs:63
+#: src/ui/call/transfer.rs:64
 msgid "Transfer Now"
 msgstr "Transferir ahora"
 
-#: src/ui/call/window.rs:43 src/ui/preferences.rs:378
+#: src/ui/call/window.rs:43 src/ui/preferences.rs:413
 msgid "Mirror My Video"
 msgstr "Reflejar mi vídeo"
 
-#: src/ui/call/window.rs:44 src/ui/preferences.rs:382
+#: src/ui/call/window.rs:44 src/ui/preferences.rs:417
 msgid "Auto Framing"
 msgstr "Encuadre automático"
 
-#: src/ui/call/window.rs:45 src/ui/preferences.rs:384
+#: src/ui/call/window.rs:45 src/ui/preferences.rs:419
 msgid "Adjust Brightness"
 msgstr "Ajustar el brillo"
 
-#: src/ui/call/window.rs:46 src/ui/preferences.rs:388
+#: src/ui/call/window.rs:46 src/ui/preferences.rs:423
 msgid "Soft Focus"
 msgstr "Enfoque suave"
 
@@ -2733,7 +2748,7 @@ msgstr ""
 msgid "Stop Sharing"
 msgstr "Dejar de compartir"
 
-#: src/ui/call/window.rs:618 src/ui/call/window.rs:2734
+#: src/ui/call/window.rs:618 src/ui/call/window.rs:2735
 msgid "Resume"
 msgstr "Reanudar"
 
@@ -2741,216 +2756,216 @@ msgstr "Reanudar"
 msgid "Transfer"
 msgstr "Transferir"
 
-#: src/ui/call/window.rs:666
+#: src/ui/call/window.rs:667
 msgid "Admit All"
 msgstr "Admitir a todos"
 
-#: src/ui/call/window.rs:699
+#: src/ui/call/window.rs:700
 msgid "Share (Ctrl+Shift+E)"
 msgstr "Compartir (Ctrl+Mayús+E)"
 
-#: src/ui/call/window.rs:705
+#: src/ui/call/window.rs:706
 msgid "Stop Sharing (Ctrl+Shift+E)"
 msgstr "Dejar de compartir (Ctrl+Mayús+E)"
 
-#: src/ui/call/window.rs:714
+#: src/ui/call/window.rs:715
 msgid "More"
 msgstr "Más"
 
-#: src/ui/call/window.rs:738
+#: src/ui/call/window.rs:739
 msgid "Leave"
 msgstr "Abandonar"
 
-#: src/ui/call/window.rs:742
+#: src/ui/call/window.rs:743
 msgid "Leave (Ctrl+Shift+H)"
 msgstr "Abandonar (Ctrl+Mayús+H)"
 
-#: src/ui/call/window.rs:766 src/ui/call/window.rs:2191
+#: src/ui/call/window.rs:767 src/ui/call/window.rs:2192
 msgid "Raise Your Hand (Ctrl+Shift+K)"
 msgstr "Levantar la mano (Ctrl+Mayús+K)"
 
-#: src/ui/call/window.rs:775 src/ui/call/window.rs:2190
+#: src/ui/call/window.rs:776 src/ui/call/window.rs:2191
 msgid "Raise Your Hand"
 msgstr "Levantar la mano"
 
-#: src/ui/call/window.rs:793 src/ui/rows.rs:806
+#: src/ui/call/window.rs:794 src/ui/rows.rs:806
 msgid "React"
 msgstr "Reaccionar"
 
-#: src/ui/call/window.rs:800 src/ui/call/window.rs:855 src/ui/sidebar.rs:62
-#: src/ui/sidebar.rs:188 src/ui/sidebar.rs:421 src/ui/window.rs:264
+#: src/ui/call/window.rs:801 src/ui/call/window.rs:856 src/ui/sidebar.rs:62
+#: src/ui/sidebar.rs:188 src/ui/sidebar.rs:421 src/ui/window.rs:265
 msgid "Chat"
 msgstr "Chat"
 
-#: src/ui/call/window.rs:833
+#: src/ui/call/window.rs:834
 msgid "Dismiss"
 msgstr "Cerrar"
 
-#: src/ui/call/window.rs:865 src/ui/recap.rs:84
+#: src/ui/call/window.rs:866 src/ui/recap.rs:84
 msgid "Transcript"
 msgstr "Transcripción"
 
-#: src/ui/call/window.rs:900
+#: src/ui/call/window.rs:901
 msgid "Jump to Latest"
 msgstr "Ir a lo más reciente"
 
-#: src/ui/call/window.rs:940
+#: src/ui/call/window.rs:941
 msgid "Back"
 msgstr "Atrás"
 
-#: src/ui/call/window.rs:1976 src/ui/window.rs:796
+#: src/ui/call/window.rs:1977 src/ui/window.rs:797
 #, rust-format
 msgid "Message not sent: {error}"
 msgstr "No se pudo enviar el mensaje: {error}"
 
-#: src/ui/call/window.rs:2128
+#: src/ui/call/window.rs:2129
 #, rust-format
 msgid "{name} is waiting in the lobby"
 msgstr "{name} está en la sala de espera"
 
-#: src/ui/call/window.rs:2147
+#: src/ui/call/window.rs:2148
 msgid "Deny"
 msgstr "Denegar"
 
-#: src/ui/call/window.rs:2153
+#: src/ui/call/window.rs:2154
 msgid "Admit"
 msgstr "Admitir"
 
-#: src/ui/call/window.rs:2164
+#: src/ui/call/window.rs:2165
 #, rust-format
 msgid "Waiting in the lobby ({count})"
 msgstr "En la sala de espera ({count})"
 
-#: src/ui/call/window.rs:2185
+#: src/ui/call/window.rs:2186
 msgid "Lower Your Hand"
 msgstr "Bajar la mano"
 
-#: src/ui/call/window.rs:2186
+#: src/ui/call/window.rs:2187
 msgid "Lower Your Hand (Ctrl+Shift+K)"
 msgstr "Bajar la mano (Ctrl+Mayús+K)"
 
-#: src/ui/call/window.rs:2266
+#: src/ui/call/window.rs:2267
 #, rust-format
 msgid "Remove {name} From the Meeting?"
 msgstr "¿Quitar a {name} de la reunión?"
 
-#: src/ui/call/window.rs:2268
+#: src/ui/call/window.rs:2269
 msgid "They leave the call and can only come back if they join again."
 msgstr "Saldrá de la llamada y solo podrá volver si se une de nuevo."
 
-#: src/ui/call/window.rs:2459
+#: src/ui/call/window.rs:2460
 msgctxt "microphone"
 msgid "Muted"
 msgstr "Silenciado"
 
-#: src/ui/call/window.rs:2464
+#: src/ui/call/window.rs:2465
 msgid "Sharing"
 msgstr "Compartiendo"
 
-#: src/ui/call/window.rs:2489
+#: src/ui/call/window.rs:2490
 msgid "Options"
 msgstr "Opciones"
 
-#: src/ui/call/window.rs:2544
+#: src/ui/call/window.rs:2545
 msgid "Remove From Meeting…"
 msgstr "Quitar de la reunión…"
 
-#: src/ui/call/window.rs:2638
+#: src/ui/call/window.rs:2639
 msgid "Turn Camera Off (Ctrl+Shift+O)"
 msgstr "Apagar la cámara (Ctrl+Mayús+O)"
 
-#: src/ui/call/window.rs:2643
+#: src/ui/call/window.rs:2644
 msgid "Turn Camera On (Ctrl+Shift+O)"
 msgstr "Encender la cámara (Ctrl+Mayús+O)"
 
-#: src/ui/call/window.rs:2736
+#: src/ui/call/window.rs:2737
 msgid "Hold"
 msgstr "Poner en espera"
 
-#: src/ui/call/window.rs:2741
+#: src/ui/call/window.rs:2742
 msgid "Transfer…"
 msgstr "Transferir…"
 
-#: src/ui/call/window.rs:2760
+#: src/ui/call/window.rs:2761
 msgid "Spoken Language"
 msgstr "Idioma hablado"
 
-#: src/ui/call/window.rs:2762
+#: src/ui/call/window.rs:2763
 msgid "Show Transcript"
 msgstr "Mostrar transcripción"
 
-#: src/ui/call/window.rs:2767
+#: src/ui/call/window.rs:2768
 msgid "Whiteboard"
 msgstr "Pizarra"
 
-#: src/ui/call/window.rs:2820
+#: src/ui/call/window.rs:2821
 msgid "Stop"
 msgstr "Detener"
 
-#: src/ui/call/window.rs:3099
+#: src/ui/call/window.rs:3100
 msgid "This Meeting Is Being Recorded"
 msgstr "Esta reunión se está grabando"
 
-#: src/ui/call/window.rs:3101
+#: src/ui/call/window.rs:3102
 msgid "Your microphone and camera stay off until you accept."
 msgstr "El micrófono y la cámara permanecerán apagados hasta que acepte."
 
-#: src/ui/call/window.rs:3149
+#: src/ui/call/window.rs:3150
 #, rust-format
 msgid "Resume {name}"
 msgstr "Reanudar con {name}"
 
-#: src/ui/call/window.rs:3168
+#: src/ui/call/window.rs:3169
 #, rust-format
 msgid "You are sharing: {source}"
 msgstr "Está compartiendo: {source}"
 
-#: src/ui/call/window.rs:3185
+#: src/ui/call/window.rs:3186
 #, rust-format
 msgid "{name} is sharing"
 msgstr "{name} está compartiendo"
 
-#: src/ui/call/window.rs:3226
+#: src/ui/call/window.rs:3227
 msgid "Mute (Ctrl+Shift+M)"
 msgstr "Silenciar (Ctrl+Mayús+M)"
 
-#: src/ui/call/window.rs:3233
+#: src/ui/call/window.rs:3234
 msgid "Unmute (Ctrl+Shift+M)"
 msgstr "Activar el micrófono (Ctrl+Mayús+M)"
 
-#: src/ui/call/window.rs:3310 src/ui/preferences.rs:522
+#: src/ui/call/window.rs:3311 src/ui/preferences.rs:557
 msgid "Noise Suppression"
 msgstr "Supresión de ruido"
 
-#: src/ui/call/window.rs:3314 src/ui/preferences.rs:527
+#: src/ui/call/window.rs:3315 src/ui/preferences.rs:562
 msgid "Automatically Adjust Mic Sensitivity"
 msgstr "Ajustar automáticamente la sensibilidad del micrófono"
 
-#: src/ui/call/window.rs:3318 src/ui/preferences.rs:531
+#: src/ui/call/window.rs:3319 src/ui/preferences.rs:566
 msgid "Music Mode"
 msgstr "Modo música"
 
-#: src/ui/call/window.rs:3359
+#: src/ui/call/window.rs:3360
 msgid "Effects"
 msgstr "Efectos"
 
-#: src/ui/call/window.rs:3364
+#: src/ui/call/window.rs:3365
 msgid "Choose Background…"
 msgstr "Elegir fondo…"
 
-#: src/ui/call/window.rs:3374
+#: src/ui/call/window.rs:3375
 msgid "Share Entire Screen"
 msgstr "Compartir toda la pantalla"
 
-#: src/ui/call/window.rs:3378
+#: src/ui/call/window.rs:3379
 msgid "Share a Window…"
 msgstr "Compartir una ventana…"
 
-#: src/ui/call/window.rs:3384
+#: src/ui/call/window.rs:3385
 msgid "No windows found"
 msgstr "No se encontraron ventanas"
 
-#: src/ui/call/window.rs:3399
+#: src/ui/call/window.rs:3400
 msgid "Share content"
 msgstr "Compartir contenido"
 
@@ -2992,86 +3007,86 @@ msgstr "Mensaje"
 
 #: src/ui/composer.rs:167 src/ui/conversation.rs:610 src/ui/new_chat.rs:94
 msgid "Type a message"
-msgstr "Escriba un mensaje"
+msgstr "Escribir mensaje"
 
-#: src/ui/composer.rs:192 src/ui/composer.rs:1436
+#: src/ui/composer.rs:194 src/ui/composer.rs:1438
 msgid "Attach"
 msgstr "Adjuntar"
 
-#: src/ui/composer.rs:206
+#: src/ui/composer.rs:208
 msgid "Emoji"
 msgstr "Emoji"
 
-#: src/ui/composer.rs:214
+#: src/ui/composer.rs:216
 msgid "Format (Ctrl+Shift+X)"
 msgstr "Formato (Ctrl+Mayús+X)"
 
-#: src/ui/composer.rs:229
+#: src/ui/composer.rs:231
 msgid "Bold (Ctrl+B)"
 msgstr "Negrita (Ctrl+B)"
 
-#: src/ui/composer.rs:234
+#: src/ui/composer.rs:236
 msgid "Italic (Ctrl+I)"
 msgstr "Cursiva (Ctrl+I)"
 
-#: src/ui/composer.rs:239
+#: src/ui/composer.rs:241
 msgid "Underline (Ctrl+U)"
 msgstr "Subrayado (Ctrl+U)"
 
-#: src/ui/composer.rs:244
+#: src/ui/composer.rs:246
 msgid "Strikethrough"
 msgstr "Tachado"
 
-#: src/ui/composer.rs:257 src/ui/composer.rs:260
+#: src/ui/composer.rs:259 src/ui/composer.rs:262
 msgid "Code"
 msgstr "Código"
 
-#: src/ui/composer.rs:282
+#: src/ui/composer.rs:284
 msgid "Bulleted List"
 msgstr "Lista con viñetas"
 
-#: src/ui/composer.rs:287
+#: src/ui/composer.rs:289
 msgid "Numbered List"
 msgstr "Lista numerada"
 
-#: src/ui/composer.rs:289
+#: src/ui/composer.rs:291
 msgid "Quote"
 msgstr "Cita"
 
-#: src/ui/composer.rs:290 src/ui/composer.rs:1091
+#: src/ui/composer.rs:292 src/ui/composer.rs:1093
 msgid "Insert Link"
 msgstr "Insertar enlace"
 
-#: src/ui/composer.rs:787
+#: src/ui/composer.rs:789
 #, rust-format
 msgid "Replying to {author}"
 msgstr "Respondiendo a {author}"
 
-#: src/ui/composer.rs:801
+#: src/ui/composer.rs:803
 msgid "Editing message"
 msgstr "Editando mensaje"
 
-#: src/ui/composer.rs:1081
+#: src/ui/composer.rs:1083
 msgid "Text to display"
 msgstr "Texto para mostrar"
 
-#: src/ui/composer.rs:1084
+#: src/ui/composer.rs:1086
 msgid "Address"
 msgstr "Dirección"
 
-#: src/ui/composer.rs:1095
+#: src/ui/composer.rs:1097
 msgid "Insert"
 msgstr "Insertar"
 
-#: src/ui/composer.rs:1158
+#: src/ui/composer.rs:1160
 msgid "Ctrl+Enter saves, Escape cancels"
 msgstr "Ctrl+Intro guarda, Escape cancela"
 
-#: src/ui/composer.rs:1160
+#: src/ui/composer.rs:1162
 msgid "Enter saves, Escape cancels"
 msgstr "Intro guarda, Escape cancela"
 
-#: src/ui/composer.rs:1392 src/ui/forward.rs:780 src/ui/new_chat.rs:471
+#: src/ui/composer.rs:1394 src/ui/forward.rs:780 src/ui/new_chat.rs:471
 #, rust-format
 msgid "Remove {name}"
 msgstr "Quitar {name}"
@@ -3347,7 +3362,7 @@ msgid "Search this folder"
 msgstr "Buscar en esta carpeta"
 
 #: src/ui/library.rs:164 src/ui/out_of_office.rs:324 src/ui/recap.rs:350
-#: src/ui/window.rs:1006 src/ui/window.rs:1013
+#: src/ui/window.rs:1007 src/ui/window.rs:1014
 msgid "Try Again"
 msgstr "Reintentar"
 
@@ -3425,7 +3440,7 @@ msgstr "Mensaje para {name}"
 
 #: src/ui/new_chat.rs:122 src/ui/new_chat.rs:481
 msgid "Enter name or email"
-msgstr "Introduzca un nombre o correo electrónico"
+msgstr "Nombre o correo electrónico"
 
 #: src/ui/new_chat.rs:126
 msgid "To"
@@ -3547,84 +3562,84 @@ msgstr "Desactivada mientras el modo música está activo"
 msgid "Removes background noise from your microphone"
 msgstr "Elimina el ruido de fondo del micrófono"
 
-#: src/ui/preferences.rs:30
+#: src/ui/preferences.rs:34
 msgid "Newest Activity First"
-msgstr "Actividad más reciente primero"
+msgstr "Más recientes primero"
 
-#: src/ui/preferences.rs:33
+#: src/ui/preferences.rs:37
 msgid "Oldest First"
 msgstr "Más antiguas primero"
 
-#: src/ui/preferences.rs:128 src/ui/shortcuts.rs:15
+#: src/ui/preferences.rs:132 src/ui/shortcuts.rs:15
 msgid "Preferences"
 msgstr "Preferencias"
 
-#: src/ui/preferences.rs:153
+#: src/ui/preferences.rs:157
 msgid "Start on Login"
 msgstr "Iniciar con la sesión"
 
-#: src/ui/preferences.rs:154
+#: src/ui/preferences.rs:158
 #, rust-format
 msgid "Opens {app} when you log in"
-msgstr "Abre {app} al iniciar sesión en el equipo"
+msgstr "Abre {app} al iniciar la sesión de escritorio"
 
-#: src/ui/preferences.rs:158
+#: src/ui/preferences.rs:162
 msgid "Start in Background"
 msgstr "Iniciar en segundo plano"
 
-#: src/ui/preferences.rs:159
+#: src/ui/preferences.rs:163
 msgid "Starts at login without opening a window"
 msgstr "Se inicia con la sesión sin abrir ninguna ventana"
 
-#: src/ui/preferences.rs:165
+#: src/ui/preferences.rs:169
 msgid "Run in Background"
 msgstr "Ejecutar en segundo plano"
 
-#: src/ui/preferences.rs:167
+#: src/ui/preferences.rs:171
 msgid "Closing the window hides it to the tray"
 msgstr "Al cerrar la ventana, se oculta en la bandeja del sistema"
 
-#: src/ui/preferences.rs:169
+#: src/ui/preferences.rs:173
 msgid "Closing the window keeps chats and calls coming in"
 msgstr "Al cerrar la ventana, se siguen recibiendo chats y llamadas"
 
-#: src/ui/preferences.rs:171
+#: src/ui/preferences.rs:175
 msgid "Closing the window keeps chats coming in"
 msgstr "Al cerrar la ventana, se siguen recibiendo chats"
 
-#: src/ui/preferences.rs:176
+#: src/ui/preferences.rs:180
 msgid "Application"
 msgstr "Aplicación"
 
-#: src/ui/preferences.rs:182 src/ui/shortcuts.rs:10
+#: src/ui/preferences.rs:186 src/ui/shortcuts.rs:10
 msgid "General"
 msgstr "General"
 
-#: src/ui/preferences.rs:216
+#: src/ui/preferences.rs:220
 msgid "Channel Posts"
 msgstr "Publicaciones de canales"
 
-#: src/ui/preferences.rs:217
+#: src/ui/preferences.rs:221
 msgid "Order of posts in a channel's Posts feed"
-msgstr "Orden en la pestaña Publicaciones de un canal"
+msgstr "Orden de las publicaciones"
 
-#: src/ui/preferences.rs:243
+#: src/ui/preferences.rs:248
 msgid "Read Receipts"
 msgstr "Confirmaciones de lectura"
 
-#: src/ui/preferences.rs:246
+#: src/ui/preferences.rs:251
 msgid ""
 "Let people know when you've seen their messages and know when they've seen "
 "yours"
 msgstr ""
-"Los demás saben cuándo ha visto usted sus mensajes, y usted sabe cuándo han "
-"visto los que envía"
+"Los demás saben cuándo ha visto sus mensajes y usted sabe cuándo han visto "
+"los suyos"
 
-#: src/ui/preferences.rs:262
+#: src/ui/preferences.rs:267
 msgid "Chats and Channels"
 msgstr "Chats y canales"
 
-#: src/ui/preferences.rs:274
+#: src/ui/preferences.rs:279
 msgid ""
 "Automatic replies are set in your home organization. Switch to it to change "
 "them."
@@ -3632,24 +3647,24 @@ msgstr ""
 "Las respuestas automáticas se configuran en su organización principal. "
 "Cambie a ella para modificarlas."
 
-#: src/ui/preferences.rs:277
+#: src/ui/preferences.rs:282
 msgid "Automatic replies, and Teams shows you as out of office"
 msgstr ""
 "Respuestas automáticas; además, Teams le muestra como «Fuera de la oficina»"
 
-#: src/ui/preferences.rs:305
+#: src/ui/preferences.rs:310
 msgid "Out of Office"
 msgstr "Fuera de la oficina"
 
-#: src/ui/preferences.rs:313 src/ui/window.rs:282 src/ui/window.rs:881
+#: src/ui/preferences.rs:318 src/ui/window.rs:283 src/ui/window.rs:882
 msgid "Show Sign-In Window"
 msgstr "Mostrar ventana de inicio de sesión"
 
-#: src/ui/preferences.rs:318 src/ui/status.rs:431
+#: src/ui/preferences.rs:323 src/ui/status.rs:431
 msgid "Account"
 msgstr "Cuenta"
 
-#: src/ui/preferences.rs:319
+#: src/ui/preferences.rs:324
 msgid ""
 "Teams runs in a separate browser profile in the background. Its window opens "
 "when Microsoft asks you to sign in."
@@ -3657,42 +3672,42 @@ msgstr ""
 "Teams se ejecuta en segundo plano en un perfil de navegador aparte. Su "
 "ventana se abre cuando Microsoft le pide que inicie sesión."
 
-#: src/ui/preferences.rs:329
+#: src/ui/preferences.rs:364
 msgid "Desktop Notifications"
 msgstr "Notificaciones de escritorio"
 
-#: src/ui/preferences.rs:331
+#: src/ui/preferences.rs:366
 msgid ""
 "New chat messages and @mentions in channels. Incoming calls always ring."
 msgstr ""
 "Mensajes de chat nuevos y @menciones en canales. Las llamadas entrantes "
 "siempre suenan."
 
-#: src/ui/preferences.rs:333
+#: src/ui/preferences.rs:368
 msgid "New chat messages"
 msgstr "Mensajes de chat nuevos"
 
-#: src/ui/preferences.rs:379
+#: src/ui/preferences.rs:414
 msgid "Only in your own view; others see you as you are"
 msgstr "Solo en su propia vista; los demás ven la imagen sin reflejar"
 
-#: src/ui/preferences.rs:396
+#: src/ui/preferences.rs:431
 msgid "Soft Focus Strength"
 msgstr "Intensidad del enfoque suave"
 
-#: src/ui/preferences.rs:505
+#: src/ui/preferences.rs:540
 msgid "Make a Test Call"
 msgstr "Hacer una llamada de prueba"
 
-#: src/ui/preferences.rs:513
+#: src/ui/preferences.rs:548
 msgid "Audio Devices"
 msgstr "Dispositivos de audio"
 
-#: src/ui/preferences.rs:533
+#: src/ui/preferences.rs:568
 msgid "Audio Settings"
 msgstr "Ajustes de audio"
 
-#: src/ui/preferences.rs:570
+#: src/ui/preferences.rs:605
 msgid "Devices"
 msgstr "Dispositivos"
 
@@ -3723,42 +3738,42 @@ msgstr "La grabación no está disponible: {reason}"
 msgid "Play"
 msgstr "Reproducir"
 
-#: src/ui/recap.rs:455
+#: src/ui/recap.rs:465
 msgid "Download .vtt"
 msgstr "Descargar .vtt"
 
-#: src/ui/recap.rs:459
+#: src/ui/recap.rs:469
 msgid "Download .docx"
 msgstr "Descargar .docx"
 
-#: src/ui/recap.rs:575
+#: src/ui/recap.rs:585
 #, rust-format
 msgid "Recording not deleted: {reason}"
 msgstr "No se pudo eliminar la grabación: {reason}"
 
-#: src/ui/recap.rs:597
+#: src/ui/recap.rs:607
 msgid "Loading transcript…"
 msgstr "Cargando la transcripción…"
 
-#: src/ui/recap.rs:599
+#: src/ui/recap.rs:609
 #, rust-format
 msgid "Transcript not available: {reason}"
 msgstr "La transcripción no está disponible: {reason}"
 
-#: src/ui/recap.rs:609
+#: src/ui/recap.rs:619
 msgid "Loading attendance…"
 msgstr "Cargando la asistencia…"
 
-#: src/ui/recap.rs:722
+#: src/ui/recap.rs:732
 msgid "Name"
 msgstr "Nombre"
 
-#: src/ui/recap.rs:723
+#: src/ui/recap.rs:733
 msgctxt "attendance: the time someone joined"
 msgid "Joined"
 msgstr "Entrada"
 
-#: src/ui/recap.rs:724
+#: src/ui/recap.rs:734
 msgctxt "attendance: the time someone left"
 msgid "Left"
 msgstr "Salida"
@@ -3863,7 +3878,7 @@ msgstr "¡URGENTE!"
 msgid "IMPORTANT!"
 msgstr "¡IMPORTANTE!"
 
-#: src/ui/shortcuts.rs:13 src/ui/window.rs:1410
+#: src/ui/shortcuts.rs:13 src/ui/window.rs:1411
 msgid "New Chat"
 msgstr "Chat nuevo"
 
@@ -3879,7 +3894,7 @@ msgstr "Cerrar la ventana"
 msgid "Conversation"
 msgstr "Conversación"
 
-#: src/ui/shortcuts.rs:24 src/ui/window.rs:1948
+#: src/ui/shortcuts.rs:24 src/ui/window.rs:1949
 msgid "Audio Call"
 msgstr "Llamada de audio"
 
@@ -4033,7 +4048,7 @@ msgstr "Cargando chats anteriores"
 msgid "Teams"
 msgstr "Equipos"
 
-#: src/ui/sidebar.rs:438 src/ui/window.rs:445
+#: src/ui/sidebar.rs:438 src/ui/window.rs:446
 msgid "Calendar"
 msgstr "Calendario"
 
@@ -4119,49 +4134,49 @@ msgstr ""
 "No se pudieron cargar los mensajes anteriores. Para ello se necesita "
 "conexión con Teams."
 
-#: src/ui/window.rs:196
+#: src/ui/window.rs:197
 msgid "Start a Meeting in This Channel"
 msgstr "Iniciar una reunión en este canal"
 
-#: src/ui/window.rs:203
+#: src/ui/window.rs:204
 msgid "Shared Files and Links (Alt+Shift+S)"
 msgstr "Archivos y enlaces compartidos (Alt+Mayús+S)"
 
-#: src/ui/window.rs:237
+#: src/ui/window.rs:238
 msgid "No Conversation Selected"
 msgstr "Ninguna conversación seleccionada"
 
-#: src/ui/window.rs:239
+#: src/ui/window.rs:240
 msgid "Pick a chat or a channel from the list"
 msgstr "Elija un chat o un canal de la lista"
 
-#: src/ui/window.rs:241
+#: src/ui/window.rs:242
 msgid "Pick a chat from the list"
 msgstr "Elija un chat de la lista"
 
-#: src/ui/window.rs:295
+#: src/ui/window.rs:296
 #, rust-format
 msgid "Welcome to {app}"
 msgstr "Le damos la bienvenida a {app}"
 
-#: src/ui/window.rs:296 src/ui/window.rs:820
+#: src/ui/window.rs:297 src/ui/window.rs:821
 msgid "Connecting to Microsoft Teams…"
 msgstr "Conectando con Microsoft Teams…"
 
-#: src/ui/window.rs:573
+#: src/ui/window.rs:574
 msgid "_Quit"
 msgstr "_Salir"
 
-#: src/ui/window.rs:754
+#: src/ui/window.rs:755
 #, rust-format
 msgid "Chat not created: {error}"
 msgstr "No se pudo crear el chat: {error}"
 
-#: src/ui/window.rs:821
+#: src/ui/window.rs:822
 msgid "Loading your chats…"
 msgstr "Cargando sus chats…"
 
-#: src/ui/window.rs:825
+#: src/ui/window.rs:826
 msgid ""
 "Sign in with your personal Microsoft account in the browser window that "
 "opened."
@@ -4169,14 +4184,14 @@ msgstr ""
 "Inicie sesión con su cuenta personal de Microsoft en la ventana del "
 "navegador que se ha abierto."
 
-#: src/ui/window.rs:829
+#: src/ui/window.rs:830
 msgid ""
 "Sign in with your work or school account in the browser window that opened."
 msgstr ""
 "Inicie sesión con su cuenta profesional o educativa en la ventana del "
 "navegador que se ha abierto."
 
-#: src/ui/window.rs:837
+#: src/ui/window.rs:838
 #, rust-format
 msgid ""
 "{app} signs in to Teams through a browser that runs in the background. "
@@ -4191,7 +4206,7 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:846
+#: src/ui/window.rs:847
 #, rust-format
 msgid ""
 "The browser window for the Teams sign-in did not open.\n"
@@ -4202,7 +4217,7 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:856
+#: src/ui/window.rs:857
 msgid ""
 "Work Teams does not take this personal Microsoft account. Sign in with a "
 "work or school account, or choose Switch Account in the account menu to use "
@@ -4212,7 +4227,7 @@ msgstr ""
 "sesión con una cuenta profesional o educativa, o elija «Cambiar de cuenta» "
 "en el menú de la cuenta para usarla como cuenta personal."
 
-#: src/ui/window.rs:863
+#: src/ui/window.rs:864
 #, rust-format
 msgid ""
 "Could not reach Microsoft Teams. Trying again…\n"
@@ -4223,42 +4238,51 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:994
+#: src/ui/window.rs:995
 msgid "Sign in to Teams to keep receiving messages"
 msgstr "Inicie sesión en Teams para seguir recibiendo mensajes"
 
-#: src/ui/window.rs:998
+#: src/ui/window.rs:999
 msgid "Work Teams does not take personal Microsoft accounts"
 msgstr "Teams para el trabajo no admite cuentas personales de Microsoft"
 
-#: src/ui/window.rs:1003
+#: src/ui/window.rs:1004
 msgid "Offline. Showing saved messages"
 msgstr "Sin conexión. Se muestran los mensajes guardados"
 
-#: src/ui/window.rs:1009
+#: src/ui/window.rs:1010
 msgid "No browser for the Teams sign-in was found"
 msgstr "No se encontró ningún navegador para iniciar sesión en Teams"
 
-#: src/ui/window.rs:1012
+#: src/ui/window.rs:1013
 msgid "The sign-in window did not open"
 msgstr "No se ha abierto la ventana de inicio de sesión"
 
-#: src/ui/window.rs:1131
+#: src/ui/window.rs:1132
 msgid "Conversation not found"
 msgstr "No se encontró la conversación"
 
-#: src/ui/window.rs:1946
+#: src/ui/window.rs:1947
 msgid "Ring Everyone in This Group"
 msgstr "Llamar a todos los miembros del grupo"
 
-#: src/ui/window.rs:1947
+#: src/ui/window.rs:1948
 msgid "Join the Running Call"
 msgstr "Unirse a la llamada en curso"
 
-#: src/ui/window.rs:1969
+#: src/ui/window.rs:1970
 msgid "Meet in This Chat Without Ringing Anyone (Alt+Shift+V)"
 msgstr "Reunirse en este chat sin llamar a nadie (Alt+Mayús+V)"
 
-#: src/ui/window.rs:1971
+#: src/ui/window.rs:1972
 msgid "Video Call (Alt+Shift+V)"
 msgstr "Videollamada (Alt+Mayús+V)"
+
+#~ msgid "Good"
+#~ msgstr "Buena"
+
+#~ msgid "Poor"
+#~ msgstr "Deficiente"
+
+#~ msgid "Bad"
+#~ msgstr "Mala"
