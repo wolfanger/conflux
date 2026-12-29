@@ -20,6 +20,7 @@ src/out_of_office.rs
 src/recap.rs
 src/status.rs
 src/switch_account.rs
+src/system_lines.rs
 src/tray.rs
 src/typing.rs
 src/ui/activity.rs

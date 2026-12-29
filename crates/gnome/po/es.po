@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-29 09:15+0100\n"
-"PO-Revision-Date: 2026-12-29 09:10+0100\n"
+"POT-Creation-Date: 2026-12-29 09:20+0100\n"
+"PO-Revision-Date: 2026-12-29 09:21+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Spanish\n"
 "Language: es\n"
@@ -464,22 +464,22 @@ msgstr "No se pudo marcar todo como leído"
 msgid "Could not send the reaction"
 msgstr "No se pudo enviar la reacción"
 
-#: src/backend/mod.rs:821 src/typing.rs:97 src/ui/activity.rs:67
-#: src/ui/call/captions.rs:45 src/ui/call/model.rs:668 src/ui/call/model.rs:859
-#: src/ui/call/window.rs:3183 src/ui/rows.rs:336
+#: src/backend/mod.rs:821 src/system_lines.rs:39 src/system_lines.rs:67
+#: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:45
+#: src/ui/call/model.rs:668 src/ui/call/model.rs:859 src/ui/call/window.rs:3183
 msgid "Someone"
 msgstr "Alguien"
 
-#: src/backend/mod.rs:824
+#: src/backend/mod.rs:826
 msgid "Sent a message"
 msgstr "Ha enviado un mensaje"
 
-#: src/backend/mod.rs:844
+#: src/backend/mod.rs:846
 #, rust-format
 msgid "{sender}: {text}"
 msgstr "{sender}: {text}"
 
-#: src/backend/mod.rs:868
+#: src/backend/mod.rs:870
 #, rust-format
 msgid "{sender} mentioned you in {team} > {channel}"
 msgstr "{sender} le ha mencionado en {team} > {channel}"
@@ -744,7 +744,7 @@ msgstr "Desenfoque"
 msgid "Pick a JPG or PNG picture"
 msgstr "Elija una imagen JPG o PNG"
 
-#: src/calls/effects.rs:255 src/ui/rows.rs:563
+#: src/calls/effects.rs:255 src/ui/rows.rs:561
 msgid "Picture"
 msgstr "Imagen"
 
@@ -1253,6 +1253,177 @@ msgstr "{error}. {app} lo intentará de nuevo la próxima vez que se inicie."
 msgid "{error}. Quit {app} and start it again to get the account back."
 msgstr "{error}. Salga de {app} y vuelva a iniciarlo para recuperar la cuenta."
 
+#: src/system_lines.rs:41
+#, rust-format
+msgid "{actor} left the chat."
+msgstr "{actor} ha abandonado el chat."
+
+#: src/system_lines.rs:44
+#, rust-format
+msgid "{actor} changed the group name to {topic}."
+msgstr "{actor} ha cambiado el nombre del grupo a {topic}."
+
+#: src/system_lines.rs:49
+#, rust-format
+msgid "{actor} removed the group name for this conversation."
+msgstr "{actor} ha quitado el nombre del grupo de esta conversación."
+
+#: src/system_lines.rs:54
+#, rust-format
+msgid "{actor} named the meeting {topic}."
+msgstr "{actor} ha puesto a la reunión el nombre {topic}."
+
+#: src/system_lines.rs:59
+#, rust-format
+msgid "{actor} added {app} to the chat."
+msgstr "{actor} ha añadido {app} al chat."
+
+#: src/system_lines.rs:60
+#, rust-format
+msgid "{actor} added an app to the chat."
+msgstr "{actor} ha añadido una aplicación al chat."
+
+#: src/system_lines.rs:63
+#, rust-format
+msgid "{people} was invited to the meeting."
+msgid_plural "{people} were invited to the meeting."
+msgstr[0] "{people} ha recibido una invitación a la reunión."
+msgstr[1] "{people} han recibido una invitación a la reunión."
+
+#. Translators: the second of two people in "{people} were invited to the
+#. meeting.", as in "Someone and Someone": write it as inside a sentence.
+#: src/system_lines.rs:70
+msgctxt "second person invited"
+msgid "Someone"
+msgstr "alguien"
+
+#: src/system_lines.rs:74
+#, rust-format
+msgid "{actor} removed {people} from the chat."
+msgstr "{actor} ha quitado a {people} del chat."
+
+#: src/system_lines.rs:82
+#, rust-format
+msgid "{actor} added {people} to the chat."
+msgstr "{actor} ha añadido a {people} al chat."
+
+#: src/system_lines.rs:87
+#, rust-format
+msgid "{actor} added {people} to the chat and shared all chat history."
+msgstr ""
+"{actor} ha añadido a {people} al chat y ha compartido todo el historial del "
+"chat."
+
+#: src/system_lines.rs:92
+#, rust-format
+msgid ""
+"{actor} added {people} to the chat and shared chat history from the past day."
+msgid_plural ""
+"{actor} added {people} to the chat and shared chat history from the past "
+"{days} days."
+msgstr[0] ""
+"{actor} ha añadido a {people} al chat y ha compartido el historial del chat "
+"del último día."
+msgstr[1] ""
+"{actor} ha añadido a {people} al chat y ha compartido el historial del chat "
+"de los últimos {days} días."
+
+#. Translators: an unknown person in "{actor} added {people} to the chat." and "{actor} removed
+#. {people} from the chat.": write it as inside those sentences.
+#: src/system_lines.rs:107
+msgctxt "person added or removed"
+msgid "Someone"
+msgstr "alguien"
+
+#. Translators: two people in a sentence, "Ann and Bob".
+#: src/system_lines.rs:129
+#, rust-format
+msgid "{first} and {second}"
+msgstr "{first} y {second}"
+
+#: src/system_lines.rs:131 src/ui/activity.rs:76
+#, rust-format
+msgid "{actor} and {n} other"
+msgid_plural "{actor} and {n} others"
+msgstr[0] "{actor} y {n} más"
+msgstr[1] "{actor} y {n} más"
+
+#: src/system_lines.rs:148
+#, rust-format
+msgid "Call ended {duration}"
+msgstr "Llamada finalizada tras {duration}"
+
+#: src/system_lines.rs:152
+#, rust-format
+msgid "Meeting ended {duration}"
+msgstr "Reunión finalizada tras {duration}"
+
+#: src/system_lines.rs:163
+msgid "Call started"
+msgstr "Llamada iniciada"
+
+#: src/system_lines.rs:164
+msgid "Call ended"
+msgstr "Llamada finalizada"
+
+#: src/system_lines.rs:165
+msgid "Meeting started"
+msgstr "Reunión iniciada"
+
+#: src/system_lines.rs:166
+msgid "Meeting ended"
+msgstr "Reunión finalizada"
+
+#: src/system_lines.rs:167 src/system_lines.rs:217
+msgid "Recording has started"
+msgstr "La grabación ha empezado"
+
+#: src/system_lines.rs:168
+msgid "Recording stopped"
+msgstr "Grabación detenida"
+
+#: src/system_lines.rs:169 src/system_lines.rs:222
+msgid "Recording is ready"
+msgstr "La grabación está lista"
+
+#: src/system_lines.rs:170
+msgid "Transcription has started"
+msgstr "La transcripción ha empezado"
+
+#. Translators: hours in a duration, "1h 2m 3s".
+#: src/system_lines.rs:180
+#, rust-format
+msgid "{hours}h"
+msgstr "{hours} h"
+
+#. Translators: minutes in a duration, "1h 2m 3s".
+#: src/system_lines.rs:184
+#, rust-format
+msgid "{minutes}m"
+msgstr "{minutes} min"
+
+#. Translators: seconds in a duration, "1h 2m 3s".
+#: src/system_lines.rs:188
+#, rust-format
+msgid "{seconds}s"
+msgstr "{seconds} s"
+
+#: src/system_lines.rs:210
+msgid "User joined"
+msgstr "Una persona se ha unido"
+
+#: src/system_lines.rs:212
+msgid "User added"
+msgstr "Persona añadida"
+
+#: src/system_lines.rs:220
+msgid "Recording has stopped"
+msgstr "La grabación se ha detenido"
+
+#: src/system_lines.rs:224
+msgid "Transcript is available"
+msgstr "La transcripción está disponible"
+
 #: src/tray.rs:72 src/ui/status.rs:422
 #, rust-format
 msgid "{status} · {until}"
@@ -1296,13 +1467,6 @@ msgstr[1] "{count} personas están escribiendo…"
 msgctxt "inside a sentence"
 msgid "Someone"
 msgstr "alguien"
-
-#: src/ui/activity.rs:76
-#, rust-format
-msgid "{actor} and {n} other"
-msgid_plural "{actor} and {n} others"
-msgstr[0] "{actor} y {n} más"
-msgstr[1] "{actor} y {n} más"
 
 #: src/ui/activity.rs:85
 #, rust-format
@@ -1366,7 +1530,7 @@ msgstr[1] "{names} han publicado un mensaje nuevo"
 msgid "{actor} added you to a team"
 msgstr "{actor} le ha añadido a un equipo"
 
-#: src/ui/activity.rs:167 src/ui/sidebar.rs:412
+#: src/ui/activity.rs:167 src/ui/sidebar.rs:414
 msgid "Activity"
 msgstr "Actividad"
 
@@ -1382,7 +1546,7 @@ msgstr "Aquí aparecen las menciones, respuestas y reacciones"
 msgid "Mark All as Read"
 msgstr "Marcar todo como leído"
 
-#: src/ui/activity.rs:360 src/ui/sidebar.rs:123
+#: src/ui/activity.rs:360 src/ui/sidebar.rs:125
 msgid "Unread"
 msgstr "Sin leer"
 
@@ -1457,7 +1621,7 @@ msgid "Cancel Meeting"
 msgstr "Cancelar la reunión"
 
 #: src/ui/calendar/event.rs:370 src/ui/recap.rs:415 src/ui/recap.rs:548
-#: src/ui/rows.rs:893
+#: src/ui/rows.rs:891
 msgid "Delete"
 msgstr "Eliminar"
 
@@ -2577,12 +2741,12 @@ msgstr "Levantar la mano (Ctrl+Mayús+K)"
 msgid "Raise Your Hand"
 msgstr "Levantar la mano"
 
-#: src/ui/call/window.rs:793 src/ui/rows.rs:808
+#: src/ui/call/window.rs:793 src/ui/rows.rs:806
 msgid "React"
 msgstr "Reaccionar"
 
-#: src/ui/call/window.rs:800 src/ui/call/window.rs:855 src/ui/sidebar.rs:61
-#: src/ui/sidebar.rs:186 src/ui/sidebar.rs:419 src/ui/window.rs:264
+#: src/ui/call/window.rs:800 src/ui/call/window.rs:855 src/ui/sidebar.rs:63
+#: src/ui/sidebar.rs:188 src/ui/sidebar.rs:421 src/ui/window.rs:264
 msgid "Chat"
 msgstr "Chat"
 
@@ -2880,7 +3044,7 @@ msgstr "Intro guarda, Escape cancela"
 msgid "Remove {name}"
 msgstr "Quitar {name}"
 
-#: src/ui/conversation.rs:608 src/ui/rows.rs:875 src/ui/rows.rs:1584
+#: src/ui/conversation.rs:608 src/ui/rows.rs:873 src/ui/rows.rs:1582
 msgid "Reply"
 msgstr "Responder"
 
@@ -2897,8 +3061,8 @@ msgstr "Subiendo «{file}»…"
 msgid "Teams has no reaction for that emoji"
 msgstr "Teams no tiene ninguna reacción para ese emoji"
 
-#: src/ui/conversation.rs:1326 src/ui/forward.rs:271 src/ui/rows.rs:413
-#: src/ui/sidebar.rs:722
+#: src/ui/conversation.rs:1326 src/ui/forward.rs:271 src/ui/rows.rs:411
+#: src/ui/sidebar.rs:724
 msgid "Unknown"
 msgstr "Desconocido"
 
@@ -2977,7 +3141,7 @@ msgstr "No se pudo abrir la imagen"
 msgid "Copy Link"
 msgstr "Copiar enlace"
 
-#: src/ui/files.rs:445 src/ui/library.rs:634 src/ui/rows.rs:919
+#: src/ui/files.rs:445 src/ui/library.rs:634 src/ui/rows.rs:917
 msgid "More Options"
 msgstr "Más opciones"
 
@@ -2997,7 +3161,7 @@ msgstr "No se encontraron resultados"
 msgid "Try a different search"
 msgstr "Pruebe con otra búsqueda"
 
-#: src/ui/files.rs:882 src/ui/sidebar.rs:458
+#: src/ui/files.rs:882 src/ui/sidebar.rs:460
 msgid "Search (Ctrl+F)"
 msgstr "Buscar (Ctrl+F)"
 
@@ -3063,7 +3227,7 @@ msgstr "Reenviar este mensaje"
 msgid "You can forward to any chat or channel."
 msgstr "Puede reenviar a cualquier chat o canal."
 
-#: src/ui/forward.rs:35 src/ui/sidebar.rs:472
+#: src/ui/forward.rs:35 src/ui/sidebar.rs:474
 msgid "Search chats and channels"
 msgstr "Buscar chats y canales"
 
@@ -3618,52 +3782,52 @@ msgctxt "reaction"
 msgid "Surprised"
 msgstr "Sorpresa"
 
-#: src/ui/rows.rs:401
+#: src/ui/rows.rs:399
 msgid "[Attachment]"
 msgstr "[Adjunto]"
 
-#: src/ui/rows.rs:567 src/ui/rows.rs:683 src/ui/sidebar.rs:70
+#: src/ui/rows.rs:565 src/ui/rows.rs:681 src/ui/sidebar.rs:72
 msgid "This message has been deleted."
 msgstr "Este mensaje se ha eliminado."
 
-#: src/ui/rows.rs:575 src/ui/sidebar.rs:819
+#: src/ui/rows.rs:573 src/ui/sidebar.rs:821
 #, rust-format
 msgid "{name}, {time}: {text}"
 msgstr "{name}, {time}: {text}"
 
-#: src/ui/rows.rs:789
+#: src/ui/rows.rs:787
 msgid "Forwarded"
 msgstr "Reenviado"
 
-#: src/ui/rows.rs:806
+#: src/ui/rows.rs:804
 msgid "Remove your reaction"
 msgstr "Quitar su reacción"
 
-#: src/ui/rows.rs:888
+#: src/ui/rows.rs:886
 msgid "Copy Text"
 msgstr "Copiar texto"
 
-#: src/ui/rows.rs:891
+#: src/ui/rows.rs:889
 msgid "Edit"
 msgstr "Editar"
 
-#: src/ui/rows.rs:899
+#: src/ui/rows.rs:897
 msgid "More Reactions"
 msgstr "Más reacciones"
 
-#: src/ui/rows.rs:1205
+#: src/ui/rows.rs:1203
 msgid "Undo"
 msgstr "Deshacer"
 
-#: src/ui/rows.rs:1235
+#: src/ui/rows.rs:1233
 msgid "Edited"
 msgstr "Editado"
 
-#: src/ui/rows.rs:1241
+#: src/ui/rows.rs:1239
 msgid "URGENT!"
 msgstr "¡URGENTE!"
 
-#: src/ui/rows.rs:1243
+#: src/ui/rows.rs:1241
 msgid "IMPORTANT!"
 msgstr "¡IMPORTANTE!"
 
@@ -3695,7 +3859,7 @@ msgstr "Videollamada o reunirse ahora"
 msgid "Shared Files and Links"
 msgstr "Archivos y enlaces compartidos"
 
-#: src/ui/shortcuts.rs:30 src/ui/sidebar.rs:366 src/ui/sidebar.rs:373
+#: src/ui/shortcuts.rs:30 src/ui/sidebar.rs:368 src/ui/sidebar.rs:375
 msgid "Messages"
 msgstr "Mensajes"
 
@@ -3799,57 +3963,57 @@ msgstr "Aceptar con vídeo"
 msgid "Decline Call"
 msgstr "Rechazar llamada"
 
-#: src/ui/sidebar.rs:74
+#: src/ui/sidebar.rs:76
 #, rust-format
 msgid "You: {text}"
 msgstr "Usted: {text}"
 
-#: src/ui/sidebar.rs:79
+#: src/ui/sidebar.rs:81
 #, rust-format
 msgid "{first}: {text}"
 msgstr "{first}: {text}"
 
-#: src/ui/sidebar.rs:126 src/ui/sidebar.rs:882
+#: src/ui/sidebar.rs:128 src/ui/sidebar.rs:884
 msgctxt "muted chat"
 msgid "Muted"
 msgstr "Silenciado"
 
-#: src/ui/sidebar.rs:189
+#: src/ui/sidebar.rs:191
 #, rust-format
 msgid "Group chat, {count} participant"
 msgid_plural "Group chat, {count} participants"
 msgstr[0] "Chat de grupo, {count} participante"
 msgstr[1] "Chat de grupo, {count} participantes"
 
-#: src/ui/sidebar.rs:348 src/ui/sidebar.rs:579
+#: src/ui/sidebar.rs:350 src/ui/sidebar.rs:581
 msgid "No Chats"
 msgstr "No hay chats"
 
-#: src/ui/sidebar.rs:358
+#: src/ui/sidebar.rs:360
 msgid "No Teams"
 msgstr "No hay equipos"
 
-#: src/ui/sidebar.rs:392
+#: src/ui/sidebar.rs:394
 msgid "Loading older chats"
 msgstr "Cargando chats anteriores"
 
-#: src/ui/sidebar.rs:429
+#: src/ui/sidebar.rs:431
 msgid "Teams"
 msgstr "Equipos"
 
-#: src/ui/sidebar.rs:436 src/ui/window.rs:445
+#: src/ui/sidebar.rs:438 src/ui/window.rs:445
 msgid "Calendar"
 msgstr "Calendario"
 
-#: src/ui/sidebar.rs:465
+#: src/ui/sidebar.rs:467
 msgid "New Chat (Ctrl+N)"
 msgstr "Chat nuevo (Ctrl+N)"
 
-#: src/ui/sidebar.rs:474
+#: src/ui/sidebar.rs:476
 msgid "Search chats"
 msgstr "Buscar chats"
 
-#: src/ui/sidebar.rs:577
+#: src/ui/sidebar.rs:579
 msgid "No Results"
 msgstr "No hay resultados"
 
