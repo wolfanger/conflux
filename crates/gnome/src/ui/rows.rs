@@ -332,10 +332,8 @@ fn is_event(record: &MessageRecord) -> bool {
 }
 
 fn event_text(record: &MessageRecord) -> String {
-    if let Some(event) = teams_core::roster_event::roster_event(record) {
-        return event.text(|_, name| name.map_or_else(|| gettext("Someone"), str::to_owned));
-    }
-    format::one_line(&teams_core::readable_text(record))
+    crate::system_lines::line(record)
+        .unwrap_or_else(|| format::one_line(&teams_core::readable_text(record)))
 }
 
 /// An event's line; a saved recording's keeps its message id, which names it in the Recap, as

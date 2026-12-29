@@ -819,7 +819,9 @@ pub fn incoming_for(
         .clone()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| gettext("Someone"));
-    let text = crate::format::one_line(&teams_core::readable_text(record));
+    let text = teams_core::call_event(record)
+        .and_then(|_| crate::system_lines::line(record))
+        .unwrap_or_else(|| crate::format::one_line(&teams_core::readable_text(record)));
     let text = if text.is_empty() {
         gettext("Sent a message")
     } else {

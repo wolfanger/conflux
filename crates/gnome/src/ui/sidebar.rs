@@ -13,6 +13,7 @@ use super::{Ctx, Target, splice_diff};
 use crate::format::{self, Clock};
 use crate::i18n::{gettext, pgettext, tr, trn};
 use crate::status::presence_text;
+use crate::system_lines;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChatItem {
@@ -49,7 +50,8 @@ enum TeamRow {
     Channel(Target),
 }
 
-fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
+/// `event`: the line of the system event the chat's last message is (`system_lines`).
+fn chat_item(chat: &ChatRecord, me: Option<&str>, event: Option<String>) -> ChatItem {
     let one_on_one = chat.kind.eq_ignore_ascii_case("oneOnOne");
     let other = chat
         .members
@@ -60,9 +62,9 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
     if title == "Chat" {
         title = other.map_or_else(|| gettext("Chat"), |other| other.display_name.clone());
     }
-    let text = chat
-        .last_message_preview
+    let text = event
         .as_deref()
+        .or(chat.last_message_preview.as_deref())
         .map(format::one_line)
         .unwrap_or_default();
     let mine = me.is_some() && chat.last_message_sender_id.as_deref() == me;
@@ -179,7 +181,7 @@ pub struct Place {
 /// Rusty Teams' `candidates_from`.
 pub fn places(data: &SidebarData, me: Option<&str>) -> Vec<Place> {
     let chats = data.chats.iter().map(|chat| {
-        let item = chat_item(chat, me);
+        let item = chat_item(chat, me, None);
         Place {
             label: item.title.clone(),
             kind: if chat.kind.eq_ignore_ascii_case("oneOnOne") {
@@ -1015,7 +1017,10 @@ impl Sidebar {
         let items: Vec<ChatItem> = data
             .chats
             .iter()
-            .map(|chat| chat_item(chat, me.as_deref()))
+            .map(|chat| {
+                let event = system_lines::chat_list_line(&self.context.backend.store, chat);
+                chat_item(chat, me.as_deref(), event)
+            })
             .collect();
         let users: Vec<String> = items
             .iter()
@@ -1268,7 +1273,7 @@ impl Sidebar {
             });
         }
         let chat = store.chat(id).ok().flatten()?;
-        let item = chat_item(&chat, self.context.me().as_deref());
+        let item = chat_item(&chat, self.context.me().as_deref(), None);
         Some(Target {
             id: item.id,
             title: item.title,

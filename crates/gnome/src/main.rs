@@ -22,6 +22,7 @@ mod runtime;
 mod settings;
 mod status;
 mod switch_account;
+mod system_lines;
 mod tray;
 mod typing;
 mod ui;
