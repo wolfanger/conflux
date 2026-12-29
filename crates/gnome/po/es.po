@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-29 09:20+0100\n"
-"PO-Revision-Date: 2026-12-29 09:21+0100\n"
+"POT-Creation-Date: 2026-12-29 09:24+0100\n"
+"PO-Revision-Date: 2026-12-29 09:24+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Spanish\n"
 "Language: es\n"
@@ -464,7 +464,7 @@ msgstr "No se pudo marcar todo como leído"
 msgid "Could not send the reaction"
 msgstr "No se pudo enviar la reacción"
 
-#: src/backend/mod.rs:821 src/system_lines.rs:39 src/system_lines.rs:67
+#: src/backend/mod.rs:821 src/system_lines.rs:73 src/system_lines.rs:101
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:45
 #: src/ui/call/model.rs:668 src/ui/call/model.rs:859 src/ui/call/window.rs:3183
 msgid "Someone"
@@ -870,7 +870,7 @@ msgstr "Vídeo"
 msgid "Archive"
 msgstr "Archivo comprimido"
 
-#: src/files.rs:119
+#: src/files.rs:119 src/system_lines.rs:56
 msgid "Loop component"
 msgstr "Componente de Loop"
 
@@ -1253,37 +1253,93 @@ msgstr "{error}. {app} lo intentará de nuevo la próxima vez que se inicie."
 msgid "{error}. Quit {app} and start it again to get the account back."
 msgstr "{error}. Salga de {app} y vuelva a iniciarlo para recuperar la cuenta."
 
-#: src/system_lines.rs:41
+#. Translators: after who sent it, "You: Sent an image" or "Ann: Sent an image".
+#: src/system_lines.rs:45
+msgid "Sent an image"
+msgstr "Imagen enviada"
+
+#: src/system_lines.rs:46
+msgid "📷 GIF"
+msgstr "📷 GIF"
+
+#: src/system_lines.rs:47
+msgid "🎥 Video"
+msgstr "🎥 Vídeo"
+
+#. Translators: after who sent it, "You: Sent a file" or "Ann: Sent a file".
+#: src/system_lines.rs:50
+msgid "Sent a file"
+msgstr "Archivo enviado"
+
+#. Translators: after who sent it, "You: Sent a card" or "Ann: Sent a card".
+#: src/system_lines.rs:52
+msgid "Sent a card"
+msgstr "Tarjeta enviada"
+
+#. Translators: after who did it, "You: Forwarded a message" or "Ann: Forwarded a message".
+#: src/system_lines.rs:54
+msgid "Forwarded a message"
+msgstr "Mensaje reenviado"
+
+#: src/system_lines.rs:55
+msgid "🎙 Audio message"
+msgstr "🎙 Mensaje de audio"
+
+#: src/system_lines.rs:58 src/system_lines.rs:201
+msgid "Recording has started"
+msgstr "La grabación ha empezado"
+
+#: src/system_lines.rs:59
+msgid "Recording has stopped"
+msgstr "La grabación se ha detenido"
+
+#: src/system_lines.rs:60 src/system_lines.rs:203
+msgid "Recording is ready"
+msgstr "La grabación está lista"
+
+#: src/system_lines.rs:61
+msgid "Transcript is available"
+msgstr "La transcripción está disponible"
+
+#: src/system_lines.rs:63
+msgid "User added"
+msgstr "Persona añadida"
+
+#: src/system_lines.rs:64
+msgid "User joined"
+msgstr "Una persona se ha unido"
+
+#: src/system_lines.rs:75
 #, rust-format
 msgid "{actor} left the chat."
 msgstr "{actor} ha abandonado el chat."
 
-#: src/system_lines.rs:44
+#: src/system_lines.rs:78
 #, rust-format
 msgid "{actor} changed the group name to {topic}."
 msgstr "{actor} ha cambiado el nombre del grupo a {topic}."
 
-#: src/system_lines.rs:49
+#: src/system_lines.rs:83
 #, rust-format
 msgid "{actor} removed the group name for this conversation."
 msgstr "{actor} ha quitado el nombre del grupo de esta conversación."
 
-#: src/system_lines.rs:54
+#: src/system_lines.rs:88
 #, rust-format
 msgid "{actor} named the meeting {topic}."
 msgstr "{actor} ha puesto a la reunión el nombre {topic}."
 
-#: src/system_lines.rs:59
+#: src/system_lines.rs:93
 #, rust-format
 msgid "{actor} added {app} to the chat."
 msgstr "{actor} ha añadido {app} al chat."
 
-#: src/system_lines.rs:60
+#: src/system_lines.rs:94
 #, rust-format
 msgid "{actor} added an app to the chat."
 msgstr "{actor} ha añadido una aplicación al chat."
 
-#: src/system_lines.rs:63
+#: src/system_lines.rs:97
 #, rust-format
 msgid "{people} was invited to the meeting."
 msgid_plural "{people} were invited to the meeting."
@@ -1292,29 +1348,29 @@ msgstr[1] "{people} han recibido una invitación a la reunión."
 
 #. Translators: the second of two people in "{people} were invited to the
 #. meeting.", as in "Someone and Someone": write it as inside a sentence.
-#: src/system_lines.rs:70
+#: src/system_lines.rs:104
 msgctxt "second person invited"
 msgid "Someone"
 msgstr "alguien"
 
-#: src/system_lines.rs:74
+#: src/system_lines.rs:108
 #, rust-format
 msgid "{actor} removed {people} from the chat."
 msgstr "{actor} ha quitado a {people} del chat."
 
-#: src/system_lines.rs:82
+#: src/system_lines.rs:116
 #, rust-format
 msgid "{actor} added {people} to the chat."
 msgstr "{actor} ha añadido a {people} al chat."
 
-#: src/system_lines.rs:87
+#: src/system_lines.rs:121
 #, rust-format
 msgid "{actor} added {people} to the chat and shared all chat history."
 msgstr ""
 "{actor} ha añadido a {people} al chat y ha compartido todo el historial del "
 "chat."
 
-#: src/system_lines.rs:92
+#: src/system_lines.rs:126
 #, rust-format
 msgid ""
 "{actor} added {people} to the chat and shared chat history from the past day."
@@ -1330,99 +1386,75 @@ msgstr[1] ""
 
 #. Translators: an unknown person in "{actor} added {people} to the chat." and "{actor} removed
 #. {people} from the chat.": write it as inside those sentences.
-#: src/system_lines.rs:107
+#: src/system_lines.rs:141
 msgctxt "person added or removed"
 msgid "Someone"
 msgstr "alguien"
 
 #. Translators: two people in a sentence, "Ann and Bob".
-#: src/system_lines.rs:129
+#: src/system_lines.rs:163
 #, rust-format
 msgid "{first} and {second}"
 msgstr "{first} y {second}"
 
-#: src/system_lines.rs:131 src/ui/activity.rs:76
+#: src/system_lines.rs:165 src/ui/activity.rs:76
 #, rust-format
 msgid "{actor} and {n} other"
 msgid_plural "{actor} and {n} others"
 msgstr[0] "{actor} y {n} más"
 msgstr[1] "{actor} y {n} más"
 
-#: src/system_lines.rs:148
+#: src/system_lines.rs:182
 #, rust-format
 msgid "Call ended {duration}"
 msgstr "Llamada finalizada tras {duration}"
 
-#: src/system_lines.rs:152
+#: src/system_lines.rs:186
 #, rust-format
 msgid "Meeting ended {duration}"
 msgstr "Reunión finalizada tras {duration}"
 
-#: src/system_lines.rs:163
+#: src/system_lines.rs:197
 msgid "Call started"
 msgstr "Llamada iniciada"
 
-#: src/system_lines.rs:164
+#: src/system_lines.rs:198
 msgid "Call ended"
 msgstr "Llamada finalizada"
 
-#: src/system_lines.rs:165
+#: src/system_lines.rs:199
 msgid "Meeting started"
 msgstr "Reunión iniciada"
 
-#: src/system_lines.rs:166
+#: src/system_lines.rs:200
 msgid "Meeting ended"
 msgstr "Reunión finalizada"
 
-#: src/system_lines.rs:167 src/system_lines.rs:217
-msgid "Recording has started"
-msgstr "La grabación ha empezado"
-
-#: src/system_lines.rs:168
+#: src/system_lines.rs:202
 msgid "Recording stopped"
 msgstr "Grabación detenida"
 
-#: src/system_lines.rs:169 src/system_lines.rs:222
-msgid "Recording is ready"
-msgstr "La grabación está lista"
-
-#: src/system_lines.rs:170
+#: src/system_lines.rs:204
 msgid "Transcription has started"
 msgstr "La transcripción ha empezado"
 
 #. Translators: hours in a duration, "1h 2m 3s".
-#: src/system_lines.rs:180
+#: src/system_lines.rs:214
 #, rust-format
 msgid "{hours}h"
 msgstr "{hours} h"
 
 #. Translators: minutes in a duration, "1h 2m 3s".
-#: src/system_lines.rs:184
+#: src/system_lines.rs:218
 #, rust-format
 msgid "{minutes}m"
 msgstr "{minutes} min"
 
 #. Translators: seconds in a duration, "1h 2m 3s".
-#: src/system_lines.rs:188
+#: src/system_lines.rs:222
 #, rust-format
 msgid "{seconds}s"
 msgstr "{seconds} s"
-
-#: src/system_lines.rs:210
-msgid "User joined"
-msgstr "Una persona se ha unido"
-
-#: src/system_lines.rs:212
-msgid "User added"
-msgstr "Persona añadida"
-
-#: src/system_lines.rs:220
-msgid "Recording has stopped"
-msgstr "La grabación se ha detenido"
-
-#: src/system_lines.rs:224
-msgid "Transcript is available"
-msgstr "La transcripción está disponible"
 
 #: src/tray.rs:72 src/ui/status.rs:422
 #, rust-format
@@ -2745,7 +2777,7 @@ msgstr "Levantar la mano"
 msgid "React"
 msgstr "Reaccionar"
 
-#: src/ui/call/window.rs:800 src/ui/call/window.rs:855 src/ui/sidebar.rs:63
+#: src/ui/call/window.rs:800 src/ui/call/window.rs:855 src/ui/sidebar.rs:62
 #: src/ui/sidebar.rs:188 src/ui/sidebar.rs:421 src/ui/window.rs:264
 msgid "Chat"
 msgstr "Chat"
