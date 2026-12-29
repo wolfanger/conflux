@@ -33,6 +33,8 @@ gst = { package = "gstreamer", version = "0.25" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 # The tray icon (StatusNotifierItem over D-Bus), as Rusty Teams' on Linux (crates/app-base).
 ksni = "0.3"
+# The decimal separator of the locale (format.rs); GLib has no call for it.
+libc = "0.2"
 log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 serde.workspace = true

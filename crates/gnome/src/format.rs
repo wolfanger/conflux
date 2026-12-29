@@ -1,7 +1,11 @@
 //! Times, dates and names as the app shows them: the clock follows GNOME's 12/24-hour setting,
 //! the names of days and months the region format (`LC_TIME`; Settings › System › Region &
-//! Language › Formats), which can be another language than the app's. Never for what is sent to
+//! Language › Formats), which can be another language than the app's, and decimals its separator
+//! (`LC_NUMERIC`). Never for what is sent to
 //! Teams or stored.
+
+use std::ffi::CStr;
+use std::fmt::Display;
 
 use crate::i18n::{gettext, pgettext, tr};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, Timelike, Utc};
@@ -218,15 +222,47 @@ pub fn post_time(at: DateTime<Utc>, today: NaiveDate, clock: Clock) -> String {
     format!("{day} {clock}")
 }
 
-/// Day separator in the message list.
+/// Day separator in the message list, and the day a recording's label begins with.
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     match (today - day).num_days() {
         0 => gettext("Today"),
         1 => gettext("Yesterday"),
-        2..=6 => weekday(day),
-        _ if day.year() == today.year() => day_long(day),
-        _ => day_long_with_year(day),
+        2..=6 => capitalized(&weekday(day)),
+        _ if day.year() == today.year() => capitalized(&day_long(day)),
+        _ => capitalized(&day_long_with_year(day)),
     }
+}
+
+/// `text` with a capital first letter, for a heading of its own: many languages write the names
+/// of days and months in lower case.
+pub fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// A number written with a point ("5.3") as it is shown: with the decimal separator of the
+/// region format (`LC_NUMERIC`).
+pub fn decimal(number: impl Display) -> String {
+    with_separator(&number.to_string(), &decimal_separator())
+}
+
+fn with_separator(number: &str, separator: &str) -> String {
+    number.replace('.', separator)
+}
+
+fn decimal_separator() -> String {
+    // SAFETY: nl_langinfo returns a C string that stays until the locale changes, which happens
+    // only before the app starts threads (`i18n::init`) and in GTK's start; it is copied here.
+    let separator = unsafe { CStr::from_ptr(libc::nl_langinfo(libc::RADIXCHAR)) };
+    separator
+        .to_str()
+        .ok()
+        .filter(|separator| !separator.is_empty())
+        .unwrap_or(".")
+        .to_owned()
 }
 
 pub fn local_day(at: DateTime<Utc>) -> NaiveDate {
@@ -321,6 +357,23 @@ mod tests {
         let day = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
         assert_eq!(written(day, "%-d %Q", "%-d %b"), "15 Dec");
         assert_eq!(month(day), "December 2026");
+    }
+
+    #[test]
+    fn decimals_take_the_separator_of_the_locale() {
+        assert_eq!(with_separator("5.3", ","), "5,3");
+        assert_eq!(with_separator("12", ","), "12");
+        assert_eq!(decimal(1.5), with_separator("1.5", &decimal_separator()));
+    }
+
+    #[test]
+    fn headings_begin_with_a_capital() {
+        assert_eq!(
+            capitalized("marted\u{ec} 15 dicembre"),
+            "Marted\u{ec} 15 dicembre"
+        );
+        assert_eq!(capitalized("\u{e9}t\u{e9}"), "\u{c9}t\u{e9}");
+        assert_eq!(capitalized(""), "");
     }
 
     #[test]

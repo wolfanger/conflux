@@ -3,7 +3,7 @@
 //! list of what a chat shared, newest first in "This week" and "Earlier", and how a channel's
 //! library lists its folders and files.
 
-use crate::format::{Clock, list_time};
+use crate::format::{Clock, decimal, list_time};
 use crate::i18n::{gettext, tr, trn};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -85,7 +85,10 @@ pub fn size_label(bytes: u64) -> String {
         tr!("{size} KB", size = format!("{:.0}", value / KIB))
     } else {
         let megabytes = format!("{:.1}", value / (KIB * KIB));
-        tr!("{size} MB", size = megabytes.trim_end_matches(".0"))
+        tr!(
+            "{size} MB",
+            size = decimal(megabytes.trim_end_matches(".0"))
+        )
     }
 }
 

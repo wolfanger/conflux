@@ -8,6 +8,7 @@
 //! seconds). Rusty's second banner says the computer is overloaded and offers to turn off video
 //! effects, while a background is on (`calls::effects::effects_on`).
 
+use crate::format::decimal;
 use crate::i18n::{gettext, pgettext, tr};
 use adw::prelude::*;
 use calling::{CallHealth, HealthSample, MediaPath, NetworkLevel};
@@ -140,7 +141,7 @@ fn rate_text(kilobits_per_second: f64) -> String {
     if kilobits_per_second >= 1000. {
         tr!(
             "{rate} Mbps",
-            rate = format!("{:.1}", kilobits_per_second / 1000.),
+            rate = decimal(format!("{:.1}", kilobits_per_second / 1000.)),
         )
     } else {
         tr!("{rate} kbps", rate = format!("{kilobits_per_second:.0}"))
@@ -155,7 +156,7 @@ pub fn network_rows(sample: &HealthSample) -> [(String, String); 5] {
             gettext("Packet loss"),
             tr!(
                 "{percent}%",
-                percent = format!("{:.1}", sample.loss_percent),
+                percent = decimal(format!("{:.1}", sample.loss_percent)),
             ),
         ),
         (gettext("Round trip"), milliseconds(sample.round_trip_ms)),

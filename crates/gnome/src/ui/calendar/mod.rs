@@ -733,7 +733,7 @@ impl CalendarUi {
         let days = calendar::days(events, dates, &Local);
         for day in &days {
             let name = gtk::Label::builder()
-                .label(format::weekday_and_day(day.date))
+                .label(format::capitalized(&format::weekday_and_day(day.date)))
                 .ellipsize(gtk::pango::EllipsizeMode::End)
                 .css_classes(["calendar-day-name", "heading"])
                 .build();
@@ -869,7 +869,7 @@ impl CalendarUi {
         for (column, date) in dates.iter().take(7).enumerate() {
             self.month.attach(
                 &gtk::Label::builder()
-                    .label(format::weekday_short(*date))
+                    .label(format::capitalized(&format::weekday_short(*date)))
                     .ellipsize(gtk::pango::EllipsizeMode::End)
                     .css_classes(["calendar-day-name", "heading"])
                     .build(),

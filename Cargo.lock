@@ -2115,6 +2115,7 @@ dependencies = [
  "image",
  "ksni",
  "libadwaita",
+ "libc",
  "log",
  "percent-encoding",
  "reqwest 0.13.5",

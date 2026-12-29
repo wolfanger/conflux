@@ -145,8 +145,8 @@ impl Span {
     /// The header title: "14–18 December 2026", "Monday, 14 December 2026", "December 2026".
     pub fn title(self, start: NaiveDate) -> String {
         match self {
-            Span::Month => format::month(month_shown(start)),
-            Span::Day => format::day_long_with_year(start),
+            Span::Month => format::capitalized(&format::month(month_shown(start))),
+            Span::Day => format::capitalized(&format::day_long_with_year(start)),
             _ => {
                 let dates = self.dates(start);
                 let first = dates.first().copied().unwrap_or(start);
@@ -691,7 +691,7 @@ pub fn day_heading(day: NaiveDate, today: NaiveDate) -> String {
     } else if today.succ_opt() == Some(day) {
         gettext("Tomorrow")
     } else {
-        format::day_long(day)
+        format::capitalized(&format::day_long(day))
     }
 }
 
@@ -852,7 +852,7 @@ pub fn end_choice_label(start: NaiveTime, end: NaiveTime, clock: Clock) -> Strin
     } else if minutes % 60 == 0 {
         tr!("{hours} h", hours = minutes / 60)
     } else {
-        tr!("{hours} h", hours = minutes as f64 / 60.0)
+        tr!("{hours} h", hours = format::decimal(minutes as f64 / 60.0))
     };
     format!("{} ({length})", clock.time(end))
 }
