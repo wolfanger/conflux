@@ -1615,8 +1615,9 @@ pub fn event_widget(text: &str) -> gtk::Widget {
 /// that recording (`win.recap-recording`); where it cannot (the chat beside a call), the
 /// recording opens in the browser, as Rusty Teams does when its Recap does not list it.
 pub fn recording_widget(text: &str, message_id: &str, url: Option<&str>) -> gtk::Widget {
-    let line = gtk::Box::builder()
-        .spacing(6)
+    let line = adw::WrapBox::builder()
+        .child_spacing(6)
+        .align(0.5)
         .halign(gtk::Align::Center)
         .css_classes(["event"])
         .build();

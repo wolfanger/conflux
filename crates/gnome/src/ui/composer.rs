@@ -169,6 +169,8 @@ impl Composer {
             .valign(gtk::Align::Start)
             .margin_top(9)
             .margin_start(14)
+            .margin_end(14)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
             .can_target(false)
             .css_classes(["dimmed"])
             .build();

@@ -450,6 +450,16 @@ impl RecapDialog {
     /// Download .vtt and .docx beside the Transcript title, as in Rusty Teams.
     fn transcript_downloads(self: &Rc<Self>) {
         let downloads = gtk::Box::builder().spacing(4).build();
+        // Below each other in a narrow window, so the title stays readable.
+        let narrow = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse("max-width: 500sp").expect("valid condition"),
+        );
+        narrow.add_setter(
+            &downloads,
+            "orientation",
+            Some(&gtk::Orientation::Vertical.to_value()),
+        );
+        self.dialog.add_breakpoint(narrow);
         downloads.append(&self.download_button(
             RecapFile::Transcript(TranscriptFormat::Vtt),
             gettext("Download .vtt"),

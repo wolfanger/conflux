@@ -21,7 +21,7 @@ use super::Ctx;
 use super::call::CallUi;
 use crate::calendar::{self, Span};
 use crate::format::{self, Clock};
-use crate::i18n::{gettext, tr, trn};
+use crate::i18n::{gettext, pgettext, tr, trn};
 use crate::settings::Settings;
 
 /// Height of one hour in the grid.
@@ -232,7 +232,8 @@ impl CalendarUi {
 
         let day_names = gtk::Box::builder().homogeneous(true).hexpand(true).build();
         let names_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        names_row.append(&gtk::Box::builder().width_request(GUTTER_WIDTH).build());
+        let names_gutter = gtk::Box::builder().width_request(GUTTER_WIDTH).build();
+        names_row.append(&names_gutter);
         names_row.append(&day_names);
         let all_day = gtk::Grid::builder()
             .column_homogeneous(true)
@@ -243,18 +244,28 @@ impl CalendarUi {
         let all_day_row = gtk::Box::builder()
             .css_classes(["calendar-all-day"])
             .build();
-        all_day_row.append(
-            &gtk::Label::builder()
-                .label(calendar::all_day())
-                .width_request(GUTTER_WIDTH)
-                .css_classes(["caption", "dimmed"])
-                .build(),
-        );
+        // As narrow as its longest word.
+        let all_day_label = gtk::Label::builder()
+            // Translators: beside the all-day events, in a column as narrow as "12:00": a short
+            // word fits best. A longer text goes over several lines.
+            .label(pgettext("calendar row", "All day"))
+            .width_request(GUTTER_WIDTH)
+            .wrap(true)
+            .max_width_chars(1)
+            .justify(gtk::Justification::Center)
+            .css_classes(["caption", "dimmed"])
+            .build();
+        all_day_row.append(&all_day_label);
         all_day_row.append(&all_day);
         let gutter = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .width_request(GUTTER_WIDTH)
             .build();
+        // The days stand under their names whatever the language and the clock need here.
+        let gutters = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        gutters.add_widget(&names_gutter);
+        gutters.add_widget(&all_day_label);
+        gutters.add_widget(&gutter);
         let hour_labels: Vec<gtk::Label> = (0..24)
             .map(|_| {
                 gtk::Label::builder()

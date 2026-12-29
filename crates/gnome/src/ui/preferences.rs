@@ -24,6 +24,10 @@ fn noise_detail() -> String {
     gettext("Removes background noise from your microphone")
 }
 
+/// A value of more characters may be cut in a narrow window, down to `LONG_VALUE_MIN`.
+const LONG_VALUE: usize = 24;
+const LONG_VALUE_MIN: i32 = 12;
+
 /// Rusty Teams' Settings › Chats › Channel posts, in the order of its choices.
 const CHANNEL_POST_ORDERS: [(&str, ChannelPostOrder); 2] = [
     (
@@ -228,6 +232,7 @@ fn general_page(
                 .unwrap_or(0) as u32,
         )
         .build();
+    show_value_in_full(&post_order);
     {
         let (settings, save) = (settings.clone(), save.clone());
         post_order.connect_selected_notify(move |row| {
@@ -322,6 +327,36 @@ fn general_page(
         page.add(&account);
     }
     page
+}
+
+/// The row's own value is not cut: in a narrow window the title and subtitle wrap instead. Only a
+/// long device name still gives way. The list keeps the row's usual look with its check mark.
+fn show_value_in_full(row: &adw::ComboRow) {
+    row.set_list_factory(row.factory().as_ref());
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            item.set_child(Some(&gtk::Label::new(None)));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let text = item.item().and_downcast::<gtk::StringObject>();
+        if let (Some(label), Some(text)) = (item.child().and_downcast::<gtk::Label>(), text) {
+            let text = text.string();
+            let long = text.chars().count() > LONG_VALUE;
+            label.set_ellipsize(if long {
+                gtk::pango::EllipsizeMode::End
+            } else {
+                gtk::pango::EllipsizeMode::None
+            });
+            label.set_width_chars(if long { LONG_VALUE_MIN } else { -1 });
+            label.set_label(&text);
+        }
+    });
+    row.set_factory(Some(&factory));
 }
 
 fn notifications_group(settings: &Rc<RefCell<Settings>>, calls: bool) -> adw::PreferencesGroup {
@@ -644,6 +679,7 @@ impl RingerRow {
             options: Rc::default(),
             filling: Rc::default(),
         };
+        show_value_in_full(&this.row);
         let (calls, options, filling) = (calls.clone(), this.options.clone(), this.filling.clone());
         this.row.connect_selected_notify(move |row| {
             if filling.get() {

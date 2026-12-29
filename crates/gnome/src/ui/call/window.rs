@@ -659,6 +659,7 @@ impl CallWindow {
 
         let lobby_title = gtk::Label::builder()
             .xalign(0.0)
+            .wrap(true)
             .hexpand(true)
             .css_classes(["heading"])
             .build();

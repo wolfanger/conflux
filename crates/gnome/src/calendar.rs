@@ -40,8 +40,17 @@ pub fn all_day() -> String {
     gettext("All day")
 }
 
-/// What Outlook puts before a cancelled meeting's subject.
-const CANCELED_PREFIX: &str = "Canceled: ";
+/// What Outlook puts before a cancelled meeting's subject and a colon, in the languages of
+/// po/LINGUAS: the organizer's language, not the app's.
+const CANCELED_PREFIXES: [&str; 7] = [
+    "canceled",
+    "cancelled",
+    "annullato",
+    "annulé",
+    "cancelado",
+    "cancelada",
+    "abgesagt",
+];
 const WORK_DAYS: [Weekday; 5] = [
     Weekday::Mon,
     Weekday::Tue,
@@ -571,18 +580,26 @@ pub fn subject(event: &CalendarEvent) -> String {
 }
 
 /// A cancelled meeting's subject in `template` ("Canceled: {subject}" translated), unless the
-/// subject already says so: Outlook's English prefix, or the template's own words around it.
+/// subject already says so: Outlook's prefix, or the template's own words around it.
 fn canceled_subject(template: &str, subject: String) -> String {
     let (before, after) = template.split_once("{subject}").unwrap_or((template, ""));
     let marked = (!before.is_empty() || !after.is_empty())
         && subject.starts_with(before)
         && subject.ends_with(after)
         && subject.len() >= before.len() + after.len();
-    if marked || subject.starts_with(CANCELED_PREFIX) {
+    if marked || has_canceled_prefix(&subject) {
         subject
     } else {
         crate::i18n::fill(template, &[("subject", &subject)])
     }
+}
+
+/// Outlook's "Canceled:", in any of its languages and any case. French has a space before the
+/// colon, of whatever kind.
+fn has_canceled_prefix(subject: &str) -> bool {
+    subject
+        .split_once(':')
+        .is_some_and(|(word, _)| CANCELED_PREFIXES.contains(&word.trim().to_lowercase().as_str()))
 }
 
 /// "10:00 – 10:30", or "All day".
@@ -937,6 +954,40 @@ impl Reminders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_subject_is_known_in_every_language() {
+        for subject in [
+            "Canceled: Sync",
+            "Cancelled: Sync",
+            "Annullato: Sync",
+            "Annulé: Sync",
+            "Annulé : Sync",
+            "Annulé\u{a0}: Sync",
+            "Annulé\u{202f}: Sync",
+            "ANNULÉ : Sync",
+            "Cancelado: Sync",
+            "cancelada: Sync",
+            "Abgesagt: Sync",
+            "Abgesagt:Sync",
+        ] {
+            for template in ["Canceled: {subject}", "Annulé\u{a0}: {subject}"] {
+                assert_eq!(canceled_subject(template, subject.into()), subject);
+            }
+        }
+        for subject in [
+            "Canceled",
+            "Canceled flights: what now",
+            "Sync: canceled: no",
+            "Re: Sync",
+            ": Sync",
+        ] {
+            assert_eq!(
+                canceled_subject("Canceled: {subject}", subject.into()),
+                format!("Canceled: {subject}")
+            );
+        }
+    }
 
     #[test]
     fn a_cancelled_subject_is_marked_once() {

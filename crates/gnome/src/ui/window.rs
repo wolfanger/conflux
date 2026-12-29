@@ -179,6 +179,7 @@ impl Window {
         // bar button like its neighbours, so the title keeps its room in a narrow window.
         let join_button = gtk::Button::builder()
             .label(gettext("Join"))
+            .can_shrink(true)
             .action_name("win.join-meeting")
             .valign(gtk::Align::Center)
             .css_classes(["suggested-action", "join-button"])
@@ -1980,6 +1981,7 @@ fn show_join(button: &gtk::Button, visible: bool, running: bool) {
             &adw::ButtonContent::builder()
                 .icon_name("call-start-symbolic")
                 .label(gettext("Join"))
+                .can_shrink(true)
                 .build(),
         ));
         button.add_css_class("running");

@@ -23,7 +23,7 @@ pub fn show(
 ) {
     let dialog = adw::Dialog::builder()
         .title(gettext("Transfer Call"))
-        .content_width(420)
+        .content_width(540)
         .content_height(480)
         .build();
     let chosen = Rc::new(chosen);
@@ -48,12 +48,13 @@ pub fn show(
         .map(|candidate| candidate.person.name.to_lowercase())
         .collect();
     for candidate in candidates {
-        let row = adw::ActionRow::builder()
-            .title(&candidate.person.name)
-            .title_lines(1)
-            .use_markup(false)
+        let name = gtk::Label::builder()
+            .label(&candidate.person.name)
+            .xalign(0.0)
+            .hexpand(true)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
             .build();
-        row.add_prefix(&context.avatar(candidate.person.user_id(), &candidate.person.name, 32));
         let consult = gtk::Button::builder()
             .label(gettext("Consult First"))
             .valign(gtk::Align::Center)
@@ -64,8 +65,37 @@ pub fn show(
             .valign(gtk::Align::Center)
             .css_classes(["suggested-action"])
             .build();
-        row.add_suffix(&consult);
-        row.add_suffix(&now);
+        let actions = adw::WrapBox::builder()
+            .child_spacing(6)
+            .line_spacing(6)
+            .align(1.0)
+            .build();
+        actions.append(&consult);
+        actions.append(&now);
+        // Who gets the call shows in full: the actions go below a name that leaves them no room.
+        let name_and_actions = adw::WrapBox::builder()
+            .child_spacing(6)
+            .line_spacing(6)
+            .align(1.0)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        name_and_actions.append(&name);
+        name_and_actions.append(&actions);
+        let content = gtk::Box::builder()
+            .spacing(12)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(9)
+            .margin_bottom(9)
+            .build();
+        content.append(&context.avatar(candidate.person.user_id(), &candidate.person.name, 32));
+        content.append(&name_and_actions);
+        let row = gtk::ListBoxRow::builder()
+            .activatable(false)
+            .child(&content)
+            .build();
+        row.update_property(&[gtk::accessible::Property::Label(&candidate.person.name)]);
         for (button, consult_first) in [(&consult, true), (&now, false)] {
             let (chosen, dialog, candidate) = (chosen.clone(), dialog.clone(), candidate.clone());
             button.connect_clicked(move |_| {

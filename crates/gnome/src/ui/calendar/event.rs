@@ -94,7 +94,12 @@ fn fill(
                 .build(),
         );
     }
-    let actions = gtk::Box::builder().spacing(6).margin_top(6).build();
+    // Below each other where they do not fit in one line.
+    let actions = adw::WrapBox::builder()
+        .child_spacing(6)
+        .line_spacing(6)
+        .margin_top(6)
+        .build();
     if let Some(url) = calendar::join_url(event) {
         let join = gtk::Button::builder()
             .label(gettext("Join"))
@@ -296,7 +301,10 @@ fn fill(
     let choices = calendar::forward_choices(event);
     if !choices.is_empty() {
         let group = adw::PreferencesGroup::new();
-        let buttons = gtk::Box::builder().spacing(12).build();
+        let buttons = adw::WrapBox::builder()
+            .child_spacing(12)
+            .line_spacing(6)
+            .build();
         for (label, series) in choices {
             let button = gtk::Button::builder()
                 .label(label)

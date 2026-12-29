@@ -131,9 +131,12 @@ impl HealthState {
 
 pub fn level_text(level: NetworkLevel) -> String {
     match level {
-        NetworkLevel::Good => gettext("Good"),
-        NetworkLevel::Poor => gettext("Poor"),
-        NetworkLevel::Bad => gettext("Bad"),
+        // Translators: also in "Call health: {level}".
+        NetworkLevel::Good => pgettext("call health", "Good"),
+        // Translators: also in "Call health: {level}".
+        NetworkLevel::Poor => pgettext("call health", "Poor"),
+        // Translators: also in "Call health: {level}".
+        NetworkLevel::Bad => pgettext("call health", "Bad"),
     }
 }
 
