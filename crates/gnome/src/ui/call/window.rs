@@ -213,6 +213,8 @@ struct MoreMenu {
     room: bool,
     /// Breakout Rooms, for the organizer.
     breakout_rooms: bool,
+    /// Join, for the room Teams wanted to move you to during a hold.
+    missed_room: Option<String>,
     /// Merge Calls shows; true while Teams merges them.
     merge: Option<bool>,
 }
@@ -392,6 +394,8 @@ pub struct CallWindow {
     rooms: Rc<Rooms>,
     /// The room Teams wanted to move you to while this call could not go there.
     missed_move: RefCell<Option<calling::BreakoutMove>>,
+    /// The notice that offers it.
+    missed_toast: RefCell<Option<adw::Toast>>,
     meter: LevelMeter,
     actions: gio::SimpleActionGroup,
     end_page: adw::StatusPage,
@@ -1076,6 +1080,7 @@ impl CallWindow {
             held: RefCell::default(),
             rooms: Rooms::new(weak.clone()),
             missed_move: RefCell::default(),
+            missed_toast: RefCell::default(),
             meter,
             actions: gio::SimpleActionGroup::new(),
             end_page,
@@ -1385,29 +1390,48 @@ impl CallWindow {
         {
             return;
         }
-        let Some(moved) = self.missed_move.borrow_mut().take() else {
+        let Some(name) = self.missed_room() else {
             return;
         };
+        if self.missed_toast.borrow().is_some() {
+            return;
+        }
+        // It goes by itself, or later notices would wait for it. More keeps Join.
         let toast = adw::Toast::builder()
-            .title(tr!("{name} is open", name = moved.room_name))
+            .title(tr!("{name} is open", name = name))
             .use_markup(false)
             .button_label(gettext("Join"))
-            .timeout(0)
+            .action_name("call.join-room")
             .build();
-        let weak = Rc::downgrade(self);
-        toast.connect_button_clicked(move |_| {
-            let Some(this) = weak.upgrade() else {
-                return;
-            };
-            if this
-                .calls
-                .upgrade()
-                .is_some_and(|calls| calls.may_move(&this))
-            {
-                this.begin_move(moved.clone());
-            }
-        });
+        self.missed_toast.replace(Some(toast.clone()));
         self.toasts.add_toast(toast);
+    }
+
+    fn missed_room(&self) -> Option<String> {
+        let missed = self.missed_move.borrow();
+        missed.as_ref().map(|moved| moved.room_name.clone())
+    }
+
+    /// Teams names another room, or none: an older offer goes.
+    fn miss_move(&self, moved: Option<calling::BreakoutMove>) {
+        self.missed_move.replace(moved);
+        let toast = self.missed_toast.borrow_mut().take();
+        if let Some(toast) = toast {
+            toast.dismiss();
+        }
+        self.refresh_more();
+    }
+
+    /// Join in the notice or in More. While the call cannot go there, the offer stays.
+    fn join_missed_room(self: &Rc<Self>) {
+        let may = self
+            .calls
+            .upgrade()
+            .is_some_and(|calls| calls.may_move(self));
+        let moved = self.missed_move.borrow().clone();
+        if let Some(moved) = moved.filter(|_| may) {
+            self.begin_move(moved);
+        }
     }
 
     /// Demo only, as Teams would tell it.
@@ -1897,6 +1921,14 @@ impl CallWindow {
             });
             self.actions.add_action(&action);
         }
+        let join_room = gio::SimpleAction::new("join-room", None);
+        let weak = Rc::downgrade(self);
+        join_room.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.join_missed_room();
+            }
+        });
+        self.actions.add_action(&join_room);
         let breakout_rooms = gio::SimpleAction::new("breakout-rooms", None);
         let weak = Rc::downgrade(self);
         breakout_rooms.connect_activate(move |_, _| {
@@ -2177,7 +2209,7 @@ impl CallWindow {
                 } else {
                     // Back to the main meeting is in the More menu.
                     let room = Some(moved).filter(|moved| !moved.returning);
-                    self.missed_move.replace(room);
+                    self.miss_move(room);
                 }
             }
             Changed::Room => self.refresh_more(),
@@ -3067,6 +3099,7 @@ impl CallWindow {
                 .as_ref()
                 .is_some_and(|main| main.meeting.is_some()),
             breakout_rooms: model.can_manage_rooms(),
+            missed_room: self.missed_room(),
             merge: self
                 .held
                 .borrow()
@@ -3107,6 +3140,12 @@ impl CallWindow {
                 section.append(Some(gettext("Transfer…").as_str()), Some("call.transfer"));
             }
             CallKind::Meeting => {
+                if let Some(name) = &shown.missed_room {
+                    section.append(
+                        Some(&tr!("Join {name}", name = name)),
+                        Some("call.join-room"),
+                    );
+                }
                 if shown.breakout_rooms {
                     section.append(
                         Some(&gettext("Breakout Rooms")),

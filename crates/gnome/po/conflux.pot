@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-31 11:10+0100\n"
+"POT-Creation-Date: 2026-12-31 11:11+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -185,8 +185,8 @@ msgstr ""
 #: src/application.rs:929 src/ui/calendar/forward.rs:45
 #: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
 #: src/ui/call/join.rs:632 src/ui/call/rooms.rs:798 src/ui/call/rooms.rs:816
-#: src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155 src/ui/call/window.rs:2610
-#: src/ui/call/window.rs:3208 src/ui/composer.rs:360 src/ui/composer.rs:1163
+#: src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155 src/ui/call/window.rs:2642
+#: src/ui/call/window.rs:3247 src/ui/composer.rs:360 src/ui/composer.rs:1163
 #: src/ui/conversation.rs:182 src/ui/forward.rs:423 src/ui/library.rs:593
 #: src/ui/library.rs:655 src/ui/library.rs:856 src/ui/out_of_office.rs:234
 #: src/ui/recap.rs:557 src/ui/scheduled.rs:63 src/ui/status.rs:459
@@ -463,7 +463,7 @@ msgstr ""
 #: src/backend/mod.rs:850 src/system_lines.rs:76 src/system_lines.rs:123
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:44
 #: src/ui/call/model.rs:765 src/ui/call/model.rs:1017 src/ui/call/rooms.rs:670
-#: src/ui/call/window.rs:3597
+#: src/ui/call/window.rs:3636
 msgid "Someone"
 msgstr ""
 
@@ -1108,7 +1108,7 @@ msgstr ""
 msgid "Delete This Recording for Everyone?"
 msgstr ""
 
-#: src/recap.rs:76 src/ui/call/window.rs:918
+#: src/recap.rs:76 src/ui/call/window.rs:922
 msgid "Search transcript"
 msgstr ""
 
@@ -1695,7 +1695,7 @@ msgstr ""
 
 #: src/ui/calendar/event.rs:105 src/ui/calendar/mod.rs:1092
 #: src/ui/calendar/mod.rs:1179 src/ui/call/join.rs:398
-#: src/ui/call/window.rs:1394 src/ui/window.rs:184 src/ui/window.rs:2056
+#: src/ui/call/window.rs:1403 src/ui/window.rs:184 src/ui/window.rs:2056
 #: src/ui/window.rs:2062
 msgid "Join"
 msgstr ""
@@ -1717,7 +1717,7 @@ msgid "RSVP"
 msgstr ""
 
 #: src/ui/calendar/event.rs:170 src/ui/call/ring.rs:26
-#: src/ui/call/window.rs:3494
+#: src/ui/call/window.rs:3533
 msgid "Accept"
 msgstr ""
 
@@ -1815,7 +1815,7 @@ msgid "Forward To"
 msgstr ""
 
 #: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:365
-#: src/ui/call/window.rs:2611
+#: src/ui/call/window.rs:2643
 msgid "Remove"
 msgstr ""
 
@@ -1924,7 +1924,7 @@ msgid "Send"
 msgstr ""
 
 #: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:549
-#: src/ui/call/window.rs:3781 src/ui/preferences.rs:392
+#: src/ui/call/window.rs:3820 src/ui/preferences.rs:392
 msgid "Background"
 msgstr ""
 
@@ -2119,17 +2119,17 @@ msgstr ""
 msgid "Passcode (if the invitation has one)"
 msgstr ""
 
-#: src/ui/call/join.rs:565 src/ui/call/window.rs:739 src/ui/call/window.rs:3767
+#: src/ui/call/join.rs:565 src/ui/call/window.rs:743 src/ui/call/window.rs:3806
 #: src/ui/preferences.rs:611
 msgid "Camera"
 msgstr ""
 
-#: src/ui/call/join.rs:574 src/ui/call/window.rs:770 src/ui/call/window.rs:3736
+#: src/ui/call/join.rs:574 src/ui/call/window.rs:774 src/ui/call/window.rs:3775
 #: src/ui/preferences.rs:530
 msgid "Microphone"
 msgstr ""
 
-#: src/ui/call/join.rs:580 src/ui/call/window.rs:776 src/ui/call/window.rs:3750
+#: src/ui/call/join.rs:580 src/ui/call/window.rs:780 src/ui/call/window.rs:3789
 #: src/ui/preferences.rs:526
 msgid "Speaker"
 msgstr ""
@@ -2146,11 +2146,11 @@ msgstr ""
 msgid "Turn Camera On"
 msgstr ""
 
-#: src/ui/call/join.rs:713 src/ui/call/window.rs:2891
+#: src/ui/call/join.rs:713 src/ui/call/window.rs:2923
 msgid "Mute"
 msgstr ""
 
-#: src/ui/call/join.rs:715 src/ui/call/window.rs:1340
+#: src/ui/call/join.rs:715 src/ui/call/window.rs:1345
 msgid "Unmute"
 msgstr ""
 
@@ -2236,7 +2236,7 @@ msgstr ""
 msgid "Calling…"
 msgstr ""
 
-#: src/ui/call/model.rs:25 src/ui/call/window.rs:1226
+#: src/ui/call/model.rs:25 src/ui/call/window.rs:1231
 msgid "Joining…"
 msgstr ""
 
@@ -2578,7 +2578,7 @@ msgstr ""
 msgid "Transcribing"
 msgstr ""
 
-#: src/ui/call/model.rs:1123 src/ui/call/window.rs:3552
+#: src/ui/call/model.rs:1123 src/ui/call/window.rs:3591
 #, rust-format
 msgid "{name} is on hold"
 msgstr ""
@@ -2778,11 +2778,11 @@ msgstr ""
 msgid "Remove Rooms…"
 msgstr ""
 
-#: src/ui/call/rooms.rs:334 src/ui/call/window.rs:761
+#: src/ui/call/rooms.rs:334 src/ui/call/window.rs:765
 msgid "More"
 msgstr ""
 
-#: src/ui/call/rooms.rs:365 src/ui/call/rooms.rs:371 src/ui/call/window.rs:3112
+#: src/ui/call/rooms.rs:365 src/ui/call/rooms.rs:371 src/ui/call/window.rs:3151
 msgid "Breakout Rooms"
 msgstr ""
 
@@ -2945,8 +2945,8 @@ msgstr ""
 msgid "Meeting Timer"
 msgstr ""
 
-#: src/ui/call/timer.rs:120 src/ui/call/window.rs:653 src/ui/call/window.rs:696
-#: src/ui/call/window.rs:3100
+#: src/ui/call/timer.rs:120 src/ui/call/window.rs:657 src/ui/call/window.rs:700
+#: src/ui/call/window.rs:3133
 msgid "Resume"
 msgstr ""
 
@@ -3010,262 +3010,267 @@ msgstr ""
 msgid "Microphone level"
 msgstr ""
 
-#: src/ui/call/window.rs:511 src/ui/files.rs:55 src/ui/files.rs:441
+#: src/ui/call/window.rs:515 src/ui/files.rs:55 src/ui/files.rs:441
 #: src/ui/library.rs:219 src/ui/library.rs:906
 msgid "Open in Browser"
 msgstr ""
 
-#: src/ui/call/window.rs:542
+#: src/ui/call/window.rs:546
 msgid "Mute Everyone"
 msgstr ""
 
-#: src/ui/call/window.rs:559
+#: src/ui/call/window.rs:563
 msgid "Your video"
 msgstr ""
 
-#: src/ui/call/window.rs:566
+#: src/ui/call/window.rs:570
 msgid "Waiting for Others to Join"
 msgstr ""
 
-#: src/ui/call/window.rs:568
+#: src/ui/call/window.rs:572
 msgid "Nobody is rung. The others see the call in the chat and can join it."
 msgstr ""
 
-#: src/ui/call/window.rs:648
+#: src/ui/call/window.rs:652
 msgid "Stop Sharing"
 msgstr ""
 
-#: src/ui/call/window.rs:682
+#: src/ui/call/window.rs:686
 msgid "Transfer"
 msgstr ""
 
-#: src/ui/call/window.rs:700 src/ui/call/window.rs:785
+#: src/ui/call/window.rs:704 src/ui/call/window.rs:789
 msgid "Leave"
 msgstr ""
 
-#: src/ui/call/window.rs:713
+#: src/ui/call/window.rs:717
 msgid "Admit All"
 msgstr ""
 
-#: src/ui/call/window.rs:746
+#: src/ui/call/window.rs:750
 msgid "Share (Ctrl+Shift+E)"
 msgstr ""
 
-#: src/ui/call/window.rs:752
+#: src/ui/call/window.rs:756
 msgid "Stop Sharing (Ctrl+Shift+E)"
 msgstr ""
 
-#: src/ui/call/window.rs:789
+#: src/ui/call/window.rs:793
 msgid "Leave (Ctrl+Shift+H)"
 msgstr ""
 
-#: src/ui/call/window.rs:813 src/ui/call/window.rs:2519
+#: src/ui/call/window.rs:817 src/ui/call/window.rs:2551
 msgid "Raise Your Hand (Ctrl+Shift+K)"
 msgstr ""
 
-#: src/ui/call/window.rs:822 src/ui/call/window.rs:2518
+#: src/ui/call/window.rs:826 src/ui/call/window.rs:2550
 msgid "Raise Your Hand"
 msgstr ""
 
-#: src/ui/call/window.rs:840 src/ui/rows.rs:818
+#: src/ui/call/window.rs:844 src/ui/rows.rs:818
 msgid "React"
 msgstr ""
 
-#: src/ui/call/window.rs:847 src/ui/call/window.rs:902 src/ui/sidebar.rs:62
+#: src/ui/call/window.rs:851 src/ui/call/window.rs:906 src/ui/sidebar.rs:62
 #: src/ui/sidebar.rs:188 src/ui/sidebar.rs:421 src/ui/window.rs:268
 msgid "Chat"
 msgstr ""
 
-#: src/ui/call/window.rs:880
+#: src/ui/call/window.rs:884
 msgid "Dismiss"
 msgstr ""
 
-#: src/ui/call/window.rs:912 src/ui/recap.rs:84
+#: src/ui/call/window.rs:916 src/ui/recap.rs:84
 msgid "Transcript"
 msgstr ""
 
-#: src/ui/call/window.rs:947
+#: src/ui/call/window.rs:951
 msgid "Jump to Latest"
 msgstr ""
 
-#: src/ui/call/window.rs:987
+#: src/ui/call/window.rs:991
 msgid "Back"
 msgstr ""
 
-#: src/ui/call/window.rs:1392
+#: src/ui/call/window.rs:1401
 #, rust-format
 msgid "{name} is open"
 msgstr ""
 
-#: src/ui/call/window.rs:2304 src/ui/window.rs:806
+#: src/ui/call/window.rs:2336 src/ui/window.rs:806
 #, rust-format
 msgid "Message not sent: {error}"
 msgstr ""
 
-#: src/ui/call/window.rs:2456
+#: src/ui/call/window.rs:2488
 #, rust-format
 msgid "{name} is waiting in the lobby"
 msgstr ""
 
-#: src/ui/call/window.rs:2475
+#: src/ui/call/window.rs:2507
 msgid "Deny"
 msgstr ""
 
-#: src/ui/call/window.rs:2481
+#: src/ui/call/window.rs:2513
 msgid "Admit"
 msgstr ""
 
-#: src/ui/call/window.rs:2492
+#: src/ui/call/window.rs:2524
 #, rust-format
 msgid "Waiting in the lobby ({count})"
 msgstr ""
 
-#: src/ui/call/window.rs:2513
+#: src/ui/call/window.rs:2545
 msgid "Lower Your Hand"
 msgstr ""
 
-#: src/ui/call/window.rs:2514
+#: src/ui/call/window.rs:2546
 msgid "Lower Your Hand (Ctrl+Shift+K)"
 msgstr ""
 
-#: src/ui/call/window.rs:2605
+#: src/ui/call/window.rs:2637
 #, rust-format
 msgid "Remove {name} From the Meeting?"
 msgstr ""
 
-#: src/ui/call/window.rs:2607
+#: src/ui/call/window.rs:2639
 msgid "They leave the call and can only come back if they join again."
 msgstr ""
 
-#: src/ui/call/window.rs:2811
+#: src/ui/call/window.rs:2843
 msgctxt "microphone"
 msgid "Muted"
 msgstr ""
 
-#: src/ui/call/window.rs:2816
+#: src/ui/call/window.rs:2848
 msgid "Sharing"
 msgstr ""
 
-#: src/ui/call/window.rs:2841
+#: src/ui/call/window.rs:2873
 msgid "Options"
 msgstr ""
 
-#: src/ui/call/window.rs:2896
+#: src/ui/call/window.rs:2928
 msgid "Remove From Meeting…"
 msgstr ""
 
-#: src/ui/call/window.rs:2990
+#: src/ui/call/window.rs:3022
 msgid "Turn Camera Off (Ctrl+Shift+O)"
 msgstr ""
 
-#: src/ui/call/window.rs:2995
+#: src/ui/call/window.rs:3027
 msgid "Turn Camera On (Ctrl+Shift+O)"
 msgstr ""
 
-#: src/ui/call/window.rs:3102
+#: src/ui/call/window.rs:3135
 msgid "Hold"
 msgstr ""
 
-#: src/ui/call/window.rs:3107
+#: src/ui/call/window.rs:3140
 msgid "Transfer…"
 msgstr ""
 
-#: src/ui/call/window.rs:3118
+#: src/ui/call/window.rs:3145
+#, rust-format
+msgid "Join {name}"
+msgstr ""
+
+#: src/ui/call/window.rs:3157
 msgid "Return to Main Meeting"
 msgstr ""
 
-#: src/ui/call/window.rs:3138
+#: src/ui/call/window.rs:3177
 msgid "Spoken Language"
 msgstr ""
 
-#: src/ui/call/window.rs:3140
+#: src/ui/call/window.rs:3179
 msgid "Show Transcript"
 msgstr ""
 
-#: src/ui/call/window.rs:3145
+#: src/ui/call/window.rs:3184
 msgid "Whiteboard"
 msgstr ""
 
-#: src/ui/call/window.rs:3148
+#: src/ui/call/window.rs:3187
 msgid "Timer…"
 msgstr ""
 
-#: src/ui/call/window.rs:3156
+#: src/ui/call/window.rs:3195
 msgid "Merging Calls…"
 msgstr ""
 
-#: src/ui/call/window.rs:3158
+#: src/ui/call/window.rs:3197
 msgid "Merge Calls"
 msgstr ""
 
-#: src/ui/call/window.rs:3209
+#: src/ui/call/window.rs:3248
 msgid "Stop"
 msgstr ""
 
-#: src/ui/call/window.rs:3489
+#: src/ui/call/window.rs:3528
 msgid "This Meeting Is Being Recorded"
 msgstr ""
 
-#: src/ui/call/window.rs:3491
+#: src/ui/call/window.rs:3530
 msgid "Your microphone and camera stay off until you accept."
 msgstr ""
 
-#: src/ui/call/window.rs:3558
+#: src/ui/call/window.rs:3597
 #, rust-format
 msgid "Resume {name}"
 msgstr ""
 
-#: src/ui/call/window.rs:3582
+#: src/ui/call/window.rs:3621
 #, rust-format
 msgid "You are sharing: {source}"
 msgstr ""
 
-#: src/ui/call/window.rs:3599
+#: src/ui/call/window.rs:3638
 #, rust-format
 msgid "{name} is sharing"
 msgstr ""
 
-#: src/ui/call/window.rs:3640
+#: src/ui/call/window.rs:3679
 msgid "Mute (Ctrl+Shift+M)"
 msgstr ""
 
-#: src/ui/call/window.rs:3647
+#: src/ui/call/window.rs:3686
 msgid "Unmute (Ctrl+Shift+M)"
 msgstr ""
 
-#: src/ui/call/window.rs:3724 src/ui/preferences.rs:557
+#: src/ui/call/window.rs:3763 src/ui/preferences.rs:557
 msgid "Noise Suppression"
 msgstr ""
 
-#: src/ui/call/window.rs:3728 src/ui/preferences.rs:562
+#: src/ui/call/window.rs:3767 src/ui/preferences.rs:562
 msgid "Automatically Adjust Mic Sensitivity"
 msgstr ""
 
-#: src/ui/call/window.rs:3732 src/ui/preferences.rs:566
+#: src/ui/call/window.rs:3771 src/ui/preferences.rs:566
 msgid "Music Mode"
 msgstr ""
 
-#: src/ui/call/window.rs:3773
+#: src/ui/call/window.rs:3812
 msgid "Effects"
 msgstr ""
 
-#: src/ui/call/window.rs:3778
+#: src/ui/call/window.rs:3817
 msgid "Choose Background…"
 msgstr ""
 
-#: src/ui/call/window.rs:3788
+#: src/ui/call/window.rs:3827
 msgid "Share Entire Screen"
 msgstr ""
 
-#: src/ui/call/window.rs:3792
+#: src/ui/call/window.rs:3831
 msgid "Share a Window…"
 msgstr ""
 
-#: src/ui/call/window.rs:3798
+#: src/ui/call/window.rs:3837
 msgid "No windows found"
 msgstr ""
 
-#: src/ui/call/window.rs:3813
+#: src/ui/call/window.rs:3852
 msgid "Share content"
 msgstr ""
 
