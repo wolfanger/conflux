@@ -104,7 +104,11 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
         avatar_user: if one_on_one {
             other.and_then(|member| member.user_id.clone())
         } else {
-            None
+            // A group's own picture is kept among those of people.
+            chat.picture_url
+                .as_deref()
+                .filter(|_| chat.kind.eq_ignore_ascii_case("group"))
+                .map(teams_core::chat_picture_key)
         },
         presence_user: (one_on_one && !chat.muted && !crate::calls::is_echo_chat(chat))
             .then(|| other.and_then(|member| member.user_id.clone()))
@@ -1279,6 +1283,13 @@ impl Sidebar {
         } else {
             store.chat(id).ok().flatten().map(|_| false)
         }
+    }
+
+    /// The title and the line under it of a chat as the list has them now.
+    pub fn chat_titles(&self, id: &str) -> Option<(String, String)> {
+        let items = self.chat_items.borrow();
+        let item = items.iter().find(|item| item.id == id)?;
+        Some((item.title.clone(), item.subtitle.clone()))
     }
 
     /// Shows a conversation by id (from a notification), switching between Chat and Teams.

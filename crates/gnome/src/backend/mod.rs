@@ -4,6 +4,7 @@
 
 mod browser_host;
 mod calendar;
+pub mod chats;
 pub use calendar::{
     delete_failed, load_failed as calendar_load_failed, meet_now_failed, response_failed,
 };
@@ -210,6 +211,12 @@ pub enum Command {
     MarkActivityRead(String),
     MarkAllActivityRead,
     FetchAvatars(Vec<String>),
+    /// Changes a chat: its people, name or picture, or leaves it. `reply` hears how it went.
+    ChangeChat {
+        chat_id: String,
+        change: chats::ChatChange,
+        reply: async_channel::Sender<Result<(), String>>,
+    },
     ShowSignIn,
     /// The offline banner's Try Again: connect now instead of at the end of the wait.
     TryAgain,

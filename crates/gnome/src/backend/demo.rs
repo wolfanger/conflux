@@ -641,6 +641,16 @@ async fn run(
                 }
                 let _ = saved.try_send(done);
             }
+            Command::ChangeChat {
+                chat_id,
+                change,
+                reply,
+            } => {
+                let done = super::chats::demo(&store, (ME, MY_NAME), &chat_id, change);
+                emit(&events, Event::MessagesChanged(chat_id));
+                emit(&events, Event::SidebarChanged);
+                let _ = reply.try_send(done.map_err(|error| error.to_string()));
+            }
             Command::Team { request, reply } => {
                 let redraws = request.redraws();
                 let (answer, changed) = teams.answer(&store, request);

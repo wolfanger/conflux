@@ -657,6 +657,9 @@ async fn run_command(
         Command::Team { reply, .. } => {
             let _ = reply.try_send(Err(only_chats()));
         }
+        Command::ChangeChat { reply, .. } => {
+            let _ = reply.try_send(Err(only_chats()));
+        }
         Command::FollowThread { done, .. } => {
             let _ = done.try_send(Err(only_chats()));
         }

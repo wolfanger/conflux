@@ -4,17 +4,18 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 use store::SidebarTeam;
 use teams_core::{
     ChannelPrivacy, MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH, MAX_TEAM_NAME_LENGTH,
     TeamChange, TeamPrivacy,
 };
 
-use super::{Channel, ask_then, failed, toast};
+use super::{Channel, ask, ask_then, failed};
 use crate::backend::teams::{TeamAnswer, TeamRequest};
 use crate::i18n::{gettext, tr};
 use crate::ui::Ctx;
+use crate::ui::form::{Form, choice, choose_picture, confirm, entry, toast, went_wrong};
 
 const FORBIDDEN_CHARACTERS: &[char] = &[
     '~', '#', '%', '&', '*', '{', '}', '+', '/', '\\', ':', '<', '>', '?', '|', '\'', '"', ',',
@@ -55,120 +56,7 @@ pub fn team_name_problem(raw: &str) -> Option<String> {
     None
 }
 
-fn went_wrong() -> String {
-    gettext("Something went wrong. Please try again.")
-}
-
-/// Whether the form can be sent, or what is wrong with it.
-type Ready = dyn Fn() -> Result<bool, String>;
-
-/// A dialog with rows, a line for problems and one button that does it.
-struct Form {
-    dialog: adw::Dialog,
-    page: adw::PreferencesPage,
-    problem: gtk::Label,
-    action: gtk::Button,
-    busy: Cell<bool>,
-    ready: RefCell<Option<Box<Ready>>>,
-}
-
 impl Form {
-    fn new(title: &str, action: &str) -> Rc<Form> {
-        let page = adw::PreferencesPage::new();
-        let problem = gtk::Label::builder()
-            .wrap(true)
-            .xalign(0.0)
-            .margin_start(24)
-            .margin_end(24)
-            .margin_bottom(18)
-            .visible(false)
-            .css_classes(["error"])
-            .accessible_role(gtk::AccessibleRole::Alert)
-            .build();
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        page.set_vexpand(true);
-        body.append(&page);
-        body.append(&problem);
-        let action = gtk::Button::builder()
-            .label(action)
-            .css_classes(["suggested-action"])
-            .build();
-        let cancel = gtk::Button::with_label(&gettext("Cancel"));
-        let header = adw::HeaderBar::builder()
-            .show_start_title_buttons(false)
-            .show_end_title_buttons(false)
-            .build();
-        header.pack_start(&cancel);
-        header.pack_end(&action);
-        let view = adw::ToolbarView::new();
-        view.add_top_bar(&header);
-        view.set_content(Some(&body));
-        let dialog = adw::Dialog::builder()
-            .title(title)
-            .child(&view)
-            .content_width(460)
-            .default_widget(&action)
-            .build();
-        let closing = dialog.downgrade();
-        cancel.connect_clicked(move |_| {
-            if let Some(dialog) = closing.upgrade() {
-                dialog.close();
-            }
-        });
-        Rc::new(Form {
-            dialog,
-            page,
-            problem,
-            action,
-            busy: Cell::new(false),
-            ready: RefCell::default(),
-        })
-    }
-
-    fn group(&self, title: &str) -> adw::PreferencesGroup {
-        let group = adw::PreferencesGroup::builder().title(title).build();
-        self.page.add(&group);
-        group
-    }
-
-    fn say(&self, problem: Option<&str>) {
-        self.problem.set_label(problem.unwrap_or_default());
-        self.problem.set_visible(problem.is_some());
-    }
-
-    /// `ready`: whether it can be done now, or what is wrong with what was typed.
-    fn set_ready(self: &Rc<Self>, ready: impl Fn() -> Result<bool, String> + 'static) {
-        self.ready.replace(Some(Box::new(ready)));
-        self.check();
-    }
-
-    fn check(&self) {
-        let ready = match self.ready.borrow().as_ref() {
-            Some(ready) => ready(),
-            None => Ok(true),
-        };
-        self.say(ready.as_ref().err().map(String::as_str));
-        let on = !self.busy.get() && ready.unwrap_or(false);
-        self.action.set_sensitive(on);
-    }
-
-    fn checks(self: &Rc<Self>, row: &impl IsA<gtk::Editable>) {
-        let form = Rc::downgrade(self);
-        row.connect_changed(move |_| {
-            if let Some(form) = form.upgrade() {
-                form.check();
-            }
-        });
-    }
-
-    /// The dialog keeps the form while it is open; its button knows it only weakly.
-    fn keep(self: &Rc<Self>) {
-        let kept = RefCell::new(Some(self.clone()));
-        self.dialog.connect_closed(move |_| {
-            kept.take();
-        });
-    }
-
     /// Sends what `request` makes of the form; `done` closes it, or says what is wrong.
     fn connect(
         self: &Rc<Self>,
@@ -176,39 +64,12 @@ impl Form {
         request: impl Fn() -> Option<TeamRequest> + 'static,
         done: impl Fn(Result<TeamAnswer, String>) -> Result<(), String> + 'static,
     ) {
-        let (weak, context, done) = (Rc::downgrade(self), context.clone(), Rc::new(done));
-        self.action.connect_clicked(move |_| {
-            let Some(form) = weak.upgrade() else {
-                return;
-            };
-            let Some(request) = request() else {
-                form.dialog.close();
-                return;
-            };
-            form.busy.set(true);
-            form.check();
-            let (form, done) = (form.clone(), done.clone());
-            ask_then(&context, request, move |answer| {
-                form.busy.set(false);
-                form.check();
-                match done(answer) {
-                    Ok(()) => {
-                        form.dialog.close();
-                    }
-                    Err(problem) => form.say(Some(&problem)),
-                }
-            });
+        let (context, done) = (context.clone(), Rc::new(done));
+        self.submit(move || {
+            let (request, context, done) = (request()?, context.clone(), done.clone());
+            Some(async move { done(ask(&context, request).await) })
         });
-        self.keep();
     }
-}
-
-fn entry(title: &str, text: &str) -> adw::EntryRow {
-    adw::EntryRow::builder()
-        .title(title)
-        .text(text)
-        .activates_default(true)
-        .build()
 }
 
 fn changed(row: &adw::EntryRow, before: &str) -> Option<String> {
@@ -218,31 +79,6 @@ fn changed(row: &adw::EntryRow, before: &str) -> Option<String> {
 
 fn too_long(description: &adw::EntryRow) -> bool {
     description.text().chars().count() > MAX_CHANNEL_DESCRIPTION_LENGTH
-}
-
-/// Rows of which one is chosen.
-fn choice(
-    group: &adw::PreferencesGroup,
-    options: &[(String, String)],
-    selected: usize,
-) -> Vec<gtk::CheckButton> {
-    let mut checks: Vec<gtk::CheckButton> = Vec::new();
-    for (index, (title, subtitle)) in options.iter().enumerate() {
-        let check = gtk::CheckButton::builder()
-            .valign(gtk::Align::Center)
-            .active(index == selected)
-            .build();
-        check.set_group(checks.first());
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(title))
-            .subtitle(glib::markup_escape_text(subtitle))
-            .activatable_widget(&check)
-            .build();
-        row.add_prefix(&check);
-        group.add(&row);
-        checks.push(check);
-    }
-    checks
 }
 
 fn privacy_choice(form: &Form, title: &str, privacy: Option<TeamPrivacy>) -> gtk::CheckButton {
@@ -400,59 +236,16 @@ pub fn edit_team(context: &Ctx, near: &gtk::Widget, team: &SidebarTeam) {
 }
 
 pub fn change_picture(context: &Ctx, near: &gtk::Widget, team_id: &str) {
-    let filter = gtk::FileFilter::new();
-    filter.set_name(Some(&gettext("Pictures")));
-    for kind in ["image/png", "image/jpeg", "image/webp", "image/gif"] {
-        filter.add_mime_type(kind);
-    }
-    let filters = gio::ListStore::new::<gtk::FileFilter>();
-    filters.append(&filter);
-    let chooser = gtk::FileDialog::builder()
-        .title(gettext("Change Picture"))
-        .filters(&filters)
-        .build();
-    let window = near.root().and_downcast::<gtk::Window>();
-    let (context, near, team_id) = (context.clone(), near.clone(), team_id.to_owned());
-    glib::spawn_future_local(async move {
-        let Ok(file) = chooser.open_future(window.as_ref()).await else {
-            return;
+    let (context, team_id) = (context.clone(), team_id.to_owned());
+    choose_picture(near, move |near, picture| {
+        let request = TeamRequest::Picture {
+            team_id: team_id.clone(),
+            picture,
         };
-        let image = match file.load_bytes_future().await {
-            Ok((bytes, _)) => bytes.to_vec(),
-            Err(error) => {
-                log::warn!("picture not read: {error}");
-                toast(&near, &gettext("The picture could not be opened."));
-                return;
-            }
-        };
-        let answer = super::ask(&context, TeamRequest::Picture { team_id, image }).await;
-        if answer.is_err() {
-            failed("team picture not changed", &answer);
-            toast(&near, &went_wrong());
-        }
+        send(&context, near, request, |answer| {
+            answer.is_err().then(went_wrong)
+        });
     });
-}
-
-/// A question with one button that goes on.
-fn confirm(
-    near: &gtk::Widget,
-    title: &str,
-    text: &str,
-    action: &str,
-    extra: Option<&gtk::CheckButton>,
-    then: impl Fn() + 'static,
-) -> adw::AlertDialog {
-    let alert = adw::AlertDialog::new(Some(title), Some(text));
-    alert.add_responses(&[("cancel", &gettext("Cancel")), ("go", action)]);
-    alert.set_response_appearance("go", adw::ResponseAppearance::Destructive);
-    alert.set_default_response(Some("cancel"));
-    alert.set_close_response("cancel");
-    if let Some(extra) = extra {
-        alert.set_extra_child(Some(extra));
-    }
-    alert.connect_response(Some("go"), move |_, _| then());
-    alert.present(Some(near));
-    alert
 }
 
 /// Sends it; `text` says how it went, if there is something to say.

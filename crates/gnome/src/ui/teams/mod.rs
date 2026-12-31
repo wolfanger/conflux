@@ -363,21 +363,6 @@ fn ask_then(
     glib::spawn_future_local(async move { then(ask(&context, request).await) });
 }
 
-/// A short notice over the window of this widget.
-fn toast(near: &gtk::Widget, text: &str) {
-    let overlay = near
-        .ancestor(adw::ToastOverlay::static_type())
-        .and_downcast::<adw::ToastOverlay>();
-    match overlay {
-        Some(overlay) => overlay.add_toast(
-            adw::Toast::builder()
-                .title(glib::markup_escape_text(text))
-                .build(),
-        ),
-        None => log::warn!("no place for the notice: {text}"),
-    }
-}
-
 /// Something failed for a reason only the log needs.
 fn failed(what: &str, answer: &Result<TeamAnswer, String>) {
     log::warn!("{what}: {answer:?}");
