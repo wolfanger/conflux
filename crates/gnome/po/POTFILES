@@ -46,10 +46,12 @@ src/ui/call/share_view.rs
 src/ui/call/timer.rs
 src/ui/call/transfer.rs
 src/ui/call/window.rs
+src/ui/chat_people.rs
 src/ui/composer.rs
 src/ui/conversation.rs
 src/ui/files.rs
 src/ui/first_start.rs
+src/ui/form.rs
 src/ui/forward.rs
 src/ui/library.rs
 src/ui/mod.rs

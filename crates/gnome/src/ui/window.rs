@@ -9,6 +9,7 @@ use gtk::{gio, glib};
 
 use super::calendar::CalendarUi;
 use super::call::CallUi;
+use super::chat_people::{ChatPeople, Doors};
 use super::conversation::Conversation;
 use super::new_chat::NewChat;
 use super::sidebar::Sidebar;
@@ -31,6 +32,8 @@ pub struct Window {
     thread: Rc<ThreadPane>,
     split: adw::NavigationSplitView,
     title: adw::WindowTitle,
+    /// Who is in the open chat.
+    people: Rc<ChatPeople>,
     content_stack: gtk::Stack,
     root_stack: gtk::Stack,
     welcome: adw::StatusPage,
@@ -220,6 +223,9 @@ impl Window {
         content_header.pack_end(&call_button);
         content_header.pack_end(&video_button);
         content_header.pack_end(&shared_button);
+        let people = ChatPeople::new(context.clone());
+        content_header.pack_end(&people.button);
+        content_header.pack_end(&people.add);
         content_header.pack_end(&recap_button);
         content_header.pack_end(&join_button);
         content_header.pack_end(&meet_button);
@@ -358,6 +364,7 @@ impl Window {
             thread,
             split,
             title,
+            people,
             content_stack,
             root_stack,
             welcome,
@@ -479,6 +486,45 @@ impl Window {
         });
         this.add_meeting_actions();
         this.add_chat_actions();
+        let (opens, starts, nexts, left) = (
+            Rc::downgrade(&this),
+            Rc::downgrade(&this),
+            Rc::downgrade(&this),
+            Rc::downgrade(&this),
+        );
+        this.people.connect(Doors {
+            open_chat: Box::new(move |id| {
+                if let Some(window) = opens.upgrade() {
+                    window.open_id(id);
+                }
+            }),
+            new_chat: Box::new(move |people| {
+                if let Some(window) = starts.upgrade() {
+                    window.show_new_chat();
+                    window.new_chat.start_with(people);
+                }
+            }),
+            next: Box::new(move |id| nexts.upgrade()?.sidebar.chat_after(id)),
+            left: Box::new(move |id, next| {
+                let Some(window) = left.upgrade() else {
+                    return;
+                };
+                let open = window.conversation.target();
+                if open.is_none_or(|open| open.id != id) {
+                    return;
+                }
+                let shown = window.content_stack.visible_child_name();
+                window.close_gone(id);
+                // Narrow, you are back at the list. New Chat stays in front.
+                if let Some(next) = next
+                    && shown.as_deref() == Some("conversation")
+                    && !window.split.is_collapsed()
+                    && window.sidebar.shows_chats()
+                {
+                    window.open_id(next);
+                }
+            }),
+        });
         let weak = Rc::downgrade(&this);
         this.calls.set_leftover(move |id, body, files| {
             if let Some(window) = weak.upgrade() {
@@ -667,6 +713,7 @@ impl Window {
             Event::SidebarChanged => {
                 self.sidebar.refresh();
                 self.follow_channel();
+                self.follow_chat();
                 self.update_root();
             }
             Event::MessagesChanged(id) => {
@@ -1142,28 +1189,58 @@ impl Window {
                 }
             }
             Ok(None) => {
-                self.thread.channel_gone(&target.id);
-                self.conversation.leave();
-                if !shown {
-                    return;
-                }
-                self.title.set_title("");
-                self.title.set_subtitle("");
-                self.call_action.set_enabled(false);
-                self.video_action.set_enabled(false);
-                for button in [&self.meet_button, &self.join_button, &self.recap_button] {
-                    button.set_visible(false);
-                }
-                // The check of a running meeting that is on its way shows no button again.
-                self.join_check.set(self.join_check.get() + 1);
-                let shared = self.window.lookup_action("shared");
-                if let Some(shared) = shared.and_downcast::<gio::SimpleAction>() {
-                    shared.set_enabled(false);
-                }
-                self.content_stack.set_visible_child_name("empty");
-                self.split.set_show_content(false);
+                self.close_gone(&target.id);
             }
             Err(error) => log::warn!("open channel not read: {error}"),
+        }
+    }
+
+    /// The open conversation is no longer yours.
+    fn close_gone(&self, id: &str) {
+        self.thread.channel_gone(id);
+        self.conversation.leave();
+        // New Chat has the header to itself, with this conversation still behind it.
+        if self.content_stack.visible_child_name().as_deref() != Some("conversation") {
+            return;
+        }
+        self.people.show(None);
+        self.title.set_title("");
+        self.title.set_subtitle("");
+        self.call_action.set_enabled(false);
+        self.video_action.set_enabled(false);
+        for button in [&self.meet_button, &self.join_button, &self.recap_button] {
+            button.set_visible(false);
+        }
+        // The check of a running meeting that is on its way shows no button again.
+        self.join_check.set(self.join_check.get() + 1);
+        let shared = self.window.lookup_action("shared");
+        if let Some(shared) = shared.and_downcast::<gio::SimpleAction>() {
+            shared.set_enabled(false);
+        }
+        self.content_stack.set_visible_child_name("empty");
+        self.split.set_show_content(false);
+    }
+
+    /// The open chat got another name or other people.
+    fn follow_chat(&self) {
+        let Some(target) = self.conversation.target().filter(|target| !target.channel) else {
+            return;
+        };
+        let Some((title, subtitle)) = self.sidebar.chat_titles(&target.id) else {
+            return;
+        };
+        self.conversation.retitle(&title, &subtitle);
+        if self.content_stack.visible_child_name().as_deref() != Some("conversation") {
+            return;
+        }
+        self.people.show(Some(&target));
+        self.title.set_title(&title);
+        if let Some(page) = self.split.content() {
+            page.set_title(&title);
+        }
+        // A chat of two has the other one's status there.
+        if !subtitle.is_empty() {
+            self.title.set_subtitle(&subtitle);
         }
     }
 
@@ -1204,6 +1281,7 @@ impl Window {
         self.show_video_button(room);
         name_audio_call(&self.call_button, room, false);
         self.enable_shared();
+        self.people.show(Some(&target));
         self.refresh_join(&target, true);
         self.refresh_recap(&target);
         self.content_stack.set_visible_child_name("conversation");
@@ -1563,6 +1641,7 @@ impl Window {
         self.content_root.set_visible_child_name("chat");
         self.cancel_lookup();
         self.title.set_title(&gettext("New Chat"));
+        self.people.show(None);
         self.title.set_subtitle("");
         self.call_action.set_enabled(false);
         self.video_action.set_enabled(false);

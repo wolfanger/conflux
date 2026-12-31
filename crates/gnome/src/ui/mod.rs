@@ -1,11 +1,13 @@
 pub mod activity;
 pub mod calendar;
 pub mod call;
+mod chat_people;
 mod composer;
 mod conversation;
 mod device_row;
 pub mod files;
 pub mod first_start;
+pub mod form;
 mod forward;
 mod library;
 pub mod new_chat;

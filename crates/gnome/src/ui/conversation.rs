@@ -807,6 +807,14 @@ impl Conversation {
         });
     }
 
+    /// The open conversation got another name or other people.
+    pub fn retitle(&self, title: &str, subtitle: &str) {
+        if let Some(target) = self.target.borrow_mut().as_mut() {
+            target.title = title.to_owned();
+            target.subtitle = subtitle.to_owned();
+        }
+    }
+
     pub fn target(&self) -> Option<Target> {
         self.target.borrow().clone()
     }

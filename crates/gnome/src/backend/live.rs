@@ -1420,6 +1420,9 @@ async fn handle_commands(
             Command::Team { reply, .. } => {
                 let _ = reply.try_send(Err(not_connected()));
             }
+            Command::ChangeChat { reply, .. } => {
+                let _ = reply.try_send(Err(not_connected()));
+            }
             Command::NewChat { body, .. } => emit(
                 &events,
                 Event::NewChatFailed {
@@ -1481,6 +1484,20 @@ async fn run_command(
     command: Command,
 ) {
     match command {
+        Command::ChangeChat {
+            chat_id,
+            change,
+            reply,
+        } => {
+            let store = engine.store();
+            let me = store.meta(super::META_USER_ID).ok().flatten();
+            let answer = super::chats::change(engine, store, me.as_deref(), &chat_id, change).await;
+            if let Err(error) = &answer {
+                log::warn!("chat not changed: {error}");
+            }
+            emit(events, Event::SidebarChanged);
+            let _ = reply.try_send(answer.map_err(|error| error.to_string()));
+        }
         Command::Team { request, reply } => {
             let redraws = request.redraws();
             let (answer, changed) = super::teams::ask(engine, request).await;

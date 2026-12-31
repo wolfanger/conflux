@@ -65,6 +65,8 @@ pub struct Capabilities {
     pub files: bool,
     /// Starting a new chat (it needs the work path's sync engine in Rusty Teams too).
     pub new_chat: bool,
+    /// Changing a chat you have: its people, name and picture, and leaving it.
+    pub change_chats: bool,
     /// Forwarding messages: the work path's chat service call (`forward_messages`).
     pub forward: bool,
     /// Scheduled messages and message reminders, which Teams' work chat service keeps.
@@ -83,6 +85,7 @@ impl Capabilities {
             activity: work,
             files: work,
             new_chat: work,
+            change_chats: work,
             forward: work,
             later: work,
         }
@@ -351,7 +354,7 @@ mod tests {
         assert!(!personal.own_status);
         assert!(!personal.activity);
         assert!(!personal.files);
-        assert!(!personal.new_chat);
+        assert!(!personal.new_chat && !personal.change_chats);
         let work = TeamsContext::Work.capabilities();
         assert!(work.teams_and_channels && work.calendar && work.calls && work.files);
         assert!(work.own_status && work.activity && work.guest_orgs && work.new_chat);

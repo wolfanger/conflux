@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-31 11:51+0100\n"
+"POT-Creation-Date: 2026-12-31 12:32+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Italian\n"
@@ -209,12 +209,12 @@ msgstr "Microsoft non indica di che tipo è l'account {email}."
 #: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
 #: src/ui/call/join.rs:632 src/ui/call/rooms.rs:798 src/ui/call/rooms.rs:816
 #: src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155 src/ui/call/window.rs:2642
-#: src/ui/call/window.rs:3247 src/ui/composer.rs:393 src/ui/composer.rs:1320
-#: src/ui/conversation.rs:331 src/ui/forward.rs:423 src/ui/library.rs:593
-#: src/ui/library.rs:655 src/ui/library.rs:856 src/ui/out_of_office.rs:234
-#: src/ui/recap.rs:557 src/ui/scheduled.rs:63 src/ui/status.rs:459
-#: src/ui/teams/dialogs.rs:96 src/ui/teams/dialogs.rs:446
-#: src/ui/teams/manage.rs:427 src/ui/teams/manage.rs:1329
+#: src/ui/call/window.rs:3247 src/ui/composer.rs:394 src/ui/composer.rs:1368
+#: src/ui/conversation.rs:331 src/ui/form.rs:52 src/ui/form.rs:219
+#: src/ui/forward.rs:423 src/ui/library.rs:593 src/ui/library.rs:655
+#: src/ui/library.rs:856 src/ui/out_of_office.rs:234 src/ui/recap.rs:557
+#: src/ui/scheduled.rs:63 src/ui/status.rs:459 src/ui/teams/manage.rs:428
+#: src/ui/teams/manage.rs:1344
 msgid "Cancel"
 msgstr "Annulla"
 
@@ -406,7 +406,7 @@ msgstr "Impossibile eliminare la riunione"
 msgid "Could not start the meeting"
 msgstr "Impossibile avviare la riunione"
 
-#: src/backend/calendar.rs:33 src/backend/mod.rs:604 src/calls/meeting.rs:38
+#: src/backend/calendar.rs:33 src/backend/mod.rs:614 src/calls/meeting.rs:38
 msgid "Not connected to Teams yet"
 msgstr "Non ancora connesso a Teams"
 
@@ -467,69 +467,69 @@ msgstr "L'elemento è bloccato. Chiudilo o riprova più tardi."
 msgid "You do not have permission to change this item."
 msgstr "Non hai l'autorizzazione per modificare questo elemento."
 
-#: src/backend/live.rs:1432 src/backend/live.rs:1454
+#: src/backend/live.rs:1435 src/backend/live.rs:1457
 #: src/backend/personal.rs:337 src/backend/personal.rs:348
 #, rust-format
 msgid "Not done: {reason}"
 msgstr "Operazione non eseguita: {reason}"
 
-#: src/backend/live.rs:1474 src/backend/personal.rs:39
+#: src/backend/live.rs:1477 src/backend/personal.rs:39
 msgid "not connected to Teams yet"
 msgstr "non ancora connesso a Teams"
 
-#: src/backend/live.rs:1683 src/backend/personal.rs:623
+#: src/backend/live.rs:1700 src/backend/personal.rs:623
 msgid "Status failed"
 msgstr "Impossibile impostare lo stato"
 
-#: src/backend/live.rs:1692 src/backend/personal.rs:627
+#: src/backend/live.rs:1709 src/backend/personal.rs:627
 msgid "Status message failed"
 msgstr "Impossibile impostare il messaggio di stato"
 
-#: src/backend/live.rs:1877 src/backend/personal.rs:59
+#: src/backend/live.rs:1894 src/backend/personal.rs:59
 msgid "Could not edit the message"
 msgstr "Impossibile modificare il messaggio"
 
-#: src/backend/live.rs:1881
+#: src/backend/live.rs:1898
 msgid "Could not save the setting"
 msgstr "Impossibile salvare l'impostazione"
 
-#: src/backend/live.rs:1892 src/backend/personal.rs:63
+#: src/backend/live.rs:1909 src/backend/personal.rs:63
 msgid "Could not delete the message"
 msgstr "Impossibile eliminare il messaggio"
 
-#: src/backend/live.rs:1896 src/backend/personal.rs:67
+#: src/backend/live.rs:1913 src/backend/personal.rs:67
 msgid "Could not restore the message"
 msgstr "Impossibile ripristinare il messaggio"
 
-#: src/backend/live.rs:2017
+#: src/backend/live.rs:2034
 msgid "the upload has no id"
 msgstr "il file caricato non ha un ID"
 
-#: src/backend/mod.rs:387
+#: src/backend/mod.rs:397
 msgid "Mark all as read failed"
 msgstr "Impossibile segnare tutto come letto"
 
-#: src/backend/mod.rs:823 src/backend/personal.rs:55 src/ui/call/model.rs:125
+#: src/backend/mod.rs:836 src/backend/personal.rs:55 src/ui/call/model.rs:125
 msgid "Could not send the reaction"
 msgstr "Impossibile inviare la reazione"
 
-#: src/backend/mod.rs:876 src/system_lines.rs:76 src/system_lines.rs:123
+#: src/backend/mod.rs:889 src/system_lines.rs:76 src/system_lines.rs:123
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:44
 #: src/ui/call/model.rs:765 src/ui/call/model.rs:1017 src/ui/call/rooms.rs:670
 #: src/ui/call/window.rs:3636
 msgid "Someone"
 msgstr "Qualcuno"
 
-#: src/backend/mod.rs:881
+#: src/backend/mod.rs:894
 msgid "Sent a message"
 msgstr "Ha inviato un messaggio"
 
-#: src/backend/mod.rs:901
+#: src/backend/mod.rs:914
 #, rust-format
 msgid "{sender}: {text}"
 msgstr "{sender}: {text}"
 
-#: src/backend/mod.rs:925
+#: src/backend/mod.rs:938
 #, rust-format
 msgid "{sender} mentioned you in {team} > {channel}"
 msgstr "{sender} ti ha menzionato in {team} > {channel}"
@@ -933,7 +933,7 @@ msgstr "Immagine"
 msgid "Video"
 msgstr "Video"
 
-#: src/files.rs:118 src/ui/teams/dialogs.rs:488
+#: src/files.rs:118 src/ui/teams/dialogs.rs:281
 msgid "Archive"
 msgstr "Archivio"
 
@@ -1639,7 +1639,7 @@ msgstr "{seconds} s"
 msgid "{status} · {until}"
 msgstr "{status} · {until}"
 
-#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2036
+#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2119
 msgid "Open"
 msgstr "Apri"
 
@@ -1740,7 +1740,7 @@ msgstr[1] "{names} hanno pubblicato un nuovo messaggio"
 msgid "{actor} added you to a team"
 msgstr "{actor} ti ha aggiunto a un team"
 
-#: src/ui/activity.rs:167 src/ui/sidebar.rs:451
+#: src/ui/activity.rs:167 src/ui/sidebar.rs:455
 msgid "Activity"
 msgstr "Attività"
 
@@ -1756,7 +1756,7 @@ msgstr "Menzioni, risposte e reazioni vengono mostrate qui"
 msgid "Mark All as Read"
 msgstr "Segna tutto come letto"
 
-#: src/ui/activity.rs:360 src/ui/sidebar.rs:128
+#: src/ui/activity.rs:360 src/ui/sidebar.rs:132
 msgid "Unread"
 msgstr "Da leggere"
 
@@ -1771,9 +1771,9 @@ msgstr "{when} · Serie"
 
 #: src/ui/calendar/event.rs:105 src/ui/calendar/mod.rs:1092
 #: src/ui/calendar/mod.rs:1179 src/ui/call/join.rs:398
-#: src/ui/call/window.rs:1403 src/ui/teams/dialogs.rs:976
-#: src/ui/teams/dialogs.rs:994 src/ui/window.rs:187 src/ui/window.rs:2137
-#: src/ui/window.rs:2143
+#: src/ui/call/window.rs:1403 src/ui/teams/dialogs.rs:769
+#: src/ui/teams/dialogs.rs:787 src/ui/window.rs:190 src/ui/window.rs:2215
+#: src/ui/window.rs:2221
 msgid "Join"
 msgstr "Partecipa"
 
@@ -1794,7 +1794,7 @@ msgid "RSVP"
 msgstr "Risposta all'invito"
 
 #: src/ui/calendar/event.rs:170 src/ui/call/ring.rs:26
-#: src/ui/call/window.rs:3533 src/ui/teams/manage.rs:604
+#: src/ui/call/window.rs:3533 src/ui/teams/manage.rs:605
 msgid "Accept"
 msgstr "Accetta"
 
@@ -1834,7 +1834,7 @@ msgstr "Annulla riunione"
 
 #: src/ui/calendar/event.rs:379 src/ui/call/rooms.rs:816 src/ui/library.rs:656
 #: src/ui/recap.rs:415 src/ui/recap.rs:558 src/ui/rows.rs:1026
-#: src/ui/scheduled.rs:145 src/ui/teams/dialogs.rs:627
+#: src/ui/scheduled.rs:145 src/ui/teams/dialogs.rs:420
 msgid "Delete"
 msgstr "Elimina"
 
@@ -1875,11 +1875,12 @@ msgid "Delete Series"
 msgstr "Elimina serie"
 
 #: src/ui/calendar/forward.rs:68 src/ui/calendar/new_meeting.rs:72
-#: src/ui/new_chat.rs:345
+#: src/ui/new_chat.rs:359
 msgid "People"
 msgstr "Persone"
 
-#: src/ui/calendar/forward.rs:71
+#: src/ui/calendar/forward.rs:71 src/ui/chat_people.rs:191
+#: src/ui/chat_people.rs:548
 msgid "Add People"
 msgstr "Aggiungi persone"
 
@@ -1892,8 +1893,9 @@ msgid "Forward To"
 msgstr "Inoltra a"
 
 #: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:365
-#: src/ui/call/window.rs:2643 src/ui/teams/manage.rs:382
-#: src/ui/teams/manage.rs:978 src/ui/teams/manage.rs:1080
+#: src/ui/call/window.rs:2643 src/ui/chat_people.rs:457
+#: src/ui/teams/manage.rs:383 src/ui/teams/manage.rs:993
+#: src/ui/teams/manage.rs:1095
 msgid "Remove"
 msgstr "Rimuovi"
 
@@ -1918,7 +1920,7 @@ msgstr "Avanti"
 msgid "New Meeting"
 msgstr "Nuova riunione"
 
-#: src/ui/calendar/mod.rs:214 src/ui/window.rs:199 src/ui/window.rs:2116
+#: src/ui/calendar/mod.rs:214 src/ui/window.rs:202 src/ui/window.rs:2194
 msgid "Meet Now"
 msgstr "Riunione immediata"
 
@@ -1950,9 +1952,10 @@ msgid "This meeting can't be joined from here"
 msgstr "Non è possibile partecipare a questa riunione da qui"
 
 #: src/ui/calendar/new_meeting.rs:41 src/ui/calendar/new_meeting.rs:383
-#: src/ui/call/rooms.rs:904 src/ui/out_of_office.rs:238
-#: src/ui/out_of_office.rs:617 src/ui/status.rs:461 src/ui/teams/dialogs.rs:348
-#: src/ui/teams/dialogs.rs:737 src/ui/teams/manage.rs:1279
+#: src/ui/call/rooms.rs:904 src/ui/chat_people.rs:521
+#: src/ui/out_of_office.rs:238 src/ui/out_of_office.rs:617 src/ui/status.rs:461
+#: src/ui/teams/dialogs.rs:184 src/ui/teams/dialogs.rs:530
+#: src/ui/teams/manage.rs:1294
 msgid "Save"
 msgstr "Salva"
 
@@ -1998,7 +2001,7 @@ msgid "Show as"
 msgstr "Mostra come"
 
 #: src/ui/calendar/new_meeting.rs:385 src/ui/call/rooms.rs:774
-#: src/ui/composer.rs:244 src/ui/shortcuts.rs:39
+#: src/ui/composer.rs:245 src/ui/shortcuts.rs:39
 msgid "Send"
 msgstr "Invia"
 
@@ -2015,7 +2018,7 @@ msgstr "Aggiungi immagine…"
 msgid "That background image could not be used"
 msgstr "Impossibile usare questa immagine di sfondo"
 
-#: src/ui/call/backgrounds.rs:219 src/ui/teams/dialogs.rs:404
+#: src/ui/call/backgrounds.rs:219 src/ui/form.rs:283
 msgid "Pictures"
 msgstr "Immagini"
 
@@ -2271,7 +2274,7 @@ msgstr "Il trasferimento non è riuscito"
 msgid "The consultation ended"
 msgstr "La consultazione è terminata"
 
-#: src/ui/call/mod.rs:274 src/ui/window.rs:1093 src/ui/window.rs:1097
+#: src/ui/call/mod.rs:274 src/ui/window.rs:1139 src/ui/window.rs:1143
 msgid "Sign In"
 msgstr "Accedi"
 
@@ -2317,7 +2320,7 @@ msgid "Calling…"
 msgstr "Chiamata in uscita…"
 
 #: src/ui/call/model.rs:25 src/ui/call/window.rs:1231
-#: src/ui/teams/dialogs.rs:983
+#: src/ui/teams/dialogs.rs:776
 msgid "Joining…"
 msgstr "Partecipazione in corso…"
 
@@ -2325,7 +2328,7 @@ msgstr "Partecipazione in corso…"
 msgid "Ringing"
 msgstr "Sta squillando"
 
-#: src/ui/call/model.rs:33 src/ui/window.rs:1082
+#: src/ui/call/model.rs:33 src/ui/window.rs:1128
 msgid "Connecting…"
 msgstr "Connessione in corso…"
 
@@ -2655,7 +2658,7 @@ msgstr "Il microfono è disattivato."
 msgid "Could not update the meeting timer"
 msgstr "Impossibile aggiornare il timer della riunione"
 
-#: src/ui/call/model.rs:743 src/ui/call/model.rs:751
+#: src/ui/call/model.rs:743 src/ui/call/model.rs:751 src/ui/chat_people.rs:379
 msgid "You"
 msgstr "Tu"
 
@@ -2926,8 +2929,8 @@ msgid "We are creating your rooms…"
 msgstr "Creazione delle stanze…"
 
 #: src/ui/call/rooms.rs:512 src/ui/library.rs:164 src/ui/out_of_office.rs:324
-#: src/ui/recap.rs:350 src/ui/teams/manage.rs:1016 src/ui/voice.rs:232
-#: src/ui/window.rs:1104 src/ui/window.rs:1111
+#: src/ui/recap.rs:350 src/ui/teams/manage.rs:1031 src/ui/voice.rs:232
+#: src/ui/window.rs:1150 src/ui/window.rs:1157
 msgid "Try Again"
 msgstr "Riprova"
 
@@ -3082,8 +3085,8 @@ msgstr "Riprendi"
 msgid "Pause"
 msgstr "Pausa"
 
-#: src/ui/call/timer.rs:124 src/ui/teams/manage.rs:1027
-#: src/ui/teams/manage.rs:1067
+#: src/ui/call/timer.rs:124 src/ui/teams/manage.rs:1042
+#: src/ui/teams/manage.rs:1082
 msgid "Reset"
 msgstr "Reimposta"
 
@@ -3171,7 +3174,8 @@ msgid "Transfer"
 msgstr "Trasferisci"
 
 #: src/ui/call/window.rs:704 src/ui/call/window.rs:789
-#: src/ui/teams/dialogs.rs:560 src/ui/teams/dialogs.rs:589
+#: src/ui/chat_people.rs:475 src/ui/teams/dialogs.rs:353
+#: src/ui/teams/dialogs.rs:382
 msgid "Leave"
 msgstr "Abbandona"
 
@@ -3204,7 +3208,7 @@ msgid "React"
 msgstr "Reagisci"
 
 #: src/ui/call/window.rs:851 src/ui/call/window.rs:906 src/ui/sidebar.rs:65
-#: src/ui/sidebar.rs:197 src/ui/sidebar.rs:458 src/ui/window.rs:272
+#: src/ui/sidebar.rs:201 src/ui/sidebar.rs:462 src/ui/window.rs:278
 msgid "Chat"
 msgstr "Chat"
 
@@ -3229,7 +3233,7 @@ msgstr "Indietro"
 msgid "{name} is open"
 msgstr "{name} è aperta"
 
-#: src/ui/call/window.rs:2336 src/ui/window.rs:816
+#: src/ui/call/window.rs:2336 src/ui/window.rs:862
 #, rust-format
 msgid "Message not sent: {error}"
 msgstr "Messaggio non inviato: {error}"
@@ -3239,7 +3243,7 @@ msgstr "Messaggio non inviato: {error}"
 msgid "{name} is waiting in the lobby"
 msgstr "{name} è nella sala d'attesa"
 
-#: src/ui/call/window.rs:2507 src/ui/teams/manage.rs:602
+#: src/ui/call/window.rs:2507 src/ui/teams/manage.rs:603
 msgid "Deny"
 msgstr "Rifiuta"
 
@@ -3408,6 +3412,151 @@ msgstr "Nessuna finestra trovata"
 msgid "Share content"
 msgstr "Condividi contenuto"
 
+#: src/ui/chat_people.rs:67
+#, rust-format
+msgid "Participants ({count})"
+msgstr "Partecipanti ({count})"
+
+#: src/ui/chat_people.rs:71
+#, rust-format
+msgid "People ({count})"
+msgstr "Persone ({count})"
+
+#: src/ui/chat_people.rs:72
+#, rust-format
+msgid "Agents ({count})"
+msgstr "Agenti ({count})"
+
+#: src/ui/chat_people.rs:79
+msgid ""
+"The other members see that you left. You can only come back if someone adds "
+"you."
+msgstr ""
+"Gli altri membri vedono che hai abbandonato la chat. Puoi rientrare solo se "
+"qualcuno ti aggiunge."
+
+#: src/ui/chat_people.rs:82
+msgid ""
+"The other member sees that you left. You can only come back if someone adds "
+"you."
+msgstr ""
+"L'altro membro vede che hai abbandonato la chat. Puoi rientrare solo se "
+"qualcuno ti aggiunge."
+
+#: src/ui/chat_people.rs:85
+#, rust-format
+msgid ""
+"The {count} other members see that you left. You can only come back if "
+"someone adds you."
+msgstr ""
+"Gli altri {count} membri vedono che hai abbandonato la chat. Puoi rientrare "
+"solo se qualcuno ti aggiunge."
+
+#: src/ui/chat_people.rs:94
+#, rust-format
+msgid "Your group name can't be longer than {max} characters."
+msgstr "Il nome del gruppo non può contenere più di {max} caratteri."
+
+#: src/ui/chat_people.rs:98
+#, rust-format
+msgid "'{character}' is not a valid character in group names."
+msgstr "\"{character}\" non è un carattere valido nei nomi gruppi."
+
+#: src/ui/chat_people.rs:185
+msgid "View and Add Participants"
+msgstr "Visualizza e aggiungi partecipanti"
+
+#: src/ui/chat_people.rs:309 src/ui/teams/manage.rs:1241
+msgid "Add People…"
+msgstr "Aggiungi persone…"
+
+#: src/ui/chat_people.rs:313
+msgid "Name Group Chat…"
+msgstr "Nome chat di gruppo…"
+
+#: src/ui/chat_people.rs:316 src/ui/teams/mod.rs:271
+msgid "Change Picture…"
+msgstr "Cambia immagine…"
+
+#: src/ui/chat_people.rs:322
+msgid "Leave Chat…"
+msgstr "Abbandona chat…"
+
+#: src/ui/chat_people.rs:381
+msgid "Agent"
+msgstr "Agente"
+
+#: src/ui/chat_people.rs:398
+msgid "Remove From Chat"
+msgstr "Rimuovi dalla chat"
+
+#: src/ui/chat_people.rs:444
+msgid "The agent's app is removed from this chat."
+msgstr "L'app dell'agente viene rimossa da questa chat."
+
+#: src/ui/chat_people.rs:446
+msgid "They'll still have access to the chat history."
+msgstr "Questa persona avrà comunque accesso alla cronologia della chat."
+
+#: src/ui/chat_people.rs:449
+#, rust-format
+msgid "Remove {name} from the conversation?"
+msgstr "Rimuovere {name} dalla conversazione?"
+
+#: src/ui/chat_people.rs:473
+#, rust-format
+msgid "Leave \"{title}\"?"
+msgstr "Abbandonare \"{title}\"?"
+
+#: src/ui/chat_people.rs:521
+msgid "Name Group Chat"
+msgstr "Nome chat di gruppo"
+
+#: src/ui/chat_people.rs:522
+msgid "Group name"
+msgstr "Nome del gruppo"
+
+#: src/ui/chat_people.rs:548 src/ui/teams/manage.rs:531
+#: src/ui/teams/manage.rs:1323
+msgid "Add"
+msgstr "Aggiungi"
+
+#: src/ui/chat_people.rs:579
+msgid "Chat History"
+msgstr "Cronologia della chat"
+
+#: src/ui/chat_people.rs:583
+msgid "Don't include chat history"
+msgstr "Non includere la cronologia della chat"
+
+#: src/ui/chat_people.rs:585
+msgid "Include history from the past number of days:"
+msgstr "Includi cronologia a partire dal seguente numero di giorni:"
+
+#: src/ui/chat_people.rs:588
+msgid "Include all chat history"
+msgstr "Includi tutta la cronologia della chat"
+
+#: src/ui/chat_people.rs:594
+msgid "Days"
+msgstr "Giorni"
+
+#: src/ui/chat_people.rs:648 src/ui/new_chat.rs:122 src/ui/new_chat.rs:495
+msgid "Enter name or email"
+msgstr "Inserisci nome o email"
+
+#: src/ui/chat_people.rs:704 src/ui/teams/dialogs.rs:742
+#: src/ui/teams/manage.rs:304 src/ui/teams/manage.rs:503
+msgid "We didn't find any matches."
+msgstr "Nessuna corrispondenza trovata."
+
+#: src/ui/chat_people.rs:775 src/ui/composer.rs:1670 src/ui/forward.rs:780
+#: src/ui/new_chat.rs:485 src/ui/teams/manage.rs:367
+#: src/ui/teams/manage.rs:1222
+#, rust-format
+msgid "Remove {name}"
+msgstr "Rimuovi {name}"
+
 #: src/ui/composer.rs:104
 msgid "Not in this chat"
 msgstr "Non in questa chat"
@@ -3440,108 +3589,102 @@ msgstr "Tag"
 msgid "Everyone in this chat"
 msgstr "Tutti in questa chat"
 
-#: src/ui/composer.rs:208
+#: src/ui/composer.rs:209
 msgid "Message"
 msgstr "Messaggio"
 
-#: src/ui/composer.rs:211 src/ui/conversation.rs:834 src/ui/new_chat.rs:94
+#: src/ui/composer.rs:212 src/ui/conversation.rs:902 src/ui/new_chat.rs:94
 msgid "Type a message"
 msgstr "Scrivi un messaggio"
 
-#: src/ui/composer.rs:238 src/ui/composer.rs:1662
+#: src/ui/composer.rs:239 src/ui/composer.rs:1714
 msgid "Attach"
 msgstr "Allega"
 
-#: src/ui/composer.rs:252
+#: src/ui/composer.rs:253
 msgid "Emoji"
 msgstr "Emoji"
 
-#: src/ui/composer.rs:260
+#: src/ui/composer.rs:261
 msgid "Format (Ctrl+Shift+X)"
 msgstr "Formattazione (Ctrl+Maiusc+X)"
 
-#: src/ui/composer.rs:275
+#: src/ui/composer.rs:276
 msgid "Bold (Ctrl+B)"
 msgstr "Grassetto (Ctrl+B)"
 
-#: src/ui/composer.rs:280
+#: src/ui/composer.rs:281
 msgid "Italic (Ctrl+I)"
 msgstr "Corsivo (Ctrl+I)"
 
-#: src/ui/composer.rs:285
+#: src/ui/composer.rs:286
 msgid "Underline (Ctrl+U)"
 msgstr "Sottolineato (Ctrl+U)"
 
-#: src/ui/composer.rs:290
+#: src/ui/composer.rs:291
 msgid "Strikethrough"
 msgstr "Barrato"
 
-#: src/ui/composer.rs:303 src/ui/composer.rs:306
+#: src/ui/composer.rs:304 src/ui/composer.rs:307
 msgid "Code"
 msgstr "Codice"
 
-#: src/ui/composer.rs:328
+#: src/ui/composer.rs:329
 msgid "Bulleted List"
 msgstr "Elenco puntato"
 
-#: src/ui/composer.rs:333
+#: src/ui/composer.rs:334
 msgid "Numbered List"
 msgstr "Elenco numerato"
 
-#: src/ui/composer.rs:335
+#: src/ui/composer.rs:336
 msgid "Quote"
 msgstr "Citazione"
 
-#: src/ui/composer.rs:336 src/ui/composer.rs:1317
+#: src/ui/composer.rs:337 src/ui/composer.rs:1365
 msgid "Insert Link"
 msgstr "Inserisci link"
 
-#: src/ui/composer.rs:351
+#: src/ui/composer.rs:352
 msgid "Record a Voice Message"
 msgstr "Registra un messaggio vocale"
 
-#: src/ui/composer.rs:361
+#: src/ui/composer.rs:362
 msgid "Schedule Send"
 msgstr "Pianifica invio"
 
-#: src/ui/composer.rs:804 src/ui/composer.rs:986
+#: src/ui/composer.rs:824 src/ui/composer.rs:1034
 #, rust-format
 msgid "Replying to {author}"
 msgstr "Risposta a {author}"
 
-#: src/ui/composer.rs:995
+#: src/ui/composer.rs:1043
 msgid "Remove Quote"
 msgstr "Rimuovi citazione"
 
-#: src/ui/composer.rs:1027
+#: src/ui/composer.rs:1075
 msgid "Editing message"
 msgstr "Modifica del messaggio"
 
-#: src/ui/composer.rs:1307
+#: src/ui/composer.rs:1355
 msgid "Text to display"
 msgstr "Testo da visualizzare"
 
-#: src/ui/composer.rs:1310
+#: src/ui/composer.rs:1358
 msgid "Address"
 msgstr "Indirizzo"
 
-#: src/ui/composer.rs:1321
+#: src/ui/composer.rs:1369
 msgid "Insert"
 msgstr "Inserisci"
 
-#: src/ui/composer.rs:1384
+#: src/ui/composer.rs:1432
 msgid "Ctrl+Enter saves, Escape cancels"
 msgstr "Ctrl+Invio salva, Esc annulla"
 
-#: src/ui/composer.rs:1386
+#: src/ui/composer.rs:1434
 msgid "Enter saves, Escape cancels"
 msgstr "Invio salva, Esc annulla"
-
-#: src/ui/composer.rs:1618 src/ui/forward.rs:780 src/ui/new_chat.rs:471
-#: src/ui/teams/manage.rs:366 src/ui/teams/manage.rs:1207
-#, rust-format
-msgid "Remove {name}"
-msgstr "Rimuovi {name}"
 
 #: src/ui/conversation.rs:135
 msgid "This team was archived, so you can't post any more messages."
@@ -3573,86 +3716,86 @@ msgstr "Solo i moderatori dei canali possono pubblicare post in questo canale."
 msgid "This time has already passed."
 msgstr "Quest'ora è già passata."
 
-#: src/ui/conversation.rs:832 src/ui/rows.rs:1005 src/ui/rows.rs:1740
+#: src/ui/conversation.rs:900 src/ui/rows.rs:1005 src/ui/rows.rs:1740
 msgid "Reply"
 msgstr "Rispondi"
 
-#: src/ui/conversation.rs:833
+#: src/ui/conversation.rs:901
 msgid "Start a post"
 msgstr "Inizia un post"
 
-#: src/ui/conversation.rs:1235
+#: src/ui/conversation.rs:1303
 #, rust-format
 msgid "Uploading “{file}”…"
 msgstr "Caricamento di «{file}»…"
 
-#: src/ui/conversation.rs:1412 src/ui/conversation.rs:1972
-#: src/ui/forward.rs:271 src/ui/rows.rs:423 src/ui/sidebar.rs:773
-#: src/ui/teams/manage.rs:1199
+#: src/ui/conversation.rs:1495 src/ui/conversation.rs:2055
+#: src/ui/forward.rs:271 src/ui/rows.rs:423 src/ui/sidebar.rs:777
+#: src/ui/teams/manage.rs:1214
 msgid "Unknown"
 msgstr "Sconosciuto"
 
-#: src/ui/conversation.rs:1452 src/ui/rows.rs:951
+#: src/ui/conversation.rs:1535 src/ui/rows.rs:951
 msgid "Remind Me"
 msgstr "Ricordamelo"
 
-#: src/ui/conversation.rs:1453
+#: src/ui/conversation.rs:1536
 msgid "Teams reminds you of the message at this time."
 msgstr "Teams ti ricorda il messaggio a quest'ora."
 
-#: src/ui/conversation.rs:1454
+#: src/ui/conversation.rs:1537
 msgid "Set Reminder"
 msgstr "Imposta promemoria"
 
-#: src/ui/conversation.rs:1476
+#: src/ui/conversation.rs:1559
 #, rust-format
 msgid "Reminder: {time}"
 msgstr "Promemoria: {time}"
 
-#: src/ui/conversation.rs:1481 src/ui/conversation.rs:1504
+#: src/ui/conversation.rs:1564 src/ui/conversation.rs:1587
 #: src/ui/reminders.rs:173
 msgid "Couldn't change the reminder."
 msgstr "Impossibile modificare il promemoria."
 
-#: src/ui/conversation.rs:1523
+#: src/ui/conversation.rs:1606
 msgid "Schedule Message"
 msgstr "Pianifica messaggio"
 
-#: src/ui/conversation.rs:1524
+#: src/ui/conversation.rs:1607
 msgid "Teams sends it at this time, also when Conflux is closed."
 msgstr "Teams lo invia a quest'ora, anche se Conflux è chiuso."
 
-#: src/ui/conversation.rs:1525
+#: src/ui/conversation.rs:1608
 msgid "Schedule"
 msgstr "Pianifica"
 
-#: src/ui/conversation.rs:1592
+#: src/ui/conversation.rs:1675
 #, rust-format
 msgid "Scheduled for {time}"
 msgstr "Pianificato per: {time}"
 
-#: src/ui/conversation.rs:1598
+#: src/ui/conversation.rs:1681
 #, rust-format
 msgid "Couldn't schedule: {error}"
 msgstr "Impossibile pianificare: {error}"
 
-#: src/ui/conversation.rs:1625
+#: src/ui/conversation.rs:1708
 msgid "Could Not Load Scheduled Messages"
 msgstr "Impossibile caricare i messaggi pianificati"
 
-#: src/ui/conversation.rs:1643
+#: src/ui/conversation.rs:1726
 msgid "The time has passed. Check if it was sent."
 msgstr "L'ora è passata. Controlla se è stato inviato."
 
-#: src/ui/conversation.rs:1647
+#: src/ui/conversation.rs:1730
 msgid "Couldn't change the scheduled message."
 msgstr "Impossibile modificare il messaggio pianificato."
 
-#: src/ui/conversation.rs:1938
+#: src/ui/conversation.rs:2021
 msgid "Teams has no reaction for that emoji"
 msgstr "Teams non ha una reazione per questa emoji"
 
-#: src/ui/conversation.rs:1991
+#: src/ui/conversation.rs:2074
 #, rust-format
 msgid "Up to {count} quoted replies can be added at a time."
 msgstr "È possibile aggiungere fino a {count} risposte citate alla volta."
@@ -3752,7 +3895,7 @@ msgstr "Nessun risultato"
 msgid "Try a different search"
 msgstr "Provare un altro criterio di ricerca"
 
-#: src/ui/files.rs:890 src/ui/sidebar.rs:494
+#: src/ui/files.rs:890 src/ui/sidebar.rs:498
 msgid "Search (Ctrl+F)"
 msgstr "Cerca (Ctrl+F)"
 
@@ -3810,6 +3953,30 @@ msgstr ""
 msgid "Checking…"
 msgstr "Verifica in corso…"
 
+#: src/ui/form.rs:14 src/ui/teams/manage.rs:77
+msgid "Something went wrong. Please try again."
+msgstr "Si è verificato un problema. Riprova."
+
+#: src/ui/form.rs:250
+msgid "Choose a PNG or JPEG picture."
+msgstr "Scegli un'immagine PNG o JPEG."
+
+#: src/ui/form.rs:254
+msgid "This picture can't be used. Choose another one."
+msgstr "Non è possibile usare questa immagine. Scegline un'altra."
+
+#: src/ui/form.rs:261
+msgid "The picture could not be opened."
+msgstr "Impossibile aprire l'immagine."
+
+#: src/ui/form.rs:272
+msgid "Choose a picture smaller than 4 MB."
+msgstr "Scegli un'immagine più piccola di 4 MB."
+
+#: src/ui/form.rs:290
+msgid "Change Picture"
+msgstr "Cambia immagine"
+
 #: src/ui/forward.rs:27
 msgid "Forward this message"
 msgstr "Inoltra questo messaggio"
@@ -3818,7 +3985,7 @@ msgstr "Inoltra questo messaggio"
 msgid "You can forward to any chat or channel."
 msgstr "È possibile inoltrare a qualsiasi chat o canale."
 
-#: src/ui/forward.rs:35 src/ui/sidebar.rs:508
+#: src/ui/forward.rs:35 src/ui/sidebar.rs:512
 msgid "Search chats and channels"
 msgstr "Cerca chat e canali"
 
@@ -3951,8 +4118,8 @@ msgstr "Versione {id}"
 msgid "Current"
 msgstr "Attuale"
 
-#: src/ui/library.rs:552 src/ui/library.rs:594 src/ui/teams/manage.rs:692
-#: src/ui/teams/manage.rs:710
+#: src/ui/library.rs:552 src/ui/library.rs:594 src/ui/teams/manage.rs:693
+#: src/ui/teams/manage.rs:711
 msgid "Restore"
 msgstr "Ripristina"
 
@@ -3996,8 +4163,8 @@ msgstr "Nuova cartella"
 msgid "Folder Name"
 msgstr "Nome cartella"
 
-#: src/ui/library.rs:703 src/ui/teams/dialogs.rs:274
-#: src/ui/teams/dialogs.rs:677 src/ui/teams/manage.rs:1295
+#: src/ui/library.rs:703 src/ui/teams/dialogs.rs:110
+#: src/ui/teams/dialogs.rs:470 src/ui/teams/manage.rs:1310
 msgid "Create"
 msgstr "Crea"
 
@@ -4032,7 +4199,7 @@ msgstr "Nella raccolta"
 msgid "In Messages"
 msgstr "Nei messaggi"
 
-#: src/ui/mod.rs:92
+#: src/ui/mod.rs:94
 msgid "Main Menu"
 msgstr "Menù principale"
 
@@ -4040,10 +4207,6 @@ msgstr "Menù principale"
 #, rust-format
 msgid "Message {name}"
 msgstr "Scrivi a {name}"
-
-#: src/ui/new_chat.rs:122 src/ui/new_chat.rs:481
-msgid "Enter name or email"
-msgstr "Inserisci nome o email"
 
 #: src/ui/new_chat.rs:126
 msgid "To"
@@ -4065,15 +4228,15 @@ msgstr "Nuova conversazione"
 msgid "Type your first message below"
 msgstr "Scrivere qui sotto il primo messaggio"
 
-#: src/ui/new_chat.rs:347
+#: src/ui/new_chat.rs:361
 msgid "Suggested"
 msgstr "Suggerimenti"
 
-#: src/ui/new_chat.rs:372
+#: src/ui/new_chat.rs:386
 msgid "No one found"
 msgstr "Nessuna persona trovata"
 
-#: src/ui/new_chat.rs:483
+#: src/ui/new_chat.rs:497
 msgid "Add more people"
 msgstr "Aggiungi altre persone"
 
@@ -4256,7 +4419,7 @@ msgstr "Risposte automatiche e stato «Fuori sede» in Teams"
 msgid "Out of Office"
 msgstr "Fuori sede"
 
-#: src/ui/preferences.rs:318 src/ui/window.rs:290 src/ui/window.rs:916
+#: src/ui/preferences.rs:318 src/ui/window.rs:296 src/ui/window.rs:962
 msgid "Show Sign-In Window"
 msgstr "Mostra finestra di accesso"
 
@@ -4501,7 +4664,7 @@ msgstr "Messaggio vocale"
 msgid "This message has been deleted."
 msgstr "Questo messaggio è stato eliminato."
 
-#: src/ui/rows.rs:679 src/ui/sidebar.rs:870
+#: src/ui/rows.rs:679 src/ui/sidebar.rs:874
 #, rust-format
 msgid "{name}, {time}: {text}"
 msgstr "{name}, {time}: {text}"
@@ -4577,7 +4740,7 @@ msgstr "Invia ora"
 msgid "Couldn't send at the scheduled time."
 msgstr "Impossibile inviare all'orario pianificato."
 
-#: src/ui/shortcuts.rs:13 src/ui/window.rs:1565
+#: src/ui/shortcuts.rs:13 src/ui/window.rs:1642
 msgid "New Chat"
 msgstr "Nuova chat"
 
@@ -4593,7 +4756,7 @@ msgstr "Chiudi finestra"
 msgid "Conversation"
 msgstr "Conversazione"
 
-#: src/ui/shortcuts.rs:24 src/ui/window.rs:2103
+#: src/ui/shortcuts.rs:24 src/ui/window.rs:2181
 msgid "Audio Call"
 msgstr "Chiamata audio"
 
@@ -4605,7 +4768,7 @@ msgstr "Videochiamata o riunione immediata"
 msgid "Shared Files and Links"
 msgstr "File e link condivisi"
 
-#: src/ui/shortcuts.rs:30 src/ui/sidebar.rs:379 src/ui/sidebar.rs:386
+#: src/ui/shortcuts.rs:30 src/ui/sidebar.rs:383 src/ui/sidebar.rs:390
 msgid "Messages"
 msgstr "Messaggi"
 
@@ -4719,55 +4882,55 @@ msgstr "Tu: {text}"
 msgid "{first}: {text}"
 msgstr "{first}: {text}"
 
-#: src/ui/sidebar.rs:131 src/ui/sidebar.rs:933
+#: src/ui/sidebar.rs:135 src/ui/sidebar.rs:937
 msgctxt "muted chat"
 msgid "Muted"
 msgstr "Notifiche disattivate"
 
-#: src/ui/sidebar.rs:200
+#: src/ui/sidebar.rs:204
 #, rust-format
 msgid "Group chat, {count} participant"
 msgid_plural "Group chat, {count} participants"
 msgstr[0] "Chat di gruppo, {count} partecipante"
 msgstr[1] "Chat di gruppo, {count} partecipanti"
 
-#: src/ui/sidebar.rs:361 src/ui/sidebar.rs:630
+#: src/ui/sidebar.rs:365 src/ui/sidebar.rs:634
 msgid "No Chats"
 msgstr "Nessuna chat"
 
-#: src/ui/sidebar.rs:371
+#: src/ui/sidebar.rs:375
 msgid "No Teams"
 msgstr "Nessun team"
 
-#: src/ui/sidebar.rs:405
+#: src/ui/sidebar.rs:409
 msgid "Loading older chats"
 msgstr "Caricamento delle chat meno recenti"
 
-#: src/ui/sidebar.rs:418
+#: src/ui/sidebar.rs:422
 msgid "Create Team…"
 msgstr "Crea team…"
 
-#: src/ui/sidebar.rs:419
+#: src/ui/sidebar.rs:423
 msgid "Join Team…"
 msgstr "Partecipa al team…"
 
-#: src/ui/sidebar.rs:465
+#: src/ui/sidebar.rs:469
 msgid "Teams"
 msgstr "Team"
 
-#: src/ui/sidebar.rs:472 src/ui/window.rs:454
+#: src/ui/sidebar.rs:476 src/ui/window.rs:461
 msgid "Calendar"
 msgstr "Calendario"
 
-#: src/ui/sidebar.rs:501
+#: src/ui/sidebar.rs:505
 msgid "New Chat (Ctrl+N)"
 msgstr "Nuova chat (Ctrl+N)"
 
-#: src/ui/sidebar.rs:510
+#: src/ui/sidebar.rs:514
 msgid "Search chats"
 msgstr "Cerca nelle chat"
 
-#: src/ui/sidebar.rs:628
+#: src/ui/sidebar.rs:632
 msgid "No Results"
 msgstr "Nessun risultato"
 
@@ -4831,79 +4994,75 @@ msgid_plural "{count} unread"
 msgstr[0] "{count} da leggere"
 msgstr[1] "{count} da leggere"
 
-#: src/ui/teams/dialogs.rs:27
+#: src/ui/teams/dialogs.rs:28
 msgid "Channel names can have up to 50 characters."
 msgstr "I nomi dei canali possono contenere fino a 50 caratteri."
 
-#: src/ui/teams/dialogs.rs:31
+#: src/ui/teams/dialogs.rs:32
 #, rust-format
 msgid "Channel names can't contain ~ # % & * { } + / \\ : < > ? | ' \" , or .."
 msgstr ""
 "I nomi dei canali non possono contenere ~ # % & * { } + / \\ : < > ? | ' "
 "\" , o .."
 
-#: src/ui/teams/dialogs.rs:36
+#: src/ui/teams/dialogs.rs:37
 msgid "Channel names can't start with _ or . and can't end with ."
 msgstr ""
 "I nomi dei canali non possono iniziare con _ o . e non possono terminare "
 "con ."
 
-#: src/ui/teams/dialogs.rs:46
+#: src/ui/teams/dialogs.rs:47
 msgid "Team names can have up to 256 characters."
 msgstr "Il nome di un team può contenere fino a 256 caratteri."
 
-#: src/ui/teams/dialogs.rs:53
+#: src/ui/teams/dialogs.rs:54
 msgid "Links are not allowed in the team name"
 msgstr "Non sono consentiti collegamenti nel nome del team"
 
-#: src/ui/teams/dialogs.rs:59 src/ui/teams/manage.rs:77
-msgid "Something went wrong. Please try again."
-msgstr "Si è verificato un problema. Riprova."
-
-#: src/ui/teams/dialogs.rs:252 src/ui/teams/dialogs.rs:687
-#: src/ui/teams/manage.rs:650
+#: src/ui/teams/dialogs.rs:88 src/ui/teams/dialogs.rs:480
+#: src/ui/teams/manage.rs:651
 msgid "Private"
 msgstr "Privato"
 
-#: src/ui/teams/dialogs.rs:253
+#: src/ui/teams/dialogs.rs:89
 msgid "People need permission to join"
 msgstr "Serve un'autorizzazione per partecipare"
 
-#: src/ui/teams/dialogs.rs:256
+#: src/ui/teams/dialogs.rs:92
 msgid "Public"
 msgstr "Pubblico"
 
-#: src/ui/teams/dialogs.rs:257
+#: src/ui/teams/dialogs.rs:93
 msgid "Anyone in your organization can join"
 msgstr "Chiunque nell'organizzazione può partecipare"
 
-#: src/ui/teams/dialogs.rs:274
+#: src/ui/teams/dialogs.rs:110
 msgid "Create a Team"
 msgstr "Crea un team"
 
-#: src/ui/teams/dialogs.rs:276 src/ui/teams/dialogs.rs:350
+#: src/ui/teams/dialogs.rs:112 src/ui/teams/dialogs.rs:186
 msgid "Team name"
 msgstr "Nome del team"
 
-#: src/ui/teams/dialogs.rs:277 src/ui/teams/dialogs.rs:354
-#: src/ui/teams/dialogs.rs:656
+#: src/ui/teams/dialogs.rs:113 src/ui/teams/dialogs.rs:190
+#: src/ui/teams/dialogs.rs:449
 msgid "Description"
 msgstr "Descrizione"
 
-#: src/ui/teams/dialogs.rs:280
+#: src/ui/teams/dialogs.rs:116
 msgid "What kind of team will this be?"
 msgstr "Di che tipo di team si tratta?"
 
-#: src/ui/teams/dialogs.rs:305
+#: src/ui/teams/dialogs.rs:141
 #, rust-format
 msgid "The {team} team has been created. It shows up in the list soon."
 msgstr "Il team {team} è stato creato. A breve comparirà nell'elenco."
 
-#: src/ui/teams/dialogs.rs:312
+#: src/ui/teams/dialogs.rs:148
 msgid "You don't have permissions to create a team"
 msgstr "Non disponi delle autorizzazioni necessarie per creare un team"
 
-#: src/ui/teams/dialogs.rs:315
+#: src/ui/teams/dialogs.rs:151
 msgid ""
 "Team couldn't be created with the name you chose. Try again with a different "
 "team name."
@@ -4911,7 +5070,7 @@ msgstr ""
 "Non è possibile creare un team con il nome specificato. Riprova con un nome "
 "di team diverso."
 
-#: src/ui/teams/dialogs.rs:318
+#: src/ui/teams/dialogs.rs:154
 msgid ""
 "The team wasn't created because you've already reached your limit on teams "
 "allowed."
@@ -4919,36 +5078,28 @@ msgstr ""
 "Il team non è stato creato perché hai già raggiunto il numero massimo di "
 "team consentiti."
 
-#: src/ui/teams/dialogs.rs:323
+#: src/ui/teams/dialogs.rs:159
 msgid "We ran into a problem creating your team. Try again."
 msgstr "Si è verificato un problema durante la creazione del team. Riprova."
 
-#: src/ui/teams/dialogs.rs:348
+#: src/ui/teams/dialogs.rs:184
 msgid "Edit Team"
 msgstr "Modifica team"
 
-#: src/ui/teams/dialogs.rs:359
+#: src/ui/teams/dialogs.rs:195
 msgid "Privacy"
 msgstr "Privacy"
 
-#: src/ui/teams/dialogs.rs:411
-msgid "Change Picture"
-msgstr "Cambia immagine"
-
-#: src/ui/teams/dialogs.rs:424
-msgid "The picture could not be opened."
-msgstr "Impossibile aprire l'immagine."
-
-#: src/ui/teams/dialogs.rs:478
+#: src/ui/teams/dialogs.rs:271
 msgid "Make the SharePoint site read-only for team members"
 msgstr "Rendi il sito di SharePoint di sola lettura per i membri del team"
 
-#: src/ui/teams/dialogs.rs:484
+#: src/ui/teams/dialogs.rs:277
 #, rust-format
 msgid "Want to archive the {team} team?"
 msgstr "Vuoi archiviare il team {team}?"
 
-#: src/ui/teams/dialogs.rs:486
+#: src/ui/teams/dialogs.rs:279
 msgid ""
 "This will freeze all team activity, but you'll still be able to remove "
 "members and update roles."
@@ -4956,11 +5107,11 @@ msgstr ""
 "Questa operazione comporta il blocco di tutte le azioni del team, ma sarà "
 "comunque possibile rimuovere membri e aggiornare i ruoli."
 
-#: src/ui/teams/dialogs.rs:499
+#: src/ui/teams/dialogs.rs:292
 msgid "Successfully archived team"
 msgstr "Team archiviato correttamente"
 
-#: src/ui/teams/dialogs.rs:501
+#: src/ui/teams/dialogs.rs:294
 msgid ""
 "We couldn't archive your team because something went wrong. Please try again "
 "later"
@@ -4968,11 +5119,11 @@ msgstr ""
 "Non è stato possibile archiviare il team perché si è verificato un problema. "
 "Riprova più tardi"
 
-#: src/ui/teams/dialogs.rs:516
+#: src/ui/teams/dialogs.rs:309
 msgid "Successfully unarchived team"
 msgstr "Archiviazione del team annullata"
 
-#: src/ui/teams/dialogs.rs:518
+#: src/ui/teams/dialogs.rs:311
 msgid ""
 "We couldn't unarchive your team because something went wrong. Please try "
 "again later"
@@ -4980,29 +5131,29 @@ msgstr ""
 "Non è stato possibile annullare l'archiviazione del team perché si è "
 "verificato un problema. Riprova più tardi"
 
-#: src/ui/teams/dialogs.rs:526
+#: src/ui/teams/dialogs.rs:319
 msgid "I understand that everything will be deleted"
 msgstr "Accetto la totale eliminazione"
 
-#: src/ui/teams/dialogs.rs:530
+#: src/ui/teams/dialogs.rs:323
 #, rust-format
 msgid "Delete the {team} team?"
 msgstr "Eliminare il team {team}?"
 
-#: src/ui/teams/dialogs.rs:531
+#: src/ui/teams/dialogs.rs:324
 msgid "Its channels, conversations and files are deleted for everyone."
 msgstr "I canali, le conversazioni e i file vengono eliminati per tutti."
 
-#: src/ui/teams/dialogs.rs:532
+#: src/ui/teams/dialogs.rs:325
 msgid "Delete Team"
 msgstr "Elimina team"
 
-#: src/ui/teams/dialogs.rs:558
+#: src/ui/teams/dialogs.rs:351
 #, rust-format
 msgid "Leave the {team} team?"
 msgstr "Uscire dal team {team}?"
 
-#: src/ui/teams/dialogs.rs:569
+#: src/ui/teams/dialogs.rs:362
 #, rust-format
 msgid ""
 "You're the last owner of the {team} team. There has to be at least one other "
@@ -5011,20 +5162,20 @@ msgstr ""
 "Sei l'ultimo proprietario del team {team}. Non è possibile lasciare il team "
 "se non è presente almeno un altro proprietario."
 
-#: src/ui/teams/dialogs.rs:573
+#: src/ui/teams/dialogs.rs:366
 msgid "Leaving the team failed"
 msgstr "Impossibile uscire dal team"
 
-#: src/ui/teams/dialogs.rs:584
+#: src/ui/teams/dialogs.rs:377
 msgid "Leave Channel?"
 msgstr "Uscire dal canale?"
 
-#: src/ui/teams/dialogs.rs:586
+#: src/ui/teams/dialogs.rs:379
 #, rust-format
 msgid "Are you sure you want to leave the channel \"{channel}\"?"
 msgstr "Vuoi davvero abbandonare il canale \"{channel}\"?"
 
-#: src/ui/teams/dialogs.rs:598
+#: src/ui/teams/dialogs.rs:391
 #, rust-format
 msgid ""
 "You're the last owner of the {channel} channel. There has to be at least one "
@@ -5033,11 +5184,11 @@ msgstr ""
 "Sei l'ultimo proprietario del canale {channel}. Deve esistere almeno un "
 "altro proprietario affinché tu possa abbandonare il canale."
 
-#: src/ui/teams/dialogs.rs:602
+#: src/ui/teams/dialogs.rs:395
 msgid "Something went wrong when you tried to leave."
 msgstr "Si è verificato un problema durante il tentativo di uscire."
 
-#: src/ui/teams/dialogs.rs:614
+#: src/ui/teams/dialogs.rs:407
 #, rust-format
 msgid ""
 "Are you sure you want to delete the {channel} channel? All files and "
@@ -5046,7 +5197,7 @@ msgstr ""
 "Vuoi davvero eliminare il canale {channel}? Tutti i file e le conversazioni "
 "verranno eliminati."
 
-#: src/ui/teams/dialogs.rs:619
+#: src/ui/teams/dialogs.rs:412
 #, rust-format
 msgid ""
 "Are you sure you want to delete the {channel} channel? All conversations "
@@ -5055,107 +5206,107 @@ msgstr ""
 "Vuoi davvero eliminare il canale {channel}? Tutte le conversazioni verranno "
 "eliminate."
 
-#: src/ui/teams/dialogs.rs:625
+#: src/ui/teams/dialogs.rs:418
 msgid "Delete Channel?"
 msgstr "Eliminare il canale?"
 
-#: src/ui/teams/dialogs.rs:636
+#: src/ui/teams/dialogs.rs:429
 #, rust-format
 msgid "{name} has been deleted"
 msgstr "{name} è stato eliminato"
 
-#: src/ui/teams/dialogs.rs:638
+#: src/ui/teams/dialogs.rs:431
 #, rust-format
 msgid "We couldn't delete the {name} channel. Try deleting it again."
 msgstr "Impossibile eliminare il canale {name}. Prova a eliminarlo di nuovo."
 
-#: src/ui/teams/dialogs.rs:653
+#: src/ui/teams/dialogs.rs:446
 msgid "Channel name"
 msgstr "Nome canale"
 
-#: src/ui/teams/dialogs.rs:669
+#: src/ui/teams/dialogs.rs:462
 msgid "The description is too long."
 msgstr "La descrizione è troppo lunga."
 
-#: src/ui/teams/dialogs.rs:677
+#: src/ui/teams/dialogs.rs:470
 msgid "Create a Channel"
 msgstr "Crea un canale"
 
-#: src/ui/teams/dialogs.rs:680
+#: src/ui/teams/dialogs.rs:473
 msgid "Channel Type"
 msgstr "Tipo di canale"
 
-#: src/ui/teams/dialogs.rs:683 src/ui/teams/manage.rs:652
+#: src/ui/teams/dialogs.rs:476 src/ui/teams/manage.rs:653
 msgid "Standard"
 msgstr "Standard"
 
-#: src/ui/teams/dialogs.rs:684
+#: src/ui/teams/dialogs.rs:477
 msgid "Everyone on the team has access"
 msgstr "Tutti i membri del team hanno accesso"
 
-#: src/ui/teams/dialogs.rs:688
+#: src/ui/teams/dialogs.rs:481
 msgid "Specific teammates have access"
 msgstr "Solo alcuni membri del team hanno accesso"
 
-#: src/ui/teams/dialogs.rs:716
+#: src/ui/teams/dialogs.rs:509
 msgid "We couldn't create the channel."
 msgstr "Impossibile creare il canale."
 
-#: src/ui/teams/dialogs.rs:737
+#: src/ui/teams/dialogs.rs:530
 msgid "Edit Channel"
 msgstr "Modifica canale"
 
-#: src/ui/teams/dialogs.rs:740
+#: src/ui/teams/dialogs.rs:533
 msgid "Channel Layout"
 msgstr "Layout del canale"
 
-#: src/ui/teams/dialogs.rs:742
+#: src/ui/teams/dialogs.rs:535
 msgid "This changes the layout for everyone in this channel."
 msgstr "Il layout cambierà per tutti i membri del canale."
 
-#: src/ui/teams/dialogs.rs:746
+#: src/ui/teams/dialogs.rs:539
 msgid "Posts"
 msgstr "Post"
 
-#: src/ui/teams/dialogs.rs:747
+#: src/ui/teams/dialogs.rs:540
 msgid "Start a post with a subject. Replies appear below it."
 msgstr "Crea un post con oggetto e leggi le risposte sotto."
 
-#: src/ui/teams/dialogs.rs:750
+#: src/ui/teams/dialogs.rs:543
 msgid "Threads"
 msgstr "Thread"
 
-#: src/ui/teams/dialogs.rs:751
+#: src/ui/teams/dialogs.rs:544
 msgid "Chat at the bottom. Open replies in a side panel."
 msgstr "Scrivi in basso e apri le risposte nel pannello laterale."
 
-#: src/ui/teams/dialogs.rs:822
+#: src/ui/teams/dialogs.rs:615
 msgid ""
 "Teams couldn't confirm the layout change. Refresh the channel before trying "
 "again."
 msgstr "Teams non ha confermato la modifica. Aggiorna il canale."
 
-#: src/ui/teams/dialogs.rs:841
+#: src/ui/teams/dialogs.rs:634
 msgid "Search teams"
 msgstr "Cerca team"
 
-#: src/ui/teams/dialogs.rs:849
+#: src/ui/teams/dialogs.rs:642
 msgid "Join a Team with a Code"
 msgstr "Partecipa a un team con un codice"
 
-#: src/ui/teams/dialogs.rs:852
+#: src/ui/teams/dialogs.rs:645
 msgid "Enter code"
 msgstr "Immetti il codice"
 
-#: src/ui/teams/dialogs.rs:868
+#: src/ui/teams/dialogs.rs:661
 msgid "Teams for You"
 msgstr "Team per te"
 
-#: src/ui/teams/dialogs.rs:880
+#: src/ui/teams/dialogs.rs:673
 msgid "Join a Team"
 msgstr "Partecipa a un team"
 
-#: src/ui/teams/dialogs.rs:907
+#: src/ui/teams/dialogs.rs:700
 msgid ""
 "Couldn't join this team with that code. Double-check the code or try another "
 "one."
@@ -5163,28 +5314,23 @@ msgstr ""
 "Impossibile partecipare al team con questo codice. Ricontrolla il codice o "
 "provane un altro."
 
-#: src/ui/teams/dialogs.rs:922
+#: src/ui/teams/dialogs.rs:715
 msgid "Loading teams…"
 msgstr "Caricamento dei team…"
 
-#: src/ui/teams/dialogs.rs:941
+#: src/ui/teams/dialogs.rs:734
 msgid "Couldn't load the teams. Try again later."
 msgstr "Impossibile caricare i team. Riprova più tardi."
 
-#: src/ui/teams/dialogs.rs:949 src/ui/teams/manage.rs:303
-#: src/ui/teams/manage.rs:502
-msgid "We didn't find any matches."
-msgstr "Nessuna corrispondenza trovata."
-
-#: src/ui/teams/dialogs.rs:951
+#: src/ui/teams/dialogs.rs:744
 msgid "There are no public teams to suggest right now."
 msgstr "Al momento non ci sono team pubblici da suggerire."
 
-#: src/ui/teams/dialogs.rs:990
+#: src/ui/teams/dialogs.rs:783
 msgid "Joined"
 msgstr "Iscritto"
 
-#: src/ui/teams/dialogs.rs:999
+#: src/ui/teams/dialogs.rs:792
 msgid "Something didn't work. Please try joining the team later."
 msgstr "Si è verificato un errore. Riprova più tardi a unirti al team."
 
@@ -5256,7 +5402,7 @@ msgstr "Richieste in sospeso"
 msgid "Members and Guests"
 msgstr "Membri e utenti guest"
 
-#: src/ui/teams/manage.rs:146 src/ui/teams/manage.rs:468
+#: src/ui/teams/manage.rs:146 src/ui/teams/manage.rs:469
 msgid "Add Member"
 msgstr "Aggiungi membro"
 
@@ -5284,198 +5430,194 @@ msgstr "Tag"
 msgid "People with a tag are reached together with an @mention."
 msgstr "Le persone con un tag si raggiungono insieme con una @menzione."
 
-#: src/ui/teams/manage.rs:174 src/ui/teams/manage.rs:1294
+#: src/ui/teams/manage.rs:174 src/ui/teams/manage.rs:1309
 msgid "Create Tag"
 msgstr "Crea tag"
 
-#: src/ui/teams/manage.rs:277 src/ui/teams/manage.rs:748
-#: src/ui/teams/manage.rs:971
+#: src/ui/teams/manage.rs:278 src/ui/teams/manage.rs:749
+#: src/ui/teams/manage.rs:986
 msgid "Loading…"
 msgstr "Caricamento in corso…"
 
-#: src/ui/teams/manage.rs:291
+#: src/ui/teams/manage.rs:292
 msgid "Couldn't load the members. Try again later."
 msgstr "Impossibile caricare i membri. Riprova più tardi."
 
-#: src/ui/teams/manage.rs:320
+#: src/ui/teams/manage.rs:321
 msgid "Guest"
 msgstr "Guest"
 
-#: src/ui/teams/manage.rs:322 src/ui/teams/manage.rs:343
+#: src/ui/teams/manage.rs:323 src/ui/teams/manage.rs:344
 msgid "Owner"
 msgstr "Proprietario"
 
-#: src/ui/teams/manage.rs:324 src/ui/teams/manage.rs:343
+#: src/ui/teams/manage.rs:325 src/ui/teams/manage.rs:344
 msgid "Member"
 msgstr "Membro"
 
-#: src/ui/teams/manage.rs:347
+#: src/ui/teams/manage.rs:348
 #, rust-format
 msgid "Role of {name}"
 msgstr "Ruolo di {name}"
 
-#: src/ui/teams/manage.rs:380
+#: src/ui/teams/manage.rs:381
 #, rust-format
 msgid "Remove {name} from the team?"
 msgstr "Rimuovere {name} dal team?"
 
-#: src/ui/teams/manage.rs:445
+#: src/ui/teams/manage.rs:446
 msgid "Search for people"
 msgstr "Cerca persone"
 
-#: src/ui/teams/manage.rs:528 src/ui/teams/manage.rs:549
+#: src/ui/teams/manage.rs:529 src/ui/teams/manage.rs:550
 msgid "Added"
 msgstr "Aggiunto"
 
-#: src/ui/teams/manage.rs:530 src/ui/teams/manage.rs:1308
-msgid "Add"
-msgstr "Aggiungi"
-
-#: src/ui/teams/manage.rs:560
+#: src/ui/teams/manage.rs:561
 msgid "Not added"
 msgstr "Non aggiunto"
 
-#: src/ui/teams/manage.rs:584
+#: src/ui/teams/manage.rs:585
 msgid "Something went wrong and we couldn't load join requests."
 msgstr ""
 "Si è verificato un problema e non è stato possibile caricare le richieste di "
 "partecipazione."
 
-#: src/ui/teams/manage.rs:625
+#: src/ui/teams/manage.rs:626
 msgid "You accepted the request."
 msgstr "Hai accettato la richiesta."
 
-#: src/ui/teams/manage.rs:626
+#: src/ui/teams/manage.rs:627
 msgid "You denied the request."
 msgstr "Hai rifiutato la richiesta."
 
-#: src/ui/teams/manage.rs:651
+#: src/ui/teams/manage.rs:652
 msgid "Shared"
 msgstr "Condiviso"
 
-#: src/ui/teams/manage.rs:671
+#: src/ui/teams/manage.rs:672
 msgid "Couldn't load the deleted channels. Try again later."
 msgstr "Impossibile caricare i canali eliminati. Riprova più tardi."
 
-#: src/ui/teams/manage.rs:704
+#: src/ui/teams/manage.rs:705
 #, rust-format
 msgid "Want to restore the \"{name}\" channel?"
 msgstr "Ripristinare il canale \"{name}\"?"
 
-#: src/ui/teams/manage.rs:708
+#: src/ui/teams/manage.rs:709
 msgid ""
 "This will restore the channel along with all the conversations and content."
 msgstr ""
 "Questa operazione consente di ripristinare il canale con tutte le "
 "conversazioni e i contenuti."
 
-#: src/ui/teams/manage.rs:724
+#: src/ui/teams/manage.rs:725
 msgid "Successfully restored channel"
 msgstr "Il canale è stato ripristinato"
 
-#: src/ui/teams/manage.rs:726
+#: src/ui/teams/manage.rs:727
 #, rust-format
 msgid "We couldn't restore the {name} channel. Try restoring it again."
 msgstr ""
 "Impossibile ripristinare il canale {name}. Prova a ripristinarlo di nuovo."
 
-#: src/ui/teams/manage.rs:742
+#: src/ui/teams/manage.rs:743
 msgid "Settings"
 msgstr "Impostazioni"
 
-#: src/ui/teams/manage.rs:775
+#: src/ui/teams/manage.rs:776
 msgid "Member Permissions"
 msgstr "Autorizzazioni dei membri"
 
-#: src/ui/teams/manage.rs:779
+#: src/ui/teams/manage.rs:780
 msgid "Create and update channels"
 msgstr "Crea e aggiorna canali"
 
-#: src/ui/teams/manage.rs:783
+#: src/ui/teams/manage.rs:784
 msgid "Create and update private channels"
 msgstr "Crea e aggiorna canali privati"
 
-#: src/ui/teams/manage.rs:787
+#: src/ui/teams/manage.rs:788
 msgid "Delete and restore channels"
 msgstr "Elimina e ripristina canali"
 
-#: src/ui/teams/manage.rs:789
+#: src/ui/teams/manage.rs:790
 msgid "Add and remove apps"
 msgstr "Aggiungi e rimuovi app"
 
-#: src/ui/teams/manage.rs:790
+#: src/ui/teams/manage.rs:791
 msgid "Upload custom apps"
 msgstr "Carica app personalizzate"
 
-#: src/ui/teams/manage.rs:793
+#: src/ui/teams/manage.rs:794
 msgid "Create, update, and remove tabs"
 msgstr "Consente di creare, aggiornare e rimuovere schede"
 
-#: src/ui/teams/manage.rs:797
+#: src/ui/teams/manage.rs:798
 msgid "Create, update, and remove connectors"
 msgstr "Crea, aggiorna e rimuovi connettori"
 
-#: src/ui/teams/manage.rs:801
+#: src/ui/teams/manage.rs:802
 msgid "Delete their messages"
 msgstr "Eliminare i loro messaggi"
 
-#: src/ui/teams/manage.rs:803
+#: src/ui/teams/manage.rs:804
 msgid "Edit their messages"
 msgstr "Modificare i loro messaggi"
 
-#: src/ui/teams/manage.rs:806
+#: src/ui/teams/manage.rs:807
 msgid "Owners can delete all messages"
 msgstr "I proprietari possono eliminare tutti i messaggi"
 
-#: src/ui/teams/manage.rs:811
+#: src/ui/teams/manage.rs:812
 msgid "Guest Permissions"
 msgstr "Autorizzazioni guest"
 
-#: src/ui/teams/manage.rs:815
+#: src/ui/teams/manage.rs:816
 msgid "Allow guests to create and update channels"
 msgstr "Consenti agli utenti guest di creare e aggiornare i canali"
 
-#: src/ui/teams/manage.rs:819
+#: src/ui/teams/manage.rs:820
 msgid "Allow guests to delete channels"
 msgstr "Consenti agli utenti guest di eliminare i canali"
 
-#: src/ui/teams/manage.rs:824
+#: src/ui/teams/manage.rs:825
 msgid "@mentions"
 msgstr "@Menzioni"
 
-#: src/ui/teams/manage.rs:828
+#: src/ui/teams/manage.rs:829
 msgid "Members can mention the team"
 msgstr "I membri possono menzionare il team"
 
-#: src/ui/teams/manage.rs:832
+#: src/ui/teams/manage.rs:833
 msgid "Members can mention a channel"
 msgstr "I membri possono menzionare un canale"
 
-#: src/ui/teams/manage.rs:837
+#: src/ui/teams/manage.rs:838
 msgid "Fun Stuff"
 msgstr "Elementi divertenti"
 
-#: src/ui/teams/manage.rs:839
+#: src/ui/teams/manage.rs:840
 msgid "Enable Giphy for this team"
 msgstr "Attiva Giphy per questo team"
 
-#: src/ui/teams/manage.rs:840
+#: src/ui/teams/manage.rs:841
 msgid "Enable stickers and memes"
 msgstr "Abilita adesivi e meme"
 
-#: src/ui/teams/manage.rs:841
+#: src/ui/teams/manage.rs:842
 msgid "Allow memes to be uploaded"
 msgstr "Consenti il caricamento dei meme"
 
-#: src/ui/teams/manage.rs:933
+#: src/ui/teams/manage.rs:948
 msgid "Filter for Inappropriate Content"
 msgstr "Filtro per i contenuti inappropriati"
 
-#: src/ui/teams/manage.rs:967
+#: src/ui/teams/manage.rs:982
 msgid "Team Code"
 msgstr "Codice del team"
 
-#: src/ui/teams/manage.rs:969
+#: src/ui/teams/manage.rs:984
 msgid ""
 "Share this code so people can join the team directly - you won't get join "
 "requests. Guests can't join with it."
@@ -5483,140 +5625,134 @@ msgstr ""
 "Condividi questo codice per far partecipare le persone direttamente al team: "
 "non riceverai richieste. Gli ospiti non possono usarlo."
 
-#: src/ui/teams/manage.rs:974
+#: src/ui/teams/manage.rs:989
 msgid "Copy"
 msgstr "Copia"
 
-#: src/ui/teams/manage.rs:1015
+#: src/ui/teams/manage.rs:1030
 msgid "Couldn't load the code"
 msgstr "Impossibile caricare il codice"
 
-#: src/ui/teams/manage.rs:1022
+#: src/ui/teams/manage.rs:1037
 msgid "No Code"
 msgstr "Nessun codice"
 
-#: src/ui/teams/manage.rs:1029
+#: src/ui/teams/manage.rs:1044
 msgid "Generate"
 msgstr "Genera"
 
-#: src/ui/teams/manage.rs:1065
+#: src/ui/teams/manage.rs:1080
 msgid "Reset the team code?"
 msgstr "Reimpostare il codice del team?"
 
-#: src/ui/teams/manage.rs:1066
+#: src/ui/teams/manage.rs:1081
 msgid "Resetting team code will generate a new join code"
-msgstr "La reimpostazione del codice del team genererà un nuovo codice di partecipazione"
+msgstr ""
+"La reimpostazione del codice del team genererà un nuovo codice di "
+"partecipazione"
 
-#: src/ui/teams/manage.rs:1078
+#: src/ui/teams/manage.rs:1093
 msgid "Remove the team code?"
 msgstr "Rimuovere il codice del team?"
 
-#: src/ui/teams/manage.rs:1079
+#: src/ui/teams/manage.rs:1094
 msgid "Nobody can join the team with it any more."
 msgstr "Nessuno potrà più usarlo per partecipare al team."
 
-#: src/ui/teams/manage.rs:1101
+#: src/ui/teams/manage.rs:1116
 msgid "Couldn't load the tags. Try again later."
 msgstr "Impossibile caricare i tag. Riprova più tardi."
 
-#: src/ui/teams/manage.rs:1110
+#: src/ui/teams/manage.rs:1125
 msgid "Your organization turned tags off."
 msgstr "La tua organizzazione ha disattivato i tag."
 
-#: src/ui/teams/manage.rs:1115
+#: src/ui/teams/manage.rs:1130
 msgid "This team has no tags yet."
 msgstr "Questo team non ha ancora tag."
 
-#: src/ui/teams/manage.rs:1131
+#: src/ui/teams/manage.rs:1146
 #, rust-format
 msgid "{count} person"
 msgid_plural "{count} people"
 msgstr[0] "{count} persona"
 msgstr[1] "{count} persone"
 
-#: src/ui/teams/manage.rs:1149 src/ui/teams/manage.rs:1278
+#: src/ui/teams/manage.rs:1164 src/ui/teams/manage.rs:1293
 msgid "Rename Tag"
 msgstr "Rinomina tag"
 
-#: src/ui/teams/manage.rs:1155 src/ui/teams/manage.rs:1258
+#: src/ui/teams/manage.rs:1170 src/ui/teams/manage.rs:1273
 msgid "Delete Tag"
 msgstr "Elimina tag"
 
-#: src/ui/teams/manage.rs:1226
-msgid "Add People…"
-msgstr "Aggiungi persone…"
-
-#: src/ui/teams/manage.rs:1256
+#: src/ui/teams/manage.rs:1271
 #, rust-format
 msgid "Delete the tag {tag}?"
 msgstr "Eliminare il tag {tag}?"
 
-#: src/ui/teams/manage.rs:1257
+#: src/ui/teams/manage.rs:1272
 msgid "Nobody can @mention it any more. The people stay in the team."
 msgstr "Nessuno potrà più menzionarlo con @. Le persone restano nel team."
 
-#: src/ui/teams/manage.rs:1272 src/ui/teams/manage.rs:1291
+#: src/ui/teams/manage.rs:1287 src/ui/teams/manage.rs:1306
 msgid "Tag name"
 msgstr "Nome del tag"
 
-#: src/ui/teams/manage.rs:1307
+#: src/ui/teams/manage.rs:1322
 #, rust-format
 msgid "Add People to {tag}"
 msgstr "Aggiungi persone a {tag}"
 
-#: src/ui/teams/manage.rs:1357
+#: src/ui/teams/manage.rs:1372
 msgid "Everyone in the team has this tag."
 msgstr "Tutti i membri del team hanno questo tag."
 
-#: src/ui/teams/mod.rs:257
+#: src/ui/teams/mod.rs:262
 msgid "Manage Team"
 msgstr "Gestisci team"
 
-#: src/ui/teams/mod.rs:260
+#: src/ui/teams/mod.rs:265
 msgid "Add Channel…"
 msgstr "Aggiungi canale…"
 
-#: src/ui/teams/mod.rs:265
+#: src/ui/teams/mod.rs:270
 msgid "Edit Team…"
 msgstr "Modifica team…"
 
-#: src/ui/teams/mod.rs:266
-msgid "Change Picture…"
-msgstr "Cambia immagine…"
-
-#: src/ui/teams/mod.rs:267
+#: src/ui/teams/mod.rs:272
 msgid "Archive Team…"
 msgstr "Archivia team…"
 
-#: src/ui/teams/mod.rs:268
+#: src/ui/teams/mod.rs:273
 msgid "Restore Team"
 msgstr "Ripristina team"
 
-#: src/ui/teams/mod.rs:271
+#: src/ui/teams/mod.rs:276
 msgid "Leave Team…"
 msgstr "Esci dal team…"
 
-#: src/ui/teams/mod.rs:272
+#: src/ui/teams/mod.rs:277
 msgid "Delete Team…"
 msgstr "Elimina team…"
 
-#: src/ui/teams/mod.rs:286
+#: src/ui/teams/mod.rs:291
 msgid "Edit Channel…"
 msgstr "Modifica canale…"
 
-#: src/ui/teams/mod.rs:289
+#: src/ui/teams/mod.rs:294
 msgid "Leave Channel…"
 msgstr "Esci dal canale…"
 
-#: src/ui/teams/mod.rs:294
+#: src/ui/teams/mod.rs:299
 msgid "Delete Channel…"
 msgstr "Elimina canale…"
 
-#: src/ui/teams/mod.rs:315
+#: src/ui/teams/mod.rs:320
 msgid "Channel Options"
 msgstr "Opzioni canale"
 
-#: src/ui/teams/mod.rs:317
+#: src/ui/teams/mod.rs:322
 msgid "Team Options"
 msgstr "Opzioni team"
 
@@ -5632,35 +5768,35 @@ msgstr "Invia a: solo thread"
 msgid "Send to: Thread and Chat"
 msgstr "Invia a: thread e chat"
 
-#: src/ui/thread.rs:231
+#: src/ui/thread.rs:230
 msgid "New Thread"
 msgstr "Nuovo thread"
 
-#: src/ui/thread.rs:237
+#: src/ui/thread.rs:236
 msgid "Thread"
 msgstr "Thread"
 
-#: src/ui/thread.rs:255
+#: src/ui/thread.rs:254
 msgid "Unfollow Thread"
 msgstr "Non seguire più il thread"
 
-#: src/ui/thread.rs:258
+#: src/ui/thread.rs:257
 msgid "Follow Thread"
 msgstr "Segui thread"
 
-#: src/ui/thread.rs:286
+#: src/ui/thread.rs:285
 msgid "Thread followed"
 msgstr "Thread seguito"
 
-#: src/ui/thread.rs:287
+#: src/ui/thread.rs:286
 msgid "Thread unfollowed"
 msgstr "Thread non più seguito"
 
-#: src/ui/thread.rs:291
+#: src/ui/thread.rs:290
 msgid "Couldn't follow the thread"
 msgstr "Impossibile seguire il thread"
 
-#: src/ui/thread.rs:293
+#: src/ui/thread.rs:292
 msgid "Couldn't unfollow the thread"
 msgstr "Impossibile smettere di seguire il thread"
 
@@ -5706,59 +5842,59 @@ msgstr "Invio del messaggio vocale"
 msgid "The voice message was not sent: {detail}"
 msgstr "Il messaggio vocale non è stato inviato: {detail}"
 
-#: src/ui/window.rs:105
+#: src/ui/window.rs:108
 msgid "Could not find the message"
 msgstr "Impossibile trovare il messaggio"
 
-#: src/ui/window.rs:113
+#: src/ui/window.rs:116
 msgid "Could not load older messages. This needs a connection to Teams."
 msgstr ""
 "Impossibile caricare i messaggi meno recenti: è necessaria una connessione a "
 "Teams."
 
-#: src/ui/window.rs:203
+#: src/ui/window.rs:206
 msgid "Start a Meeting in This Channel"
 msgstr "Avvia una riunione in questo canale"
 
-#: src/ui/window.rs:210
+#: src/ui/window.rs:213
 msgid "Shared Files and Links (Alt+Shift+S)"
 msgstr "File e link condivisi (Alt+Maiusc+S)"
 
-#: src/ui/window.rs:244
+#: src/ui/window.rs:250
 msgid "No Conversation Selected"
 msgstr "Nessuna conversazione selezionata"
 
-#: src/ui/window.rs:246
+#: src/ui/window.rs:252
 msgid "Pick a chat or a channel from the list"
 msgstr "Scegliere una chat o un canale dall'elenco"
 
-#: src/ui/window.rs:248
+#: src/ui/window.rs:254
 msgid "Pick a chat from the list"
 msgstr "Scegliere una chat dall'elenco"
 
-#: src/ui/window.rs:303
+#: src/ui/window.rs:309
 #, rust-format
 msgid "Welcome to {app}"
 msgstr "Ti diamo il benvenuto in {app}"
 
-#: src/ui/window.rs:304 src/ui/window.rs:855
+#: src/ui/window.rs:310 src/ui/window.rs:901
 msgid "Connecting to Microsoft Teams…"
 msgstr "Connessione a Microsoft Teams…"
 
-#: src/ui/window.rs:588
+#: src/ui/window.rs:633
 msgid "_Quit"
 msgstr "_Esci"
 
-#: src/ui/window.rs:773
+#: src/ui/window.rs:819
 #, rust-format
 msgid "Chat not created: {error}"
 msgstr "Chat non creata: {error}"
 
-#: src/ui/window.rs:856
+#: src/ui/window.rs:902
 msgid "Loading your chats…"
 msgstr "Caricamento delle chat…"
 
-#: src/ui/window.rs:860
+#: src/ui/window.rs:906
 msgid ""
 "Sign in with your personal Microsoft account in the browser window that "
 "opened."
@@ -5766,14 +5902,14 @@ msgstr ""
 "Accedere con il proprio account Microsoft personale nella finestra del "
 "browser che si è aperta."
 
-#: src/ui/window.rs:864
+#: src/ui/window.rs:910
 msgid ""
 "Sign in with your work or school account in the browser window that opened."
 msgstr ""
 "Accedere con il proprio account aziendale o scolastico nella finestra del "
 "browser che si è aperta."
 
-#: src/ui/window.rs:872
+#: src/ui/window.rs:918
 #, rust-format
 msgid ""
 "{app} signs in to Teams through a browser that runs in the background. "
@@ -5788,7 +5924,7 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:881
+#: src/ui/window.rs:927
 #, rust-format
 msgid ""
 "The browser window for the Teams sign-in did not open.\n"
@@ -5799,7 +5935,7 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:891
+#: src/ui/window.rs:937
 msgid ""
 "Work Teams does not take this personal Microsoft account. Sign in with a "
 "work or school account, or choose Switch Account in the account menu to use "
@@ -5809,7 +5945,7 @@ msgstr ""
 "un account aziendale o scolastico, oppure scegliere «Cambia account» nel "
 "menù dell'account per usarlo come account personale."
 
-#: src/ui/window.rs:898
+#: src/ui/window.rs:944
 #, rust-format
 msgid ""
 "Could not reach Microsoft Teams. Trying again…\n"
@@ -5820,48 +5956,48 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:1054
+#: src/ui/window.rs:1100
 #, rust-format
 msgid "Reminder: {name}"
 msgstr "Promemoria: {name}"
 
-#: src/ui/window.rs:1092
+#: src/ui/window.rs:1138
 msgid "Sign in to Teams to keep receiving messages"
 msgstr "Accedere a Teams per continuare a ricevere messaggi"
 
-#: src/ui/window.rs:1096
+#: src/ui/window.rs:1142
 msgid "Work Teams does not take personal Microsoft accounts"
 msgstr "Teams aziendale non accetta account Microsoft personali"
 
-#: src/ui/window.rs:1101
+#: src/ui/window.rs:1147
 msgid "Offline. Showing saved messages"
 msgstr "Offline. Vengono mostrati i messaggi salvati"
 
-#: src/ui/window.rs:1107
+#: src/ui/window.rs:1153
 msgid "No browser for the Teams sign-in was found"
 msgstr "Nessun browser trovato per l'accesso a Teams"
 
-#: src/ui/window.rs:1110
+#: src/ui/window.rs:1156
 msgid "The sign-in window did not open"
 msgstr "La finestra di accesso non si è aperta"
 
-#: src/ui/window.rs:1276
+#: src/ui/window.rs:1353
 msgid "Conversation not found"
 msgstr "Conversazione non trovata"
 
-#: src/ui/window.rs:2101
+#: src/ui/window.rs:2179
 msgid "Ring Everyone in This Group"
 msgstr "Chiama tutte le persone del gruppo"
 
-#: src/ui/window.rs:2102
+#: src/ui/window.rs:2180
 msgid "Join the Running Call"
 msgstr "Partecipa alla chiamata in corso"
 
-#: src/ui/window.rs:2124
+#: src/ui/window.rs:2202
 msgid "Meet in This Chat Without Ringing Anyone (Alt+Shift+V)"
 msgstr "Riunione in questa chat senza chiamare nessuno (Alt+Maiusc+V)"
 
-#: src/ui/window.rs:2126
+#: src/ui/window.rs:2204
 msgid "Video Call (Alt+Shift+V)"
 msgstr "Videochiamata (Alt+Maiusc+V)"
 

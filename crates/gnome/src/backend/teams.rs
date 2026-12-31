@@ -9,9 +9,9 @@ use store::{
 };
 use teams_core::SyncEngine as Engine;
 use teams_core::{
-    ChannelPrivacy, CreateTeamOutcome, DeletedChannel, GiphyRating, JoinCandidate, JoinCodeRequest,
-    JoinRefusal, JoinableTeam, LeaveTeamOutcome, TagChange, TagMember, TagOutcome, TagPolicy,
-    TeamChange, TeamMemberChange, TeamMemberOutcome, TeamPermission, TeamPrivacy,
+    ChannelPrivacy, CreateTeamOutcome, DeletedChannel, GiphyRating, GroupPicture, JoinCandidate,
+    JoinCodeRequest, JoinRefusal, JoinableTeam, LeaveTeamOutcome, TagChange, TagMember, TagOutcome,
+    TagPolicy, TeamChange, TeamMemberChange, TeamMemberOutcome, TeamPermission, TeamPrivacy,
     TeamSettingChange, TeamSettings, TeamTag, TeamTags,
 };
 
@@ -36,10 +36,9 @@ pub enum TeamRequest {
     Details {
         team_id: String,
     },
-    /// The bytes of a picture file.
     Picture {
         team_id: String,
-        image: Vec<u8>,
+        picture: GroupPicture,
     },
     Leave {
         team_id: String,
@@ -258,8 +257,7 @@ async fn answer(engine: &Engine, request: TeamRequest) -> Result<TeamAnswer, tea
                 privacy,
             }
         }
-        TeamRequest::Picture { team_id, image } => {
-            let picture = teams_core::prepare_group_picture(&image)?;
+        TeamRequest::Picture { team_id, picture } => {
             engine.set_team_picture(&team_id, picture).await?;
             TeamAnswer::Done
         }

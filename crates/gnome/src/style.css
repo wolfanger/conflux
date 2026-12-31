@@ -566,3 +566,16 @@ row .row-menu:focus-within,
 row .row-menu:checked {
   opacity: 1;
 }
+
+/* The people of a chat, in the popover of its header button. */
+.chat-people {
+  background: none;
+}
+
+.chat-people > row {
+  border-radius: 6px;
+}
+
+.chat-people-action {
+  font-weight: normal;
+}

@@ -287,6 +287,20 @@ impl NewChat {
         self.entry.grab_focus();
     }
 
+    /// Starts with these people picked.
+    pub fn start_with(&self, people: Vec<Found>) {
+        let known = self.known.borrow().clone();
+        for person in people {
+            let mine = known
+                .iter()
+                .find(|pick| pick.person.user_id == person.user_id);
+            self.add(Pick {
+                chat_id: mine.and_then(|pick| pick.chat_id.clone()),
+                person,
+            });
+        }
+    }
+
     fn query_changed(self: &Rc<Self>) {
         let query = self.entry.text().trim().to_owned();
         let request = self.search.get() + 1;
