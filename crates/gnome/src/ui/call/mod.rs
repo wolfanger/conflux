@@ -741,14 +741,14 @@ impl CallUi {
         }
     }
 
-    /// Demo only: the organizer opens a breakout room.
+    /// Demo only: the organizer opens a breakout room, or closes the one you are in. For the
+    /// meeting on hold, if there is one.
     pub fn demo_breakout(&self) {
-        if let Some(call) = self.current.borrow().as_ref() {
-            call.begin_move(calling::BreakoutMove {
-                room_name: "Room 1".to_owned(),
-                target: calls::demo::room_target(),
-                returning: false,
-            });
+        let held = self.held.borrow().clone();
+        let meeting = held.filter(|held| held.model().info.kind == calls::CallKind::Meeting);
+        let call = meeting.or_else(|| self.current.borrow().clone());
+        if let Some(call) = call {
+            call.demo_breakout();
         }
     }
 

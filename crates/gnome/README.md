@@ -332,7 +332,8 @@ quit Conflux to change between them.
   you talk to them, then Transfer or Resume)
 - A second call: answering one puts the call you are in on hold. The bar at the top names it, with
   Resume (the calls change places) and Leave; when the open call ends, the other one comes back, on
-  hold until you resume it. A third call keeps ringing until one of the two is over
+  hold until you resume it. A third call keeps ringing until one of the two is over,
+  and so does a second one while you are in a breakout room
 - Breakout Rooms in the More menu, for the organizer of a meeting: create up to 50 rooms and
   spread people over them (evenly or by hand), open and close them, add, rename and delete rooms,
   send an announcement to the open ones, and the rooms' settings with a time limit

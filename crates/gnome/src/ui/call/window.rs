@@ -1410,6 +1410,22 @@ impl CallWindow {
         self.toasts.add_toast(toast);
     }
 
+    /// Demo only, as Teams would tell it.
+    pub fn demo_breakout(self: &Rc<Self>) {
+        let update = if self.model.borrow().main_meeting.is_some() {
+            CallUpdate::State(calling::CallState::Ended {
+                reason: EndReason::Remote(calling::EndKind::RoomClosed),
+            })
+        } else {
+            CallUpdate::BreakoutMove(calling::BreakoutMove {
+                room_name: "Room 1".to_owned(),
+                target: crate::calls::demo::room_target(),
+                returning: false,
+            })
+        };
+        self.apply(update);
+    }
+
     /// More › Return to Main Meeting.
     fn return_to_main_meeting(&self) {
         let target = self
