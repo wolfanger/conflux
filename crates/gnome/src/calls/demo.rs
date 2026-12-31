@@ -499,7 +499,7 @@ fn demo_health(tracker: &mut QualityTracker, info: &CallInfo, sample: HealthSamp
     }
 }
 
-async fn run(mut control: CallControl, info: CallInfo) {
+async fn run(mut control: CallControl, mut info: CallInfo) {
     control.send(CallUpdate::OwnIdentity {
         mri: OWN_MRI.to_owned(),
     });
@@ -647,13 +647,22 @@ async fn run(mut control: CallControl, info: CallInfo) {
                 Some(CallCommand::ListShareSources | CallCommand::RefreshShareSources) => {
                     control.send(CallUpdate::ShareSources(share_sources()));
                 }
-                Some(CallCommand::Hold(hold)) => {
-                    held = hold;
+                Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
+                    held = command != CallCommand::Hold(false);
                     if held && video.camera {
                         video.camera = false;
                         control.send(CallUpdate::Camera(false));
                     }
                     control.send(CallUpdate::Hold(if held { HoldState::Local } else { HoldState::Active }));
+                    if command == CallCommand::HoldForSwitch {
+                        control.send(CallUpdate::HeldForSwitch);
+                    }
+                }
+                Some(CallCommand::Merge { callee, .. }) => {
+                    info.people.push(Person { mri: callee.mri, name: callee.display_name });
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
+                    control.send(CallUpdate::MergeResult { succeeded: true });
                 }
                 Some(command @ (CallCommand::RaiseHand(_) | CallCommand::LowerOwnHand)) if meeting => {
                     let up = matches!(command, CallCommand::RaiseHand(_));
@@ -1030,6 +1039,38 @@ mod tests {
         };
         assert_eq!(states, [CaptionState::Starting, CaptionState::On]);
         assert!(!caption.display_name.is_empty() && !caption.text.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_goes_on_hold_for_another_and_takes_a_person_in() {
+        let (mut handle, control) = call_channel();
+        tokio::spawn(run(control, info(CallKind::Direct)));
+        let send = |command| handle.commands.send(command).expect("command");
+        send(CallCommand::HoldForSwitch);
+        send(CallCommand::Merge {
+            callee: calling::Callee {
+                mri: "8:orgid:ben".to_owned(),
+                display_name: "Ben".to_owned(),
+            },
+            replaces: calling::Replacement::of_call("link"),
+            group_thread: None,
+        });
+        let (mut holds, mut people) = (Vec::new(), 0);
+        loop {
+            match handle.updates.recv().await.expect("update") {
+                CallUpdate::Hold(hold) => holds.push(hold),
+                // Only after the hold: the other call opens the microphone then.
+                CallUpdate::HeldForSwitch => assert_eq!(holds, [HoldState::Local]),
+                CallUpdate::Roster(roster) => people = roster.len(),
+                CallUpdate::MergeResult { succeeded } => {
+                    assert!(succeeded);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(holds.len(), 1);
+        assert!(people >= 3, "{people}");
     }
 
     #[tokio::test(start_paused = true)]

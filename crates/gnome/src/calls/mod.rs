@@ -532,13 +532,16 @@ impl Calls {
         ring_id: u64,
         info: CallInfo,
         mode: AcceptMode,
+        beside: bool,
     ) -> Option<CallHandle> {
         match self {
             Calls::Live(launcher) => {
                 let launcher = launcher.clone();
-                crate::runtime::run(async move { launcher.accept_ring(ring_id, mode).await })
-                    .await
-                    .flatten()
+                crate::runtime::run(
+                    async move { launcher.accept_ring(ring_id, mode, beside).await },
+                )
+                .await
+                .flatten()
             }
             Calls::Demo => Some(demo::start(CallInfo {
                 video: mode == AcceptMode::Video,

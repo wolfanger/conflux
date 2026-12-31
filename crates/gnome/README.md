@@ -330,6 +330,11 @@ quit Conflux to change between them.
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
+- A second call: answering one puts the call you are in on hold. The bar at the top names it, with
+  Resume (the calls change places) and Leave; when the open call ends, the other one comes back, on
+  hold until you resume it. A third call keeps ringing until one of the two is over
+- Merge Calls in the More menu brings the person on hold into the open 1:1 or group call. For two
+  1:1 calls Teams makes a group chat with everybody first
 - Other people's presence: a dot on 1:1 chats in the list (not muted ones), live, with the
   status as its tooltip and under the name in the chat header ("Available", "In a call"); the
   last one known shows at start. Each state has its own shape as well as its colour: a disc for
@@ -405,10 +410,11 @@ quit Conflux to change between them.
   (the account menu is your picture and name), no files to attach or download (they open in
   the browser) and no @mentions; Preferences has no Devices page
 
-Not yet: managing breakout rooms, merging two calls, Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
+Not yet: managing breakout rooms, Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
 Teams' calendar picker), Flatpak; from Rusty Teams' calls,
-caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
-(and a held one); Teams and Rusty Teams 0.13.0 put it on hold.
+caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work.
+Starting a call or joining a meeting while in another call is not possible here; Rusty Teams 0.13.0
+puts the first one on hold then too.
 
 In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
 opened) and the main menu has "Simulate Incoming Call". In demo chats your message is seen by

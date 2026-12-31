@@ -493,6 +493,24 @@ impl Backend {
             })
     }
 
+    /// The group chat of a merged call, with you and `members` (user ids). The demo needs none.
+    pub async fn call_group(&self, members: &[String]) -> Result<Option<String>, String> {
+        if self.demo {
+            return Ok(None);
+        }
+        let engine = self.live_engine()?;
+        let members = members.to_vec();
+        crate::runtime::run(async move {
+            engine
+                .create_group(&members, None)
+                .await
+                .map(Some)
+                .map_err(|error| live::shorten(&error.to_string()))
+        })
+        .await
+        .unwrap_or_else(|| Err("the app is closing".to_owned()))
+    }
+
     /// The org's policy on recording and transcribing calls and meetings, as Rusty Teams reads it
     /// (`refresh_recording_policy`). `None` while unknown, and in the demo, where all is allowed.
     pub async fn recording_policy(&self) -> Option<teams_core::RecordingPolicy> {

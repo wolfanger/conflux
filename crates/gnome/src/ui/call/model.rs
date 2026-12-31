@@ -214,6 +214,12 @@ pub enum Changed {
     Breakout(calling::BreakoutMove),
     /// The link a consulted transfer replaces.
     Replacement(Replacement),
+    /// On hold and silent, so another call may begin.
+    HeldForSwitch,
+    /// The person on hold came into this call, or could not.
+    Merged {
+        succeeded: bool,
+    },
     Notice(String),
     /// Your hand went up or down.
     Hand,
@@ -307,6 +313,12 @@ pub struct CallModel {
     speakers: Vec<String>,
     pub local_level: f32,
     pub hold: HoldState,
+    /// The link that takes the other person of this call into another one.
+    pub replacement: Option<Replacement>,
+    /// The chat Teams names for a 1:1 call: everybody's, once more people came in.
+    joined_chat: Option<String>,
+    /// A 1:1 call that became a group call.
+    grown: bool,
     /// Waiting in a meeting's lobby until someone lets you in.
     pub lobby: bool,
     pub captions: Captions,
@@ -373,6 +385,9 @@ impl CallModel {
             speakers: Vec::new(),
             local_level: 0.,
             hold: HoldState::Active,
+            replacement: None,
+            joined_chat: None,
+            grown: false,
             lobby: false,
             captions: Captions::default(),
             recording: false,
@@ -457,6 +472,7 @@ impl CallModel {
                     self.own_role = (entry.role, entry.organizer);
                 }
                 self.roster = roster;
+                self.follow_growth();
                 Changed::People
             }
             CallUpdate::Speakers(speakers) => {
@@ -493,7 +509,12 @@ impl CallModel {
                 Changed::Share
             }
             CallUpdate::TransferResult { succeeded } => Changed::Transfer { succeeded },
-            CallUpdate::ReplacementLink(replacement) => Changed::Replacement(replacement),
+            CallUpdate::ReplacementLink(replacement) => {
+                self.replacement = Some(replacement.clone());
+                Changed::Replacement(replacement)
+            }
+            CallUpdate::HeldForSwitch => Changed::HeldForSwitch,
+            CallUpdate::MergeResult { succeeded } => Changed::Merged { succeeded },
             CallUpdate::BreakoutMove(moved) => Changed::Breakout(moved),
             // Nothing to tell someone who may not unmute.
             CallUpdate::Notice(text)
@@ -534,7 +555,13 @@ impl CallModel {
                 }
             }
             // Only a meeting has a chat of its own (as Rusty Teams).
-            CallUpdate::MeetingChat(thread) if self.info.kind == CallKind::Meeting => {
+            CallUpdate::MeetingChat(thread) if self.info.kind == CallKind::Direct => {
+                self.joined_chat = Some(thread);
+                Changed::Nothing
+            }
+            CallUpdate::MeetingChat(thread)
+                if self.info.kind == CallKind::Meeting || self.grown =>
+            {
                 self.meeting_chat = Some(thread);
                 Changed::Chat
             }
@@ -809,6 +836,39 @@ impl CallModel {
 
     pub fn camera_entries(&self) -> Vec<DeviceEntry> {
         calling::camera::camera_entries(&self.cameras)
+    }
+
+    /// A 1:1 call with a second other person is a group call from then on, as in Rusty Teams,
+    /// with everybody's chat and names.
+    fn follow_growth(&mut self) {
+        if self.info.kind != CallKind::Direct && !self.grown {
+            return;
+        }
+        let names: Vec<String> = self.tiles().into_iter().map(|tile| tile.name).collect();
+        if !self.grown {
+            if names.len() < 2 {
+                return;
+            }
+            self.grown = true;
+            self.info.kind = CallKind::Group;
+            self.meeting_chat = self.joined_chat.take();
+        }
+        if names.len() > 1 {
+            self.info.title = names.join(", ");
+        }
+    }
+
+    /// Connected, also while the connection is being restored.
+    pub fn is_live(&self) -> bool {
+        matches!(
+            self.state,
+            CallState::Connected { .. } | CallState::Reconnecting { .. }
+        )
+    }
+
+    /// Resume, whatever kind of call it is: meetings go on hold for another call.
+    pub fn can_resume(&self) -> bool {
+        self.is_live() && self.hold == HoldState::Local
     }
 
     pub fn held(&self) -> bool {
@@ -1339,6 +1399,43 @@ mod tests {
         let mut meeting = joined(planning.clone());
         meeting.follow_closed_room(&closed);
         assert!(meeting.moving.is_none(), "not a room");
+    }
+
+    #[test]
+    fn a_one_to_one_call_that_gains_people_is_a_group_call_with_their_chat() {
+        let entry = |id: &str, name: &str| RosterEntry {
+            mri: crate::calls::user_mri(id),
+            display_name: name.to_owned(),
+            ..RosterEntry::default()
+        };
+        let mut model = direct();
+        let alone = model.chat_id();
+        model.apply(CallUpdate::Roster(vec![entry("ana", "Ana")]));
+        model.apply(CallUpdate::MeetingChat("19:everybody@thread.v2".into()));
+        assert_eq!(model.info.kind, CallKind::Direct);
+        assert_eq!(model.chat_id(), alone);
+        model.apply(CallUpdate::Roster(vec![
+            entry("ana", "Ana"),
+            entry("ben", "Ben"),
+        ]));
+        assert_eq!(model.info.kind, CallKind::Group);
+        assert_eq!(model.info.title, "Ana, Ben");
+        assert_eq!(model.chat_id().as_deref(), Some("19:everybody@thread.v2"));
+        // The chat can also come after the person.
+        model.apply(CallUpdate::MeetingChat("19:later@thread.v2".into()));
+        assert_eq!(model.chat_id().as_deref(), Some("19:later@thread.v2"));
+    }
+
+    #[test]
+    fn a_meeting_on_hold_can_be_resumed_but_not_put_on_hold_by_hand() {
+        let mut model = direct();
+        model.info.kind = CallKind::Meeting;
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        assert!(!model.can_hold() && !model.can_resume());
+        model.apply(CallUpdate::Hold(HoldState::Local));
+        assert!(!model.can_hold() && model.can_resume());
     }
 
     #[test]

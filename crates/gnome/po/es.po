@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-31 09:31+0100\n"
+"POT-Creation-Date: 2026-12-31 10:20+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Spanish\n"
@@ -204,8 +204,8 @@ msgstr "Microsoft no indica qué tipo de cuenta es {email}."
 #: src/application.rs:359 src/application.rs:405 src/application.rs:464
 #: src/application.rs:929 src/ui/calendar/forward.rs:45
 #: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
-#: src/ui/call/join.rs:632 src/ui/call/timer.rs:155 src/ui/call/window.rs:2421
-#: src/ui/call/window.rs:2983 src/ui/composer.rs:360 src/ui/composer.rs:1163
+#: src/ui/call/join.rs:632 src/ui/call/timer.rs:155 src/ui/call/window.rs:2508
+#: src/ui/call/window.rs:3099 src/ui/composer.rs:360 src/ui/composer.rs:1163
 #: src/ui/conversation.rs:182 src/ui/forward.rs:423 src/ui/library.rs:593
 #: src/ui/library.rs:655 src/ui/library.rs:856 src/ui/out_of_office.rs:234
 #: src/ui/recap.rs:557 src/ui/scheduled.rs:63 src/ui/status.rs:459
@@ -400,7 +400,7 @@ msgstr "No se pudo eliminar la reunión"
 msgid "Could not start the meeting"
 msgstr "No se pudo iniciar la reunión"
 
-#: src/backend/calendar.rs:33 src/backend/mod.rs:560 src/calls/meeting.rs:38
+#: src/backend/calendar.rs:33 src/backend/mod.rs:578 src/calls/meeting.rs:38
 msgid "Not connected to Teams yet"
 msgstr "Aún no hay conexión con Teams"
 
@@ -503,26 +503,26 @@ msgstr "la subida no tiene identificador"
 msgid "Mark all as read failed"
 msgstr "No se pudo marcar todo como leído"
 
-#: src/backend/mod.rs:779 src/backend/personal.rs:55 src/ui/call/model.rs:125
+#: src/backend/mod.rs:797 src/backend/personal.rs:55 src/ui/call/model.rs:125
 msgid "Could not send the reaction"
 msgstr "No se pudo enviar la reacción"
 
-#: src/backend/mod.rs:832 src/system_lines.rs:76 src/system_lines.rs:123
+#: src/backend/mod.rs:850 src/system_lines.rs:76 src/system_lines.rs:123
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:44
-#: src/ui/call/model.rs:733 src/ui/call/model.rs:924 src/ui/call/window.rs:3348
+#: src/ui/call/model.rs:760 src/ui/call/model.rs:984 src/ui/call/window.rs:3483
 msgid "Someone"
 msgstr "Alguien"
 
-#: src/backend/mod.rs:837
+#: src/backend/mod.rs:855
 msgid "Sent a message"
 msgstr "Ha enviado un mensaje"
 
-#: src/backend/mod.rs:857
+#: src/backend/mod.rs:875
 #, rust-format
 msgid "{sender}: {text}"
 msgstr "{sender}: {text}"
 
-#: src/backend/mod.rs:881
+#: src/backend/mod.rs:899
 #, rust-format
 msgid "{sender} mentioned you in {team} > {channel}"
 msgstr "{sender} le ha mencionado en {team} > {channel}"
@@ -853,19 +853,19 @@ msgstr ""
 "No se pudo comprobar si hay una llamada en curso aquí. No se ha llamado a "
 "nadie."
 
-#: src/calls/mod.rs:715
+#: src/calls/mod.rs:718
 msgid "Default device"
 msgstr "Predeterminado"
 
-#: src/calls/mod.rs:716
+#: src/calls/mod.rs:719
 msgid "Default camera"
 msgstr "Predeterminada"
 
-#: src/calls/mod.rs:724
+#: src/calls/mod.rs:727
 msgid "Entire screen"
 msgstr "Toda la pantalla"
 
-#: src/calls/mod.rs:725
+#: src/calls/mod.rs:728
 msgid "Window"
 msgstr "Ventana"
 
@@ -1164,7 +1164,7 @@ msgstr "No se pudo cargar la asistencia."
 msgid "Delete This Recording for Everyone?"
 msgstr "¿Eliminar esta grabación para todos?"
 
-#: src/recap.rs:76 src/ui/call/window.rs:882
+#: src/recap.rs:76 src/ui/call/window.rs:911
 msgid "Search transcript"
 msgstr "Buscar en la transcripción"
 
@@ -1781,11 +1781,11 @@ msgid "RSVP"
 msgstr "Su respuesta"
 
 #: src/ui/calendar/event.rs:170 src/ui/call/ring.rs:26
-#: src/ui/call/window.rs:3269
+#: src/ui/call/window.rs:3385
 msgid "Accept"
 msgstr "Aceptar"
 
-#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:964 src/ui/call/ring.rs:87
+#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:1007 src/ui/call/ring.rs:87
 msgid "Decline"
 msgstr "Rechazar"
 
@@ -1878,7 +1878,7 @@ msgid "Forward To"
 msgstr "Reenviar a"
 
 #: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:365
-#: src/ui/call/window.rs:2422
+#: src/ui/call/window.rs:2509
 msgid "Remove"
 msgstr "Quitar"
 
@@ -1986,7 +1986,7 @@ msgid "Send"
 msgstr "Enviar"
 
 #: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:549
-#: src/ui/call/window.rs:3532 src/ui/preferences.rs:392
+#: src/ui/call/window.rs:3667 src/ui/preferences.rs:392
 msgid "Background"
 msgstr "Fondo"
 
@@ -2183,17 +2183,17 @@ msgstr "ID de reunión"
 msgid "Passcode (if the invitation has one)"
 msgstr "Código de acceso (si lo hay)"
 
-#: src/ui/call/join.rs:565 src/ui/call/window.rs:703 src/ui/call/window.rs:3518
+#: src/ui/call/join.rs:565 src/ui/call/window.rs:732 src/ui/call/window.rs:3653
 #: src/ui/preferences.rs:611
 msgid "Camera"
 msgstr "Cámara"
 
-#: src/ui/call/join.rs:574 src/ui/call/window.rs:734 src/ui/call/window.rs:3487
+#: src/ui/call/join.rs:574 src/ui/call/window.rs:763 src/ui/call/window.rs:3622
 #: src/ui/preferences.rs:530
 msgid "Microphone"
 msgstr "Micrófono"
 
-#: src/ui/call/join.rs:580 src/ui/call/window.rs:740 src/ui/call/window.rs:3501
+#: src/ui/call/join.rs:580 src/ui/call/window.rs:769 src/ui/call/window.rs:3636
 #: src/ui/preferences.rs:526
 msgid "Speaker"
 msgstr "Altavoz"
@@ -2210,11 +2210,11 @@ msgstr "Apagar la cámara"
 msgid "Turn Camera On"
 msgstr "Encender la cámara"
 
-#: src/ui/call/join.rs:713 src/ui/call/window.rs:2689
+#: src/ui/call/join.rs:713 src/ui/call/window.rs:2789
 msgid "Mute"
 msgstr "Silenciar"
 
-#: src/ui/call/join.rs:715 src/ui/call/window.rs:1286
+#: src/ui/call/join.rs:715 src/ui/call/window.rs:1329
 msgid "Unmute"
 msgstr "Activar el micrófono"
 
@@ -2227,67 +2227,80 @@ msgstr "No se pudo iniciar la cámara: {detail}"
 msgid "Camera preview"
 msgstr "Vista previa de la cámara"
 
-#: src/ui/call/mod.rs:42
+#: src/ui/call/mod.rs:45
 msgid "This chat cannot be called"
 msgstr "No se puede llamar a este chat"
 
-#: src/ui/call/mod.rs:46
+#: src/ui/call/mod.rs:49
+msgid "You're already in a call"
+msgstr "Ya está en una llamada"
+
+#: src/ui/call/mod.rs:53
 msgid "Could not answer the call"
 msgstr "No se pudo contestar la llamada"
 
-#: src/ui/call/mod.rs:50
+#: src/ui/call/mod.rs:57
 msgid "Call missed"
 msgstr "Llamada perdida"
 
-#: src/ui/call/mod.rs:54 src/ui/call/model.rs:104
+#: src/ui/call/mod.rs:61 src/ui/call/model.rs:104
 msgid "Call transferred"
 msgstr "Llamada transferida"
 
-#: src/ui/call/mod.rs:58 src/ui/call/model.rs:105
+#: src/ui/call/mod.rs:65 src/ui/call/model.rs:105
 msgid "The transfer did not go through"
 msgstr "No se pudo completar la transferencia"
 
-#: src/ui/call/mod.rs:62
+#: src/ui/call/mod.rs:71
 msgid "The consultation ended"
 msgstr "La consulta ha terminado"
 
-#: src/ui/call/mod.rs:251 src/ui/window.rs:1060 src/ui/window.rs:1064
+#: src/ui/call/mod.rs:268 src/ui/window.rs:1060 src/ui/window.rs:1064
 msgid "Sign In"
 msgstr "Iniciar sesión"
 
-#: src/ui/call/mod.rs:310
+#: src/ui/call/mod.rs:327
 msgid "A call is in progress"
 msgstr "Hay una llamada en curso"
 
-#: src/ui/call/mod.rs:708
+#: src/ui/call/mod.rs:728
 #, rust-format
 msgid "Moving you to {room}"
 msgstr "Pasando a {room}"
 
-#: src/ui/call/mod.rs:709
+#: src/ui/call/mod.rs:729
 msgid "Moving you back to the main meeting"
 msgstr "Regresando a la reunión principal"
 
-#: src/ui/call/mod.rs:754
+#: src/ui/call/mod.rs:774 src/ui/call/mod.rs:782
 #, rust-format
 msgid "{name} hung up"
 msgstr "{name} ha colgado"
 
-#: src/ui/call/mod.rs:800
+#: src/ui/call/mod.rs:784
+#, rust-format
+msgid "{name} ended"
+msgstr "{name}: finalizada"
+
+#: src/ui/call/mod.rs:846
 #, rust-format
 msgid "Transferring to {name}…"
 msgstr "Transfiriendo a {name}…"
 
-#: src/ui/call/mod.rs:894
+#: src/ui/call/mod.rs:937
 #, rust-format
 msgid "Call transferred to {name}"
 msgstr "Llamada transferida a {name}"
+
+#: src/ui/call/mod.rs:1462
+msgid "Couldn't merge calls. Try again."
+msgstr "No se pudieron combinar las llamadas. Inténtelo de nuevo."
 
 #: src/ui/call/model.rs:20
 msgid "Calling…"
 msgstr "Llamando…"
 
-#: src/ui/call/model.rs:25 src/ui/call/window.rs:1184
+#: src/ui/call/model.rs:25 src/ui/call/window.rs:1217
 msgid "Joining…"
 msgstr "Uniéndose…"
 
@@ -2621,43 +2634,43 @@ msgstr "Tu micrófono está silenciado."
 msgid "Could not update the meeting timer"
 msgstr "No se pudo actualizar el temporizador de la reunión"
 
-#: src/ui/call/model.rs:711 src/ui/call/model.rs:719
+#: src/ui/call/model.rs:738 src/ui/call/model.rs:746
 msgid "You"
 msgstr "Usted"
 
-#: src/ui/call/model.rs:925
+#: src/ui/call/model.rs:985
 #, rust-format
 msgid "{name} is sharing a whiteboard"
 msgstr "{name} está compartiendo una pizarra"
 
-#: src/ui/call/model.rs:987
+#: src/ui/call/model.rs:1047
 msgid "Recording audio"
 msgstr "Grabando audio"
 
-#: src/ui/call/model.rs:988
+#: src/ui/call/model.rs:1048
 msgctxt "call status"
 msgid "Recording"
 msgstr "Grabando"
 
-#: src/ui/call/model.rs:989
+#: src/ui/call/model.rs:1049
 msgid "Transcribing"
 msgstr "Transcribiendo"
 
-#: src/ui/call/model.rs:1030
+#: src/ui/call/model.rs:1090 src/ui/call/window.rs:3443
 #, rust-format
 msgid "{name} is on hold"
 msgstr "{name} está en espera"
 
-#: src/ui/call/model.rs:1033
+#: src/ui/call/model.rs:1093
 #, rust-format
 msgid "Transferring {name} to {target}…"
 msgstr "Transfiriendo a {name} a {target}…"
 
-#: src/ui/call/model.rs:1107 src/ui/call/model.rs:1113
+#: src/ui/call/model.rs:1167 src/ui/call/model.rs:1173
 msgid "Call dropped"
 msgstr "Se ha cortado la llamada"
 
-#: src/ui/call/model.rs:1109
+#: src/ui/call/model.rs:1169
 msgid ""
 "Sorry we couldn't reconnect your call. Make sure you have an internet "
 "connection and try calling back."
@@ -2665,7 +2678,7 @@ msgstr ""
 "No se pudo restablecer la llamada. Compruebe que tiene conexión a Internet e "
 "intente llamar de nuevo."
 
-#: src/ui/call/model.rs:1115
+#: src/ui/call/model.rs:1175
 msgid ""
 "Sorry we couldn't get you back into the meeting. Make sure you have an "
 "internet connection and try to rejoin."
@@ -2673,20 +2686,20 @@ msgstr ""
 "No se pudo volver a la reunión. Compruebe que tiene conexión a Internet e "
 "intente unirse de nuevo."
 
-#: src/ui/call/model.rs:1119
+#: src/ui/call/model.rs:1179
 msgid "Removed from the call"
 msgstr "Le han quitado de la llamada"
 
-#: src/ui/call/model.rs:1120
+#: src/ui/call/model.rs:1180
 msgid "Someone just removed you from the call. You can try to rejoin."
 msgstr ""
 "Alguien acaba de quitarle de la llamada. Puede intentar unirse de nuevo."
 
-#: src/ui/call/model.rs:1128
+#: src/ui/call/model.rs:1188
 msgid "Call Back"
 msgstr "Volver a llamar"
 
-#: src/ui/call/model.rs:1129
+#: src/ui/call/model.rs:1189
 msgid "Rejoin"
 msgstr "Volver a unirse"
 
@@ -2857,8 +2870,8 @@ msgstr "Restablecer ampliación"
 msgid "Meeting Timer"
 msgstr "Temporizador de la reunión"
 
-#: src/ui/call/timer.rs:120 src/ui/call/window.rs:628
-#: src/ui/call/window.rs:2889
+#: src/ui/call/timer.rs:120 src/ui/call/window.rs:646 src/ui/call/window.rs:689
+#: src/ui/call/window.rs:2997
 msgid "Resume"
 msgstr "Reanudar"
 
@@ -2922,255 +2935,263 @@ msgstr "Enfoque suave"
 msgid "Microphone level"
 msgstr "Nivel del micrófono"
 
-#: src/ui/call/window.rs:486 src/ui/files.rs:55 src/ui/files.rs:441
+#: src/ui/call/window.rs:504 src/ui/files.rs:55 src/ui/files.rs:441
 #: src/ui/library.rs:219 src/ui/library.rs:906
 msgid "Open in Browser"
 msgstr "Abrir en el navegador"
 
-#: src/ui/call/window.rs:517
+#: src/ui/call/window.rs:535
 msgid "Mute Everyone"
 msgstr "Silenciar a todos"
 
-#: src/ui/call/window.rs:534
+#: src/ui/call/window.rs:552
 msgid "Your video"
 msgstr "Su vídeo"
 
-#: src/ui/call/window.rs:541
+#: src/ui/call/window.rs:559
 msgid "Waiting for Others to Join"
 msgstr "Esperando a que se unan los demás"
 
-#: src/ui/call/window.rs:543
+#: src/ui/call/window.rs:561
 msgid "Nobody is rung. The others see the call in the chat and can join it."
 msgstr ""
 "No se llama a nadie. Los demás ven la llamada en el chat y pueden unirse a "
 "ella."
 
-#: src/ui/call/window.rs:623
+#: src/ui/call/window.rs:641
 msgid "Stop Sharing"
 msgstr "Dejar de compartir"
 
-#: src/ui/call/window.rs:657
+#: src/ui/call/window.rs:675
 msgid "Transfer"
 msgstr "Transferir"
 
-#: src/ui/call/window.rs:677
-msgid "Admit All"
-msgstr "Admitir a todos"
-
-#: src/ui/call/window.rs:710
-msgid "Share (Ctrl+Shift+E)"
-msgstr "Compartir (Ctrl+Mayús+E)"
-
-#: src/ui/call/window.rs:716
-msgid "Stop Sharing (Ctrl+Shift+E)"
-msgstr "Dejar de compartir (Ctrl+Mayús+E)"
-
-#: src/ui/call/window.rs:725
-msgid "More"
-msgstr "Más"
-
-#: src/ui/call/window.rs:749
+#: src/ui/call/window.rs:693 src/ui/call/window.rs:778
 msgid "Leave"
 msgstr "Abandonar"
 
-#: src/ui/call/window.rs:753
+#: src/ui/call/window.rs:706
+msgid "Admit All"
+msgstr "Admitir a todos"
+
+#: src/ui/call/window.rs:739
+msgid "Share (Ctrl+Shift+E)"
+msgstr "Compartir (Ctrl+Mayús+E)"
+
+#: src/ui/call/window.rs:745
+msgid "Stop Sharing (Ctrl+Shift+E)"
+msgstr "Dejar de compartir (Ctrl+Mayús+E)"
+
+#: src/ui/call/window.rs:754
+msgid "More"
+msgstr "Más"
+
+#: src/ui/call/window.rs:782
 msgid "Leave (Ctrl+Shift+H)"
 msgstr "Abandonar (Ctrl+Mayús+H)"
 
-#: src/ui/call/window.rs:777 src/ui/call/window.rs:2330
+#: src/ui/call/window.rs:806 src/ui/call/window.rs:2417
 msgid "Raise Your Hand (Ctrl+Shift+K)"
 msgstr "Levantar la mano (Ctrl+Mayús+K)"
 
-#: src/ui/call/window.rs:786 src/ui/call/window.rs:2329
+#: src/ui/call/window.rs:815 src/ui/call/window.rs:2416
 msgid "Raise Your Hand"
 msgstr "Levantar la mano"
 
-#: src/ui/call/window.rs:804 src/ui/rows.rs:818
+#: src/ui/call/window.rs:833 src/ui/rows.rs:818
 msgid "React"
 msgstr "Reaccionar"
 
-#: src/ui/call/window.rs:811 src/ui/call/window.rs:866 src/ui/sidebar.rs:62
+#: src/ui/call/window.rs:840 src/ui/call/window.rs:895 src/ui/sidebar.rs:62
 #: src/ui/sidebar.rs:188 src/ui/sidebar.rs:421 src/ui/window.rs:268
 msgid "Chat"
 msgstr "Chat"
 
-#: src/ui/call/window.rs:844
+#: src/ui/call/window.rs:873
 msgid "Dismiss"
 msgstr "Cerrar"
 
-#: src/ui/call/window.rs:876 src/ui/recap.rs:84
+#: src/ui/call/window.rs:905 src/ui/recap.rs:84
 msgid "Transcript"
 msgstr "Transcripción"
 
-#: src/ui/call/window.rs:911
+#: src/ui/call/window.rs:940
 msgid "Jump to Latest"
 msgstr "Ir a lo más reciente"
 
-#: src/ui/call/window.rs:951
+#: src/ui/call/window.rs:980
 msgid "Back"
 msgstr "Atrás"
 
-#: src/ui/call/window.rs:2115 src/ui/window.rs:806
+#: src/ui/call/window.rs:2202 src/ui/window.rs:806
 #, rust-format
 msgid "Message not sent: {error}"
 msgstr "No se pudo enviar el mensaje: {error}"
 
-#: src/ui/call/window.rs:2267
+#: src/ui/call/window.rs:2354
 #, rust-format
 msgid "{name} is waiting in the lobby"
 msgstr "{name} está en la sala de espera"
 
-#: src/ui/call/window.rs:2286
+#: src/ui/call/window.rs:2373
 msgid "Deny"
 msgstr "Denegar"
 
-#: src/ui/call/window.rs:2292
+#: src/ui/call/window.rs:2379
 msgid "Admit"
 msgstr "Admitir"
 
-#: src/ui/call/window.rs:2303
+#: src/ui/call/window.rs:2390
 #, rust-format
 msgid "Waiting in the lobby ({count})"
 msgstr "En la sala de espera ({count})"
 
-#: src/ui/call/window.rs:2324
+#: src/ui/call/window.rs:2411
 msgid "Lower Your Hand"
 msgstr "Bajar la mano"
 
-#: src/ui/call/window.rs:2325
+#: src/ui/call/window.rs:2412
 msgid "Lower Your Hand (Ctrl+Shift+K)"
 msgstr "Bajar la mano (Ctrl+Mayús+K)"
 
-#: src/ui/call/window.rs:2416
+#: src/ui/call/window.rs:2503
 #, rust-format
 msgid "Remove {name} From the Meeting?"
 msgstr "¿Quitar a {name} de la reunión?"
 
-#: src/ui/call/window.rs:2418
+#: src/ui/call/window.rs:2505
 msgid "They leave the call and can only come back if they join again."
 msgstr "Saldrá de la llamada y solo podrá volver si se une de nuevo."
 
-#: src/ui/call/window.rs:2609
+#: src/ui/call/window.rs:2709
 msgctxt "microphone"
 msgid "Muted"
 msgstr "Silenciado"
 
-#: src/ui/call/window.rs:2614
+#: src/ui/call/window.rs:2714
 msgid "Sharing"
 msgstr "Compartiendo"
 
-#: src/ui/call/window.rs:2639
+#: src/ui/call/window.rs:2739
 msgid "Options"
 msgstr "Opciones"
 
-#: src/ui/call/window.rs:2694
+#: src/ui/call/window.rs:2794
 msgid "Remove From Meeting…"
 msgstr "Quitar de la reunión…"
 
-#: src/ui/call/window.rs:2788
+#: src/ui/call/window.rs:2888
 msgid "Turn Camera Off (Ctrl+Shift+O)"
 msgstr "Apagar la cámara (Ctrl+Mayús+O)"
 
-#: src/ui/call/window.rs:2793
+#: src/ui/call/window.rs:2893
 msgid "Turn Camera On (Ctrl+Shift+O)"
 msgstr "Encender la cámara (Ctrl+Mayús+O)"
 
-#: src/ui/call/window.rs:2891
+#: src/ui/call/window.rs:2999
 msgid "Hold"
 msgstr "Poner en espera"
 
-#: src/ui/call/window.rs:2896
+#: src/ui/call/window.rs:3004
 msgid "Transfer…"
 msgstr "Transferir…"
 
-#: src/ui/call/window.rs:2901
+#: src/ui/call/window.rs:3009
 msgid "Return to Main Meeting"
 msgstr "Regresar a la reunión principal"
 
-#: src/ui/call/window.rs:2921
+#: src/ui/call/window.rs:3029
 msgid "Spoken Language"
 msgstr "Idioma hablado"
 
-#: src/ui/call/window.rs:2923
+#: src/ui/call/window.rs:3031
 msgid "Show Transcript"
 msgstr "Mostrar transcripción"
 
-#: src/ui/call/window.rs:2928
+#: src/ui/call/window.rs:3036
 msgid "Whiteboard"
 msgstr "Pizarra"
 
-#: src/ui/call/window.rs:2931
+#: src/ui/call/window.rs:3039
 msgid "Timer…"
 msgstr "Temporizador…"
 
-#: src/ui/call/window.rs:2984
+#: src/ui/call/window.rs:3047
+msgid "Merging Calls…"
+msgstr "Combinando llamadas…"
+
+#: src/ui/call/window.rs:3049
+msgid "Merge Calls"
+msgstr "Combinar llamadas"
+
+#: src/ui/call/window.rs:3100
 msgid "Stop"
 msgstr "Detener"
 
-#: src/ui/call/window.rs:3264
+#: src/ui/call/window.rs:3380
 msgid "This Meeting Is Being Recorded"
 msgstr "Esta reunión se está grabando"
 
-#: src/ui/call/window.rs:3266
+#: src/ui/call/window.rs:3382
 msgid "Your microphone and camera stay off until you accept."
 msgstr "El micrófono y la cámara permanecerán apagados hasta que acepte."
 
-#: src/ui/call/window.rs:3314
+#: src/ui/call/window.rs:3449
 #, rust-format
 msgid "Resume {name}"
 msgstr "Reanudar con {name}"
 
-#: src/ui/call/window.rs:3333
+#: src/ui/call/window.rs:3468
 #, rust-format
 msgid "You are sharing: {source}"
 msgstr "Está compartiendo: {source}"
 
-#: src/ui/call/window.rs:3350
+#: src/ui/call/window.rs:3485
 #, rust-format
 msgid "{name} is sharing"
 msgstr "{name} está compartiendo"
 
-#: src/ui/call/window.rs:3391
+#: src/ui/call/window.rs:3526
 msgid "Mute (Ctrl+Shift+M)"
 msgstr "Silenciar (Ctrl+Mayús+M)"
 
-#: src/ui/call/window.rs:3398
+#: src/ui/call/window.rs:3533
 msgid "Unmute (Ctrl+Shift+M)"
 msgstr "Activar el micrófono (Ctrl+Mayús+M)"
 
-#: src/ui/call/window.rs:3475 src/ui/preferences.rs:557
+#: src/ui/call/window.rs:3610 src/ui/preferences.rs:557
 msgid "Noise Suppression"
 msgstr "Supresión de ruido"
 
-#: src/ui/call/window.rs:3479 src/ui/preferences.rs:562
+#: src/ui/call/window.rs:3614 src/ui/preferences.rs:562
 msgid "Automatically Adjust Mic Sensitivity"
 msgstr "Ajustar automáticamente la sensibilidad del micrófono"
 
-#: src/ui/call/window.rs:3483 src/ui/preferences.rs:566
+#: src/ui/call/window.rs:3618 src/ui/preferences.rs:566
 msgid "Music Mode"
 msgstr "Modo música"
 
-#: src/ui/call/window.rs:3524
+#: src/ui/call/window.rs:3659
 msgid "Effects"
 msgstr "Efectos"
 
-#: src/ui/call/window.rs:3529
+#: src/ui/call/window.rs:3664
 msgid "Choose Background…"
 msgstr "Elegir fondo…"
 
-#: src/ui/call/window.rs:3539
+#: src/ui/call/window.rs:3674
 msgid "Share Entire Screen"
 msgstr "Compartir toda la pantalla"
 
-#: src/ui/call/window.rs:3543
+#: src/ui/call/window.rs:3678
 msgid "Share a Window…"
 msgstr "Compartir una ventana…"
 
-#: src/ui/call/window.rs:3549
+#: src/ui/call/window.rs:3684
 msgid "No windows found"
 msgstr "No se encontraron ventanas"
 
-#: src/ui/call/window.rs:3564
+#: src/ui/call/window.rs:3699
 msgid "Share content"
 msgstr "Compartir contenido"
 
