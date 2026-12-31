@@ -128,6 +128,8 @@ quit Conflux to change between them.
   day ("Yesterday 09:20", "Mon 14:05"); Preferences › General › Channel Posts picks Newest
   Activity First (Teams' default: newest on top, the box to start a post above them) or Oldest
   First (newest at the bottom, the box below)
+- Reply quotes a message, and up to five of them in one message: Reply on another one adds it, its
+  × takes it away and Escape drops them all. In a channel the quotes are of one post's thread
 - Formatted messages, as Teams' composer: Format (Ctrl+Shift+X) shows bold, italic, underline,
   strikethrough, code, bulleted and numbered lists, quote and Insert link; Ctrl+B, Ctrl+I and
   Ctrl+U work anyway. With the bar shown Enter starts a new line and Ctrl+Enter sends; lists go

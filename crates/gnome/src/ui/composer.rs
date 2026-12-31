@@ -23,11 +23,37 @@ use crate::i18n::{gettext, tr, trn};
 #[derive(Debug, Clone, Default)]
 pub struct Outgoing {
     pub body: Body,
-    /// The message replied to: a channel post's thread, or the quoted chat message.
-    pub reply_to: Option<String>,
+    /// The channel post whose thread this goes into.
+    pub thread_root: Option<String>,
+    /// The messages quoted above the text, in this order.
+    pub quotes: Vec<String>,
     /// Your message that this text replaces.
     pub edit: Option<String>,
     pub files: Vec<PathBuf>,
+}
+
+/// As many as Teams takes (Rusty Teams' `MAX_REPLIES`).
+pub const MAX_QUOTES: usize = 5;
+
+/// A message the next one quotes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quote {
+    pub id: String,
+    pub author: String,
+    pub preview: String,
+}
+
+/// Quotes one more message; one that is there already stays where it is. False when it is one too
+/// many.
+fn add_quote(quotes: &mut Vec<Quote>, quote: Quote) -> bool {
+    if quotes.iter().any(|other| other.id == quote.id) {
+        return true;
+    }
+    if quotes.len() >= MAX_QUOTES {
+        return false;
+    }
+    quotes.push(quote);
+    true
 }
 
 /// What the composer is doing besides a new message.
@@ -35,7 +61,9 @@ pub struct Outgoing {
 enum Mode {
     New,
     Reply {
-        id: String,
+        /// In a channel the post whose thread the text goes into, and its author.
+        root: Option<(String, String)>,
+        quotes: Vec<Quote>,
     },
     /// The text that was in the box before is put back when the edit ends.
     Edit {
@@ -103,12 +131,17 @@ impl MentionChoice {
 const MENTION_LIMIT: usize = 8;
 
 pub struct Composer {
+    me: std::rc::Weak<Composer>,
     pub widget: gtk::Box,
     view: gtk::TextView,
     placeholder: gtk::Label,
     context_bar: gtk::Revealer,
     context_title: gtk::Label,
     context_detail: gtk::Label,
+    /// "Editing message", or whose thread a reply without a quote goes into.
+    context_row: gtk::Box,
+    /// One row for each quoted message.
+    quotes_box: gtk::Box,
     files_box: gtk::FlowBox,
     attach_button: gtk::Button,
     voice_button: gtk::Button,
@@ -368,8 +401,15 @@ impl Composer {
             .build();
         context_row.append(&context_text);
         context_row.append(&cancel);
+        let quotes_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .visible(false)
+            .build();
+        let context = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        context.append(&quotes_box);
+        context.append(&context_row);
         let context_bar = gtk::Revealer::builder()
-            .child(&context_row)
+            .child(&context)
             .transition_type(gtk::RevealerTransitionType::SlideUp)
             .build();
         let files_box = gtk::FlowBox::builder()
@@ -416,13 +456,16 @@ impl Composer {
             .build();
         mention_popover.set_parent(&outer);
 
-        let composer = Rc::new(Composer {
+        let composer = Rc::new_cyclic(|me| Composer {
+            me: me.clone(),
             widget: outer,
             view,
             placeholder,
             context_bar,
             context_title,
             context_detail,
+            context_row,
+            quotes_box,
             files_box,
             attach_button,
             voice_button,
@@ -704,9 +747,13 @@ impl Composer {
         let editing = matches!(mode, Mode::Edit { .. });
         let outgoing = Outgoing {
             body: self.body(),
-            reply_to: match &mode {
-                Mode::Reply { id } => Some(id.clone()),
+            thread_root: match &mode {
+                Mode::Reply { root, .. } => root.as_ref().map(|(id, _)| id.clone()),
                 _ => None,
+            },
+            quotes: match &mode {
+                Mode::Reply { quotes, .. } => quotes.iter().map(|quote| quote.id.clone()).collect(),
+                _ => Vec::new(),
             },
             edit: match &mode {
                 Mode::Edit { id, .. } => Some(id.clone()),
@@ -750,6 +797,20 @@ impl Composer {
 
     fn set_mode(&self, mode: Mode) {
         let editing = matches!(mode, Mode::Edit { .. });
+        if let Mode::Reply { root, quotes } = &mode {
+            self.draw_quotes(quotes);
+            if let Some((_, author)) = root {
+                self.context_title
+                    .set_label(&tr!("Replying to {author}", author = author));
+                self.context_detail.set_visible(false);
+            }
+        }
+        // While the bar closes it keeps what it showed.
+        if mode != Mode::New {
+            let quoting = matches!(&mode, Mode::Reply { quotes, .. } if !quotes.is_empty());
+            self.quotes_box.set_visible(quoting);
+            self.context_row.set_visible(!quoting);
+        }
         self.context_bar.set_reveal_child(mode != Mode::New);
         self.attach_button.set_sensitive(!editing);
         // A voice message takes no quote along.
@@ -802,10 +863,10 @@ impl Composer {
         matches!(*self.mode.borrow(), Mode::Edit { .. })
     }
 
-    /// The message a reply answers (a channel post's thread root), if replying.
-    pub fn reply_to(&self) -> Option<String> {
+    /// The channel post whose thread a reply goes into.
+    pub fn thread_root(&self) -> Option<String> {
         match &*self.mode.borrow() {
-            Mode::Reply { id } => Some(id.clone()),
+            Mode::Reply { root, .. } => root.as_ref().map(|(id, _)| id.clone()),
             _ => None,
         }
     }
@@ -847,18 +908,114 @@ impl Composer {
         }
     }
 
-    /// The next send answers this message: `(id, author, its text)`.
-    pub fn set_reply(&self, id: String, author: &str, preview: &str) {
+    /// The next send goes into the thread of this channel post: `(id, author)`.
+    pub fn set_reply(&self, root: (String, String)) {
+        self.end_edit();
+        self.set_mode(Mode::Reply {
+            root: Some(root),
+            quotes: Vec::new(),
+        });
+        self.focus();
+    }
+
+    /// The next send quotes this message too. In a channel all quotes are of one thread, so a
+    /// message of another one starts anew. False when there are as many as Teams takes.
+    pub fn quote(&self, root: Option<(String, String)>, quote: Quote) -> bool {
+        self.end_edit();
+        let id = |root: &Option<(String, String)>| root.as_ref().map(|(id, _)| id.clone());
+        let mut quotes = match &*self.mode.borrow() {
+            Mode::Reply { root: old, quotes } if id(old) == id(&root) => quotes.clone(),
+            _ => Vec::new(),
+        };
+        let added = add_quote(&mut quotes, quote);
+        self.set_mode(Mode::Reply { root, quotes });
+        self.focus();
+        added
+    }
+
+    /// Drops one quote and keeps the text; a channel reply still goes into its thread.
+    fn drop_quote(&self, id: &str) {
+        let mode = match &*self.mode.borrow() {
+            Mode::Reply { root, quotes } => {
+                let mut quotes = quotes.clone();
+                quotes.retain(|quote| quote.id != id);
+                if quotes.is_empty() && root.is_none() {
+                    Mode::New
+                } else {
+                    Mode::Reply {
+                        root: root.clone(),
+                        quotes,
+                    }
+                }
+            }
+            _ => return,
+        };
+        self.set_mode(mode);
+        self.focus();
+    }
+
+    /// An edit makes way, and what was in the box before it comes back.
+    fn end_edit(&self) {
+        if !self.is_editing() {
+            return;
+        }
         if let Mode::Edit { before, .. } = self.mode.replace(Mode::New) {
             self.set_body(&before);
         }
-        self.context_title
-            .set_label(&tr!("Replying to {author}", author = author));
-        self.context_detail
-            .set_label(&crate::format::one_line(preview));
-        self.context_detail.set_visible(!preview.trim().is_empty());
-        self.set_mode(Mode::Reply { id });
-        self.focus();
+    }
+
+    fn draw_quotes(&self, quotes: &[Quote]) {
+        while let Some(child) = self.quotes_box.first_child() {
+            self.quotes_box.remove(&child);
+        }
+        for quote in quotes {
+            let text = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .hexpand(true)
+                .valign(gtk::Align::Center)
+                .build();
+            let label = |text: &str, classes: &[&str]| {
+                gtk::Label::builder()
+                    .label(text)
+                    .xalign(0.0)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .css_classes(classes.to_vec())
+                    .build()
+            };
+            text.append(&label(
+                &tr!("Replying to {author}", author = quote.author),
+                &["caption-heading"],
+            ));
+            if !quote.preview.trim().is_empty() {
+                let preview = crate::format::one_line(&quote.preview);
+                text.append(&label(&preview, &["caption", "dimmed"]));
+            }
+            let remove = gtk::Button::builder()
+                .icon_name("window-close-symbolic")
+                .tooltip_text(gettext("Remove Quote"))
+                .valign(gtk::Align::Center)
+                .css_classes(["flat", "circular"])
+                .build();
+            let row = gtk::Box::builder()
+                .spacing(6)
+                .margin_bottom(6)
+                .css_classes(["composer-context"])
+                .build();
+            row.append(&text);
+            row.append(&remove);
+            let weak = self.me.clone();
+            let id = quote.id.clone();
+            remove.connect_clicked(move |_| {
+                let (weak, id) = (weak.clone(), id.clone());
+                // The row goes with its quote: not while its button still tells of the click.
+                glib::idle_add_local_once(move || {
+                    if let Some(composer) = weak.upgrade() {
+                        composer.drop_quote(&id);
+                    }
+                });
+            });
+            self.quotes_box.append(&row);
+        }
     }
 
     /// Puts your message in the box to change it; Send saves.
@@ -1620,5 +1777,22 @@ mod mention_choice_tests {
         };
         assert_eq!(detail(channel.clone()), "Channel");
         assert_eq!(MentionChoice::of(&channel).input.text, "General");
+    }
+
+    #[test]
+    fn up_to_five_messages_are_quoted_each_once() {
+        let quote = |id: usize| super::Quote {
+            id: id.to_string(),
+            author: "Ana".to_owned(),
+            preview: String::new(),
+        };
+        let mut quotes = Vec::new();
+        for id in 0..super::MAX_QUOTES {
+            assert!(super::add_quote(&mut quotes, quote(id)));
+        }
+        assert!(super::add_quote(&mut quotes, quote(0)));
+        assert!(!super::add_quote(&mut quotes, quote(super::MAX_QUOTES)));
+        let ids: Vec<_> = quotes.iter().map(|quote| quote.id.as_str()).collect();
+        assert_eq!(ids, ["0", "1", "2", "3", "4"]);
     }
 }

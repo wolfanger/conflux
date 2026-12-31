@@ -1511,7 +1511,7 @@ async fn run_command(
             conversation_id,
             body,
             thread_root_id,
-            quote_id,
+            quote_ids,
             files,
         } => {
             let sent = send(
@@ -1519,7 +1519,7 @@ async fn run_command(
                 events,
                 &conversation_id,
                 &body,
-                Placement::from(thread_root_id.as_deref(), quote_id.as_deref()),
+                Placement::from(thread_root_id.as_deref(), &quote_ids),
                 &files,
             )
             .await;
@@ -1837,17 +1837,23 @@ fn restore_failed() -> String {
 enum Placement<'a> {
     /// A chat message, or a channel reply in that post's thread.
     Message { thread_root_id: Option<&'a str> },
-    /// A chat reply quoting that message.
-    Quote(&'a str),
+    /// A reply quoting these messages, in a channel in that post's thread.
+    Quote {
+        thread_root_id: Option<&'a str>,
+        ids: Vec<&'a str>,
+    },
     /// A new channel post.
     Post,
 }
 
 impl<'a> Placement<'a> {
-    fn from(thread_root_id: Option<&'a str>, quote_id: Option<&'a str>) -> Self {
-        match quote_id {
-            Some(quote_id) => Placement::Quote(quote_id),
-            None => Placement::Message { thread_root_id },
+    fn from(thread_root_id: Option<&'a str>, quote_ids: &'a [String]) -> Self {
+        if quote_ids.is_empty() {
+            return Placement::Message { thread_root_id };
+        }
+        Placement::Quote {
+            thread_root_id,
+            ids: quote_ids.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -1938,9 +1944,19 @@ async fn send_uploading(
     };
     let mentions = &body.mentions;
     let sent = match placement {
-        Placement::Quote(quote_id) => {
+        Placement::Quote {
+            thread_root_id,
+            ids,
+        } => {
             engine
-                .reply_to_with_extras(conversation_id, quote_id, &html, mentions, &extras)
+                .reply_in_thread_with_extras(
+                    conversation_id,
+                    &ids,
+                    thread_root_id,
+                    &html,
+                    mentions,
+                    &extras,
+                )
                 .await
         }
         Placement::Message { thread_root_id } => {

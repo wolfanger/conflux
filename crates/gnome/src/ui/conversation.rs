@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use gtk::{gdk, gio, glib};
 
-use super::composer::{Composer, MentionChoice, Outgoing};
+use super::composer::{Composer, MAX_QUOTES, MentionChoice, Outgoing, Quote};
 use super::forward;
 use super::rows::{self, FocusAfter, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
@@ -446,7 +446,7 @@ impl Conversation {
                     &list_row,
                     move |id, author| {
                         if let Some(conversation) = weak.upgrade() {
-                            conversation.composer.set_reply(id, &author, "");
+                            conversation.composer.set_reply((id, author));
                         }
                     },
                 )
@@ -1470,8 +1470,8 @@ impl Conversation {
         }
         self.stick.set(true);
         // A one-thread view replies to its post, whatever Reply was clicked in it.
-        let reply_to = target.thread_root.or(outgoing.reply_to);
-        let command = match (target.channel, reply_to) {
+        let thread_root = target.thread_root.or(outgoing.thread_root);
+        let command = match (target.channel, thread_root) {
             (true, None) => Command::Post {
                 channel_id: target.id,
                 body: outgoing.body,
@@ -1482,15 +1482,15 @@ impl Conversation {
                 conversation_id: target.id,
                 body: outgoing.body,
                 thread_root_id,
-                quote_id: None,
+                quote_ids: outgoing.quotes,
                 files: outgoing.files,
             },
-            // A chat reply quotes the message, as Teams' Reply does.
-            (false, quote_id) => Command::Send {
+            // A chat reply quotes its messages, as Teams' Reply does.
+            (false, _) => Command::Send {
                 conversation_id: target.id,
                 body: outgoing.body,
                 thread_root_id: None,
-                quote_id,
+                quote_ids: outgoing.quotes,
                 files: outgoing.files,
             },
         };
@@ -1510,7 +1510,7 @@ impl Conversation {
         self.typing_sent.set(Some(now));
         // In a channel thread the signal goes to that thread.
         let thread_root_id = if target.channel {
-            target.thread_root.or_else(|| self.composer.reply_to())
+            target.thread_root.or_else(|| self.composer.thread_root())
         } else {
             None
         };
@@ -1660,7 +1660,8 @@ impl Conversation {
         });
     }
 
-    /// Reply: in a chat the next message quotes this one; in a channel it goes into the thread.
+    /// Reply: the next message quotes this one, with those chosen before; in a channel it goes into
+    /// the thread.
     fn reply(&self, message_id: &str) {
         let Some((target, record)) = self.record(message_id) else {
             return;
@@ -1669,17 +1670,27 @@ impl Conversation {
             .sender_name
             .clone()
             .unwrap_or_else(|| gettext("Unknown"));
-        if target.channel {
-            let root = record.reply_to_id.clone().unwrap_or(record.message_id);
-            self.composer.set_reply(root, &author, "");
-        } else {
-            // A forward without a comment quotes its original (Rusty Teams #245).
-            let mut preview = teams_core::readable_text(&record);
-            if preview.is_empty() {
-                preview = teams_core::forwarded_texts(&record).join("\n");
-            }
-            self.composer
-                .set_reply(record.message_id.clone(), &author, &preview);
+        // A forward without a comment quotes its original (Rusty Teams #245).
+        let mut preview = teams_core::readable_text(&record);
+        if preview.is_empty() {
+            preview = teams_core::forwarded_texts(&record).join("\n");
+        }
+        let root = target.channel.then(|| {
+            let id = record.reply_to_id.clone();
+            let id = id.unwrap_or_else(|| record.message_id.clone());
+            let post = self.record(&id).and_then(|(_, post)| post.sender_name);
+            (id, post.unwrap_or_else(|| author.clone()))
+        });
+        let quote = Quote {
+            id: record.message_id,
+            author,
+            preview,
+        };
+        if !self.composer.quote(root, quote) {
+            self.toast(&tr!(
+                "Up to {count} quoted replies can be added at a time.",
+                count = MAX_QUOTES,
+            ));
         }
     }
 

@@ -116,8 +116,9 @@ pub enum Command {
         body: Body,
         /// Channel reply: the post it answers.
         thread_root_id: Option<String>,
-        /// Chat reply: the message it quotes, as Teams' Reply does in chats.
-        quote_id: Option<String>,
+        /// The messages it quotes, in this order, as Teams' Reply does; in a channel those of the
+        /// thread.
+        quote_ids: Vec<String>,
         /// Files to upload and attach (chat files go to your OneDrive, channel files to the
         /// channel's folder, as Teams does).
         files: Vec<std::path::PathBuf>,

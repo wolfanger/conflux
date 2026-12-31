@@ -406,7 +406,7 @@ async fn run(
                 conversation_id,
                 body,
                 thread_root_id,
-                quote_id,
+                quote_ids,
                 files,
             } => {
                 let mut html = if body.is_empty() {
@@ -414,9 +414,12 @@ async fn run(
                 } else {
                     body.shown_html()
                 };
-                if let Some(quoted) = quote_id.and_then(|id| find(&store, &conversation_id, &id)) {
-                    html = format!("{}{html}", teams_core::quote_html(&quote_of(&quoted)));
-                }
+                let quotes: String = quote_ids
+                    .iter()
+                    .filter_map(|id| find(&store, &conversation_id, id))
+                    .map(|quoted| teams_core::quote_html(&quote_of(&quoted)))
+                    .collect();
+                html.insert_str(0, &quotes);
                 let mut record = message(&conversation_id, (ME, MY_NAME), Utc::now(), &html);
                 record.reply_to_id = thread_root_id;
                 let record = attach(record, &files);
