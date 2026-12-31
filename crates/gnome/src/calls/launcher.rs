@@ -306,11 +306,17 @@ impl Launcher {
             })
     }
 
-    pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
+    /// `beside`: another call waits on hold meanwhile.
+    pub async fn accept_ring(
+        &self,
+        ring_id: u64,
+        mode: AcceptMode,
+        beside: bool,
+    ) -> Option<CallHandle> {
         self.ready_engine()
             .await
             .ok()?
-            .accept_ring(ring_id, mode, false)
+            .accept_ring(ring_id, mode, beside)
             .await
     }
 

@@ -9,6 +9,8 @@ pub mod model;
 pub mod push_to_talk;
 mod recording;
 mod ring;
+mod rooms;
+mod second;
 mod share_stage;
 mod share_view;
 mod timer;
@@ -24,15 +26,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use calling::{
-    AcceptMode, DeviceChoice, EndReason, IncomingRing, MicSettings, RingSignal, RingState,
+    AcceptMode, DeviceChoice, EndReason, HoldState, IncomingRing, MicSettings, RingSignal,
+    RingState,
 };
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
 use self::model::{CallModel, Consult, ConsultTransfer};
 use self::ring::RingWindow;
+use self::second::{Calls, Switch};
 pub use self::share_stage::ZoomStep;
-use self::window::CallWindow;
+use self::window::{CallWindow, HeldCall};
 use crate::calls::sounds::{Player, Tone};
 use crate::calls::{self, CAMERA_KEY, CallInfo, INPUT_KEY, OUTPUT_KEY, Running};
 use crate::ui::Ctx;
@@ -40,6 +44,10 @@ use crate::ui::Ctx;
 /// Teams' texts.
 fn not_callable() -> String {
     gettext("This chat cannot be called")
+}
+
+fn already_in_call() -> String {
+    gettext("You're already in a call")
 }
 
 fn answer_failed() -> String {
@@ -58,6 +66,8 @@ fn transfer_failed() -> String {
     gettext("The transfer did not go through")
 }
 
+/// Teams answers a merge by itself. Without an answer the calls must not stay locked.
+const MERGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 fn consult_ended() -> String {
     gettext("The consultation ended")
 }
@@ -150,8 +160,16 @@ pub struct CallUi {
     context: Ctx,
     app: adw::Application,
     current: RefCell<Option<Rc<CallWindow>>>,
-    /// The call on hold while you consult the transfer target.
+    /// The call on hold while you consult the transfer target or are in another call.
     held: RefCell<Option<Rc<CallWindow>>>,
+    /// What waits for the open call to be on hold.
+    switch: RefCell<Option<Switch>>,
+    /// The merge Teams has not answered yet, by its number in `merges`.
+    merging: Cell<Option<u32>>,
+    merges: Cell<u32>,
+    /// Who left the call on hold during the merge, and the notice for it unless they came in.
+    left_in_merge: RefCell<Option<(Option<String>, String)>>,
+    quitting: Cell<bool>,
     rings: RefCell<Vec<Ring>>,
     ringtone: RefCell<Option<Player>>,
     /// The ringtone on the secondary ringer, with `ringtone`.
@@ -198,6 +216,11 @@ impl CallUi {
             app: app.clone(),
             current: RefCell::default(),
             held: RefCell::default(),
+            switch: RefCell::default(),
+            merging: Cell::default(),
+            merges: Cell::default(),
+            left_in_merge: RefCell::default(),
+            quitting: Cell::default(),
             rings: RefCell::default(),
             ringtone: RefCell::default(),
             second_ringtone: RefCell::default(),
@@ -331,8 +354,11 @@ impl CallUi {
         }
     }
 
-    /// Ends the call and the one on hold, as answering another call or quitting does.
+    /// Ends the call and the one on hold, as quitting does.
     pub fn hang_up_all(&self) {
+        // Nothing may connect any more, also not an answer on its way.
+        self.quitting.set(true);
+        self.switch.borrow_mut().take();
         let held = self.held.borrow_mut().take();
         if let Some(held) = held {
             // Closing the hidden window leaves its call.
@@ -697,11 +723,14 @@ impl CallUi {
     /// Joins the breakout room, or the main meeting again: muted, as the engine joins every
     /// meeting and as Rusty Teams does here. Other people hear you there.
     fn follow(self: &Rc<Self>, moving: calls::Moving) {
-        if self.in_call() {
+        if self.running().is_some() {
             return;
         }
         let title = moving.info.shown_title();
-        self.start(moving.info);
+        // Not `start`: a call may wait on hold, and does so on.
+        let handle = self.context.backend.calls.start(&moving.info);
+        self.open(moving.info, handle);
+        self.refresh_held();
         if let Some(call) = self.current.borrow().as_ref() {
             // Said in the new window: the old one is gone.
             call.notice(&match &moving.main {
@@ -712,14 +741,14 @@ impl CallUi {
         }
     }
 
-    /// Demo only: the organizer opens a breakout room.
+    /// Demo only: the organizer opens a breakout room, or closes the one you are in. For the
+    /// meeting on hold, if there is one.
     pub fn demo_breakout(&self) {
-        if let Some(call) = self.current.borrow().as_ref() {
-            call.begin_move(calling::BreakoutMove {
-                room_name: "Room 1".to_owned(),
-                target: calls::demo::room_target(),
-                returning: false,
-            });
+        let held = self.held.borrow().clone();
+        let meeting = held.filter(|held| held.model().info.kind == calls::CallKind::Meeting);
+        let call = meeting.or_else(|| self.current.borrow().clone());
+        if let Some(call) = call {
+            call.demo_breakout();
         }
     }
 
@@ -740,8 +769,18 @@ impl CallUi {
                 .is_some_and(|call| Rc::ptr_eq(call, window))
         };
         if is(&self.held) {
-            // The held call is gone: transferred, or the other side hung up.
+            // The held call is gone: transferred, merged, left, or the other side hung up.
             self.held.borrow_mut().take();
+            // Merged, they can leave this call before Teams says that it worked.
+            let merging = self.merging.get().is_some();
+            if merging {
+                let model = window.model();
+                let name = model.info.shown_title();
+                self.left_in_merge.replace(Some((
+                    model.peer().map(|tile| tile.mri),
+                    tr!("{name} hung up", name = name),
+                )));
+            }
             let consult = self
                 .current
                 .borrow()
@@ -750,24 +789,51 @@ impl CallUi {
             if let Some(current) = self.current.borrow().as_ref()
                 && let Some(consult) = consult
             {
-                if consult.transfer != ConsultTransfer::Done {
+                if consult.transfer != ConsultTransfer::Done && !merging {
                     current.notice(&tr!("{name} hung up", name = consult.held_name));
                 }
                 current.end_consult();
+            } else if !merging && !window.model().leaving {
+                let name = window.model().info.shown_title();
+                let direct = window.model().info.kind == calls::CallKind::Direct;
+                if let Some(current) = self.current.borrow().as_ref() {
+                    current.notice(&if direct {
+                        tr!("{name} hung up", name = name)
+                    } else {
+                        tr!("{name} ended", name = name)
+                    });
+                }
             }
+            self.refresh_held();
             return;
         }
         let consult = window.consult();
-        if is(&self.current)
-            && consult.is_some_and(|consult| consult.transfer != ConsultTransfer::Done)
-        {
-            // The consult call ended without a transfer: back to the held call.
+        let waiting = if is(&self.current) {
+            self.merging.take();
+            self.left_in_merge.borrow_mut().take();
+            // A hold is not needed any more. An answer on its way looks at the calls itself.
+            self.switch
+                .borrow_mut()
+                .take_if(|switch| *switch != Switch::Answering)
+        } else {
+            None
+        };
+        let consulted = consult.is_some();
+        let transferred = consult.is_some_and(|consult| consult.transfer == ConsultTransfer::Done);
+        if is(&self.current) && !transferred && moving.is_none() {
+            // Back to the held call, if there is one.
             let held = self.held.borrow_mut().take();
             if let Some(held) = held {
-                held.window.present();
-                held.notice(&consult_ended());
-                self.current.replace(Some(held));
+                self.bring_back(&held);
+                if consulted {
+                    held.notice(&consult_ended());
+                }
             }
+        }
+        if let Some(Switch::Answer { ring_id, mode, .. }) = waiting {
+            // Accepted just before this call ended.
+            let this = self.clone();
+            glib::idle_add_local_once(move || this.accept(ring_id, mode));
         }
         if let Some(moving) = moving {
             // Once this window has finished closing.
@@ -781,7 +847,7 @@ impl CallUi {
 
     /// "Transfer…": the people of your 1:1 chats, without the person in the call.
     pub(super) fn open_transfer(self: &Rc<Self>, window: &Rc<CallWindow>) {
-        if !window.model().can_transfer() || self.held.borrow().is_some() {
+        if !self.may_transfer(window) {
             return;
         }
         let peer = window.model().peer().map(|tile| tile.mri);
@@ -795,6 +861,9 @@ impl CallUi {
                 return;
             };
             match choice {
+                transfer::Choice::Now(_) if !this.may_transfer(&call) => {
+                    call.notice(&transfer_failed());
+                }
                 transfer::Choice::Now(candidate) => {
                     call.notice(&tr!(
                         "Transferring to {name}…",
@@ -813,6 +882,20 @@ impl CallUi {
         });
     }
 
+    /// Only the open call, with no other one on hold or about to be.
+    fn may_transfer(&self, window: &Rc<CallWindow>) -> bool {
+        window.model().can_transfer()
+            && self.is_current(window)
+            && self.held.borrow().is_none()
+            && !self.switching()
+    }
+
+    /// Teams may move a call to a breakout room or back only while it is the open one: a call on
+    /// hold would come out of it, or be lost.
+    pub(super) fn may_move(&self, window: &Rc<CallWindow>) -> bool {
+        self.is_current(window) && !self.switching()
+    }
+
     /// Puts the call on hold and calls the transfer target.
     fn consult_first(self: &Rc<Self>, call: &Rc<CallWindow>, candidate: calls::TransferCandidate) {
         let held_name = call
@@ -820,22 +903,26 @@ impl CallUi {
             .peer()
             .map(|tile| tile.name)
             .unwrap_or_else(|| call.model().info.shown_title());
+        // The dialog may have been open for a while.
+        if !self.may_transfer(call) {
+            return call.notice(&transfer_failed());
+        }
         call.send(calling::CallCommand::Hold(true));
-        // A popped-out share would stay on screen without its call.
-        call.bring_back_share();
-        call.window.set_visible(false);
-        self.current.borrow_mut().take();
-        *self.held.borrow_mut() = Some(call.clone());
+        self.park(call);
         let info = calls::consult_info(&candidate);
         let handle = self.context.backend.calls.start_consult(&info);
         self.open(info, handle);
         if let Some(current) = self.current.borrow().as_ref() {
             current.set_consult(Consult::new(candidate.person, held_name));
         }
+        self.refresh_held();
     }
 
     /// The consult bar's Transfer: the held call goes to the person you consulted.
     pub(super) fn consult_transfer(&self) {
+        if self.merging.get().is_some() {
+            return;
+        }
         let current = self.current.borrow().clone();
         let held = self.held.borrow().clone();
         let (Some(current), Some(held)) = (current, held) else {
@@ -859,6 +946,9 @@ impl CallUi {
 
     /// "Resume <name>": ends the consult call and takes the held one off hold.
     pub(super) fn consult_resume(&self) {
+        if self.merging.get().is_some() {
+            return;
+        }
         if let Some(held) = self.held.borrow().as_ref() {
             held.send(calling::CallCommand::Hold(false));
         }
@@ -1093,24 +1183,354 @@ impl CallUi {
         self.signal(ring_id, RingSignal::Remote(kind));
     }
 
+    /// Answers a ringing call. A connected call goes on hold for it; while another one is in the
+    /// way, the call keeps ringing.
     pub fn accept(self: &Rc<Self>, ring_id: u64, mode: AcceptMode) {
-        let Some(ring) = self.signal(ring_id, RingSignal::Accept) else {
+        let rings = |entry: &Ring| entry.ring.ring_id == ring_id;
+        if !self.rings.borrow().iter().any(rings) {
+            return;
+        }
+        let switch = *self.switch.borrow();
+        if matches!(switch, Some(Switch::Answer { ring_id: answered, .. }) if answered == ring_id) {
+            return;
+        }
+        let running = self.running();
+        let Some(running) = running else {
+            if switch.is_some() {
+                return self.refuse_second_call(ring_id);
+            }
+            if let Some(ring) = self.signal(ring_id, RingSignal::Accept) {
+                self.answer(ring, mode, None);
+            }
             return;
         };
-        // One call at a time: answering ends the running one and the held one.
-        self.hang_up_all();
+        if !self.with_calls(|calls| calls.can_answer()).unwrap_or(false) {
+            return self.refuse_second_call(ring_id);
+        }
+        let hold_is_ours = running.model().hold != HoldState::Local;
+        self.hold_for(
+            &running,
+            Switch::Answer {
+                ring_id,
+                mode,
+                hold_is_ours,
+            },
+        );
+    }
+
+    /// The call that goes on, not one whose end page is still up.
+    fn running(&self) -> Option<Rc<CallWindow>> {
+        self.current.borrow().clone().filter(|call| !call.ended())
+    }
+
+    fn with_calls<R>(&self, decide: impl FnOnce(&Calls) -> R) -> Option<R> {
+        let open = self.current.borrow().clone()?;
+        let held = self.held.borrow().clone();
+        let consult = open.consult();
+        let open = open.model();
+        let held = held.as_ref().map(|held| held.model());
+        Some(decide(&Calls {
+            open: &open,
+            held: held.as_deref(),
+            consult: consult.as_ref(),
+            switching: self.switch.borrow().is_some(),
+            merging: self.merging.get().is_some(),
+        }))
+    }
+
+    /// Two calls are the most, and a call that is not connected cannot wait on hold.
+    fn refuse_second_call(self: &Rc<Self>, ring_id: u64) {
+        match self.running() {
+            Some(running) => {
+                running.notice(&already_in_call());
+                running.window.present();
+            }
+            None => self.notice(&already_in_call()),
+        }
+        // Answered from a notification, which is gone now: its window keeps ringing.
+        self.show_ring(ring_id);
+    }
+
+    fn hold_for(&self, running: &Rc<CallWindow>, switch: Switch) {
+        running.release_push_to_talk();
+        *self.switch.borrow_mut() = Some(switch);
+        // Also when it shows as held: a Resume can still be on its way.
+        running.send(calling::CallCommand::HoldForSwitch);
+        self.refresh_held();
+    }
+
+    /// The open call is silent now, so the other one may use the microphone.
+    pub(super) fn held_for_switch(self: &Rc<Self>, window: &Rc<CallWindow>) {
+        if !self.is_current(window) {
+            return;
+        }
+        let release = |ours: bool| {
+            if ours {
+                window.send(calling::CallCommand::Hold(false));
+            }
+        };
+        let switch = self.switch.borrow_mut().take();
+        match switch {
+            Some(Switch::Answer {
+                ring_id,
+                mode,
+                hold_is_ours,
+            }) => match self.signal(ring_id, RingSignal::Accept) {
+                Some(ring) => self.answer(ring, mode, Some((window.clone(), hold_is_ours))),
+                // The caller gave up in the meantime.
+                None => release(hold_is_ours),
+            },
+            Some(Switch::Resume { hold_is_ours }) => {
+                let held = self.held.borrow_mut().take();
+                match held {
+                    Some(held) => {
+                        self.park(window);
+                        self.bring_back(&held);
+                        held.send(calling::CallCommand::Hold(false));
+                    }
+                    None => release(hold_is_ours),
+                }
+            }
+            other => *self.switch.borrow_mut() = other,
+        }
+        self.refresh_held();
+    }
+
+    /// Connects an accepted call, beside the call `waits` holds (and whether that hold is ours).
+    fn answer(
+        self: &Rc<Self>,
+        ring: IncomingRing,
+        mode: AcceptMode,
+        waits: Option<(Rc<CallWindow>, bool)>,
+    ) {
         let info = CallInfo {
             video: mode == AcceptMode::Video,
             ..CallInfo::incoming(&ring)
         };
+        *self.switch.borrow_mut() = Some(Switch::Answering);
         let calls = self.context.backend.calls.clone();
         let this = self.clone();
         glib::spawn_future_local(async move {
-            match calls.accept(ring_id, info.clone(), mode).await {
-                Some(handle) => this.open(info, handle),
-                None => this.notice(&answer_failed()),
+            let handle = calls
+                .accept(ring.ring_id, info.clone(), mode, waits.is_some())
+                .await;
+            this.switch.borrow_mut().take();
+            // The call that waits, unless it ended by itself.
+            let waiting = waits
+                .as_ref()
+                .filter(|(call, _)| this.is_current(call) && !call.ended());
+            // Another call may have begun, or the hold been taken back.
+            let clear = match waiting {
+                _ if this.quitting.get() => false,
+                Some((call, _)) => {
+                    this.held.borrow().is_none() && call.model().hold == HoldState::Local
+                }
+                None => !this.in_call(),
+            };
+            match handle {
+                Some(handle) if clear => {
+                    if let Some((call, _)) = waiting {
+                        this.park(call);
+                    }
+                    this.open(info, handle);
+                    this.refresh_held();
+                    return;
+                }
+                Some(handle) => {
+                    let _ = handle.commands.send(calling::CallCommand::Hangup);
+                }
+                None => match waiting {
+                    Some((call, _)) => call.notice(&answer_failed()),
+                    None => this.notice(&answer_failed()),
+                },
+            }
+            if let Some((call, true)) = waiting {
+                call.send(calling::CallCommand::Hold(false));
+            }
+            this.refresh_held();
+        });
+    }
+
+    fn is_current(&self, window: &Rc<CallWindow>) -> bool {
+        let current = self.current.borrow();
+        current
+            .as_ref()
+            .is_some_and(|call| Rc::ptr_eq(call, window))
+    }
+
+    /// The open call waits on hold, out of sight.
+    fn park(&self, call: &Rc<CallWindow>) {
+        // A popped-out share would stay on screen without its call.
+        call.bring_back_share();
+        call.window.set_visible(false);
+        self.current.borrow_mut().take();
+        *self.held.borrow_mut() = Some(call.clone());
+    }
+
+    /// The call on hold is the open one again. It stays on hold until someone resumes it: the
+    /// microphone never opens by itself.
+    fn bring_back(&self, held: &Rc<CallWindow>) {
+        held.set_held(None);
+        self.current.replace(Some(held.clone()));
+        held.window.present();
+        // What was picked during the other call reached only that one.
+        let (input, output, camera) = (self.input(), self.output(), self.camera());
+        let mic = self.mic();
+        let (old_input, old_output, old_camera, old_mic) = {
+            let model = held.model();
+            (
+                model.input.clone(),
+                model.output.clone(),
+                model.camera.clone(),
+                model.mic,
+            )
+        };
+        if input != old_input {
+            held.select_input(input);
+        }
+        if output != old_output {
+            held.select_output(output);
+        }
+        if camera != old_camera {
+            held.select_camera(camera);
+        }
+        if mic != old_mic {
+            held.set_mic(mic);
+        }
+    }
+
+    /// Resume in the bar: the open call goes on hold and the other one comes back.
+    pub(super) fn resume_held(&self) {
+        if !self.with_calls(|calls| calls.can_resume()).unwrap_or(false) {
+            return;
+        }
+        if let Some(running) = self.running() {
+            let hold_is_ours = running.model().hold != HoldState::Local;
+            self.hold_for(&running, Switch::Resume { hold_is_ours });
+        }
+    }
+
+    /// Leave in the bar: ends the call on hold.
+    pub(super) fn leave_held(&self) {
+        let allowed = self.with_calls(|calls| calls.can_leave_held());
+        let held = self.held.borrow().clone();
+        if let Some(held) = held.filter(|_| allowed.unwrap_or(false)) {
+            held.hang_up();
+            self.refresh_held();
+        }
+    }
+
+    /// A call changes over, so its own hold is not to be touched.
+    pub(super) fn switching(&self) -> bool {
+        self.switch.borrow().is_some()
+    }
+
+    /// The open call's bar and More menu follow both calls.
+    pub(super) fn refresh_held(&self) {
+        let Some(open) = self.current.borrow().clone() else {
+            return;
+        };
+        let bar = self.with_calls(|calls| {
+            calls.held.map(|held| HeldCall {
+                name: held.info.shown_title(),
+                can_resume: calls.can_resume(),
+                can_leave: calls.can_leave_held(),
+                merging: calls.merging,
+                can_merge: calls.merge().is_some(),
+            })
+        });
+        open.set_held(bar.flatten());
+    }
+
+    // Merging.
+
+    /// Takes the person on hold into the open call. The call on hold ends once they are in.
+    pub(super) fn merge(self: &Rc<Self>) {
+        let Some(plan) = self.with_calls(|calls| calls.merge()).flatten() else {
+            return;
+        };
+        let serial = self.merges.get().wrapping_add(1);
+        self.merges.set(serial);
+        self.merging.set(Some(serial));
+        self.refresh_held();
+        let this = Rc::downgrade(self);
+        glib::timeout_add_local_once(MERGE_ANSWER_TIMEOUT, move || {
+            if let Some(this) = this.upgrade()
+                && this.merging.get() == Some(serial)
+            {
+                this.settle_merge(false);
             }
         });
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let group = match &plan.group_with {
+                Some(members) => match this.context.backend.call_group(members).await {
+                    Ok(group) => group,
+                    Err(error) => {
+                        log::warn!("no group chat for the merged call: {error}");
+                        if this.merging.get() == Some(serial) {
+                            this.settle_merge(false);
+                        }
+                        return;
+                    }
+                },
+                None => None,
+            };
+            // Either call can have ended while the chat was made.
+            if this.merging.get() != Some(serial) {
+                return;
+            }
+            let running = this.running().filter(|_| this.held.borrow().is_some());
+            match running {
+                Some(running) => running.send(calling::CallCommand::Merge {
+                    callee: plan.callee,
+                    replaces: plan.replaces,
+                    group_thread: group,
+                }),
+                None => this.settle_merge(false),
+            }
+        });
+    }
+
+    /// Teams answered a merge. A late answer to an earlier one can come from another call.
+    pub(super) fn merge_result(&self, window: &Rc<CallWindow>, succeeded: bool) {
+        if self.is_current(window) {
+            self.settle_merge(succeeded);
+        }
+    }
+
+    /// Teams answered a merge, or did not in time.
+    fn settle_merge(&self, succeeded: bool) {
+        if self.merging.take().is_none() {
+            return;
+        }
+        let left = self.left_in_merge.borrow_mut().take();
+        let open = self.current.borrow().clone();
+        let held = self.held.borrow().clone();
+        if succeeded {
+            if let Some(open) = &open {
+                open.end_consult();
+            }
+            if let Some(held) = held {
+                held.hang_up();
+            }
+        } else if let Some(open) = open {
+            match left {
+                // Nobody is left to try it with, or they are in this call already.
+                Some((mri, notice)) => {
+                    let came_in = open
+                        .model()
+                        .tiles()
+                        .iter()
+                        .any(|tile| Some(&tile.mri) == mri.as_ref());
+                    if !came_in {
+                        open.notice(&notice);
+                    }
+                }
+                None => open.notice(&gettext("Couldn't merge calls. Try again.")),
+            }
+        }
+        self.refresh_held();
     }
 
     pub fn decline(&self, ring_id: u64) {

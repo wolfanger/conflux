@@ -24,6 +24,7 @@ use super::health::{self, HealthView};
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use super::push_to_talk::{self, PushToTalk};
 use super::recording::{self, Blocked, RecordAction, RecordMenu};
+use super::rooms::Rooms;
 use super::share_stage::{ShareStage, ZoomStep};
 use super::share_view;
 use super::timer::{self, TimerView};
@@ -210,6 +211,12 @@ struct MoreMenu {
     timer: bool,
     /// Return to Main Meeting, in a breakout room.
     room: bool,
+    /// Breakout Rooms, for the organizer.
+    breakout_rooms: bool,
+    /// Join, for the room Teams wanted to move you to during a hold.
+    missed_room: Option<String>,
+    /// Merge Calls shows; true while Teams merges them.
+    merge: Option<bool>,
 }
 
 /// A reason row under an entry of the More menu's first page, beside entries with a check box
@@ -305,6 +312,16 @@ struct TileWidgets {
     showing_video: Cell<bool>,
 }
 
+/// The call on hold beside the open one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldCall {
+    pub name: String,
+    pub can_resume: bool,
+    pub can_leave: bool,
+    pub merging: bool,
+    pub can_merge: bool,
+}
+
 pub struct CallWindow {
     pub window: adw::ApplicationWindow,
     context: Ctx,
@@ -366,7 +383,19 @@ pub struct CallWindow {
     consult_label: gtk::Label,
     consult_resume: gtk::Button,
     consult_transfer: gtk::Button,
+    held_resume: gtk::Button,
+    held_leave: gtk::Button,
+    /// Above the Chat panel: whose chat it is.
+    chat_title: adw::WindowTitle,
     consult: RefCell<Option<Consult>>,
+    /// The call on hold beside this one.
+    held: RefCell<Option<HeldCall>>,
+    /// The meeting's breakout rooms, for its organizer.
+    rooms: Rc<Rooms>,
+    /// The room Teams wanted to move you to while this call could not go there.
+    missed_move: RefCell<Option<calling::BreakoutMove>>,
+    /// The notice that offers it.
+    missed_toast: RefCell<Option<adw::Toast>>,
     meter: LevelMeter,
     actions: gio::SimpleActionGroup,
     end_page: adw::StatusPage,
@@ -666,6 +695,17 @@ impl CallWindow {
         consult_bar.append(&consult_label);
         consult_bar.append(&consult_resume);
         consult_bar.append(&consult_transfer);
+        // Any other call on hold: back to it, or out of it.
+        let held_resume = gtk::Button::builder()
+            .label(gettext("Resume"))
+            .action_name("call.resume-held")
+            .build();
+        let held_leave = gtk::Button::builder()
+            .label(gettext("Leave"))
+            .action_name("call.leave-held")
+            .build();
+        consult_bar.append(&held_resume);
+        consult_bar.append(&held_leave);
 
         let lobby_title = gtk::Label::builder()
             .xalign(0.0)
@@ -982,7 +1022,7 @@ impl CallWindow {
             updates,
             video,
         } = handle;
-        let this = Rc::new(CallWindow {
+        let this = Rc::new_cyclic(|weak| CallWindow {
             window,
             context,
             calls,
@@ -1033,7 +1073,14 @@ impl CallWindow {
             consult_label,
             consult_resume,
             consult_transfer,
+            held_resume,
+            held_leave,
+            chat_title,
             consult: RefCell::default(),
+            held: RefCell::default(),
+            rooms: Rooms::new(weak.clone()),
+            missed_move: RefCell::default(),
+            missed_toast: RefCell::default(),
             meter,
             actions: gio::SimpleActionGroup::new(),
             end_page,
@@ -1255,6 +1302,18 @@ impl CallWindow {
         self.refresh_consult();
     }
 
+    /// The call on hold beside this one, for the bar and the More menu.
+    pub fn set_held(&self, held: Option<HeldCall>) {
+        if *self.held.borrow() == held {
+            return;
+        }
+        *self.held.borrow_mut() = held;
+        self.refresh_consult();
+        // Transfer needs the only call.
+        self.refresh_hold();
+        self.refresh_more();
+    }
+
     pub fn consult(&self) -> Option<Consult> {
         self.consult.borrow().clone()
     }
@@ -1314,6 +1373,81 @@ impl CallWindow {
             ));
         }
         self.send(CallCommand::Hangup);
+    }
+
+    /// Teams moves you to a room once. Missed while this call was on hold, it is offered when the
+    /// call goes on: not done by itself, as the room may have closed since.
+    fn offer_missed_move(self: &Rc<Self>) {
+        let active = {
+            let model = self.model.borrow();
+            model.is_live() && model.hold == HoldState::Active
+        };
+        if !active
+            || !self
+                .calls
+                .upgrade()
+                .is_some_and(|calls| calls.may_move(self))
+        {
+            return;
+        }
+        let Some(name) = self.missed_room() else {
+            return;
+        };
+        if self.missed_toast.borrow().is_some() {
+            return;
+        }
+        // It goes by itself, or later notices would wait for it. More keeps Join.
+        let toast = adw::Toast::builder()
+            .title(tr!("{name} is open", name = name))
+            .use_markup(false)
+            .button_label(gettext("Join"))
+            .action_name("call.join-room")
+            .build();
+        self.missed_toast.replace(Some(toast.clone()));
+        self.toasts.add_toast(toast);
+    }
+
+    fn missed_room(&self) -> Option<String> {
+        let missed = self.missed_move.borrow();
+        missed.as_ref().map(|moved| moved.room_name.clone())
+    }
+
+    /// Teams names another room, or none: an older offer goes.
+    fn miss_move(&self, moved: Option<calling::BreakoutMove>) {
+        self.missed_move.replace(moved);
+        let toast = self.missed_toast.borrow_mut().take();
+        if let Some(toast) = toast {
+            toast.dismiss();
+        }
+        self.refresh_more();
+    }
+
+    /// Join in the notice or in More. While the call cannot go there, the offer stays.
+    fn join_missed_room(self: &Rc<Self>) {
+        let may = self
+            .calls
+            .upgrade()
+            .is_some_and(|calls| calls.may_move(self));
+        let moved = self.missed_move.borrow().clone();
+        if let Some(moved) = moved.filter(|_| may) {
+            self.begin_move(moved);
+        }
+    }
+
+    /// Demo only, as Teams would tell it.
+    pub fn demo_breakout(self: &Rc<Self>) {
+        let update = if self.model.borrow().main_meeting.is_some() {
+            CallUpdate::State(calling::CallState::Ended {
+                reason: EndReason::Remote(calling::EndKind::RoomClosed),
+            })
+        } else {
+            CallUpdate::BreakoutMove(calling::BreakoutMove {
+                room_name: "Room 1".to_owned(),
+                target: crate::calls::demo::room_target(),
+                returning: false,
+            })
+        };
+        self.apply(update);
     }
 
     /// More › Return to Main Meeting.
@@ -1662,6 +1796,10 @@ impl CallWindow {
         hold.connect_activate(move |_, _| {
             if let Some(this) = weak.upgrade() {
                 let held = this.model.borrow().hold == HoldState::Local;
+                // On hold for another call: that decides when it ends.
+                if held && this.calls.upgrade().is_some_and(|calls| calls.switching()) {
+                    return;
+                }
                 this.send(CallCommand::Hold(!held));
             }
         });
@@ -1770,6 +1908,43 @@ impl CallWindow {
         self.actions.add_action(&transfer);
         self.actions.add_action(&consult_resume);
         self.actions.add_action(&consult_transfer);
+        for (name, run) in [
+            ("resume-held", CallUi::resume_held as fn(&CallUi)),
+            ("leave-held", CallUi::leave_held),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(calls) = weak.upgrade().and_then(|this| this.calls.upgrade()) {
+                    run(&calls);
+                }
+            });
+            self.actions.add_action(&action);
+        }
+        let join_room = gio::SimpleAction::new("join-room", None);
+        let weak = Rc::downgrade(self);
+        join_room.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.join_missed_room();
+            }
+        });
+        self.actions.add_action(&join_room);
+        let breakout_rooms = gio::SimpleAction::new("breakout-rooms", None);
+        let weak = Rc::downgrade(self);
+        breakout_rooms.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.rooms.open();
+            }
+        });
+        self.actions.add_action(&breakout_rooms);
+        let merge = gio::SimpleAction::new("merge", None);
+        let weak = Rc::downgrade(self);
+        merge.connect_activate(move |_, _| {
+            if let Some(calls) = weak.upgrade().and_then(|this| this.calls.upgrade()) {
+                calls.merge();
+            }
+        });
+        self.actions.add_action(&merge);
         self.actions.add_action(&mute);
         self.actions.add_action(&hang_up);
         self.actions.add_action(&input);
@@ -1955,9 +2130,34 @@ impl CallWindow {
 
     /// True once the call ended.
     fn apply(self: &Rc<Self>, update: CallUpdate) -> bool {
+        let update = match update {
+            CallUpdate::BreakoutRooms(result) => {
+                self.rooms.settle(result);
+                return false;
+            }
+            CallUpdate::OpenBreakoutRooms(threads) => {
+                self.rooms.set_open(threads);
+                return false;
+            }
+            update => update,
+        };
         let changed = self.model.borrow_mut().apply(update);
+        let both = matches!(
+            changed,
+            Changed::Status | Changed::People | Changed::Room | Changed::Replacement(_)
+        );
         match changed {
             Changed::Nothing => {}
+            Changed::HeldForSwitch => {
+                if let Some(calls) = self.calls.upgrade() {
+                    calls.held_for_switch(self);
+                }
+            }
+            Changed::Merged { succeeded } => {
+                if let Some(calls) = self.calls.upgrade() {
+                    calls.merge_result(self, succeeded);
+                }
+            }
             Changed::Status => {
                 self.refresh_status();
                 self.refresh_people();
@@ -1966,11 +2166,13 @@ impl CallWindow {
                 self.refresh_share();
                 self.refresh_hold();
                 self.refresh_consult();
+                self.offer_missed_move();
                 // Whether the others hear you also depends on the hold.
                 self.refresh_mute();
                 self.refresh_timer();
             }
             Changed::People => {
+                self.refresh_title();
                 self.refresh_people();
                 self.refresh_lobby();
                 self.refresh_hand();
@@ -1997,7 +2199,19 @@ impl CallWindow {
                     calls.transfer_result(self, succeeded);
                 }
             }
-            Changed::Breakout(moved) => self.begin_move(moved),
+            Changed::Breakout(moved) => {
+                if self
+                    .calls
+                    .upgrade()
+                    .is_some_and(|calls| calls.may_move(self))
+                {
+                    self.begin_move(moved);
+                } else {
+                    // Back to the main meeting is in the More menu.
+                    let room = Some(moved).filter(|moved| !moved.returning);
+                    self.miss_move(room);
+                }
+            }
             Changed::Room => self.refresh_more(),
             Changed::Replacement(replacement) => {
                 self.update_consult(|consult| consult.replacement = Some(replacement));
@@ -2042,6 +2256,13 @@ impl CallWindow {
             Changed::Ended(reason) => {
                 self.finish(reason);
                 return true;
+            }
+        }
+        // What the open call offers for the one on hold depends on both.
+        if both {
+            self.rooms.refresh();
+            if let Some(calls) = self.calls.upgrade() {
+                calls.refresh_held();
             }
         }
         false
@@ -2505,6 +2726,19 @@ impl CallWindow {
         }
     }
 
+    /// A 1:1 call that others came into has another name and chat from then on.
+    fn refresh_title(&self) {
+        let title = self.model.borrow().info.shown_title();
+        if self.title.title() == title {
+            return;
+        }
+        self.window.set_title(Some(&title));
+        self.title.set_title(&title);
+        self.chat_title.set_subtitle(&title);
+        self.refresh_chat();
+        self.refresh_more();
+    }
+
     fn refresh_people(&self) {
         let model = self.model.borrow();
         self.mute_everyone.set_visible(model.can_mute_everyone());
@@ -2821,9 +3055,9 @@ impl CallWindow {
                 self.stage_stack.set_visible_child_name("held");
             }
         }
-        let consulting = self.consult.borrow().is_some();
+        let consulting = self.consult.borrow().is_some() || self.held.borrow().is_some();
         if let Some(action) = self.action("hold") {
-            action.set_enabled(model.can_hold());
+            action.set_enabled(model.can_hold() || model.can_resume());
         }
         if let Some(action) = self.action("transfer") {
             action.set_enabled(model.can_transfer() && !consulting);
@@ -2864,6 +3098,14 @@ impl CallWindow {
                 .main_meeting
                 .as_ref()
                 .is_some_and(|main| main.meeting.is_some()),
+            breakout_rooms: model.can_manage_rooms(),
+            missed_room: self.missed_room(),
+            merge: self
+                .held
+                .borrow()
+                .as_ref()
+                .filter(|held| held.merging || held.can_merge)
+                .map(|held| held.merging),
         };
         let live = model.can_caption();
         drop(model);
@@ -2877,7 +3119,9 @@ impl CallWindow {
         }
         self.more.set_visible(match shown.kind {
             CallKind::Direct | CallKind::Meeting => true,
-            CallKind::Group => shown.record != RecordMenu::Hidden || shown.incoming_off,
+            CallKind::Group => {
+                shown.record != RecordMenu::Hidden || shown.incoming_off || shown.merge.is_some()
+            }
             CallKind::Test => shown.incoming_off,
         });
         let section = gio::Menu::new();
@@ -2896,6 +3140,18 @@ impl CallWindow {
                 section.append(Some(gettext("Transfer…").as_str()), Some("call.transfer"));
             }
             CallKind::Meeting => {
+                if let Some(name) = &shown.missed_room {
+                    section.append(
+                        Some(&tr!("Join {name}", name = name)),
+                        Some("call.join-room"),
+                    );
+                }
+                if shown.breakout_rooms {
+                    section.append(
+                        Some(&gettext("Breakout Rooms")),
+                        Some("call.breakout-rooms"),
+                    );
+                }
                 if shown.room {
                     section.append(
                         Some(&gettext("Return to Main Meeting")),
@@ -2933,6 +3189,14 @@ impl CallWindow {
             }
             CallKind::Group => append_record(&section, &shown.record, &mut reasons),
             CallKind::Test => {}
+        }
+        if let Some(merging) = shown.merge {
+            let label = if merging {
+                gettext("Merging Calls…")
+            } else {
+                gettext("Merge Calls")
+            };
+            section.append(Some(&label), Some("call.merge"));
         }
         if shown.incoming_off {
             let item = gio::MenuItem::new(Some(&health::turn_on_incoming()), None);
@@ -3304,18 +3568,42 @@ impl CallWindow {
 
     fn refresh_consult(&self) {
         let consult = self.consult.borrow();
+        let held = self.held.borrow();
+        let other = held.as_ref().filter(|_| consult.is_none());
+        self.held_resume.set_visible(other.is_some());
+        self.held_leave.set_visible(other.is_some());
+        for (name, enabled) in [
+            ("resume-held", other.is_some_and(|held| held.can_resume)),
+            ("leave-held", other.is_some_and(|held| held.can_leave)),
+            ("merge", held.as_ref().is_some_and(|held| held.can_merge)),
+        ] {
+            if let Some(action) = self.action(name) {
+                action.set_enabled(enabled);
+            }
+        }
+        self.consult_bar
+            .set_visible(consult.is_some() || other.is_some());
         let Some(consult) = consult.as_ref() else {
-            self.consult_bar.set_visible(false);
+            self.consult_resume.set_visible(false);
+            self.consult_transfer.set_visible(false);
+            if let Some(held) = other {
+                self.consult_label
+                    .set_label(&tr!("{name} is on hold", name = held.name));
+            }
             return;
         };
-        self.consult_bar.set_visible(true);
         self.consult_label.set_label(&consult.banner_text());
         self.consult_resume
             .set_label(&tr!("Resume {name}", name = consult.held_name));
         let idle = consult.transfer == ConsultTransfer::Idle;
         self.consult_resume.set_visible(idle);
+        // Teams is taking the person on hold into this call.
+        let merging = held.as_ref().is_some_and(|held| held.merging);
+        if let Some(action) = self.action("consult-resume") {
+            action.set_enabled(!merging);
+        }
         if let Some(action) = self.action("consult-transfer") {
-            action.set_enabled(consult.ready_to_transfer(&self.model.borrow()));
+            action.set_enabled(!merging && consult.ready_to_transfer(&self.model.borrow()));
         }
         self.consult_transfer.set_visible(idle);
     }
@@ -3588,6 +3876,8 @@ impl CallWindow {
         if let Some(dialog) = consent {
             dialog.force_close();
         }
+        // The call is over, so this closes them.
+        self.rooms.refresh();
         self.ringback.borrow_mut().take();
         // What was typed in the chat beside the call goes to the main window's chat, not away.
         self.chat_split.set_show_sidebar(false);
@@ -3606,17 +3896,21 @@ impl CallWindow {
         self.share_banner.set_revealed(false);
         self.share_stage.bring_back();
         let kind = self.model.borrow().info.kind;
+        let gives_way = self.held.borrow().is_some();
         if let Some(calls) = self.calls.upgrade() {
             calls.call_ended(self, &reason);
         }
         // A consult call gives way to the held call, a move to the other meeting: no end page.
-        let consulting = self.consult.borrow().is_some() || self.model.borrow().moving.is_some();
+        let consulting =
+            gives_way || self.consult.borrow().is_some() || self.model.borrow().moving.is_some();
         match model::end_screen(&reason, kind) {
             Some((heading, description)) if self.window.is_visible() && !consulting => {
                 self.end_page.set_title(&heading);
                 self.end_page.set_description(Some(&description));
                 let can_retry =
                     kind == CallKind::Test || self.model.borrow().info.conversation_id.is_some();
+                // A 1:1 call can have become a group call.
+                self.retry.set_label(&model::retry_label(kind));
                 self.retry.set_visible(can_retry);
                 self.stack.set_visible_child_name("ended");
                 self.title.set_subtitle("");

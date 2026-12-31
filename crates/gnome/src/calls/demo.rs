@@ -17,10 +17,11 @@ use calling::health::QualityTracker;
 use calling::video_frame::{VideoKey, VideoPicture, bgra_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
-    AudioDevice, CallCommand, CallControl, CallHandle, CallHealth, CallState, CallUpdate,
-    CameraDevice, CaptionEntry, CaptionState, DeviceChoice, DeviceLists, EndReason, HealthSample,
-    HoldState, Limitation, MediaPath, MeetingRole, MuteCommand, Progress, PublishedState, Reaction,
-    RecordingKind, RosterEntry, ShareKind, ShareSource, StopScope, TransportDetails, call_channel,
+    AudioDevice, BreakoutRoom, CallCommand, CallControl, CallHandle, CallHealth, CallState,
+    CallUpdate, CameraDevice, CaptionEntry, CaptionState, DeviceChoice, DeviceLists, EndReason,
+    HealthSample, HoldState, Limitation, MediaPath, MeetingRole, MeetingRooms, MeetingTarget,
+    MuteCommand, Progress, PublishedState, Reaction, RecordingKind, RoomsRequest, RosterEntry,
+    ShareKind, ShareSource, StopScope, TransportDetails, call_channel,
 };
 
 use super::effects::BackgroundApplier;
@@ -499,7 +500,44 @@ fn demo_health(tracker: &mut QualityTracker, info: &CallInfo, sample: HealthSamp
     }
 }
 
-async fn run(mut control: CallControl, info: CallInfo) {
+/// What the service would do with the rooms.
+fn change_rooms(meeting: &mut MeetingRooms, request: RoomsRequest) {
+    let rooms = &mut meeting.rooms;
+    let room = |name: String| {
+        let target = MeetingTarget {
+            thread_id: format!("19:meeting_{name}@thread.v2"),
+            message_id: None,
+            tenant_id: "demo".into(),
+            organizer_id: "demo".into(),
+            meeting_data: None,
+        };
+        BreakoutRoom::new(name, target)
+    };
+    match request {
+        RoomsRequest::Load | RoomsRequest::Announce { .. } => {}
+        RoomsRequest::Open(_) | RoomsRequest::Close(_) => {}
+        RoomsRequest::Create { names, people } => {
+            rooms.extend(names.into_iter().map(room));
+            for (room, people) in rooms.iter_mut().zip(people) {
+                room.people = people;
+            }
+        }
+        RoomsRequest::Add { name } => rooms.push(room(name)),
+        RoomsRequest::Change(changed) => {
+            for new in changed {
+                let old = rooms.iter_mut().find(|room| room.target == new.target);
+                if let Some(old) = old {
+                    *old = new;
+                }
+            }
+        }
+        RoomsRequest::Delete(target) => rooms.retain(|room| room.target != target),
+        RoomsRequest::DeleteAll => rooms.clear(),
+        RoomsRequest::SaveSettings(settings) => meeting.settings = settings,
+    }
+}
+
+async fn run(mut control: CallControl, mut info: CallInfo) {
     control.send(CallUpdate::OwnIdentity {
         mri: OWN_MRI.to_owned(),
     });
@@ -581,6 +619,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let mut held = false;
     let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
     let mut hands: Vec<(String, u64)> = Vec::new();
+    let mut rooms = MeetingRooms::default();
     let mut next_rank = 1u64;
     let mut timer: Option<calling::MeetingTimerState> = None;
     let mut guests: Vec<RosterEntry> = Vec::new();
@@ -647,13 +686,26 @@ async fn run(mut control: CallControl, info: CallInfo) {
                 Some(CallCommand::ListShareSources | CallCommand::RefreshShareSources) => {
                     control.send(CallUpdate::ShareSources(share_sources()));
                 }
-                Some(CallCommand::Hold(hold)) => {
-                    held = hold;
+                Some(command @ (CallCommand::Hold(_) | CallCommand::HoldForSwitch)) => {
+                    held = command != CallCommand::Hold(false);
                     if held && video.camera {
                         video.camera = false;
                         control.send(CallUpdate::Camera(false));
                     }
                     control.send(CallUpdate::Hold(if held { HoldState::Local } else { HoldState::Active }));
+                    if command == CallCommand::HoldForSwitch {
+                        control.send(CallUpdate::HeldForSwitch);
+                    }
+                }
+                Some(CallCommand::BreakoutRooms(request)) => {
+                    change_rooms(&mut rooms, request);
+                    control.send(CallUpdate::BreakoutRooms(Ok(rooms.clone())));
+                }
+                Some(CallCommand::Merge { callee, .. }) => {
+                    info.people.push(Person { mri: callee.mri, name: callee.display_name });
+                    let sharer = video.sharer.as_deref();
+                    control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
+                    control.send(CallUpdate::MergeResult { succeeded: true });
                 }
                 Some(command @ (CallCommand::RaiseHand(_) | CallCommand::LowerOwnHand)) if meeting => {
                     let up = matches!(command, CallCommand::RaiseHand(_));
@@ -1030,6 +1082,64 @@ mod tests {
         };
         assert_eq!(states, [CaptionState::Starting, CaptionState::On]);
         assert!(!caption.display_name.is_empty() && !caption.text.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn breakout_rooms_are_created_and_deleted() {
+        let (mut handle, control) = call_channel();
+        tokio::spawn(run(control, info(CallKind::Meeting)));
+        for (request, expected) in [
+            (
+                RoomsRequest::Create {
+                    names: vec!["Room 1".to_owned(), "Room 2".to_owned()],
+                    people: Vec::new(),
+                },
+                2,
+            ),
+            (RoomsRequest::DeleteAll, 0),
+        ] {
+            let command = CallCommand::BreakoutRooms(request);
+            handle.commands.send(command).expect("command");
+            loop {
+                let update = handle.updates.recv().await.expect("update");
+                if let CallUpdate::BreakoutRooms(result) = update {
+                    assert_eq!(result.expect("rooms").rooms.len(), expected);
+                    break;
+                }
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_goes_on_hold_for_another_and_takes_a_person_in() {
+        let (mut handle, control) = call_channel();
+        tokio::spawn(run(control, info(CallKind::Direct)));
+        let send = |command| handle.commands.send(command).expect("command");
+        send(CallCommand::HoldForSwitch);
+        send(CallCommand::Merge {
+            callee: calling::Callee {
+                mri: "8:orgid:ben".to_owned(),
+                display_name: "Ben".to_owned(),
+            },
+            replaces: calling::Replacement::of_call("link"),
+            group_thread: None,
+        });
+        let (mut holds, mut people) = (Vec::new(), 0);
+        loop {
+            match handle.updates.recv().await.expect("update") {
+                CallUpdate::Hold(hold) => holds.push(hold),
+                // Only after the hold: the other call opens the microphone then.
+                CallUpdate::HeldForSwitch => assert_eq!(holds, [HoldState::Local]),
+                CallUpdate::Roster(roster) => people = roster.len(),
+                CallUpdate::MergeResult { succeeded } => {
+                    assert!(succeeded);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(holds.len(), 1);
+        assert!(people >= 3, "{people}");
     }
 
     #[tokio::test(start_paused = true)]

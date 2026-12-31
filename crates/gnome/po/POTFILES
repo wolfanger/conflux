@@ -40,6 +40,7 @@ src/ui/call/model.rs
 src/ui/call/push_to_talk.rs
 src/ui/call/recording.rs
 src/ui/call/ring.rs
+src/ui/call/rooms.rs
 src/ui/call/share_stage.rs
 src/ui/call/share_view.rs
 src/ui/call/timer.rs
