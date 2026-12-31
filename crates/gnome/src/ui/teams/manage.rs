@@ -221,13 +221,14 @@ pub fn show(context: &Ctx, near: &gtk::Widget, team: &SidebarTeam) {
     this.draw_channels();
     this.load_members();
     this.load_tags();
-    if team.rights.owner {
+    let owner = super::owns(team.rights, archived);
+    if owner {
         this.load_requests();
         if !archived {
             this.settings_page();
         }
     }
-    if team.rights.owner || team.rights.delete_channel {
+    if owner || team.rights.delete_channel {
         this.load_deleted();
     }
     // The dialog keeps what its rows work with, for as long as it is open.
@@ -899,20 +900,34 @@ impl Manage {
     }
 
     fn change_switch(self: &Rc<Self>, row: &adw::SwitchRow, change: TeamSettingChange) {
+        // One change at a time: two could reach Teams in the other order. The row's own
+        // sensitivity belongs to the permission it needs; the keyboard can still switch it, which
+        // is sent when the answer is there.
+        if !row.can_target() {
+            return;
+        }
         let on = row.is_active();
         let request = TeamRequest::ChangeSetting {
             team_id: self.team_id.clone(),
             change,
         };
-        // One change at a time: two could reach Teams in the other order. The row's own
-        // sensitivity belongs to the permission it needs.
         let row = row.clone();
         row.set_can_target(false);
-        row.set_focusable(false);
         self.ask(request, move |this, answer| {
             row.set_can_target(true);
-            row.set_focusable(true);
-            if answer.is_err() {
+            if answer.is_ok() {
+                let now = row.is_active();
+                if now != on {
+                    let change = match change {
+                        TeamSettingChange::Members(what, _) => {
+                            TeamSettingChange::Members(what, now)
+                        }
+                        TeamSettingChange::Guests(what, _) => TeamSettingChange::Guests(what, now),
+                        rating @ TeamSettingChange::GiphyRating(_) => rating,
+                    };
+                    this.change_switch(&row, change);
+                }
+            } else {
                 this.filling.set(true);
                 row.set_active(!on);
                 this.filling.set(false);

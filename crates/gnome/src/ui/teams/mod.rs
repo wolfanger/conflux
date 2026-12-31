@@ -77,16 +77,21 @@ pub struct TeamMenu {
     pub delete: bool,
 }
 
+/// Whether you own the team. Of an archived one Teams' rights say only that its owner can leave.
+fn owns(rights: TeamRights, archived: bool) -> bool {
+    rights.owner || (archived && rights.leave)
+}
+
 fn team_menu(rights: TeamRights, archived: bool) -> TeamMenu {
+    let owner = owns(rights, archived);
     TeamMenu {
         manage: true,
         add_channel: rights.add_channel && !archived,
-        // Of an archived team only an owner can leave.
-        leave: rights.leave && (!archived || rights.owner),
+        leave: rights.leave,
         edit: rights.owner && !archived,
         archive: rights.owner && !archived,
-        restore: rights.owner && archived,
-        delete: rights.owner,
+        restore: owner && archived,
+        delete: owner,
     }
 }
 
@@ -429,14 +434,20 @@ mod tests {
 
     #[test]
     fn an_archived_team_is_restored_before_it_changes() {
-        let menu = team_menu(owner(), true);
+        // As Teams' rights say it of an archived team: for its owner, and for a member.
+        let archived_owner = TeamRights {
+            leave: true,
+            ..TeamRights::default()
+        };
+        let menu = team_menu(archived_owner, true);
         assert!(menu.restore && menu.delete && menu.leave);
         assert!(!menu.edit && !menu.archive && !menu.add_channel);
+        let menu = team_menu(TeamRights::default(), true);
+        assert!(menu.manage && !menu.restore && !menu.delete && !menu.leave);
         let member = TeamRights {
             owner: false,
             ..owner()
         };
-        assert!(!team_menu(member, true).leave);
         let menu = team_menu(member, false);
         assert!(menu.leave && menu.add_channel && !menu.edit && !menu.delete);
     }

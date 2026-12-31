@@ -191,6 +191,7 @@ impl ThreadPane {
         if target.is_some_and(|target| target.id == conversation_id) {
             self.conversation.leave();
         }
+        self.conversation.forget_drafts(conversation_id);
     }
 
     /// Another conversation opened: its threads are its own.

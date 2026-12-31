@@ -337,6 +337,9 @@ pub struct ReplyTo {
     pub share_in_main: bool,
 }
 
+/// Unsent texts by conversation or thread, and what each answers.
+pub type Drafts = std::collections::HashMap<String, (Body, ReplyTo)>;
+
 /// A person found for New chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {

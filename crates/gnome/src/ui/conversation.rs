@@ -19,7 +19,7 @@ use super::{Ctx, Target, splice_diff};
 
 use calling::voice_recording::VoiceRecording;
 
-use crate::backend::{Body, Change, Command, ReplyTo, history};
+use crate::backend::{Body, Change, Command, Drafts, ReplyTo, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
@@ -770,17 +770,32 @@ impl Conversation {
         });
     }
 
-    /// The conversation is gone from the lists. What was typed stays for as long as the app runs,
+    /// The conversation is gone from the lists. What was typed stays while this window does,
     /// should it come back, but is not counted as unsent.
     pub fn leave(&self) {
         if let Some(target) = self.target.take() {
             let draft = self.composer.draft_body();
             self.drafts.borrow_mut().remove(&target.key());
             if !draft.is_empty() {
-                self.gone_drafts.borrow_mut().insert(target.key(), draft);
+                let mut drafts = self.drafts.borrow_mut();
+                drafts.insert(target.key(), draft);
             }
+            self.forget_drafts(&target.id);
         }
         self.composer.reset();
+    }
+
+    /// The texts for a conversation that is gone, and for its threads.
+    pub fn forget_drafts(&self, conversation_id: &str) {
+        let threads = super::thread_key(conversation_id, Some(""));
+        let mut gone = self.gone_drafts.borrow_mut();
+        self.drafts.borrow_mut().retain(|key, body| {
+            let of_it = key == conversation_id || key.starts_with(&threads);
+            if of_it {
+                gone.insert(key.clone(), body.clone());
+            }
+            !of_it
+        });
     }
 
     pub fn target(&self) -> Option<Target> {
@@ -789,19 +804,42 @@ impl Conversation {
 
     /// The unsent drafts, the open conversation's box included, kept across a switch of
     /// organization.
-    pub fn drafts(&self) -> HashMap<String, Body> {
+    pub fn drafts(&self) -> Drafts {
         let mut drafts = self.drafts.borrow().clone();
+        let mut replies = self.unsent_replies.borrow().clone();
         if let Some(target) = self.target.borrow().as_ref() {
             let draft = self.composer.draft_body();
             if !draft.is_empty() {
                 drafts.insert(target.key(), draft);
+                replies.insert(target.key(), self.answers());
             }
         }
         drafts
+            .into_iter()
+            .map(|(key, body)| {
+                let reply = replies.remove(&key).unwrap_or_default();
+                (key, (body, reply))
+            })
+            .collect()
     }
 
-    pub fn set_drafts(&self, drafts: HashMap<String, Body>) {
-        *self.drafts.borrow_mut() = drafts;
+    pub fn set_drafts(&self, drafts: Drafts) {
+        let (mut bodies, mut replies) = (HashMap::new(), HashMap::new());
+        for (key, (body, reply)) in drafts {
+            replies.insert(key.clone(), reply);
+            bodies.insert(key, body);
+        }
+        *self.drafts.borrow_mut() = bodies;
+        *self.unsent_replies.borrow_mut() = replies;
+    }
+
+    /// What the text in the box answers.
+    fn answers(&self) -> ReplyTo {
+        ReplyTo {
+            thread_root_id: self.composer.thread_root(),
+            quote_ids: self.composer.quoted(),
+            share_in_main: self.share_in_main.get(),
+        }
     }
 
     pub fn open(self: &Rc<Self>, target: Target) {
@@ -809,10 +847,13 @@ impl Conversation {
             // While editing, the draft is what was in the box before, not the edited message.
             let draft = self.composer.draft_body();
             let mut drafts = self.drafts.borrow_mut();
+            let mut replies = self.unsent_replies.borrow_mut();
             if draft.is_empty() {
                 drafts.remove(&previous.key());
+                replies.remove(&previous.key());
             } else {
                 drafts.insert(previous.key(), draft);
+                replies.insert(previous.key(), self.answers());
             }
         }
         self.composer.reset();
@@ -1363,7 +1404,8 @@ impl Conversation {
             .as_ref()
             .is_some_and(|target| target.key() == conversation);
         if open {
-            let free = self.composer.text().trim().is_empty();
+            // Ending an edit puts back what was in the box before it.
+            let free = !self.composer.is_editing() && self.composer.text().trim().is_empty();
             if free {
                 self.composer.set_body(body);
             }
@@ -1391,13 +1433,14 @@ impl Conversation {
         let open = self.target().is_some_and(|open| open.key() == conversation);
         if open {
             self.answer_again(&reply);
-        } else if reply != ReplyTo::default() {
+        } else {
             let mut replies = self.unsent_replies.borrow_mut();
             replies.insert(conversation.to_owned(), reply);
         }
     }
 
     fn answer_again(&self, reply: &ReplyTo) {
+        self.composer.end_reply();
         for id in &reply.quote_ids {
             self.reply(id);
         }

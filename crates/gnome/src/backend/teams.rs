@@ -3,7 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use store::{ChannelLayoutRecord, ChannelLock, ChannelRecord, Store, TeamLayoutRecord, TeamRecord};
+use store::{
+    ChannelLayoutRecord, ChannelLock, ChannelRecord, Store, TeamLayoutRecord, TeamRecord,
+    TeamRights,
+};
 use teams_core::SyncEngine as Engine;
 use teams_core::{
     ChannelPrivacy, CreateTeamOutcome, DeletedChannel, GiphyRating, JoinCandidate, JoinCodeRequest,
@@ -387,7 +390,8 @@ pub struct Demo {
     settings: TeamSettings,
     codes: HashMap<String, String>,
     tags: Vec<(TeamTag, Vec<TagMember>)>,
-    archived: HashSet<String>,
+    /// Teams archived here: whether they still are, and your rights before.
+    archived: HashMap<String, (bool, TeamRights)>,
     joinable: Vec<JoinableTeam>,
     made: usize,
 }
@@ -461,7 +465,7 @@ impl Demo {
             },
             codes: HashMap::new(),
             tags: vec![(tag, tagged.collect())],
-            archived: HashSet::new(),
+            archived: HashMap::new(),
             joinable: vec![
                 joinable("demo-join-books", "Book Club", "One book a month"),
                 joinable("demo-join-climbing", "Climbing", "Tuesdays after work"),
@@ -573,10 +577,15 @@ impl Demo {
                     }
                 }
                 TeamChange::Archive { .. } => {
-                    self.archived.insert(team_id);
+                    let teams = store.sidebar()?.teams;
+                    let team = teams.into_iter().find(|team| team.team.id == team_id);
+                    let rights = team.map(|team| team.rights).unwrap_or_default();
+                    self.archived.insert(team_id, (true, rights));
                 }
                 TeamChange::Restore => {
-                    self.archived.remove(&team_id);
+                    if let Some((archived, _)) = self.archived.get_mut(&team_id) {
+                        *archived = false;
+                    }
                 }
                 TeamChange::Delete => {
                     store.remove_team(&team_id)?;
@@ -853,14 +862,14 @@ impl Demo {
 /// The teams as they are in the store, made or joined ones as yours.
 fn layout(
     store: &Store,
-    archived: &HashSet<String>,
+    archived: &HashMap<String, (bool, TeamRights)>,
     threaded: Option<(&str, bool)>,
 ) -> Result<Vec<TeamLayoutRecord>, store::Error> {
     let teams = store.sidebar()?.teams.into_iter().map(|team| {
         let made = team.team.id.starts_with("demo-team-made");
         let mut rights = team.rights;
         if made {
-            rights = store::TeamRights {
+            rights = TeamRights {
                 owner: true,
                 add_channel: true,
                 add_private_channel: true,
@@ -870,9 +879,18 @@ fn layout(
                 add_workflow: false,
             };
         }
-        let lock = archived
-            .contains(&team.team.id)
-            .then_some(ChannelLock::TeamArchived);
+        let mut lock = None;
+        if let Some((still, before)) = archived.get(&team.team.id) {
+            rights = *before;
+            if *still {
+                // All that Teams says of an archived team: its owner can leave.
+                lock = Some(ChannelLock::TeamArchived);
+                rights = TeamRights {
+                    leave: before.owner,
+                    ..TeamRights::default()
+                };
+            }
+        }
         let channels = team.channels.iter().map(|channel| {
             let private = channel.membership_type.as_deref() == Some("private");
             ChannelLayoutRecord {

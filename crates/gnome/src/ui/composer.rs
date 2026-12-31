@@ -863,6 +863,21 @@ impl Composer {
         matches!(*self.mode.borrow(), Mode::Edit { .. })
     }
 
+    /// The messages a reply quotes.
+    pub fn quoted(&self) -> Vec<String> {
+        match &*self.mode.borrow() {
+            Mode::Reply { quotes, .. } => quotes.iter().map(|quote| quote.id.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The text stays, and answers nothing.
+    pub fn end_reply(&self) {
+        if matches!(*self.mode.borrow(), Mode::Reply { .. }) {
+            self.set_mode(Mode::New);
+        }
+    }
+
     /// The channel post whose thread a reply goes into.
     pub fn thread_root(&self) -> Option<String> {
         match &*self.mode.borrow() {

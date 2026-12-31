@@ -955,7 +955,7 @@ impl Window {
         self.update_banner();
     }
 
-    pub fn drafts(&self) -> std::collections::HashMap<String, crate::backend::Body> {
+    pub fn drafts(&self) -> crate::backend::Drafts {
         let mut drafts = self.conversation.drafts();
         drafts.extend(self.thread.conversation.drafts());
         drafts
@@ -976,7 +976,7 @@ impl Window {
             || (new_chat && !self.new_chat.composer.text().trim().is_empty())
     }
 
-    pub fn set_drafts(&self, drafts: std::collections::HashMap<String, crate::backend::Body>) {
+    pub fn set_drafts(&self, drafts: crate::backend::Drafts) {
         // Each view keeps its own: one that has both would bring back what the other sent.
         let (threads, own) = drafts
             .into_iter()
