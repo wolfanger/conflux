@@ -148,13 +148,18 @@ async fn change(context: &Ctx, chat_id: &str, change: ChatChange) -> Result<(), 
     }
 }
 
+type NextChat = Box<dyn Fn(&str) -> Option<String>>;
+type ChatLeft = Box<dyn Fn(&str, Option<&str>)>;
+
 /// What the window does for it.
 pub struct Doors {
     pub open_chat: Box<dyn Fn(&str)>,
     /// New Chat with these people picked.
     pub new_chat: Box<dyn Fn(Vec<Found>)>,
-    /// You left this chat.
-    pub left: Box<dyn Fn(&str)>,
+    /// The chat after this one in the list, or before the last one.
+    pub next: NextChat,
+    /// You left this chat; the next one takes its place.
+    pub left: ChatLeft,
 }
 
 pub struct ChatPeople {
@@ -164,6 +169,7 @@ pub struct ChatPeople {
     pub add: gtk::Button,
     count: gtk::Label,
     context: Ctx,
+    /// The open chat. What the popover and the dialogs do is for the chat they were opened for.
     chat_id: RefCell<Option<String>>,
     doors: RefCell<Option<Doors>>,
 }
@@ -203,7 +209,10 @@ impl ChatPeople {
         let weak = Rc::downgrade(&this);
         this.add.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.add_people();
+                let open = this.chat_id.borrow().clone();
+                if let Some(id) = open {
+                    this.add_people(&id);
+                }
             }
         });
         this
@@ -217,8 +226,13 @@ impl ChatPeople {
     pub fn show(&self, target: Option<&Target>) {
         let offered = self.context.backend.capabilities().change_chats;
         let id = target.filter(|target| offered && !target.channel);
-        self.chat_id.replace(id.map(|target| target.id.clone()));
-        let chat = self.chat();
+        let id = id.map(|target| target.id.clone());
+        let before = self.chat_id.replace(id.clone());
+        if before != id {
+            // Its people are those of the chat before.
+            self.button.popdown();
+        }
+        let chat = id.and_then(|id| self.chat(&id));
         let may = chat.as_ref().map(|chat| self.rights(chat));
         let may = may.unwrap_or_default();
         self.add.set_visible(may.one_on_one && may.add);
@@ -231,9 +245,8 @@ impl ChatPeople {
         }
     }
 
-    fn chat(&self) -> Option<ChatRecord> {
-        let id = self.chat_id.borrow().clone()?;
-        self.context.backend.store.chat(&id).ok().flatten()
+    fn chat(&self, id: &str) -> Option<ChatRecord> {
+        self.context.backend.store.chat(id).ok().flatten()
     }
 
     fn rights(&self, chat: &ChatRecord) -> Rights {
@@ -245,7 +258,8 @@ impl ChatPeople {
     }
 
     fn popover(self: &Rc<Self>) -> Option<gtk::Popover> {
-        let chat = self.chat()?;
+        let id = self.chat_id.borrow().clone()?;
+        let chat = self.chat(&id)?;
         let may = self.rights(&chat);
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -276,7 +290,7 @@ impl ChatPeople {
         );
         let me = self.context.me();
         for member in everyone(&chat) {
-            list.append(&self.person_row(member, me.as_deref(), may));
+            list.append(&self.person_row(&id, member, me.as_deref(), may));
         }
         let weak = Rc::downgrade(self);
         let people: Vec<MemberRecord> = everyone(&chat).into_iter().cloned().collect();
@@ -292,15 +306,20 @@ impl ChatPeople {
         if may.add {
             content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             let actions = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            actions.append(&self.action(&gettext("Add People…"), |this| this.add_people()));
+            actions.append(&self.action(&id, &gettext("Add People…"), |this, id| {
+                this.add_people(id)
+            }));
             if may.edit {
-                actions.append(&self.action(&gettext("Name Group Chat…"), |this| this.rename()));
-                actions.append(&self.action(&gettext("Change Picture…"), |this| {
-                    this.change_picture();
+                actions.append(&self.action(&id, &gettext("Name Group Chat…"), |this, id| {
+                    this.rename(id)
+                }));
+                actions.append(&self.action(&id, &gettext("Change Picture…"), |this, id| {
+                    this.change_picture(id);
                 }));
             }
             if may.remove {
-                actions.append(&self.action(&gettext("Leave Chat…"), |this| this.leave()));
+                actions
+                    .append(&self.action(&id, &gettext("Leave Chat…"), |this, id| this.leave(id)));
             }
             content.append(&actions);
         }
@@ -309,18 +328,19 @@ impl ChatPeople {
 
     fn action(
         self: &Rc<Self>,
+        chat_id: &str,
         label: &str,
-        run: impl Fn(&Rc<ChatPeople>) + 'static,
+        run: impl Fn(&Rc<ChatPeople>, &str) + 'static,
     ) -> gtk::Button {
         let button = gtk::Button::builder()
             .child(&gtk::Label::builder().label(label).xalign(0.0).build())
             .css_classes(["flat", "chat-people-action"])
             .build();
-        let weak = Rc::downgrade(self);
+        let (weak, id) = (Rc::downgrade(self), chat_id.to_owned());
         button.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.button.popdown();
-                run(&this);
+                run(&this, &id);
             }
         });
         button
@@ -328,6 +348,7 @@ impl ChatPeople {
 
     fn person_row(
         self: &Rc<Self>,
+        chat_id: &str,
         member: &MemberRecord,
         me: Option<&str>,
         may: Rights,
@@ -378,11 +399,11 @@ impl ChatPeople {
                 .valign(gtk::Align::Center)
                 .css_classes(["flat", "circular"])
                 .build();
-            let (weak, member) = (Rc::downgrade(self), member.clone());
+            let (weak, id, member) = (Rc::downgrade(self), chat_id.to_owned(), member.clone());
             remove.connect_clicked(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.button.popdown();
-                    this.remove(&member);
+                    this.remove(&id, &member);
                 }
             });
             line.append(&remove);
@@ -415,8 +436,8 @@ impl ChatPeople {
         }
     }
 
-    fn remove(self: &Rc<Self>, member: &MemberRecord) {
-        let (Some(chat), Some(user_id)) = (self.chat(), member.user_id.clone()) else {
+    fn remove(self: &Rc<Self>, chat_id: &str, member: &MemberRecord) {
+        let (Some(chat), Some(user_id)) = (self.chat(chat_id), member.user_id.clone()) else {
             return;
         };
         let text = if member.is_bot() {
@@ -442,8 +463,8 @@ impl ChatPeople {
         );
     }
 
-    fn leave(self: &Rc<Self>) {
-        let Some(chat) = self.chat() else {
+    fn leave(self: &Rc<Self>, chat_id: &str) {
+        let Some(chat) = self.chat(chat_id) else {
             return;
         };
         let this = self.clone();
@@ -454,17 +475,21 @@ impl ChatPeople {
             &gettext("Leave"),
             None,
             move || {
-                this.send(&chat.id, ChatChange::Leave, |this, chat_id| {
+                // Asked now: once left, the chat is no longer in the list.
+                let doors = this.doors.borrow();
+                let next = doors.as_ref().and_then(|doors| (doors.next)(&chat.id));
+                drop(doors);
+                this.send(&chat.id, ChatChange::Leave, move |this, chat_id| {
                     if let Some(doors) = this.doors.borrow().as_ref() {
-                        (doors.left)(chat_id);
+                        (doors.left)(chat_id, next.as_deref());
                     }
                 });
             },
         );
     }
 
-    fn change_picture(self: &Rc<Self>) {
-        let Some(chat) = self.chat() else {
+    fn change_picture(self: &Rc<Self>, chat_id: &str) {
+        let Some(chat) = self.chat(chat_id) else {
             return;
         };
         let this = self.clone();
@@ -489,8 +514,8 @@ impl ChatPeople {
         });
     }
 
-    fn rename(self: &Rc<Self>) {
-        let Some(chat) = self.chat() else {
+    fn rename(self: &Rc<Self>, chat_id: &str) {
+        let Some(chat) = self.chat(chat_id) else {
             return;
         };
         let form = Form::new(&gettext("Name Group Chat"), &gettext("Save"));
@@ -511,12 +536,12 @@ impl ChatPeople {
             let (context, chat_id) = (context.clone(), chat.id.clone());
             Some(async move { change(&context, &chat_id, ChatChange::Rename(topic)).await })
         });
-        form.dialog.present(Some(&self.near()));
+        form.present(&self.near());
         name.grab_focus();
     }
 
-    fn add_people(self: &Rc<Self>) {
-        let Some(chat) = self.chat() else {
+    fn add_people(self: &Rc<Self>, chat_id: &str) {
+        let Some(chat) = self.chat(chat_id) else {
             return;
         };
         let one_on_one = self.rights(&chat).one_on_one;
@@ -544,7 +569,7 @@ impl ChatPeople {
             let (context, chat_id) = (this.context.clone(), chat.id.clone());
             Some(async move { change(&context, &chat_id, what).await })
         });
-        form.dialog.present(Some(&self.near()));
+        form.present(&self.near());
         picker.search.grab_focus();
     }
 }
@@ -574,8 +599,15 @@ fn share_choice(form: &Form) -> impl Fn() -> HistoryShare + 'static {
         row.set_title_lines(0);
         row.add_suffix(&days);
     }
+    // A click into the number or a change of it, but not the Tab key passing by: that would share
+    // history nobody chose to share.
     let some = checks[1].clone();
-    days.connect_value_changed(move |_| some.set_active(true));
+    days.connect_changed(move |_| some.set_active(true));
+    let some = checks[1].clone();
+    let click = gtk::GestureClick::new();
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    click.connect_pressed(move |_, _, _, _| some.set_active(true));
+    days.add_controller(click);
     move || {
         if checks[2].is_active() {
             HistoryShare::All
@@ -662,25 +694,32 @@ impl Picker {
             self.found.set_visible(false);
             return;
         }
+        // People you chat with show at once, the directory's follow.
+        self.draw_found(Vec::new(), &query, None);
         let picker = self.clone();
         glib::spawn_future_local(async move {
-            let remote = picker.context.backend.search_people(&query).await;
+            let remote = picker.context.backend.find_people(&query).await;
             if picker.turn.get() == turn {
-                picker.draw_found(remote, &query);
+                let none = match remote {
+                    Some(_) => gettext("We didn't find any matches."),
+                    None => went_wrong(),
+                };
+                picker.draw_found(remote.unwrap_or_default(), &query, Some(&none));
             }
         });
     }
 
-    fn draw_found(self: &Rc<Self>, remote: Vec<Found>, query: &str) {
+    /// `none`: what to say when there is nobody, once that is known.
+    fn draw_found(self: &Rc<Self>, remote: Vec<Found>, query: &str, none: Option<&str>) {
         let mut taken = self.within.clone();
         taken.extend(self.picked.borrow().iter().cloned());
         let known = known_people(&self.context);
         let found = results(&known, remote, query, &taken, RESULT_LIMIT);
         self.found.remove_all();
-        self.found.set_visible(true);
-        if found.is_empty() {
+        self.found.set_visible(!found.is_empty() || none.is_some());
+        if let Some(none) = none.filter(|_| found.is_empty()) {
             let none = gtk::Label::builder()
-                .label(gettext("We didn't find any matches."))
+                .label(none)
                 .margin_top(12)
                 .margin_bottom(12)
                 .css_classes(["dimmed"])

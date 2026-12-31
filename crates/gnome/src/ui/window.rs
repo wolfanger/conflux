@@ -486,7 +486,8 @@ impl Window {
         });
         this.add_meeting_actions();
         this.add_chat_actions();
-        let (opens, starts, left) = (
+        let (opens, starts, nexts, left) = (
+            Rc::downgrade(&this),
             Rc::downgrade(&this),
             Rc::downgrade(&this),
             Rc::downgrade(&this),
@@ -503,14 +504,23 @@ impl Window {
                     window.new_chat.start_with(people);
                 }
             }),
-            left: Box::new(move |id| {
-                if let Some(window) = left.upgrade()
-                    && window
-                        .conversation
-                        .target()
-                        .is_some_and(|open| open.id == id)
+            next: Box::new(move |id| nexts.upgrade()?.sidebar.chat_after(id)),
+            left: Box::new(move |id, next| {
+                let Some(window) = left.upgrade() else {
+                    return;
+                };
+                let open = window.conversation.target();
+                if open.is_none_or(|open| open.id != id) {
+                    return;
+                }
+                let shown = window.content_stack.visible_child_name();
+                window.close_gone(id);
+                // Narrow, you are back at the list. New Chat stays in front.
+                if let Some(next) = next
+                    && shown.as_deref() == Some("conversation")
+                    && !window.split.is_collapsed()
                 {
-                    window.close_gone(id);
+                    window.open_id(next);
                 }
             }),
         });

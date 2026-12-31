@@ -162,7 +162,7 @@ pub fn create_team(context: &Ctx, near: &gtk::Widget) {
             }
         },
     );
-    form.dialog.present(Some(near));
+    form.present(near);
 }
 
 pub fn edit_team(context: &Ctx, near: &gtk::Widget, team: &SidebarTeam) {
@@ -231,7 +231,7 @@ pub fn edit_team(context: &Ctx, near: &gtk::Widget, team: &SidebarTeam) {
                 }
             },
         );
-        form.dialog.present(Some(&near));
+        form.present(&near);
     });
 }
 
@@ -510,7 +510,7 @@ pub fn create_channel(context: &Ctx, near: &gtk::Widget, team: &SidebarTeam) {
             }
         },
     );
-    form.dialog.present(Some(near));
+    form.present(near);
 }
 
 pub fn edit_channel(context: &Ctx, near: &gtk::Widget, channel: &Channel) {
@@ -547,7 +547,7 @@ pub fn edit_channel(context: &Ctx, near: &gtk::Widget, channel: &Channel) {
             choice(&group, &options, usize::from(channel.threaded))[1].clone()
         });
         save_channel(&form, &context, channel, name, description, before, threads);
-        form.dialog.present(Some(&near));
+        form.present(&near);
     });
 }
 

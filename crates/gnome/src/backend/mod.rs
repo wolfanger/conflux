@@ -701,13 +701,18 @@ impl Backend {
     }
 
     pub async fn search_people(&self, query: &str) -> Vec<Found> {
+        self.find_people(query).await.unwrap_or_default()
+    }
+
+    /// The same, with none when the search did not work.
+    pub async fn find_people(&self, query: &str) -> Option<Vec<Found>> {
         let query = query.trim().to_owned();
         if query.is_empty() {
-            return Vec::new();
+            return Some(Vec::new());
         }
         if self.demo {
             let needle = query.to_lowercase();
-            return demo::DIRECTORY
+            let found = demo::DIRECTORY
                 .iter()
                 .filter(|(_, name, mail)| {
                     name.to_lowercase().contains(&needle) || mail.contains(&needle)
@@ -718,23 +723,20 @@ impl Backend {
                     mail: Some((*mail).to_owned()),
                 })
                 .collect();
+            return Some(found);
         }
-        let Some(engine) = self
+        let engine = self
             .engine
             .as_ref()
-            .and_then(|engine| engine.borrow().clone())
-        else {
-            return Vec::new();
-        };
+            .and_then(|engine| engine.borrow().clone())?;
         let users = crate::runtime::run(async move { engine.search_people(&query).await })
             .await
             .and_then(|found| {
                 found
                     .inspect_err(|error| log::warn!("people search failed: {error}"))
                     .ok()
-            })
-            .unwrap_or_default();
-        users
+            })?;
+        let found = users
             .into_iter()
             .map(|user| Found {
                 name: user
@@ -746,7 +748,8 @@ impl Backend {
                 mail: user.mail.or(user.user_principal_name),
                 user_id: user.id,
             })
-            .collect()
+            .collect();
+        Some(found)
     }
 
     /// How a meeting chat's meeting is joined when none is running: its join link, or else its

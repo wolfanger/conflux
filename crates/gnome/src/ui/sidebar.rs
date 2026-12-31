@@ -1288,8 +1288,24 @@ impl Sidebar {
     /// The title and the line under it of a chat as the list has them now.
     pub fn chat_titles(&self, id: &str) -> Option<(String, String)> {
         let items = self.chat_items.borrow();
-        let item = items.iter().find(|item| item.id == id)?;
-        Some((item.title.clone(), item.subtitle.clone()))
+        if let Some(item) = items.iter().find(|item| item.id == id) {
+            return Some((item.title.clone(), item.subtitle.clone()));
+        }
+        // Opened from a notification or a link before the list has it.
+        let chat = self.context.backend.store.chat(id).ok().flatten()?;
+        let item = chat_item(&chat, self.context.me().as_deref());
+        Some((item.title, item.subtitle))
+    }
+
+    /// The chat that takes the place of this one when it goes: the next in the list, or the one
+    /// before the last.
+    pub fn chat_after(&self, id: &str) -> Option<String> {
+        let items = self.chat_items.borrow();
+        let at = items.iter().position(|item| item.id == id)?;
+        let next = items
+            .get(at + 1)
+            .or_else(|| items.get(at.checked_sub(1)?))?;
+        Some(next.id.clone())
     }
 
     /// Shows a conversation by id (from a notification), switching between Chat and Teams.

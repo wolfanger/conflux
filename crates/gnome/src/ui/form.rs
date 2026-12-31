@@ -25,6 +25,7 @@ pub struct Form {
     pub action: gtk::Button,
     pub busy: Cell<bool>,
     ready: RefCell<Option<Box<Ready>>>,
+    near: RefCell<Option<gtk::Widget>>,
 }
 
 impl Form {
@@ -77,7 +78,22 @@ impl Form {
             action,
             busy: Cell::new(false),
             ready: RefCell::default(),
+            near: RefCell::default(),
         })
+    }
+
+    pub fn present(&self, near: &gtk::Widget) {
+        self.near.replace(Some(near.clone()));
+        self.dialog.present(Some(near));
+    }
+
+    /// Beside the button, or as a notice when the dialog was closed in the meantime.
+    fn fail(&self, problem: &str) {
+        let near = self.near.borrow().clone();
+        match near.filter(|_| self.dialog.root().is_none()) {
+            Some(near) => toast(&near, problem),
+            None => self.say(Some(problem)),
+        }
     }
 
     pub fn group(&self, title: &str) -> adw::PreferencesGroup {
@@ -149,7 +165,7 @@ impl Form {
                     Ok(()) => {
                         form.dialog.close();
                     }
-                    Err(problem) => form.say(Some(&problem)),
+                    Err(problem) => form.fail(&problem),
                 }
             });
         });
