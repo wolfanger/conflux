@@ -352,6 +352,7 @@ async fn run(
     emit(&events, Event::OwnStatus(with_replies(&status)));
     // A save runs on its own, so other commands do not wait for it; it says here when it is in.
     let (saved_tx, mut saved) = mpsc::unbounded_channel::<()>();
+    let mut teams = super::teams::Demo::new((ME, MY_NAME), &[PRIYA, JONAS, MEI, TOMAS]);
     loop {
         // Teams shows Out of office from the start of the replies' time period to its end.
         let next_change = automatic_replies().next_change(Utc::now());
@@ -639,6 +640,17 @@ async fn run(
                     emit(&events, Event::ReceiptsChanged(None));
                 }
                 let _ = saved.try_send(done);
+            }
+            Command::Team { request, reply } => {
+                let redraws = request.redraws();
+                let (answer, changed) = teams.answer(&store, request);
+                if changed {
+                    emit(&events, Event::SidebarChanged);
+                }
+                if let Some(id) = redraws {
+                    emit(&events, Event::MessagesChanged(id));
+                }
+                let _ = reply.try_send(answer);
             }
             Command::FollowThread {
                 channel_id,

@@ -666,6 +666,7 @@ impl Window {
             Event::SidebarChanged if self.marking_all.get() => {}
             Event::SidebarChanged => {
                 self.sidebar.refresh();
+                self.follow_channel();
                 self.update_root();
             }
             Event::MessagesChanged(id) => {
@@ -1115,6 +1116,47 @@ impl Window {
 
     /// `activated`: clicked or Enter. A selection that only follows the arrow keys loads the
     /// conversation but does not leave the list when the window is narrow.
+    /// The open channel got another name, or is gone: deleted, left or with its team.
+    fn follow_channel(&self) {
+        let Some(target) = self.conversation.target().filter(|target| target.channel) else {
+            return;
+        };
+        let store = &self.context.backend.store;
+        match store.channel(&target.id) {
+            Ok(Some(channel)) => {
+                self.conversation.access_changed();
+                self.thread.conversation.access_changed();
+                let team = store.team(&channel.team_id).ok().flatten();
+                self.title.set_title(&channel.name);
+                if let Some(team) = team {
+                    self.title.set_subtitle(&team.name);
+                }
+            }
+            Ok(None) => {
+                self.thread.close();
+                self.conversation.leave();
+                self.title.set_title("");
+                self.title.set_subtitle("");
+                self.call_action.set_enabled(false);
+                self.video_action.set_enabled(false);
+                for button in [&self.meet_button, &self.join_button, &self.recap_button] {
+                    button.set_visible(false);
+                }
+                // The check of a running meeting that is on its way shows no button again.
+                self.join_check.set(self.join_check.get() + 1);
+                let shared = self.window.lookup_action("shared");
+                if let Some(shared) = shared.and_downcast::<gio::SimpleAction>() {
+                    shared.set_enabled(false);
+                }
+                if self.content_stack.visible_child_name().as_deref() == Some("conversation") {
+                    self.content_stack.set_visible_child_name("empty");
+                    self.split.set_show_content(false);
+                }
+            }
+            Err(error) => log::warn!("open channel not read: {error}"),
+        }
+    }
+
     fn open(&self, target: Target, activated: bool) {
         // A message link of another conversation no longer waits.
         let other = self

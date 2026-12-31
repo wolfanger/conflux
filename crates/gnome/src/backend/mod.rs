@@ -23,6 +23,7 @@ mod personal_sync;
 mod recap;
 mod reminders;
 mod scheduled;
+pub mod teams;
 pub use recap::RecapFile;
 pub use scheduled::{Change, Scheduled};
 mod renewal_wait;
@@ -124,6 +125,11 @@ pub enum Command {
         /// Files to upload and attach (chat files go to your OneDrive, channel files to the
         /// channel's folder, as Teams does).
         files: Vec<std::path::PathBuf>,
+    },
+    /// Something about a team or its channels. `reply` hears the answer, or why there is none.
+    Team {
+        request: teams::TeamRequest,
+        reply: teams::Reply,
     },
     /// Follow or unfollow a channel's thread. `done` hears when Teams has it, or why not.
     FollowThread {

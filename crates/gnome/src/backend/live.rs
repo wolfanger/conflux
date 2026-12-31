@@ -1412,6 +1412,9 @@ async fn handle_commands(
                     error: not_connected(),
                 },
             ),
+            Command::Team { reply, .. } => {
+                let _ = reply.try_send(Err(not_connected()));
+            }
             Command::NewChat { body, .. } => emit(
                 &events,
                 Event::NewChatFailed {
@@ -1473,6 +1476,20 @@ async fn run_command(
     command: Command,
 ) {
     match command {
+        Command::Team { request, reply } => {
+            let redraws = request.redraws();
+            let (answer, changed) = super::teams::ask(engine, request).await;
+            if let Err(error) = &answer {
+                log::warn!("team request failed: {error}");
+            }
+            if changed {
+                emit(events, Event::SidebarChanged);
+            }
+            if let Some(id) = redraws {
+                emit(events, Event::MessagesChanged(id));
+            }
+            let _ = reply.try_send(answer);
+        }
         Command::FollowThread {
             channel_id,
             root_id,

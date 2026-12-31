@@ -63,6 +63,9 @@ src/ui/scheduled.rs
 src/ui/shortcuts.rs
 src/ui/sidebar.rs
 src/ui/status.rs
+src/ui/teams/dialogs.rs
+src/ui/teams/manage.rs
+src/ui/teams/mod.rs
 src/ui/thread.rs
 src/ui/voice.rs
 src/ui/window.rs

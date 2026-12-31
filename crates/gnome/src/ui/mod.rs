@@ -19,6 +19,7 @@ mod scheduled;
 pub mod shortcuts;
 mod sidebar;
 mod status;
+mod teams;
 mod thread;
 pub mod voice;
 pub mod window;

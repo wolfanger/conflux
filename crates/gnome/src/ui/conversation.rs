@@ -54,6 +54,8 @@ pub struct Conversation {
     /// The gap ([`history::gap`]) an older page was asked for on its own.
     gap_asked: Rc<Cell<Option<chrono::DateTime<chrono::Utc>>>>,
     pub composer: Rc<Composer>,
+    /// Why you cannot write here, in place of the message box.
+    locked: gtk::Label,
     drafts: RefCell<HashMap<String, Body>>,
     /// "Mei Lin is typing..." above the composer.
     typing_label: gtk::Label,
@@ -118,6 +120,22 @@ struct FocusedRow {
 
 /// How often the scheduled messages are read again, in seconds (as Rusty Teams).
 const SCHEDULED_TICK: u32 = 60;
+
+fn lock_text(lock: store::ChannelLock, reply: bool) -> String {
+    use store::ChannelLock as Lock;
+    match (lock, reply) {
+        (Lock::TeamArchived, _) => {
+            gettext("This team was archived, so you can't post any more messages.")
+        }
+        (Lock::ChannelArchived, _) => {
+            gettext("This channel was archived, so you can't post any more messages.")
+        }
+        (Lock::Muted, true) => gettext("You've been muted, so you can't reply."),
+        (Lock::Muted, false) => gettext("You've been muted, so you can't start a conversation."),
+        (Lock::Moderated, true) => gettext("Only channel moderators can reply."),
+        (Lock::Moderated, false) => gettext("Only channel moderators can post in this channel."),
+    }
+}
 
 fn time_passed() -> String {
     gettext("This time has already passed.")
@@ -274,6 +292,16 @@ impl Conversation {
         widget.append(&typing_clamp);
         widget.append(&upload);
         widget.append(&composer.widget);
+        let locked = gtk::Label::builder()
+            .wrap(true)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(12)
+            .margin_bottom(18)
+            .visible(false)
+            .css_classes(["dimmed"])
+            .build();
+        widget.append(&locked);
         // Rusty Teams' forward footer: the count, Cancel and Next.
         let select_count = gtk::Label::builder()
             .xalign(0.0)
@@ -341,6 +369,7 @@ impl Conversation {
             select_count,
             select_next,
             focus: FocusTrail::default(),
+            locked,
             pane,
             open_thread: RefCell::default(),
             threads: Cell::default(),
@@ -621,6 +650,42 @@ impl Conversation {
     }
 
     /// The box above a channel's posts when the newest come first, else below the messages.
+    /// The message box, or why there is none: an archived team, a moderated channel.
+    fn show_lock(&self, target: &Target) {
+        let reply = target.thread_root.is_some();
+        let sidebar = if target.channel {
+            self.context.backend.store.sidebar().unwrap_or_default()
+        } else {
+            store::Sidebar::default()
+        };
+        let team = sidebar
+            .teams
+            .iter()
+            .find(|team| team.channels.iter().any(|channel| channel.id == target.id));
+        let access = team
+            .map(|team| team.channel_access(&target.id))
+            .unwrap_or_default();
+        let lock = if reply {
+            access.reply_lock
+        } else {
+            access.post_lock
+        };
+        self.locked
+            .set_label(&lock.map(|lock| lock_text(lock, reply)).unwrap_or_default());
+        self.locked.set_visible(lock.is_some());
+        // Replies to the posts of a channel go through its one box: only a lock of both hides it.
+        let writes =
+            lock.is_none() || (!reply && !self.threads.get() && access.reply_lock.is_none());
+        self.composer.widget.set_visible(writes);
+    }
+
+    /// The team or channel changed: archived, restored, or who can write.
+    pub fn access_changed(&self) {
+        if let Some(target) = self.target() {
+            self.show_lock(&target);
+        }
+    }
+
     fn place_composer(&self) {
         let parts: [&gtk::Widget; 4] = [
             self.scroller.upcast_ref(),
@@ -680,6 +745,15 @@ impl Conversation {
             let from_bottom = from_bottom.unwrap_or_else(|| adjustment.page_size());
             adjustment.set_value(adjustment.upper() - from_bottom);
         });
+    }
+
+    /// The conversation is gone, and what was typed for it.
+    pub fn leave(&self) {
+        if let Some(target) = self.target.take() {
+            self.drafts.borrow_mut().remove(&target.key());
+            self.unsent_files.borrow_mut().remove(&target.key());
+        }
+        self.composer.reset();
     }
 
     pub fn target(&self) -> Option<Target> {
@@ -757,6 +831,7 @@ impl Conversation {
         let chat = chat.ok().flatten().filter(|_| self.threads.get());
         self.read_until.set(chat.and_then(|chat| chat.last_read_at));
         *self.target.borrow_mut() = Some(target.clone());
+        self.show_lock(&target);
         self.place_composer();
         self.reload();
         self.read_scheduled();

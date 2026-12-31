@@ -646,6 +646,9 @@ async fn run_command(
                 Err(error) => log::warn!("older personal messages not loaded: {error}"),
             }
         }
+        Command::Team { reply, .. } => {
+            let _ = reply.try_send(Err(only_chats()));
+        }
         Command::FollowThread { done, .. } => {
             let _ = done.try_send(Err(only_chats()));
         }

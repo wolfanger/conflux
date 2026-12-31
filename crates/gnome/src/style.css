@@ -554,3 +554,15 @@ button.reaction.mine {
 frame.error {
   border-color: var(--error-color);
 }
+
+/* The menu of a team or channel, seen on its row (ui/teams/mod.rs). */
+row .row-menu {
+  opacity: 0;
+}
+row:hover .row-menu,
+row:selected .row-menu,
+row:focus-within .row-menu,
+row .row-menu:focus-within,
+row .row-menu:checked {
+  opacity: 1;
+}
