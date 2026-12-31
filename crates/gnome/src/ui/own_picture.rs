@@ -91,6 +91,7 @@ pub fn open(context: &Ctx, near: &gtk::Widget) {
 
     let name = context.backend.my_name().unwrap_or_default();
     let preview = context.avatar(context.me().as_deref(), &name, 128);
+    let had_picture = preview.custom_image().is_some();
     preview.set_halign(gtk::Align::Center);
     let choose = gtk::Button::builder()
         .label(gettext("Choose Picture…"))
@@ -158,8 +159,11 @@ pub fn open(context: &Ctx, near: &gtk::Widget) {
     let removed = state.clone();
     remove.connect_clicked(move |button| {
         preview.set_custom_image(gdk::Paintable::NONE);
-        button.set_sensitive(false);
-        removed.borrow_mut().change = Some(Change::Remove);
+        let picked = matches!(removed.borrow().change, Some(Change::Picture(_)));
+        // Without a picture before, this only takes back the one just chosen.
+        let undo = picked && !had_picture;
+        button.set_sensitive(undo);
+        removed.borrow_mut().change = (!undo).then_some(Change::Remove);
         if let Some(form) = weak.upgrade() {
             form.check();
         }
@@ -198,8 +202,10 @@ mod tests {
 
     #[test]
     fn saving_waits_for_the_organization_and_for_a_change() {
-        let mut state = State::default();
-        state.change = Some(Change::Remove);
+        let mut state = State {
+            change: Some(Change::Remove),
+            ..State::default()
+        };
         assert_eq!(state.ready(), Ok(false), "not known yet");
         state.allowed = Some(permission(Ok(true)));
         assert_eq!(state.ready(), Ok(true));

@@ -234,6 +234,7 @@ impl<R: Remote> SyncEngine<R> {
             .partition(|user_id| is_bot_id(user_id));
         let mut first_error = None;
         let mut fetched_any = false;
+        let asked_at = Utc::now();
         if !bots.is_empty() {
             match self.fetch_bot_icons(&bots).await {
                 Ok(changed) => {
@@ -259,7 +260,6 @@ impl<R: Remote> SyncEngine<R> {
             .chunks(AVATAR_BATCH)
             .chain(people.chunks(AVATAR_BATCH))
         {
-            let asked_at = Utc::now();
             let photos = match chunk.first() {
                 Some(key) if key.starts_with(TEAM_AVATAR_PREFIX) => {
                     let team_ids: Vec<String> = chunk
