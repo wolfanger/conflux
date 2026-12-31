@@ -863,7 +863,12 @@ impl CallModel {
             self.grown = true;
             self.info.kind = CallKind::Group;
             // No longer the 1:1 chat: its messages and Rejoin would reach only one of them.
-            self.info.conversation_id = self.joined_chat.take();
+            // Teams can have named that one so far, so nothing until it names another.
+            let pair = self.info.conversation_id.take();
+            self.info.conversation_id = self
+                .joined_chat
+                .take()
+                .filter(|chat| Some(chat) != pair.as_ref());
         }
         if !names.is_empty() {
             self.info.title = names.join(", ");
@@ -1455,6 +1460,23 @@ mod tests {
         assert_eq!(model.chat_id().as_deref(), Some("19:later@thread.v2"));
         model.apply(CallUpdate::Roster(vec![entry("ben", "Ben")]));
         assert_eq!(model.info.title, "Ben");
+    }
+
+    #[test]
+    fn a_group_call_does_not_write_to_the_one_to_one_chat() {
+        let entry = |id: &str| RosterEntry {
+            mri: crate::calls::user_mri(id),
+            display_name: id.to_owned(),
+            ..RosterEntry::default()
+        };
+        let mut model = direct();
+        model.info.conversation_id = Some("19:pair@unq.gbl.spaces".into());
+        model.apply(CallUpdate::MeetingChat("19:pair@unq.gbl.spaces".into()));
+        model.apply(CallUpdate::Roster(vec![entry("ana"), entry("ben")]));
+        assert_eq!(model.info.kind, CallKind::Group);
+        assert_eq!(model.chat_id(), None);
+        model.apply(CallUpdate::MeetingChat("19:everybody@thread.v2".into()));
+        assert_eq!(model.chat_id().as_deref(), Some("19:everybody@thread.v2"));
     }
 
     #[test]

@@ -390,6 +390,8 @@ pub struct CallWindow {
     held: RefCell<Option<HeldCall>>,
     /// The meeting's breakout rooms, for its organizer.
     rooms: Rc<Rooms>,
+    /// The room Teams wanted to move you to while this call could not go there.
+    missed_move: RefCell<Option<calling::BreakoutMove>>,
     meter: LevelMeter,
     actions: gio::SimpleActionGroup,
     end_page: adw::StatusPage,
@@ -1073,6 +1075,7 @@ impl CallWindow {
             consult: RefCell::default(),
             held: RefCell::default(),
             rooms: Rooms::new(weak.clone()),
+            missed_move: RefCell::default(),
             meter,
             actions: gio::SimpleActionGroup::new(),
             end_page,
@@ -1365,6 +1368,46 @@ impl CallWindow {
             ));
         }
         self.send(CallCommand::Hangup);
+    }
+
+    /// Teams moves you to a room once. Missed while this call was on hold, it is offered when the
+    /// call goes on: not done by itself, as the room may have closed since.
+    fn offer_missed_move(self: &Rc<Self>) {
+        let active = {
+            let model = self.model.borrow();
+            model.is_live() && model.hold == HoldState::Active
+        };
+        if !active
+            || !self
+                .calls
+                .upgrade()
+                .is_some_and(|calls| calls.may_move(self))
+        {
+            return;
+        }
+        let Some(moved) = self.missed_move.borrow_mut().take() else {
+            return;
+        };
+        let toast = adw::Toast::builder()
+            .title(tr!("{name} is open", name = moved.room_name))
+            .use_markup(false)
+            .button_label(gettext("Join"))
+            .timeout(0)
+            .build();
+        let weak = Rc::downgrade(self);
+        toast.connect_button_clicked(move |_| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if this
+                .calls
+                .upgrade()
+                .is_some_and(|calls| calls.may_move(&this))
+            {
+                this.begin_move(moved.clone());
+            }
+        });
+        self.toasts.add_toast(toast);
     }
 
     /// More › Return to Main Meeting.
@@ -2075,6 +2118,7 @@ impl CallWindow {
                 self.refresh_share();
                 self.refresh_hold();
                 self.refresh_consult();
+                self.offer_missed_move();
                 // Whether the others hear you also depends on the hold.
                 self.refresh_mute();
                 self.refresh_timer();
@@ -2114,6 +2158,10 @@ impl CallWindow {
                     .is_some_and(|calls| calls.may_move(self))
                 {
                     self.begin_move(moved);
+                } else {
+                    // Back to the main meeting is in the More menu.
+                    let room = Some(moved).filter(|moved| !moved.returning);
+                    self.missed_move.replace(room);
                 }
             }
             Changed::Room => self.refresh_more(),

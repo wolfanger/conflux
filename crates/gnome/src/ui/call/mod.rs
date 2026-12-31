@@ -167,6 +167,8 @@ pub struct CallUi {
     /// The merge Teams has not answered yet, by its number in `merges`.
     merging: Cell<Option<u32>>,
     merges: Cell<u32>,
+    /// Who left the call on hold during the merge, and the notice for it unless they came in.
+    left_in_merge: RefCell<Option<(Option<String>, String)>>,
     quitting: Cell<bool>,
     rings: RefCell<Vec<Ring>>,
     ringtone: RefCell<Option<Player>>,
@@ -217,6 +219,7 @@ impl CallUi {
             switch: RefCell::default(),
             merging: Cell::default(),
             merges: Cell::default(),
+            left_in_merge: RefCell::default(),
             quitting: Cell::default(),
             rings: RefCell::default(),
             ringtone: RefCell::default(),
@@ -770,6 +773,14 @@ impl CallUi {
             self.held.borrow_mut().take();
             // Merged, they can leave this call before Teams says that it worked.
             let merging = self.merging.get().is_some();
+            if merging {
+                let model = window.model();
+                let name = model.info.shown_title();
+                self.left_in_merge.replace(Some((
+                    model.peer().map(|tile| tile.mri),
+                    tr!("{name} hung up", name = name),
+                )));
+            }
             let consult = self
                 .current
                 .borrow()
@@ -799,6 +810,7 @@ impl CallUi {
         let consult = window.consult();
         let waiting = if is(&self.current) {
             self.merging.take();
+            self.left_in_merge.borrow_mut().take();
             // A hold is not needed any more. An answer on its way looks at the calls itself.
             self.switch
                 .borrow_mut()
@@ -1492,6 +1504,7 @@ impl CallUi {
         if self.merging.take().is_none() {
             return;
         }
+        let left = self.left_in_merge.borrow_mut().take();
         let open = self.current.borrow().clone();
         let held = self.held.borrow().clone();
         if succeeded {
@@ -1502,7 +1515,20 @@ impl CallUi {
                 held.hang_up();
             }
         } else if let Some(open) = open {
-            open.notice(&gettext("Couldn't merge calls. Try again."));
+            match left {
+                // Nobody is left to try it with, or they are in this call already.
+                Some((mri, notice)) => {
+                    let came_in = open
+                        .model()
+                        .tiles()
+                        .iter()
+                        .any(|tile| Some(&tile.mri) == mri.as_ref());
+                    if !came_in {
+                        open.notice(&notice);
+                    }
+                }
+                None => open.notice(&gettext("Couldn't merge calls. Try again.")),
+            }
         }
         self.refresh_held();
     }
