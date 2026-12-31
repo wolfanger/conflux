@@ -48,6 +48,10 @@ impl Board {
             Err(error) => {
                 log::warn!("breakout rooms: {error}");
                 self.failed = true;
+                if request == Some(RoomsRequest::Load) {
+                    // Not known to be so any more: Try Again instead of old rooms.
+                    self.loaded = None;
+                }
                 return;
             }
         };
@@ -256,15 +260,19 @@ impl Rooms {
 
     /// The service answered the request on its way.
     pub fn settle(self: &Rc<Self>, result: Result<MeetingRooms, String>) {
-        self.board.borrow_mut().settle(result);
-        let (failed, loaded) = {
-            let board = self.board.borrow();
-            (board.failed, board.loaded.is_some())
+        let changed = {
+            let mut board = self.board.borrow_mut();
+            let changed = board.running.as_ref() != Some(&RoomsRequest::Load);
+            board.settle(result);
+            changed
         };
-        if failed && loaded {
+        let failed = self.board.borrow().failed;
+        if failed && changed {
             self.toast(&gettext("That did not work."));
-            // Lists show what was picked: back to what is so.
+            // Lists show what was picked. The change itself may have worked, with only the list
+            // after it missing, so nothing is tried again before the rooms are read.
             self.shown.borrow_mut().clear();
+            self.request(RoomsRequest::Load);
         }
         self.refresh();
     }
@@ -1016,6 +1024,10 @@ mod tests {
         board.start(&RoomsRequest::Close(vec![target("a")]));
         board.settle(Ok(rooms));
         assert!(!board.failed && !board.any_open());
+        // Rooms that cannot be read are not shown as they were.
+        board.start(&RoomsRequest::Load);
+        board.settle(Err("no".to_owned()));
+        assert!(board.failed && board.loaded.is_none());
     }
 
     #[test]

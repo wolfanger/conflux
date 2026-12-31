@@ -167,6 +167,7 @@ pub struct CallUi {
     /// The merge Teams has not answered yet, by its number in `merges`.
     merging: Cell<Option<u32>>,
     merges: Cell<u32>,
+    quitting: Cell<bool>,
     rings: RefCell<Vec<Ring>>,
     ringtone: RefCell<Option<Player>>,
     /// The ringtone on the secondary ringer, with `ringtone`.
@@ -216,6 +217,7 @@ impl CallUi {
             switch: RefCell::default(),
             merging: Cell::default(),
             merges: Cell::default(),
+            quitting: Cell::default(),
             rings: RefCell::default(),
             ringtone: RefCell::default(),
             second_ringtone: RefCell::default(),
@@ -349,8 +351,11 @@ impl CallUi {
         }
     }
 
-    /// Ends the call and the one on hold, as answering another call or quitting does.
+    /// Ends the call and the one on hold, as quitting does.
     pub fn hang_up_all(&self) {
+        // Nothing may connect any more, also not an answer on its way.
+        self.quitting.set(true);
+        self.switch.borrow_mut().take();
         let held = self.held.borrow_mut().take();
         if let Some(held) = held {
             // Closing the hidden window leaves its call.
@@ -763,6 +768,8 @@ impl CallUi {
         if is(&self.held) {
             // The held call is gone: transferred, merged, left, or the other side hung up.
             self.held.borrow_mut().take();
+            // Merged, they can leave this call before Teams says that it worked.
+            let merging = self.merging.get().is_some();
             let consult = self
                 .current
                 .borrow()
@@ -771,11 +778,11 @@ impl CallUi {
             if let Some(current) = self.current.borrow().as_ref()
                 && let Some(consult) = consult
             {
-                if consult.transfer != ConsultTransfer::Done {
+                if consult.transfer != ConsultTransfer::Done && !merging {
                     current.notice(&tr!("{name} hung up", name = consult.held_name));
                 }
                 current.end_consult();
-            } else if self.merging.get().is_none() && !window.model().leaving {
+            } else if !merging && !window.model().leaving {
                 let name = window.model().info.shown_title();
                 let direct = window.model().info.kind == calls::CallKind::Direct;
                 if let Some(current) = self.current.borrow().as_ref() {
@@ -828,7 +835,7 @@ impl CallUi {
 
     /// "Transfer…": the people of your 1:1 chats, without the person in the call.
     pub(super) fn open_transfer(self: &Rc<Self>, window: &Rc<CallWindow>) {
-        if !window.model().can_transfer() || self.held.borrow().is_some() {
+        if !self.may_transfer(window) {
             return;
         }
         let peer = window.model().peer().map(|tile| tile.mri);
@@ -842,6 +849,9 @@ impl CallUi {
                 return;
             };
             match choice {
+                transfer::Choice::Now(_) if !this.may_transfer(&call) => {
+                    call.notice(&transfer_failed());
+                }
                 transfer::Choice::Now(candidate) => {
                     call.notice(&tr!(
                         "Transferring to {name}…",
@@ -860,6 +870,20 @@ impl CallUi {
         });
     }
 
+    /// Only the open call, with no other one on hold or about to be.
+    fn may_transfer(&self, window: &Rc<CallWindow>) -> bool {
+        window.model().can_transfer()
+            && self.is_current(window)
+            && self.held.borrow().is_none()
+            && !self.switching()
+    }
+
+    /// Teams may move a call to a breakout room or back only while it is the open one: a call on
+    /// hold would come out of it, or be lost.
+    pub(super) fn may_move(&self, window: &Rc<CallWindow>) -> bool {
+        self.is_current(window) && !self.switching()
+    }
+
     /// Puts the call on hold and calls the transfer target.
     fn consult_first(self: &Rc<Self>, call: &Rc<CallWindow>, candidate: calls::TransferCandidate) {
         let held_name = call
@@ -867,6 +891,10 @@ impl CallUi {
             .peer()
             .map(|tile| tile.name)
             .unwrap_or_else(|| call.model().info.shown_title());
+        // The dialog may have been open for a while.
+        if !self.may_transfer(call) {
+            return call.notice(&transfer_failed());
+        }
         call.send(calling::CallCommand::Hold(true));
         self.park(call);
         let info = calls::consult_info(&candidate);
@@ -880,6 +908,9 @@ impl CallUi {
 
     /// The consult bar's Transfer: the held call goes to the person you consulted.
     pub(super) fn consult_transfer(&self) {
+        if self.merging.get().is_some() {
+            return;
+        }
         let current = self.current.borrow().clone();
         let held = self.held.borrow().clone();
         let (Some(current), Some(held)) = (current, held) else {
@@ -903,6 +934,9 @@ impl CallUi {
 
     /// "Resume <name>": ends the consult call and takes the held one off hold.
     pub(super) fn consult_resume(&self) {
+        if self.merging.get().is_some() {
+            return;
+        }
         if let Some(held) = self.held.borrow().as_ref() {
             held.send(calling::CallCommand::Hold(false));
         }
@@ -1275,6 +1309,7 @@ impl CallUi {
                 .filter(|(call, _)| this.is_current(call) && !call.ended());
             // Another call may have begun, or the hold been taken back.
             let clear = match waiting {
+                _ if this.quitting.get() => false,
                 Some((call, _)) => {
                     this.held.borrow().is_none() && call.model().hold == HoldState::Local
                 }
@@ -1445,8 +1480,15 @@ impl CallUi {
         });
     }
 
+    /// Teams answered a merge. A late answer to an earlier one can come from another call.
+    pub(super) fn merge_result(&self, window: &Rc<CallWindow>, succeeded: bool) {
+        if self.is_current(window) {
+            self.settle_merge(succeeded);
+        }
+    }
+
     /// Teams answered a merge, or did not in time.
-    pub(super) fn settle_merge(&self, succeeded: bool) {
+    fn settle_merge(&self, succeeded: bool) {
         if self.merging.take().is_none() {
             return;
         }
@@ -1459,7 +1501,7 @@ impl CallUi {
             if let Some(held) = held {
                 held.hang_up();
             }
-        } else if let (Some(open), Some(_)) = (open, held) {
+        } else if let Some(open) = open {
             open.notice(&gettext("Couldn't merge calls. Try again."));
         }
         self.refresh_held();

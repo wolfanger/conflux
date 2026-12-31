@@ -247,6 +247,9 @@ pub enum Changed {
     Ended(EndReason),
 }
 
+/// Recorders, caption bots and the like.
+const BOT_PREFIX: &str = "28:";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tile {
     pub mri: String,
@@ -559,9 +562,11 @@ impl CallModel {
                 self.joined_chat = Some(thread);
                 Changed::Nothing
             }
-            CallUpdate::MeetingChat(thread)
-                if self.info.kind == CallKind::Meeting || self.grown =>
-            {
+            CallUpdate::MeetingChat(thread) if self.grown => {
+                self.info.conversation_id = Some(thread);
+                Changed::Chat
+            }
+            CallUpdate::MeetingChat(thread) if self.info.kind == CallKind::Meeting => {
                 self.meeting_chat = Some(thread);
                 Changed::Chat
             }
@@ -844,16 +849,23 @@ impl CallModel {
         if self.info.kind != CallKind::Direct && !self.grown {
             return;
         }
-        let names: Vec<String> = self.tiles().into_iter().map(|tile| tile.name).collect();
+        // Not the bot that records or captions the call, nor who is still being called.
+        let names: Vec<String> = self
+            .tiles()
+            .into_iter()
+            .filter(|tile| tile.caption.is_none() && !tile.mri.starts_with(BOT_PREFIX))
+            .map(|tile| tile.name)
+            .collect();
         if !self.grown {
             if names.len() < 2 {
                 return;
             }
             self.grown = true;
             self.info.kind = CallKind::Group;
-            self.meeting_chat = self.joined_chat.take();
+            // No longer the 1:1 chat: its messages and Rejoin would reach only one of them.
+            self.info.conversation_id = self.joined_chat.take();
         }
-        if names.len() > 1 {
+        if !names.is_empty() {
             self.info.title = names.join(", ");
         }
     }
@@ -926,7 +938,9 @@ impl CallModel {
     /// bots, phones or you.
     pub fn assignable(&self) -> Vec<(String, String)> {
         let present = self.tiles().into_iter().filter(|tile| {
-            tile.caption.is_none() && !tile.mri.starts_with("28:") && !tile.mri.starts_with("4:")
+            tile.caption.is_none()
+                && !tile.mri.starts_with(BOT_PREFIX)
+                && !tile.mri.starts_with("4:")
         });
         present.map(|tile| (tile.mri, tile.name)).collect()
     }
@@ -1435,9 +1449,29 @@ mod tests {
         assert_eq!(model.info.kind, CallKind::Group);
         assert_eq!(model.info.title, "Ana, Ben");
         assert_eq!(model.chat_id().as_deref(), Some("19:everybody@thread.v2"));
+        assert_eq!(model.info.conversation_id, model.chat_id());
         // The chat can also come after the person.
         model.apply(CallUpdate::MeetingChat("19:later@thread.v2".into()));
         assert_eq!(model.chat_id().as_deref(), Some("19:later@thread.v2"));
+        model.apply(CallUpdate::Roster(vec![entry("ben", "Ben")]));
+        assert_eq!(model.info.title, "Ben");
+    }
+
+    #[test]
+    fn a_recording_bot_does_not_make_a_group_call() {
+        let mut model = direct();
+        let title = model.info.title.clone();
+        let entry = |mri: &str, name: &str| RosterEntry {
+            mri: mri.to_owned(),
+            display_name: name.to_owned(),
+            ..RosterEntry::default()
+        };
+        model.apply(CallUpdate::Roster(vec![
+            entry("8:orgid:ana", "Ana"),
+            entry("28:recorder", "Recorder"),
+        ]));
+        assert_eq!(model.info.kind, CallKind::Direct);
+        assert_eq!(model.info.title, title);
     }
 
     #[test]

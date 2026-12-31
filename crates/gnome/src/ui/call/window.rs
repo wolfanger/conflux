@@ -1301,6 +1301,8 @@ impl CallWindow {
         }
         *self.held.borrow_mut() = held;
         self.refresh_consult();
+        // Transfer needs the only call.
+        self.refresh_hold();
         self.refresh_more();
     }
 
@@ -2062,7 +2064,7 @@ impl CallWindow {
             }
             Changed::Merged { succeeded } => {
                 if let Some(calls) = self.calls.upgrade() {
-                    calls.settle_merge(succeeded);
+                    calls.merge_result(self, succeeded);
                 }
             }
             Changed::Status => {
@@ -2105,7 +2107,15 @@ impl CallWindow {
                     calls.transfer_result(self, succeeded);
                 }
             }
-            Changed::Breakout(moved) => self.begin_move(moved),
+            Changed::Breakout(moved) => {
+                if self
+                    .calls
+                    .upgrade()
+                    .is_some_and(|calls| calls.may_move(self))
+                {
+                    self.begin_move(moved);
+                }
+            }
             Changed::Room => self.refresh_more(),
             Changed::Replacement(replacement) => {
                 self.update_consult(|consult| consult.replacement = Some(replacement));
@@ -3484,8 +3494,13 @@ impl CallWindow {
             .set_label(&tr!("Resume {name}", name = consult.held_name));
         let idle = consult.transfer == ConsultTransfer::Idle;
         self.consult_resume.set_visible(idle);
+        // Teams is taking the person on hold into this call.
+        let merging = held.as_ref().is_some_and(|held| held.merging);
+        if let Some(action) = self.action("consult-resume") {
+            action.set_enabled(!merging);
+        }
         if let Some(action) = self.action("consult-transfer") {
-            action.set_enabled(consult.ready_to_transfer(&self.model.borrow()));
+            action.set_enabled(!merging && consult.ready_to_transfer(&self.model.borrow()));
         }
         self.consult_transfer.set_visible(idle);
     }
@@ -3758,6 +3773,8 @@ impl CallWindow {
         if let Some(dialog) = consent {
             dialog.force_close();
         }
+        // The call is over, so this closes them.
+        self.rooms.refresh();
         self.ringback.borrow_mut().take();
         // What was typed in the chat beside the call goes to the main window's chat, not away.
         self.chat_split.set_show_sidebar(false);
@@ -3789,6 +3806,8 @@ impl CallWindow {
                 self.end_page.set_description(Some(&description));
                 let can_retry =
                     kind == CallKind::Test || self.model.borrow().info.conversation_id.is_some();
+                // A 1:1 call can have become a group call.
+                self.retry.set_label(&model::retry_label(kind));
                 self.retry.set_visible(can_retry);
                 self.stack.set_visible_child_name("ended");
                 self.title.set_subtitle("");
