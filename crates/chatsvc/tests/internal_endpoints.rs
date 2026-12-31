@@ -21,6 +21,7 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("calling/src/signaling.rs", "call signaling and flightproxy"),
     ("calling/src/relay.rs", "TURN relay tokens"),
     ("calling/src/meeting_options.rs", "meeting options MT"),
+    ("calling/src/breakout_rooms.rs", "breakout rooms MT"),
     ("calling/src/whiteboard.rs", "meeting whiteboard MT"),
     ("calling/src/breakout.rs", "breakout room join link parsing"),
     ("calling/assets/", "in-page caption bot command"),
@@ -32,6 +33,7 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("webview/", "WebView2 page hosts"),
     ("ui/base/src/task_dialog/sdk.rs", "task dialog host origin"),
     ("core/src/links.rs", "link classification"),
+    ("ui/base/src/open_link.rs", "document links for Open in"),
     ("core/src/meeting_join.rs", "meeting join link parsing"),
     ("core/src/message_link.rs", "message link parsing"),
     ("core/src/call_event.rs", "recording link host check"),
@@ -43,6 +45,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("app/src/layout_guard.rs", "layout test fixture"),
     ("graph/src/tabs.rs", "channel tab web links"),
     (
+        "graph/src/files.rs",
+        "who can open a SharePoint link, checked on its own site",
+    ),
+    (
         "ui/conversation/src/inline_video.rs",
         "SharePoint video player link",
     ),
@@ -51,6 +57,19 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
         "View account web link",
     ),
     ("ui/calendar-state/src/week.rs", "demo join link"),
+    (
+        "ui/state/src/documents.rs",
+        "host check of documents shown in the app",
+    ),
+    (
+        "ui/conversation/src/views/message_row.rs",
+        "help pages about blocked messages",
+    ),
+    ("app/src/views/chat_list_menu_tests.rs", "test fixture"),
+    (
+        "ui/conversation/src/views/conversation/chat_call_tests.rs",
+        "test fixture",
+    ),
 ];
 
 #[test]

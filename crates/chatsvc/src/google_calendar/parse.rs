@@ -1,6 +1,7 @@
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde_json::Value;
 
+use super::write::SHARED_UID_PROPERTY;
 use crate::calendar::{
     AttendeeResponseCounts, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs,
     strip_html, truncate_preview,
@@ -100,9 +101,27 @@ fn parse_event(
             .pointer("/organizer/email")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        ical_uid: text(entry, "iCalUID"),
+        ical_uid: entry
+            .pointer("/extendedProperties/private")
+            .and_then(|properties| text(properties, SHARED_UID_PROPERTY))
+            .or_else(|| text(entry, "iCalUID")),
+        event_type: None,
+        is_series_master: false,
+        last_modified: None,
+        time_zone: entry
+            .pointer("/start/timeZone")
+            .and_then(Value::as_str)
+            .filter(|zone| !zone.is_empty())
+            .map(str::to_owned),
+        sensitivity_label: None,
+        sensitivity: (entry.get("visibility").and_then(Value::as_str) == Some("private"))
+            .then(|| "private".to_owned()),
         response: response_status(entry),
-        show_as: ShowAs::Busy,
+        show_as: if entry.get("transparency").and_then(Value::as_str) == Some("transparent") {
+            ShowAs::Free
+        } else {
+            ShowAs::Busy
+        },
         dial_in: None,
         source: CalendarSource::Google,
         account_id: account_id.map(str::to_owned),
@@ -120,6 +139,9 @@ fn parse_event(
         web_link: text(entry, "htmlLink"),
         calendar_name: None,
         categories: Vec::new(),
+        reminder: None,
+        allow_time_proposals: None,
+        appointment: None,
     })
 }
 
@@ -385,6 +407,27 @@ mod tests {
             Some("https://teams.microsoft.com/l/meetup-join/abc")
         );
         assert_eq!(events[0].response, ResponseType::Accepted);
+    }
+
+    #[test]
+    fn a_private_or_free_google_event_is_read_as_such() {
+        let entry = |id: &str, key: &str, value: &str| {
+            serde_json::json!({
+                "id": id,
+                "start": {"dateTime": "2026-11-11T09:00:00Z"},
+                "end": {"dateTime": "2026-11-11T09:30:00Z"},
+                key: value
+            })
+        };
+        let body = serde_json::json!({"items": [
+            entry("a", "visibility", "private"),
+            entry("b", "transparency", "transparent"),
+        ]});
+        let events = parse_google_events(&body, None, None);
+        assert_eq!(events[0].sensitivity.as_deref(), Some("private"));
+        assert_eq!(events[0].show_as, ShowAs::Busy);
+        assert_eq!(events[1].sensitivity, None);
+        assert_eq!(events[1].show_as, ShowAs::Free);
     }
 
     #[test]

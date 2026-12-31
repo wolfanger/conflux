@@ -619,10 +619,10 @@ impl RecapDialog {
             None => dim(&gettext("Loading attendance…")),
             Some(Err(_)) => dim(&recap::attendance_failed()),
             Some(Ok(Attendance::TurnedOff)) => dim(&recap::attendance_off()),
-            Some(Ok(Attendance::Report(records))) if records.is_empty() => {
+            Some(Ok(Attendance::Report(report))) if report.people.is_empty() => {
                 dim(&recap::no_attendees())
             }
-            Some(Ok(Attendance::Report(records))) => attendance_view(records),
+            Some(Ok(Attendance::Report(report))) => attendance_view(report),
         };
         self.replace("attendance", &self.attendance.clone(), widget);
     }
@@ -709,8 +709,9 @@ fn transcript_view(turns: Vec<TranscriptTurn>) -> gtk::Widget {
     column.upcast()
 }
 
-/// Name, Joined, Left and Duration of everyone who attended.
-fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
+/// The report's summary, then Name, Role, Joined, Left and Duration of everyone who attended. Who
+/// came more than once has a line for each time.
+fn attendance_view(report: &chatsvc::AttendanceReport) -> gtk::Widget {
     let grid = gtk::Grid::builder()
         .column_spacing(12)
         .row_spacing(6)
@@ -730,6 +731,7 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
     };
     for (column, title) in [
         gettext("Name"),
+        gettext("Role"),
         pgettext("attendance: the time someone joined", "Joined"),
         pgettext("attendance: the time someone left", "Left"),
         gettext("Duration"),
@@ -746,25 +748,47 @@ fn attendance_view(records: &[chatsvc::AttendanceRecord]) -> gtk::Widget {
         );
     }
     let clock = Clock::current();
-    for (row, record) in records.iter().enumerate() {
-        let row = row as i32 + 1;
-        grid.attach(&cell(&record.name, &[], true), 0, row, 1, 1);
-        let rest = [
-            recap::time_label(record.joined_at, &Local, clock),
-            recap::time_label(record.left_at, &Local, clock),
-            recap::span_label(record.duration_seconds),
+    let mut row = 0;
+    let mut times = |joined, left, seconds| {
+        row += 1;
+        let texts = [
+            recap::time_label(joined, &Local, clock),
+            recap::time_label(left, &Local, clock),
+            recap::span_label(seconds),
         ];
-        for (column, text) in rest.iter().enumerate() {
-            grid.attach(
-                &cell(text, &["dimmed", "numeric"], false),
-                column as i32 + 1,
-                row,
-                1,
-                1,
-            );
+        for (column, text) in (2..).zip(&texts) {
+            let label = cell(text, &["dimmed", "numeric"], false);
+            grid.attach(&label, column, row, 1, 1);
+        }
+        row
+    };
+    for record in &report.people {
+        let row = times(record.joined_at, record.left_at, record.duration_seconds);
+        grid.attach(&cell(&record.name, &[], true), 0, row, 1, 1);
+        let role = recap::role_label(&record.role);
+        grid.attach(&cell(&role, &["dimmed"], false), 1, row, 1, 1);
+        if record.visits.len() > 1 {
+            for visit in &record.visits {
+                times(visit.joined_at, visit.left_at, visit.duration_seconds);
+            }
         }
     }
     let card = gtk::Box::builder().css_classes(["card"]).build();
     card.append(&grid);
-    card.upcast()
+    let summary = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    for (title, value) in recap::attendance_summary(report) {
+        let row = adw::ActionRow::builder().title(title).build();
+        row.add_suffix(&cell(&value, &["dimmed", "numeric"], false));
+        summary.append(&row);
+    }
+    let column = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .build();
+    column.append(&summary);
+    column.append(&card);
+    column.upcast()
 }

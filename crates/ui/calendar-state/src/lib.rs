@@ -4,7 +4,7 @@
 //! [`CalendarRequest`] events, so the two never update each other at the same time. Do not call
 //! a `CalendarState` from inside an `AppState` update: its methods update `AppState` themselves.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chatsvc::CalendarEvent;
@@ -13,6 +13,7 @@ use store::Store;
 use store::account::Account;
 
 pub mod accounts;
+pub mod event_change;
 pub mod events;
 pub mod ics_sync;
 pub mod outlook_calendar_sync;
@@ -22,9 +23,10 @@ pub mod settings;
 mod test_support;
 pub mod week;
 
+use app_base::diagnostics::SessionDiagnostics;
 #[cfg(test)]
 use app_base::regional;
-use app_base::{diagnostics, runtime};
+use app_base::runtime;
 use state::{
     app_state, backend, caldav_credentials, caldav_sync, call, demo, external_browser,
     google_calendar_sync, google_oauth_client, notice,
@@ -44,6 +46,7 @@ pub struct CalendarState {
     app: WeakEntity<AppState>,
     store: Arc<Store>,
     account: Account,
+    diagnostics: SessionDiagnostics,
     mode: Mode,
     calendar_event_peek_request: Option<CalendarEvent>,
     /// Authorize URL while Google OAuth waits on the loopback redirect.
@@ -74,6 +77,11 @@ pub struct CalendarState {
     pub shorten_events: chatsvc::outlook_cloud_settings::ShortenEvents,
     /// Outlook category name to color preset, from the mailbox's master categories.
     pub category_presets: HashMap<String, u8>,
+    /// Events with a change of Show as, reminder or categories on its way to Outlook: one at a
+    /// time per event, so answers cannot cross.
+    pub calendar_changes_in_flight: HashSet<String>,
+    /// How many of those changes have ended, per event: details asked for before are older.
+    calendar_changes_ended: HashMap<String, u64>,
     /// A mailbox setting (work hours, shorten events, categories) failed to load; read them again once online.
     mailbox_settings_failed: bool,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
@@ -91,15 +99,31 @@ pub fn calendar(app: &Entity<AppState>, cx: &mut App) -> Entity<CalendarState> {
     }
     let calendar = cx.new(|cx| CalendarState::new(app, cx));
     let slot = calendar.clone().into_any();
-    app.update(cx, |state, _| state.calendar = Some(slot));
+    app.update(cx, |state, _| {
+        state.calendar = Some(slot);
+        if state.mode.demo {
+            state.outlook_categories = week::demo_outlook_categories();
+        }
+    });
     calendar
 }
 
 impl CalendarState {
+    pub fn app(&self) -> Option<Entity<AppState>> {
+        self.app.upgrade()
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.mode.read_only
+    }
+
     fn new(app: &Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let requests = cx.subscribe(app, |this, _, event: &AppEvent, cx| match event {
             AppEvent::EngineReady => this.on_session(cx),
             AppEvent::Calendar(request) => this.on_request(*request, cx),
+            AppEvent::ShowCalendar { calendar_id, shown } => {
+                this.show_other_outlook_calendar(calendar_id, *shown, cx)
+            }
             _ => {}
         });
         let state = app.read(cx);
@@ -110,6 +134,7 @@ impl CalendarState {
             app: app.downgrade(),
             store,
             account,
+            diagnostics: state.diagnostics.clone(),
             mode,
             calendar_event_peek_request: None,
             google_connect_pending: None,
@@ -132,6 +157,8 @@ impl CalendarState {
             } else {
                 HashMap::new()
             },
+            calendar_changes_in_flight: HashSet::new(),
+            calendar_changes_ended: HashMap::new(),
             mailbox_settings_failed: false,
             calendar_scroll_to_now: 0,
             _requests: requests,
@@ -155,9 +182,12 @@ impl CalendarState {
                     self.load_mailbox_settings(cx);
                 }
             }
-            CalendarRequest::AgendaPolled => self.refresh_visible_calendar(cx),
+            CalendarRequest::AgendaPolled => {
+                self.drop_deleted_events(cx);
+                self.refresh_visible_calendar(cx);
+            }
             CalendarRequest::Refresh => self.reload_opened_range(cx),
-            CalendarRequest::WeekStart => self.reanchor_calendar(cx),
+            CalendarRequest::WeekStart => self.reanchor_calendar(&self.calendar_dates(), cx),
             CalendarRequest::Open => self.open_calendar(cx),
             CalendarRequest::Close => self.close_calendar(),
             CalendarRequest::DropPeekTarget => self.calendar_week.drop_peek_target(),

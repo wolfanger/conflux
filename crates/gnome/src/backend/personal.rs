@@ -139,10 +139,14 @@ pub(super) async fn presence_loop(
                         if let Ok(mut people) = without_device.lock() {
                             note_updates(&mut people, &updates);
                         }
-                        let rows =
-                            presence_rows(updates.into_iter().map(|update| {
-                                (update.user_id, update.availability, update.activity)
-                            }));
+                        let rows = presence_rows(updates.into_iter().map(|update| {
+                            (
+                                update.user_id,
+                                update.availability,
+                                update.activity,
+                                update.out_of_office,
+                            )
+                        }));
                         save_presence(&store, &events, &rows);
                     }
                 }
@@ -183,14 +187,15 @@ fn note_updates(without_device: &mut HashSet<String>, updates: &[chatsvc::Presen
 
 /// The presence dots' codes for what the presence service says, mapped as on the work path.
 fn presence_rows(
-    updates: impl IntoIterator<Item = (String, String, Option<String>)>,
+    updates: impl IntoIterator<Item = (String, String, Option<String>, bool)>,
 ) -> Vec<(String, String)> {
     updates
         .into_iter()
-        .map(|(user_id, availability, activity)| {
+        .map(|(user_id, availability, activity, out_of_office)| {
             let presence = teams_core::Presence {
                 availability: Availability::from_service(&availability),
                 activity: activity.as_deref().and_then(Activity::from_service),
+                out_of_office,
             };
             (
                 user_id,
@@ -317,6 +322,9 @@ pub(super) async fn handle_commands(
             ),
             Command::Forward { done, .. } => {
                 let _ = done.try_send(Err(forward_unavailable()));
+            }
+            Command::SendVoice { done, .. } => {
+                let _ = done.try_send(Err(not_connected()));
             }
             Command::MarkAllRead { done, .. } => {
                 emit(
@@ -462,7 +470,15 @@ async fn run_command(
                 .as_ref()
                 .map(teams_core::edit_preserved)
                 .unwrap_or_default();
-            let (html, quoted) = edit_html(&preserved, &body.html);
+            let (text, mentions) = match teams_core::personal_mentions(&body.html, &body.mentions) {
+                Ok(placed) => placed,
+                Err(error) => {
+                    log::warn!("message not edited: {error}");
+                    emit(events, Event::Failed(edit_failed()));
+                    return;
+                }
+            };
+            let (html, quoted) = edit_html(&preserved, &text);
             let messages = chatsvc::personal::messages(session);
             match chatsvc::personal::edit_html_with_quotes(
                 &messages,
@@ -470,11 +486,12 @@ async fn run_command(
                 &message_id,
                 &html,
                 quoted.as_deref(),
+                Some(&mentions),
             )
             .await
             {
                 Ok(()) => change(store, events, &conversation_id, &message_id, |record| {
-                    record.body_html = preserved.wrap_body_html(&body.html);
+                    record.body_html = preserved.wrap_body_html(&text);
                     record.edited_at = Some(Utc::now());
                 }),
                 Err(error) => {
@@ -545,12 +562,34 @@ async fn run_command(
             if let Ok(mut people) = without_device.lock() {
                 note_devices(&mut people, &found);
             }
-            let rows = presence_rows(
-                found
-                    .into_iter()
-                    .map(|presence| (presence.user_id, presence.availability, presence.activity)),
-            );
+            let rows = presence_rows(found.into_iter().map(|presence| {
+                (
+                    presence.user_id,
+                    presence.availability,
+                    presence.activity,
+                    presence.out_of_office,
+                )
+            }));
             save_presence(store, events, &rows);
+        }
+        Command::SendVoice {
+            conversation_id,
+            clip,
+            done,
+        } => {
+            let outcome = send_voice(session, store, &conversation_id, &clip).await;
+            if outcome.is_ok() {
+                emit(events, Event::MessagesChanged(conversation_id.clone()));
+                emit(events, Event::SidebarChanged);
+            }
+            let sent = outcome.is_ok();
+            let _ = done.try_send(outcome.map_err(|error| {
+                log::warn!("voice message not sent: {error}");
+                super::live::shorten(&error)
+            }));
+            if sent && refresh_conversation(session, store, &conversation_id).await {
+                emit(events, Event::MessagesChanged(conversation_id));
+            }
         }
         // The window offers no Forward here (`Capabilities::forward`).
         Command::Forward { done, .. } => {
@@ -660,6 +699,45 @@ fn my_display_name(store: &Store) -> String {
     }
 }
 
+/// A recording to the chat, as Rusty Teams' `send_voice`: uploaded first, then posted as a card.
+async fn send_voice(
+    session: &Session,
+    store: &Store,
+    conversation_id: &str,
+    clip: &calling::voice_recording::VoiceClip,
+) -> Result<(), String> {
+    let name = my_display_name(store);
+    let uploaded = chatsvc::personal::upload_voice(
+        session,
+        conversation_id,
+        &clip.bytes,
+        teams_core::VOICE_FILE_NAME,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let post =
+        teams_core::VoicePost::new(&teams_core::voice_card_id(), &uploaded.url, clip.seconds);
+    let properties = serde_json::json!({"formatVariant": "TEAMS", "cards": post.cards});
+    let message_id = chatsvc::personal::post_html_message_with_properties(
+        &chatsvc::personal::messages(session),
+        conversation_id,
+        &post.html,
+        &name,
+        &properties,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let me = store.meta(META_USER_ID).ok().flatten().unwrap_or_default();
+    // Sent is sent: when the cache fails, the next sync brings the message.
+    if let Some(record) = post
+        .message(&message_id, (&me, &name))
+        .and_then(|message| teams_core::message_record(conversation_id, &message))
+    {
+        let _ = store.upsert_messages(&[record]);
+    }
+    Ok(())
+}
+
 /// Sends through the page-fetch session, as Rusty Teams' `deliver_personal`: a chat message or a
 /// quote reply (no files, no @mentions), stored at once so it shows without waiting for a sync.
 async fn send(
@@ -766,8 +844,7 @@ fn message_properties(quoted: Option<&MessageRecord>) -> Value {
 fn edit_html(preserved: &teams_core::EditPreserved, html: &str) -> (String, Option<String>) {
     let (mut body, quoted) =
         teams_core::chatsvc_kept_html(&preserved.kept, &preserved.quote_html, "8:live:");
-    body.push_str(html);
-    body.push_str(&preserved.images_html);
+    body.push_str(&preserved.with_media(html));
     (body, quoted)
 }
 
@@ -1067,6 +1144,7 @@ mod tests {
                 user_id: user_id.to_owned(),
                 availability: availability.to_owned(),
                 activity: None,
+                out_of_office: false,
                 last_active_at: None,
                 device_type: device_type.map(str::to_owned),
             }
@@ -1095,6 +1173,7 @@ mod tests {
             user_id: user_id.to_owned(),
             availability: availability.to_owned(),
             activity: None,
+            out_of_office: false,
         };
         let mut without_device = HashSet::from(["ann".to_owned(), "bob".to_owned()]);
         note_updates(&mut without_device, &[update("ann", "Offline")]);
@@ -1109,13 +1188,15 @@ mod tests {
     #[test]
     fn presence_maps_as_on_the_work_path() {
         let rows = presence_rows([
-            ("a".to_owned(), "Available".to_owned(), None),
+            ("a".to_owned(), "Available".to_owned(), None, false),
             (
                 "b".to_owned(),
                 "Away".to_owned(),
                 Some("OutOfOffice".to_owned()),
+                false,
             ),
-            ("c".to_owned(), "DoNotDisturb".to_owned(), None),
+            ("c".to_owned(), "DoNotDisturb".to_owned(), None, false),
+            ("d".to_owned(), "Available".to_owned(), None, true),
         ]);
         assert_eq!(
             rows,
@@ -1123,6 +1204,7 @@ mod tests {
                 ("a".to_owned(), "Available".to_owned()),
                 ("b".to_owned(), "OutOfOffice".to_owned()),
                 ("c".to_owned(), "DoNotDisturb".to_owned()),
+                ("d".to_owned(), "OutOfOffice".to_owned()),
             ]
         );
     }

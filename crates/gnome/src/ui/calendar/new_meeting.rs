@@ -2,16 +2,16 @@
 //! `meeting.*` locale keys): title, people, date, start and end, repeat, show as and details.
 //! Every meeting gets a Teams link. People come from your 1:1 chats, or type an email address.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use chatsvc::{Repeat, ShowAs};
+use chatsvc::ShowAs;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gtk::glib;
 
 use super::CalendarUi;
-use crate::calendar::{self, FormValues, Invitee};
+use crate::calendar::{self, FormValues, Invitee, RepeatChoice};
 use crate::format::{self, Clock};
 use crate::i18n::gettext;
 
@@ -132,9 +132,9 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .build();
     when.add(&start_row);
     when.add(&end_row);
-    let repeat_labels: Vec<String> = Repeat::ALL
+    let repeat_labels: Vec<String> = RepeatChoice::ALL
         .iter()
-        .map(|repeat| calendar::repeat_label(*repeat))
+        .map(|repeat| repeat.label())
         .collect();
     let repeat_labels: Vec<&str> = repeat_labels.iter().map(String::as_str).collect();
     let repeat_row = adw::ComboRow::builder()
@@ -142,6 +142,99 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .model(&gtk::StringList::new(&repeat_labels))
         .build();
     when.add(&repeat_row);
+    // The last day of the series: Teams' proposal until you pick another or none.
+    let until: Rc<Cell<Option<NaiveDate>>> = Rc::default();
+    let until_picked = Rc::new(Cell::new(false));
+    let until_label = gtk::Label::new(None);
+    let until_picker = gtk::Calendar::new();
+    let no_end = gtk::Button::builder()
+        .label(gettext("No End Date"))
+        .css_classes(["flat"])
+        .build();
+    let until_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    until_box.append(&until_picker);
+    until_box.append(&no_end);
+    let until_button = gtk::MenuButton::builder()
+        .child(&until_label)
+        .valign(gtk::Align::Center)
+        .popover(&gtk::Popover::builder().child(&until_box).build())
+        .build();
+    let until_row = adw::ActionRow::builder()
+        .title(gettext("Until"))
+        .visible(false)
+        .build();
+    until_row.add_suffix(&until_button);
+    when.add(&until_row);
+    let show_until = {
+        let (until, label) = (until.clone(), until_label.clone());
+        move |day: Option<NaiveDate>| {
+            until.set(day);
+            label.set_label(&day.map_or_else(|| gettext("No End Date"), format::day_with_year));
+        }
+    };
+    let propose_until: Rc<dyn Fn()> = {
+        let (date, picked, show, row, picker, repeat_row) = (
+            date.clone(),
+            until_picked.clone(),
+            show_until.clone(),
+            until_row.downgrade(),
+            until_picker.downgrade(),
+            repeat_row.downgrade(),
+        );
+        Rc::new(move || {
+            let (Some(row), Some(picker), Some(repeat_row)) =
+                (row.upgrade(), picker.upgrade(), repeat_row.upgrade())
+            else {
+                return;
+            };
+            let repeat =
+                RepeatChoice::ALL[repeat_row.selected() as usize % RepeatChoice::ALL.len()];
+            row.set_visible(repeat != RepeatChoice::Never);
+            if picked.get() {
+                return;
+            }
+            let day = repeat.until(*date.borrow());
+            if let Some(day) = day {
+                select(&picker, day);
+            }
+            // Setting the picker is not a pick.
+            picked.set(false);
+            show(day);
+        })
+    };
+    {
+        let (picked, show, button) = (
+            until_picked.clone(),
+            show_until.clone(),
+            until_button.downgrade(),
+        );
+        until_picker.connect_day_selected(move |picker| {
+            let day = picker.date();
+            picked.set(true);
+            show(NaiveDate::from_ymd_opt(
+                day.year(),
+                day.month() as u32,
+                day.day_of_month() as u32,
+            ));
+            if let Some(button) = button.upgrade() {
+                button.popdown();
+            }
+        });
+        let (picked, show, button) = (until_picked.clone(), show_until, until_button.downgrade());
+        no_end.connect_clicked(move |_| {
+            picked.set(true);
+            show(None);
+            if let Some(button) = button.upgrade() {
+                button.popdown();
+            }
+        });
+        let propose = propose_until.clone();
+        repeat_row.connect_selected_notify(move |_| {
+            // Another rhythm gets its own proposal.
+            until_picked.set(false);
+            propose();
+        });
+    }
     let show_as_labels: Vec<String> = SHOW_AS
         .iter()
         .map(|show_as| calendar::show_as_label(*show_as))
@@ -237,6 +330,7 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             ) {
                 *date.borrow_mut() = day;
                 date_label.set_label(&format::day_with_year(day));
+                propose_until();
                 if let Some(date_button) = date_button.upgrade() {
                     date_button.popdown();
                 }
@@ -385,12 +479,15 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             return;
         };
         let buffer = details.buffer();
+        let first = *date.borrow();
+        let repeat = RepeatChoice::ALL[repeat_row.selected() as usize % RepeatChoice::ALL.len()];
         let values = FormValues {
             subject: title.text().to_string(),
-            date: *date.borrow(),
+            date: first,
             start,
             end,
-            repeat: Repeat::ALL[repeat_row.selected() as usize % Repeat::ALL.len()],
+            repeat: repeat.starting(first),
+            repeat_until: until.get().filter(|_| repeat != RepeatChoice::Never),
             details: buffer
                 .text(&buffer.start_iter(), &buffer.end_iter(), false)
                 .to_string(),

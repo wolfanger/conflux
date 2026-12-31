@@ -19,6 +19,7 @@
 #include <atomic>
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -28,7 +29,9 @@
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/units/time_delta.h"
 #include "livekit/mac_output_format_watcher.h"
+#include "livekit/playout_gain.h"
 #include "livekit/synthetic_audio_device.h"
+#include "livekit/win_converted_playout.h"
 #include "modules/audio_device/include/audio_device.h"
 #include "modules/audio_device/include/audio_device_defines.h"
 #include "rtc_base/thread.h"
@@ -72,6 +75,8 @@ namespace livekit_ffi {
 ///
 /// - **Playout**: Uses Platform ADM when `ref_count > 0 && playout_enabled`,
 ///   otherwise uses synthetic mode (internal audio pumping task).
+///   On Windows, `WinConvertedPlayout` plays instead when the platform ADM finds no format the
+///   output device takes (ADR 0078).
 /// - **Recording**: Uses Platform ADM when `ref_count > 0 && recording_enabled`,
 ///   otherwise recording is unavailable (synthetic mode has no microphone).
 ///
@@ -146,6 +151,10 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   /// @note Only effective when Platform ADM is active.
   void set_playout_enabled(bool enabled);
   bool playout_enabled() const;
+
+  /// Volume of what the platform speakers play, from 0 to 1.
+  void set_playout_gain(float gain) { playout_gain_.set_gain(gain); }
+  float playout_gain() const { return playout_gain_.gain(); }
 
   // ===========================================================================
   // AudioDeviceModule Interface
@@ -284,6 +293,19 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   bool EnsurePlatformAdmCreated() RTC_RUN_ON(worker_thread_);
   bool InitPlatformAdm() RTC_RUN_ON(worker_thread_);
 
+  // The playout of platform mode: the platform ADM, and on Windows WinConvertedPlayout when the
+  // platform ADM cannot open the output device.
+  int32_t InitPlatformPlayout() RTC_RUN_ON(worker_thread_);
+  int32_t StartPlatformPlayout() RTC_RUN_ON(worker_thread_);
+  void StopPlatformPlayout() RTC_RUN_ON(worker_thread_);
+  template <typename Device>
+  int32_t SelectPlatformPlayoutDevice(Device device) RTC_RUN_ON(worker_thread_);
+
+#if defined(WEBRTC_WIN)
+  // The endpoint ID of the device the platform ADM plays to, nullopt for the system default.
+  std::optional<std::string> PlayoutEndpointId() RTC_RUN_ON(worker_thread_);
+#endif
+
 #if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
   // Starts watching the output format when the platform ADM plays, stops otherwise. Called
   // before every platform InitPlayout and StartPlayout (MacOutputFormatWatcher, ADR 0044).
@@ -302,6 +324,10 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   webrtc::Thread* const worker_thread_;
 
   // All mutable state below is owned by the worker thread.
+
+  // The transport the platform playout asks for sound. Declared before the ADMs, which hold a
+  // pointer to it, so it goes after them.
+  PlayoutGain playout_gain_;
 
   // Synthetic ADM for synthetic mode - pumps the WebRTC audio pipeline without
   // platform audio via SyntheticAudioDevice's internal task.
@@ -362,9 +388,16 @@ class AdmProxy : public webrtc::AudioDeviceModule {
       webrtc::PendingTaskSafetyFlag::CreateDetached();
   // Bumped on every format change; only the task of the last change restarts.
   std::atomic<uint64_t> restart_generation_{0};
-  // The playout index the platform ADM accepted (it rejects WindowsDeviceType on macOS).
-  std::optional<uint16_t> playout_device_index_ RTC_GUARDED_BY(worker_thread_);
 #endif
+
+#if defined(WEBRTC_WIN)
+  // Initialized only while it stands in for the platform ADM's playout.
+  WinConvertedPlayout converted_playout_ RTC_GUARDED_BY(worker_thread_);
+#endif
+
+  // The playout index the platform ADM accepted, nullopt for a WindowsDeviceType (which macOS
+  // rejects).
+  std::optional<uint16_t> playout_device_index_ RTC_GUARDED_BY(worker_thread_);
 };
 
 }  // namespace livekit_ffi

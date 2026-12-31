@@ -266,7 +266,7 @@ impl BrowserHost {
         } else {
             browser::Browser::new(config)
         };
-        let endpoint = endpoint(browser.config().port);
+        let endpoint = endpoint(browser.config().port());
         let meta = move |key: &str| {
             store
                 .meta(key)
@@ -355,8 +355,9 @@ impl BrowserHost {
                     }
                     browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
                         if supervisor_browser.port_taken().await {
-                            let error =
-                                browser::BrowserError::PortTaken(supervisor_browser.config().port);
+                            let error = browser::BrowserError::PortTaken(
+                                supervisor_browser.config().port(),
+                            );
                             log::warn!("{error}: not using it");
                             host.sign_in(Connection::NoBrowser(error.to_string()));
                             continue;
@@ -595,7 +596,7 @@ impl Transport {
         if !self.browser.port_taken().await {
             return Ok(());
         }
-        let port = self.browser.config().port;
+        let port = self.browser.config().port();
         Err(session::Error::NoBrowser {
             endpoint: format!("127.0.0.1:{port}"),
             reason: browser::BrowserError::PortTaken(port).to_string(),
@@ -822,7 +823,7 @@ mod tests {
         // Chromium talks over its pipe: no port is probed or given out.
         assert!(chromium.uses_pipe());
         let piped = with_own_port(&account, chromium.clone(), &candidates);
-        assert_eq!(piped.port, browser::DEFAULT_PORT);
+        assert_eq!(piped.port(), browser::DEFAULT_PORT);
         assert!(piped.uses_pipe());
         // Firefox speaks WebDriver BiDi only over a port: a random free one, not the account's,
         // as no Firefox runs on this profile.
@@ -830,10 +831,10 @@ mod tests {
         firefox.engine = browser::Engine::Firefox;
         assert!(firefox.listens_on_port() && !firefox.debug_port_requested());
         let own = with_own_port(&account, firefox, &candidates);
-        assert!((10_000..32_768).contains(&own.port), "{}", own.port);
+        assert!((10_000..32_768).contains(&own.port()), "{}", own.port());
         // TEAMS_DEBUG_PORT: the developer's port stays, and Chromium listens on it.
         let requested = with_own_port(&account, chromium.with_debug_port(9333), &candidates);
-        assert_eq!(requested.port, 9333);
+        assert_eq!(requested.port(), 9333);
         assert!(requested.listens_on_port());
     }
 

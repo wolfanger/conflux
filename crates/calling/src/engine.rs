@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chatsvc::sounds::RingtoneCallType;
 use chatsvc::{
     CallbackReplier, Confirmed, InstanceNames, Liveness, Realtime, RealtimeConfig, RealtimeEvent,
     StatusEvent, TrouterCallback, TrouterEndpoint,
@@ -72,7 +73,19 @@ pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> Realt
         instance,
         forward_callbacks: true,
         ringable,
+        outlast_refused_login: true,
         ..RealtimeConfig::default()
+    }
+}
+
+pub fn personal_calling_realtime_config(ringable: bool, instance: InstanceNames) -> RealtimeConfig {
+    RealtimeConfig {
+        instance,
+        forward_callbacks: true,
+        ringable,
+        host: Some(chatsvc::realtime::PERSONAL_TROUTER_HOST.to_owned()),
+        default_host: chatsvc::realtime::PERSONAL_TROUTER_HOST.to_owned(),
+        ..RealtimeConfig::personal()
     }
 }
 
@@ -87,6 +100,9 @@ pub(crate) fn callback_base(trouter_uri: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub ringable: bool,
+    /// When true, use personal Teams Free calling (`cpconv`, `edge.skype.com/trap/tokens`,
+    /// `X-Skypetoken` via `PersonalCookieTransport`).
+    pub personal: bool,
     /// The app sends an explicit background choice, even when effects are off.
     pub wait_for_background: bool,
     pub routing: TenantRouting,
@@ -124,6 +140,7 @@ impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
             ringable: true,
+            personal: false,
             wait_for_background: false,
             routing: TenantRouting::default(),
             relay_host: DEFAULT_RELAY_HOST.to_owned(),
@@ -139,9 +156,11 @@ pub struct IncomingRing {
     pub ring_id: u64,
     pub caller: Caller,
     pub thread_id: Option<String>,
+    pub message_id: Option<String>,
     pub video: bool,
     pub is_group: bool,
     pub subject: Option<String>,
+    pub call_type: RingtoneCallType,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,7 +177,11 @@ pub enum EngineEvent {
 }
 
 enum RingCommand {
-    Accept(AcceptMode, oneshot::Sender<Option<CallHandle>>),
+    Accept {
+        mode: AcceptMode,
+        concurrent: bool,
+        answer: oneshot::Sender<Option<CallHandle>>,
+    },
     Decline,
     Drop,
 }
@@ -204,9 +227,10 @@ pub(crate) struct Inner {
     pub(crate) identity: SelfIdentity,
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
-    conversation_service_url: String,
+    pub(crate) conversation_service_url: String,
     endpoint: CallbackEndpoint,
     liveness: Liveness,
+    realtime_retry: Option<Arc<tokio::sync::Notify>>,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
@@ -216,11 +240,20 @@ pub(crate) struct Inner {
     runtime: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<EngineEvent>,
     recovery: broadcast::Sender<&'static str>,
+    stopped: watch::Sender<bool>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Inner {
+    /// The callbacks of a personal call arrive through its page, which must not navigate from the
+    /// first ring to the end of the call. A work call has a socket of its own.
+    pub(crate) fn hold_page(&self) -> Option<session::TabHold> {
+        self.config
+            .personal
+            .then(|| self.session.hold_tab(session::App::Personal))
+    }
+
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
         self.endpoint.announced.borrow().clone()
     }
@@ -290,9 +323,23 @@ impl Inner {
         links
     }
 
+    pub(crate) fn own_mri(&self) -> String {
+        if self.config.personal {
+            if self.identity.object_id.starts_with("8:") {
+                self.identity.object_id.clone()
+            } else if let Some(rest) = self.identity.object_id.strip_prefix("live:") {
+                format!("8:live:{rest}")
+            } else {
+                format!("8:live:{}", self.identity.object_id)
+            }
+        } else {
+            format!("8:orgid:{}", self.identity.object_id)
+        }
+    }
+
     pub(crate) fn participant(&self, participant_id: &str) -> Participant {
         Participant {
-            mri: format!("8:orgid:{}", self.identity.object_id),
+            mri: self.own_mri(),
             display_name: self.identity.display_name.clone(),
             endpoint_id: self.endpoint().endpoint_id,
             participant_id: participant_id.to_owned(),
@@ -305,13 +352,22 @@ impl Inner {
     }
 
     pub(crate) fn signaling(&self, timeline: Timeline) -> Signaling {
-        Signaling::with_epconv(
-            self.session.clone(),
-            self.poll_session.clone(),
-            self.config.routing.clone(),
-            timeline,
-            self.conversation_service_url.clone(),
-        )
+        if self.config.personal {
+            Signaling::with_personal(
+                self.session.clone(),
+                self.poll_session.clone(),
+                self.config.routing.clone(),
+                timeline,
+            )
+        } else {
+            Signaling::with_epconv(
+                self.session.clone(),
+                self.poll_session.clone(),
+                self.config.routing.clone(),
+                timeline,
+                self.conversation_service_url.clone(),
+            )
+        }
     }
 
     pub(crate) fn call_options(&self) -> CallOptions {
@@ -392,11 +448,10 @@ impl CallEngine {
     ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
         let endpoints = chatsvc::endpoints::resolve(&session).await;
         log_calling_endpoints(&endpoints);
-        let mut realtime = Realtime::start_with(
-            &session,
-            calling_realtime_config(config.ringable, config.instance.clone()),
-        )
-        .await?;
+        let realtime_retry = Arc::new(tokio::sync::Notify::new());
+        let mut realtime_config = calling_realtime_config(config.ringable, config.instance.clone());
+        realtime_config.retry = Some(realtime_retry.clone());
+        let mut realtime = Realtime::start_with(&session, realtime_config).await?;
         let callbacks = realtime
             .take_callbacks()
             .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
@@ -443,7 +498,78 @@ impl CallEngine {
             identity,
             endpoint,
             realtime.liveness(),
+            Some(realtime_retry),
             endpoints.conversation_service_url,
+        );
+        let inner = &engine.inner;
+        let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
+        let router = tokio::spawn(route_callbacks(callbacks, engine.clone(), replier));
+        let relay = prefetch_relay(inner.clone());
+        inner
+            .tasks
+            .lock()
+            .expect("tasks lock")
+            .extend([pump, router, relay]);
+        Ok((engine, event_receiver))
+    }
+
+    /// Starts the calling engine for a personal Teams Free (`teams.live.com`) account.
+    /// Reuses the exact same WebRTC, audio, camera, mute, screenshare, and callback pipeline
+    /// while routing signaling through `cpconv` / `/api/v2/cp/` and relay tokens through
+    /// `edge.skype.com/trap/tokens` using `X-Skypetoken` inside the personal tab (ADR 0031).
+    pub async fn start_personal(
+        session: Session,
+        poll_session: Session,
+        mut config: EngineConfig,
+        identity: SelfIdentity,
+    ) -> Result<(CallEngine, mpsc::UnboundedReceiver<EngineEvent>)> {
+        config.personal = true;
+        let realtime_retry = Arc::new(tokio::sync::Notify::new());
+        let mut realtime_config =
+            personal_calling_realtime_config(config.ringable, config.instance.clone());
+        realtime_config.retry = Some(realtime_retry.clone());
+        let mut realtime = Realtime::start_with(&session, realtime_config).await?;
+        let callbacks = realtime
+            .take_callbacks()
+            .ok_or_else(|| Error::Callback("callback stream already taken".into()))?;
+        let replier = realtime.callback_replier();
+        let mut last_status = None;
+        let trouter_host = realtime.host().to_owned();
+        let registrar_host = chatsvc::endpoints::registrar_host(realtime.registrar());
+        let endpoint = timeout(ENDPOINT_WAIT, async {
+            while let Some(event) = realtime.recv().await {
+                match event {
+                    RealtimeEvent::Endpoint(endpoint) => return Some(endpoint),
+                    RealtimeEvent::Status(status) => {
+                        last_status = Some(format!("{:?} {}", status.kind, status.detail))
+                    }
+                    _ => {}
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(endpoint) = endpoint else {
+            realtime.stop().await;
+            let seen = last_status.map_or_else(
+                || "no status".to_owned(),
+                |status| format!("last status: {status}"),
+            );
+            return Err(Error::Callback(format!(
+                "Personal Trouter socket never announced its endpoint ({seen}; host {trouter_host}; registrar {registrar_host})"
+            )));
+        };
+        let (engine, event_receiver, stop_receiver) = Self::with_endpoint(
+            session,
+            poll_session,
+            config,
+            identity,
+            endpoint,
+            realtime.liveness(),
+            Some(realtime_retry),
+            crate::signaling::PERSONAL_CPCONV_URL,
         );
         let inner = &engine.inner;
         let pump = tokio::spawn(pump_realtime(realtime, inner.clone(), stop_receiver));
@@ -464,6 +590,7 @@ impl CallEngine {
         identity: SelfIdentity,
         endpoint: TrouterEndpoint,
         liveness: Liveness,
+        realtime_retry: Option<Arc<tokio::sync::Notify>>,
         conversation_service_url: impl Into<String>,
     ) -> (
         Self,
@@ -481,6 +608,7 @@ impl CallEngine {
             conversation_service_url: conversation_service_url.into(),
             endpoint: CallbackEndpoint::new(endpoint),
             liveness,
+            realtime_retry,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -491,6 +619,7 @@ impl CallEngine {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(64),
+            stopped: watch::channel(false).0,
             stop: Mutex::new(Some(stop)),
             tasks: Mutex::default(),
         });
@@ -499,6 +628,10 @@ impl CallEngine {
 
     pub fn session(&self) -> Session {
         self.inner.session.clone()
+    }
+
+    pub fn user_id(&self) -> &str {
+        &self.inner.identity.object_id
     }
 
     pub fn start_call(&self, spec: CallSpec) -> CallHandle {
@@ -545,7 +678,12 @@ impl CallEngine {
         prepared
     }
 
-    pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
+    pub async fn accept_ring(
+        &self,
+        ring_id: u64,
+        mode: AcceptMode,
+        concurrent: bool,
+    ) -> Option<CallHandle> {
         let commands = self
             .inner
             .rings
@@ -554,7 +692,13 @@ impl CallEngine {
             .get(&ring_id)
             .cloned()?;
         let (answer, handle) = oneshot::channel();
-        commands.send(RingCommand::Accept(mode, answer)).ok()?;
+        commands
+            .send(RingCommand::Accept {
+                mode,
+                concurrent,
+                answer,
+            })
+            .ok()?;
         handle.await.ok().flatten()
     }
 
@@ -607,6 +751,7 @@ impl CallEngine {
 
     /// Stop the realtime transport. Call and ring tasks release their own routes.
     pub async fn stop(&self) {
+        self.inner.stopped.send_replace(true);
         let stop = self.inner.stop.lock().expect("stop lock").take();
         if let Some(stop) = stop {
             let _ = stop.send(());
@@ -616,6 +761,58 @@ impl CallEngine {
         for task in tasks {
             let _ = task.await;
         }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        *self.inner.stopped.borrow()
+    }
+
+    pub fn stopped(&self) -> watch::Receiver<bool> {
+        self.inner.stopped.subscribe()
+    }
+
+    pub fn has_active_call(&self) -> bool {
+        !self.inner.routes.lock().expect("routes lock").is_empty()
+            || !self.inner.rings.lock().expect("rings lock").is_empty()
+    }
+
+    /// Confirms the calling Trouter socket still delivers after system wake.
+    /// Forces a real round-trip frame so a paused monotonic clock cannot hide a half-open socket.
+    /// Active calls are untouched when the socket proves `Alive`; if it reconnects, the existing
+    /// callback-change watcher refreshes callback links and roster.
+    pub async fn probe_after_wake(&self, wait: Duration) -> Confirmed {
+        self.probe_after_wake_with(|| self.inner.liveness.confirm_after_wake(wait))
+            .await
+    }
+
+    async fn probe_after_wake_with<F>(&self, confirm: impl FnOnce() -> F) -> Confirmed
+    where
+        F: std::future::Future<Output = Confirmed>,
+    {
+        if self.is_stopped() {
+            return Confirmed::Unconfirmed;
+        }
+        let active_call = self.has_active_call();
+        let mut endpoints = self.inner.endpoint.announced.subscribe();
+        let mut stopped = self.stopped();
+        let outcome = tokio::select! {
+            outcome = confirm() => outcome,
+            _ = stopped.wait_for(|stopped| *stopped) => return Confirmed::Unconfirmed,
+        };
+        if outcome == Confirmed::Unsupported
+            && let Some(retry) = &self.inner.realtime_retry
+        {
+            retry.notify_one();
+        }
+        if outcome == Confirmed::Reconnected {
+            let _ = timeout(ENDPOINT_SWITCH_WAIT, endpoints.changed()).await;
+            self.inner.record_recovery(if active_call {
+                "wake probe reconnected during call"
+            } else {
+                "wake probe reconnected while idle"
+            });
+        }
+        outcome
     }
 }
 
@@ -675,6 +872,10 @@ impl CallEngine {
         if self.inner.already_seen(&notification) {
             return;
         }
+        self.start_ring(notification);
+    }
+
+    fn start_ring(&self, notification: CallNotification) {
         let ring_id = self.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
         let (commands, receiver) = mpsc::unbounded_channel();
         self.inner
@@ -682,14 +883,20 @@ impl CallEngine {
             .lock()
             .expect("rings lock")
             .insert(ring_id, commands);
-        tokio::spawn(ring_task(self.clone(), notification, ring_id, receiver));
+        // Held here, not in the task: the page could move before the task runs.
+        let page_stays = self.inner.hold_page();
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let _page_stays = page_stays;
+            ring_task(engine, notification, ring_id, receiver).await;
+        });
     }
 }
 
 fn prefetch_relay(inner: Arc<Inner>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let (_grant, _selection) = tokio::join!(
-            inner.relay.grant(&inner.session),
+            inner.relay.grant_for(&inner.session, inner.config.personal),
             inner.relay.resolve_host(&inner.config.relay_host),
         );
     })
@@ -745,13 +952,17 @@ async fn ring_task(
     {
         timeline.record("ringing progress failed", error.to_string());
     }
+    let (thread_id, message_id) =
+        incoming_group_chat(attached.conversation.as_ref(), &notification);
     inner.emit(EngineEvent::Incoming(IncomingRing {
         ring_id,
         caller: notification.caller.clone(),
-        thread_id: notification.thread_id.clone(),
+        thread_id,
+        message_id,
         video: notification.video,
         is_group: notification.is_multi_party,
         subject: notification.subject.clone(),
+        call_type: notification.call_type,
     }));
     ring_wait_loop(
         engine,
@@ -768,6 +979,22 @@ async fn ring_task(
         RING_TIMEOUT + RING_TASK_GRACE,
     )
     .await;
+}
+
+fn incoming_group_chat(
+    conversation: Option<&crate::signaling::Conversation>,
+    notification: &CallNotification,
+) -> (Option<String>, Option<String>) {
+    let notification_thread = notification
+        .thread_id
+        .as_deref()
+        .filter(|thread| notification.is_multi_party || thread.trim() != notification.caller.mri);
+    crate::signaling::merge_group_chat(
+        conversation.and_then(|conversation| conversation.chat_thread.as_deref()),
+        conversation.and_then(|conversation| conversation.chat_message_id.as_deref()),
+        notification_thread,
+        notification.message_id.as_deref(),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -800,7 +1027,7 @@ async fn ring_wait_loop(
         tokio::select! {
             biased;
             command = commands.recv() => match command {
-                Some(RingCommand::Accept(_, answer)) if answer.is_closed() => {
+                Some(RingCommand::Accept { answer, .. }) if answer.is_closed() => {
                     if let Some(call_leg) = attached.links.get("callLeg")
                         && let Err(error) = signaling.decline(call_leg).await
                     {
@@ -808,7 +1035,7 @@ async fn ring_wait_loop(
                     }
                     break;
                 }
-                Some(RingCommand::Accept(accept, answer)) => {
+                Some(RingCommand::Accept { mode: accept, concurrent, answer }) => {
                     let (handle, control) = call_channel();
                     let incoming = IncomingCall {
                         callback_changes,
@@ -821,8 +1048,11 @@ async fn ring_wait_loop(
                     };
                     let _ = answer.send(Some(handle));
                     inner.rings.lock().expect("rings lock").remove(&ring_id);
-                    let options = inner.call_options();
+                    let mut options = inner.call_options();
+                    options.concurrent = concurrent;
+                    let page_stays = inner.hold_page();
                     tokio::spawn(async move {
+                        let _page_stays = page_stays;
                         let _ = engine.run(Plan::Incoming(Box::new(incoming)), options, control).await;
                     });
                     return;
@@ -956,9 +1186,21 @@ mod tests {
         assert!(calling_realtime_config(true, calling_instance_names()).forward_callbacks);
     }
 
-    struct DummyTransport;
+    #[test]
+    fn the_call_socket_outlasts_a_refused_login() {
+        assert!(calling_realtime_config(true, calling_instance_names()).outlast_refused_login);
+    }
+
+    #[derive(Default)]
+    struct DummyTransport {
+        holds: Mutex<Vec<(session::App, bool)>>,
+    }
 
     impl session::Transport for DummyTransport {
+        fn hold(&self, app: session::App, held: bool) {
+            self.holds.lock().unwrap().push((app, held));
+        }
+
         fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
             Box::pin(async { Ok(()) })
         }
@@ -988,7 +1230,7 @@ mod tests {
     }
 
     async fn test_engine_with_events() -> (CallEngine, mpsc::UnboundedReceiver<EngineEvent>) {
-        let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport);
+        let transport: Arc<dyn session::Transport> = Arc::new(DummyTransport::default());
         let session = Session::with_transport(transport.clone(), session::SessionConfig::default())
             .await
             .expect("dummy session");
@@ -1008,6 +1250,7 @@ mod tests {
             conversation_service_url: chatsvc::endpoints::DEFAULT_CONVERSATION_SERVICE.to_owned(),
             endpoint: CallbackEndpoint::new(endpoint_at("test")),
             liveness: Liveness::default(),
+            realtime_retry: None,
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
@@ -1018,6 +1261,7 @@ mod tests {
             runtime: tokio::runtime::Handle::current(),
             events,
             recovery: broadcast::Sender::new(1),
+            stopped: watch::channel(false).0,
             stop: Mutex::new(None),
             tasks: Mutex::default(),
         });
@@ -1039,7 +1283,9 @@ mod tests {
             is_multi_party: false,
             subject: None,
             thread_id: None,
+            message_id: None,
             video: false,
+            call_type: RingtoneCallType::Regular,
         }
     }
 
@@ -1070,6 +1316,107 @@ mod tests {
             callbacks.try_recv(),
             Err(mpsc::error::TryRecvError::Disconnected)
         ));
+    }
+
+    #[tokio::test]
+    async fn wake_probe_checks_idle_engine_and_leaves_active_call_untouched_when_alive() {
+        let (engine, _events) = test_engine_with_events().await;
+        let mut recovery = engine.subscribe_recovery();
+        assert!(!engine.has_active_call());
+        // With the default unchecked liveness handle, probe_after_wake returns Unsupported cleanly
+        // and notifies `realtime_retry` so a page-backed socket probes via `confirmAlive()`.
+        let page_retry = Arc::new(tokio::sync::Notify::new());
+        let mut engine_with_retry = test_engine_with_events().await.0;
+        if let Some(inner) = Arc::get_mut(&mut engine_with_retry.inner) {
+            inner.realtime_retry = Some(page_retry.clone());
+        }
+        assert_eq!(
+            engine_with_retry
+                .probe_after_wake(Duration::from_millis(50))
+                .await,
+            Confirmed::Unsupported
+        );
+        timeout(Duration::from_millis(50), page_retry.notified())
+            .await
+            .expect("Unsupported wake probe notifies page realtime retry");
+        assert_eq!(
+            engine.probe_after_wake(Duration::from_millis(50)).await,
+            Confirmed::Unsupported
+        );
+
+        // Idle reconnect waits for endpoint update and records recovery.
+        let engine_for_announce = engine.clone();
+        let probe = tokio::spawn(async move {
+            engine_for_announce
+                .probe_after_wake_with(|| async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Confirmed::Reconnected
+                })
+                .await
+        });
+        let mut new_endpoint = engine.inner.endpoint();
+        new_endpoint.trouter_uri = "https://example.test/new/unifiedPresenceService".into();
+        engine.inner.announce_endpoint(new_endpoint);
+        assert_eq!(probe.await.unwrap(), Confirmed::Reconnected);
+        assert_eq!(
+            recovery.try_recv().unwrap(),
+            "wake probe reconnected while idle"
+        );
+
+        // Register an active call route: Alive probe leaves routes and engine untouched.
+        let links = engine.inner.callback_links();
+        let mut callbacks = engine.inner.register_route(&links);
+        assert!(engine.has_active_call());
+        assert_eq!(
+            engine
+                .probe_after_wake_with(|| async { Confirmed::Alive })
+                .await,
+            Confirmed::Alive
+        );
+        assert!(engine.has_active_call());
+        assert!(!engine.is_stopped());
+        assert!(recovery.try_recv().is_err());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        // Reconnect during an active call records the call label and preserves the route.
+        let engine_for_announce = engine.clone();
+        let probe = tokio::spawn(async move {
+            engine_for_announce
+                .probe_after_wake_with(|| async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    Confirmed::Reconnected
+                })
+                .await
+        });
+        let mut newer_endpoint = engine.inner.endpoint();
+        newer_endpoint.trouter_uri = "https://example.test/newer/unifiedPresenceService".into();
+        engine.inner.announce_endpoint(newer_endpoint);
+        assert_eq!(probe.await.unwrap(), Confirmed::Reconnected);
+        assert_eq!(
+            recovery.try_recv().unwrap(),
+            "wake probe reconnected during call"
+        );
+        assert!(engine.has_active_call());
+        assert!(matches!(
+            callbacks.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+
+        engine.inner.unregister_route(links.call_id());
+        assert!(!engine.has_active_call());
+        let mut stopped = engine.stopped();
+        engine.stop().await;
+        assert!(engine.is_stopped());
+        assert!(*stopped.borrow_and_update());
+        assert_eq!(
+            engine
+                .probe_after_wake_with(|| async { Confirmed::Alive })
+                .await,
+            Confirmed::Unconfirmed
+        );
     }
 
     #[tokio::test]
@@ -1136,6 +1483,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_personal_call_keeps_its_page_from_the_ring_to_the_end() {
+        for personal in [true, false] {
+            let transport = Arc::new(DummyTransport::default());
+            let (mut engine, _events) = test_engine_with_events().await;
+            let inner = Arc::get_mut(&mut engine.inner).expect("only one engine");
+            inner.config.personal = personal;
+            inner.session =
+                Session::with_transport(transport.clone(), session::SessionConfig::default())
+                    .await
+                    .unwrap();
+            let holds = || transport.holds.lock().unwrap().clone();
+            let held = (session::App::Personal, true);
+            let released = (session::App::Personal, false);
+
+            // Without an attach link the ring ends at once.
+            let mut notification = dummy_notification();
+            notification.links = Default::default();
+            engine.start_ring(notification);
+            assert_eq!(!holds().is_empty(), personal, "before the ring's task ran");
+            let ended = || engine.inner.rings.lock().unwrap().is_empty();
+            while !ended() || holds().len() % 2 == 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            let ring = if personal {
+                vec![held, released]
+            } else {
+                vec![]
+            };
+            assert_eq!(holds(), ring);
+
+            let (handle, control) = call_channel();
+            handle.commands.send(crate::CallCommand::Hangup).unwrap();
+            let _ = engine
+                .run(
+                    Plan::Outgoing(CallSpec::Echo),
+                    CallOptions::default(),
+                    control,
+                )
+                .await;
+            let call = if personal {
+                vec![held, released, held, released]
+            } else {
+                vec![]
+            };
+            assert_eq!(holds(), call);
+        }
+    }
+
+    #[tokio::test]
     async fn ring_wait_loop_times_out_after_stop_without_end_callback() {
         let (engine, mut events) = test_engine_with_events().await;
         let weak = Arc::downgrade(&engine.inner);
@@ -1188,5 +1584,72 @@ mod tests {
             weak.upgrade().is_none(),
             "Inner should be dropped once the timed-out ring task exits"
         );
+    }
+
+    #[test]
+    fn group_chat_merge_keeps_thread_and_message_paired() {
+        use crate::signaling::merge_group_chat;
+        // Attach answer supplies a separate meeting chat: must not inherit the push's channel post id.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:meeting_sep@thread.v2"),
+                None,
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (Some("19:meeting_sep@thread.v2".into()), None)
+        );
+        // Same channel thread in attach and push: falls back to push messageId when attach lacks one.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:channel@thread.tacv2"),
+                Some("0"),
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735100000000".into()),
+            )
+        );
+        // Attach conversation carries both threadId and messageId.
+        assert_eq!(
+            merge_group_chat(
+                Some("19:channel@thread.tacv2"),
+                Some("1735200000000"),
+                Some("19:channel@thread.tacv2"),
+                Some("1735100000000"),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735200000000".into()),
+            )
+        );
+        // Missing attach conversation falls back to push thread + message (rejecting zero/whitespace).
+        assert_eq!(
+            merge_group_chat(
+                None,
+                None,
+                Some(" 19:channel@thread.tacv2 "),
+                Some(" 1735100000000 "),
+            ),
+            (
+                Some("19:channel@thread.tacv2".into()),
+                Some("1735100000000".into()),
+            )
+        );
+        assert_eq!(
+            merge_group_chat(None, None, Some("19:channel@thread.tacv2"), Some("0")),
+            (Some("19:channel@thread.tacv2".into()), None)
+        );
+        assert_eq!(
+            merge_group_chat(None, None, None, Some("1735100000000")),
+            (None, None)
+        );
+
+        // One-to-one ring whose push repeats caller MRI as threadId must not emit caller MRI.
+        let mut direct_ring = dummy_notification();
+        direct_ring.thread_id = Some(direct_ring.caller.mri.clone());
+        assert_eq!(incoming_group_chat(None, &direct_ring), (None, None));
     }
 }

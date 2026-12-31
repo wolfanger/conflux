@@ -12,11 +12,14 @@ pub mod new_chat;
 mod out_of_office;
 mod preferences;
 mod recap;
+mod reminders;
 pub mod rich_text;
 mod rows;
+mod scheduled;
 pub mod shortcuts;
 mod sidebar;
 mod status;
+pub mod voice;
 pub mod window;
 
 use std::cell::RefCell;

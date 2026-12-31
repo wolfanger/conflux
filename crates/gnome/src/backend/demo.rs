@@ -105,6 +105,7 @@ pub fn presence(user_id: &str) -> Option<crate::status::Seen> {
     Some(crate::status::seen_live(&Presence {
         availability,
         activity,
+        out_of_office: matches!(activity, Some(Activity::OutOfOffice)),
     }))
 }
 
@@ -565,6 +566,25 @@ async fn run(
                 let first = message(&id, (ME, MY_NAME), Utc::now(), &body.shown_html());
                 store_own(&store, &events, first);
             }
+            Command::SendVoice {
+                conversation_id,
+                clip,
+                done,
+            } => {
+                let sent = message(&conversation_id, (ME, MY_NAME), Utc::now(), "");
+                let post = teams_core::VoicePost::new(
+                    &teams_core::voice_card_id(),
+                    VOICE_URL,
+                    clip.seconds,
+                );
+                let record = post
+                    .message(&sent.message_id, (ME, MY_NAME))
+                    .and_then(|message| teams_core::message_record(&conversation_id, &message));
+                if let Some(record) = record {
+                    store_own(&store, &events, record);
+                }
+                let _ = done.try_send(Ok(()));
+            }
             // As the chat service does: one new message of yours in the target, the originals
             // oldest first, the comment as teams-core makes it from Markdown.
             Command::Forward {
@@ -837,6 +857,13 @@ fn touch(store: &Store, record: &MessageRecord) {
     if preview.is_empty() && teams_core::is_forwarded(record) {
         teams_core::FORWARD_PREVIEW.clone_into(&mut preview);
     }
+    // A voice message, in teams-core's words too.
+    if preview.is_empty()
+        && let Some(text) =
+            teams_core::message_preview(&record.body_html, &teams_core::attachments(record))
+    {
+        preview = text;
+    }
     let _ = store.update_chat_preview(
         id,
         record.created_at,
@@ -905,6 +932,7 @@ fn recording_lines(now: DateTime<Utc>) -> Vec<MessageRecord> {
                     url: Some(occurrence.recording_url),
                     organizer_id: occurrence.organizer_id,
                 }),
+                huddle: false,
             };
             MessageRecord {
                 conversation_id: chat.to_owned(),
@@ -1032,7 +1060,7 @@ fn chat(
         keeps_stored_time: false,
         picture_url: None,
         picture_known: false,
-        read_from_server: false,
+        ..ChatRecord::default()
     }
 }
 
@@ -1576,6 +1604,17 @@ fn seed_northwind(store: &Store) {
     }
 }
 
+/// Rusty Teams' demo address of a voice message; nothing is loaded from it.
+const VOICE_URL: &str = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-demo/views/audio";
+
+/// The demo's voice message, as a file the player can open.
+pub fn voice_file(folder: &std::path::Path) -> Option<std::path::PathBuf> {
+    let path = folder.join("voice-message.m4a");
+    let sound = include_bytes!("../../data/demo-voice.m4a");
+    std::fs::write(&path, sound).ok()?;
+    Some(path)
+}
+
 /// The demo channels' files (their SharePoint libraries), made up and kept in memory: New Folder
 /// and Upload change them until the demo ends.
 pub mod library {
@@ -1583,6 +1622,7 @@ pub mod library {
     use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
     use chrono::{DateTime, Utc};
+    use graph::DriveItemVersion;
     use teams_core::DriveEntry;
 
     use super::{JONAS, MEI, MY_NAME, PRIYA, TOMAS, at};
@@ -1594,6 +1634,8 @@ pub mod library {
     struct Library {
         /// A folder's entries, by the folder's id.
         children: HashMap<String, Vec<DriveEntry>>,
+        /// A file's versions, newest first, by the file's id; made up when first asked for.
+        versions: HashMap<String, Vec<DriveItemVersion>>,
         next_id: u64,
     }
 
@@ -1619,7 +1661,10 @@ pub mod library {
             modified_at: Some(modified_at),
             modified_by: Some(by.to_owned()),
             child_count: folder.then_some(0),
+            folder_color: None,
             download_url: None,
+            parent_item_id: None,
+            e_tag: None,
         }
     }
 
@@ -1718,6 +1763,8 @@ pub mod library {
                     .iter()
                     .map(|entry| DriveEntry {
                         child_count: entry.child_count.map(|_| count(&entry.id)),
+                        parent_item_id: Some(folder_id.to_owned()),
+                        e_tag: Some("demo".to_owned()),
                         ..entry.clone()
                     })
                     .collect()
@@ -1768,6 +1815,75 @@ pub mod library {
         add(parent_id, name, true, 0)
     }
 
+    /// The file's versions, newest first: the current one and two older ones.
+    pub fn versions(file: &DriveEntry) -> Vec<DriveItemVersion> {
+        state()
+            .versions
+            .entry(file.id.clone())
+            .or_insert_with(|| {
+                [(JONAS, 0), (PRIYA, 2), (PRIYA, 5)]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, ((_, by), days))| {
+                        (
+                            index,
+                            file.modified_by
+                                .clone()
+                                .filter(|_| index == 0)
+                                .unwrap_or_else(|| by.to_owned()),
+                            days,
+                        )
+                    })
+                    .map(|(index, by, days)| DriveItemVersion {
+                        id: format!("{}.0", 3 - index),
+                        modified_at: file.modified_at.map(|at| at - chrono::Duration::days(days)),
+                        modified_by: Some(by),
+                        size: Some(file.size.saturating_sub(index as u64 * 1_500)),
+                        download_url: None,
+                    })
+                    .collect()
+            })
+            .clone()
+    }
+
+    /// The contents of an older version become a new current one.
+    pub fn restore(file: &DriveEntry, version_id: &str) {
+        let mut listed = versions(file);
+        let Some(old) = listed.iter().find(|version| version.id == version_id) else {
+            return;
+        };
+        let restored = DriveItemVersion {
+            id: format!("{}.0", listed.len() + 1),
+            modified_at: Some(Utc::now()),
+            modified_by: Some(MY_NAME.to_owned()),
+            ..old.clone()
+        };
+        listed.insert(0, restored);
+        state().versions.insert(file.id.clone(), listed);
+    }
+
+    /// Renames an entry, or takes it away without a `name`. False: another has the name.
+    pub fn change(parent_id: &str, id: &str, name: Option<&str>) -> bool {
+        let mut library = state();
+        let Some(entries) = library.children.get_mut(parent_id) else {
+            return true;
+        };
+        let Some(name) = name else {
+            entries.retain(|entry| entry.id != id);
+            return true;
+        };
+        if entries
+            .iter()
+            .any(|entry| entry.id != id && entry.name.eq_ignore_ascii_case(name))
+        {
+            return false;
+        }
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) {
+            entry.name = name.to_owned();
+        }
+        true
+    }
+
     pub fn add_file(parent_id: &str, name: &str, size: u64) -> DriveEntry {
         add(parent_id, name, false, size)
     }
@@ -1790,6 +1906,25 @@ pub mod library {
             let design = entries.iter().find(|entry| entry.name == "Design").unwrap();
             assert_eq!(design.child_count, Some(2));
             assert_eq!(children(&design.id).len(), 2);
+        }
+
+        #[test]
+        fn an_entry_is_renamed_unless_the_name_is_taken_and_deleted() {
+            let root = root("demo-change-channel", "Change");
+            let file = add_file(&root.id, "Plan.pdf", 10);
+            add_file(&root.id, "Notes.pdf", 10);
+            assert!(!change(&root.id, &file.id, Some("notes.pdf")));
+            assert!(change(&root.id, &file.id, Some("plan.pdf")));
+            let listed = children(&root.id);
+            assert_eq!(listed[0].name, "plan.pdf");
+            assert!(listed[0].can_modify_in(&root.folder()));
+            let before = versions(&file);
+            restore(&file, &before[2].id);
+            let after = versions(&file);
+            assert_eq!((after.len(), after[0].id.as_str()), (4, "4.0"));
+            assert_eq!(after[0].size, before[2].size);
+            assert!(change(&root.id, &file.id, None));
+            assert_eq!(children(&root.id).len(), 1);
         }
 
         #[test]

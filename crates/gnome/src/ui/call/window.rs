@@ -26,6 +26,7 @@ use super::push_to_talk::{self, PushToTalk};
 use super::recording::{self, Blocked, RecordAction, RecordMenu};
 use super::share_stage::{ShareStage, ZoomStep};
 use super::share_view;
+use super::timer::{self, TimerView};
 use crate::backend::Command;
 use crate::calls::effects;
 use crate::calls::sounds::{Player, Tone};
@@ -205,6 +206,10 @@ struct MoreMenu {
     incoming_off: bool,
     /// Whiteboard, in a meeting you are in.
     whiteboard: bool,
+    /// Timer, for who may start one and while none runs.
+    timer: bool,
+    /// Return to Main Meeting, in a breakout room.
+    room: bool,
 }
 
 /// A reason row under an entry of the More menu's first page, beside entries with a check box
@@ -396,10 +401,13 @@ pub struct CallWindow {
     transcript_follow: Cell<bool>,
     /// "Recording" or "Transcribing" in the header, for everyone in the meeting.
     recording: gtk::Box,
+    timer: TimerView,
     recording_label: gtk::Label,
     consent: RefCell<Option<adw::AlertDialog>>,
     ticker: RefCell<Option<glib::SourceId>>,
     ringback: RefCell<Option<Player>>,
+    /// The sound of the meeting's timer at zero.
+    chime: RefCell<Option<Player>>,
 }
 
 impl CallWindow {
@@ -442,6 +450,8 @@ impl CallWindow {
         let health = HealthView::new();
         header.pack_start(&health.button);
         header.pack_start(&recording);
+        let timer = TimerView::new();
+        header.pack_end(&timer.root);
         let people = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             // The tiles only show who is there: neither they nor the grid take the focus, only
@@ -1050,10 +1060,12 @@ impl CallWindow {
             transcript_latest,
             transcript_follow: Cell::new(true),
             recording,
+            timer,
             recording_label,
             consent: RefCell::default(),
             ticker: RefCell::default(),
             ringback: RefCell::default(),
+            chime: RefCell::default(),
         });
         this.add_actions();
         this.window.insert_action_group("call", Some(&this.actions));
@@ -1137,8 +1149,8 @@ impl CallWindow {
                 };
                 this.share_stage.bring_back();
                 // Closing the call window leaves the call, as in Teams.
-                if !this.model.borrow().ended() {
-                    this.send(CallCommand::Hangup);
+                if !this.ended() {
+                    this.hang_up();
                 }
                 glib::Propagation::Proceed
             });
@@ -1201,8 +1213,25 @@ impl CallWindow {
             (meeting, !model.own_hand)
         };
         if meeting {
-            self.send(CallCommand::SetHand(up));
+            self.send(if up {
+                CallCommand::RaiseHand(None)
+            } else {
+                CallCommand::LowerOwnHand
+            });
         }
+    }
+
+    /// Asked again here: your role can change while the menu or the question is open.
+    fn change_timer(&self, action: calling::MeetingTimerAction) {
+        if self.model.borrow().can_edit_timer() {
+            self.send(CallCommand::MeetingTimer(action));
+        }
+    }
+
+    fn refresh_timer(&self) {
+        let model = self.model.borrow();
+        self.timer
+            .refresh(model.timer.as_ref(), model.can_edit_timer());
     }
 
     /// Turns live captions on or off: in meetings you are in, as Rusty Teams.
@@ -1249,7 +1278,73 @@ impl CallWindow {
             .add_toast(adw::Toast::builder().title(text).use_markup(false).build());
     }
 
+    /// "Your microphone is muted." with Unmute.
+    fn offer_unmute(self: &Rc<Self>, text: &str) {
+        let toast = adw::Toast::builder()
+            .title(text)
+            .use_markup(false)
+            .button_label(gettext("Unmute"))
+            .build();
+        let weak = Rc::downgrade(self);
+        toast.connect_button_clicked(move |_| {
+            // Unmuted in the meantime: it stays so.
+            if let Some(this) = weak.upgrade().filter(|this| this.model.borrow().muted) {
+                this.toggle_mute();
+            }
+        });
+        self.toasts.add_toast(toast);
+    }
+
+    /// To a breakout room or back, as Teams does by itself: this call ends and `CallUi` joins the
+    /// other one.
+    pub fn begin_move(&self, moved: calling::BreakoutMove) {
+        {
+            let mut model = self.model.borrow_mut();
+            if model.ended()
+                || model.leaving
+                || model.moving.is_some()
+                || model.info.kind != CallKind::Meeting
+            {
+                return;
+            }
+            model.moving = Some(crate::calls::moving(
+                &model.info,
+                model.main_meeting.as_ref(),
+                moved,
+            ));
+        }
+        self.send(CallCommand::Hangup);
+    }
+
+    /// More › Return to Main Meeting.
+    fn return_to_main_meeting(&self) {
+        let target = self
+            .model
+            .borrow()
+            .main_meeting
+            .as_ref()
+            .and_then(|main| main.meeting.clone());
+        if let Some(target) = target {
+            self.begin_move(calling::BreakoutMove {
+                room_name: String::new(),
+                target,
+                returning: true,
+            });
+        }
+    }
+
+    pub fn set_main_meeting(&self, main: Option<crate::calls::CallInfo>) {
+        self.model.borrow_mut().main_meeting = main;
+        self.refresh_more();
+    }
+
     pub fn hang_up(&self) {
+        // Hanging up during a move leaves for good.
+        {
+            let mut model = self.model.borrow_mut();
+            model.moving = None;
+            model.leaving = true;
+        }
         self.send(CallCommand::Hangup);
     }
 
@@ -1442,7 +1537,7 @@ impl CallWindow {
                 if let model::Changed::Reaction { name, emoji } = shown {
                     this.float(&name, &emoji);
                 }
-                this.send(CallCommand::SendReaction(reaction));
+                this.send(CallCommand::SendReaction(reaction, None));
             }
         });
         self.actions.add_action(&react);
@@ -1624,6 +1719,37 @@ impl CallWindow {
                 this.toggle_transcript();
             }
         });
+        let weak = Rc::downgrade(self);
+        let start_timer = gio::SimpleAction::new("start-timer", None);
+        start_timer.connect_activate(move |_, _| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let weak = weak.clone();
+            timer::ask(&this.window, move |action| {
+                if let Some(this) = weak.upgrade() {
+                    this.change_timer(action);
+                }
+            });
+        });
+        self.actions.add_action(&start_timer);
+        let weak = Rc::downgrade(self);
+        let main_meeting = gio::SimpleAction::new("main-meeting", None);
+        main_meeting.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.return_to_main_meeting();
+            }
+        });
+        self.actions.add_action(&main_meeting);
+        let weak = Rc::downgrade(self);
+        let change_timer = gio::SimpleAction::new("timer", Some(glib::VariantTy::STRING));
+        change_timer.connect_activate(move |_, parameter| {
+            let action = parameter.and_then(|value| value.str().and_then(timer::action_from_key));
+            if let (Some(this), Some(action)) = (weak.upgrade(), action) {
+                this.change_timer(action);
+            }
+        });
+        self.actions.add_action(&change_timer);
         let weak = Rc::downgrade(self);
         let record = gio::SimpleAction::new("record", Some(glib::VariantTy::STRING));
         record.connect_activate(move |_, parameter| {
@@ -1842,13 +1968,15 @@ impl CallWindow {
                 self.refresh_consult();
                 // Whether the others hear you also depends on the hold.
                 self.refresh_mute();
+                self.refresh_timer();
             }
             Changed::People => {
                 self.refresh_people();
                 self.refresh_lobby();
                 self.refresh_hand();
-                // Your role decides whether you may record.
+                // Your role decides whether you may record or change the timer.
                 self.refresh_more();
+                self.refresh_timer();
             }
             Changed::Muted => self.refresh_mute(),
             Changed::Devices => self.refresh_devices(),
@@ -1869,11 +1997,17 @@ impl CallWindow {
                     calls.transfer_result(self, succeeded);
                 }
             }
+            Changed::Breakout(moved) => self.begin_move(moved),
+            Changed::Room => self.refresh_more(),
             Changed::Replacement(replacement) => {
                 self.update_consult(|consult| consult.replacement = Some(replacement));
             }
             Changed::Notice(text) => {
-                self.notice(&model::notice_text(&text));
+                if text == calling::notices::SPEAKING_WHILE_MUTED_NOTICE {
+                    self.offer_unmute(&model::notice_text(&text));
+                } else {
+                    self.notice(&model::notice_text(&text));
+                }
                 if text == calling::notices::CONSENT_FIRST_NOTICE {
                     self.refresh_consent();
                 }
@@ -1899,6 +2033,10 @@ impl CallWindow {
             Changed::Health => self.refresh_health(),
             Changed::WhiteboardUrl(url) => crate::ui::files::open_in_browser(&self.window, &url),
             Changed::Hand => self.refresh_hand(),
+            Changed::Timer => {
+                self.refresh_timer();
+                self.refresh_more();
+            }
             Changed::Chat => self.refresh_chat(),
             Changed::Reaction { name, emoji } => self.float(&name, &emoji),
             Changed::Ended(reason) => {
@@ -2237,6 +2375,17 @@ impl CallWindow {
                 };
                 let model = this.model.borrow();
                 this.title.set_subtitle(&model.status(Instant::now()));
+                if let Some(timer) = &model.timer {
+                    this.timer.tick(timer);
+                    if this
+                        .timer
+                        .rings(timer, calling::meeting_timer::now_epoch_ms())
+                    {
+                        let output = this.calls.upgrade().map(|calls| calls.output());
+                        *this.chime.borrow_mut() =
+                            output.and_then(|output| Player::play(Tone::TimerOver, &output));
+                    }
+                }
                 glib::ControlFlow::Continue
             });
             *self.ticker.borrow_mut() = Some(source);
@@ -2710,6 +2859,11 @@ impl CallWindow {
             record: recording::record_menu(&model),
             incoming_off: !model.health.incoming_video,
             whiteboard: model.can_open_whiteboard(),
+            timer: model.can_edit_timer() && model.timer.is_none(),
+            room: model
+                .main_meeting
+                .as_ref()
+                .is_some_and(|main| main.meeting.is_some()),
         };
         let live = model.can_caption();
         drop(model);
@@ -2742,6 +2896,12 @@ impl CallWindow {
                 section.append(Some(gettext("Transfer…").as_str()), Some("call.transfer"));
             }
             CallKind::Meeting => {
+                if shown.room {
+                    section.append(
+                        Some(&gettext("Return to Main Meeting")),
+                        Some("call.main-meeting"),
+                    );
+                }
                 append_record(&section, &shown.record, &mut reasons);
                 let label = if shown.captions_on {
                     captions::turn_off()
@@ -2750,8 +2910,8 @@ impl CallWindow {
                 };
                 section.append(Some(&label), Some("call.captions"));
                 let languages = gio::Menu::new();
-                for (tag, name) in SPOKEN_LANGUAGES {
-                    let item = gio::MenuItem::new(Some(&captions::language_name(tag, name)), None);
+                for (tag, name, _) in SPOKEN_LANGUAGES {
+                    let item = gio::MenuItem::new(Some(name), None);
                     item.set_action_and_target_value(
                         Some("call.caption-language"),
                         Some(&tag.to_variant()),
@@ -2766,6 +2926,9 @@ impl CallWindow {
                 if shown.whiteboard {
                     // Rusty Teams' `calls.model.whiteboard`.
                     section.append(Some(&gettext("Whiteboard")), Some("call.whiteboard"));
+                }
+                if shown.timer {
+                    section.append(Some(&gettext("Timer…")), Some("call.start-timer"));
                 }
             }
             CallKind::Group => append_record(&section, &shown.record, &mut reasons),
@@ -2840,6 +3003,7 @@ impl CallWindow {
             RecordAction::Start(kind) => CallCommand::StartRecording {
                 kind,
                 title: model.info.sent_title(),
+                language: model.captions.spoken_language(),
             },
             RecordAction::Stop(scope) => CallCommand::StopRecording { scope },
         };
@@ -3412,6 +3576,7 @@ impl CallWindow {
     }
 
     fn finish(self: &Rc<Self>, reason: EndReason) {
+        self.model.borrow_mut().follow_closed_room(&reason);
         if let Some(source) = self.ticker.borrow_mut().take() {
             source.remove();
         }
@@ -3430,6 +3595,7 @@ impl CallWindow {
         if let (Some(chat), Some(calls)) = (chat, self.calls.upgrade())
             && let Some(target) = chat.target()
         {
+            calls.keep_voice(&chat.composer.recorder);
             let draft = chat.composer.draft_body();
             let files = chat.composer.attached();
             if !draft.is_empty() || !files.is_empty() {
@@ -3443,8 +3609,8 @@ impl CallWindow {
         if let Some(calls) = self.calls.upgrade() {
             calls.call_ended(self, &reason);
         }
-        // A consult call gives way to the held call, without an end page.
-        let consulting = self.consult.borrow().is_some();
+        // A consult call gives way to the held call, a move to the other meeting: no end page.
+        let consulting = self.consult.borrow().is_some() || self.model.borrow().moving.is_some();
         match model::end_screen(&reason, kind) {
             Some((heading, description)) if self.window.is_visible() && !consulting => {
                 self.end_page.set_title(&heading);

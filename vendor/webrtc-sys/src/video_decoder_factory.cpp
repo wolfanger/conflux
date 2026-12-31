@@ -185,10 +185,26 @@ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
     return nullptr;
   };
 
+  // A hardware decoder that cannot start or fails during the call gives way to
+  // the software one.
+  auto with_fallback = [&](std::unique_ptr<webrtc::VideoDecoder> hw)
+      -> std::unique_ptr<webrtc::VideoDecoder> {
+    if (!hw) {
+      return create_software(format);
+    }
+#if defined(__linux__) && !defined(WEBRTC_ANDROID)
+    if (auto sw = create_software(format)) {
+      return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
+          env, std::move(sw), std::move(hw));
+    }
+#endif
+    return hw;
+  };
+
   for (const auto& factory : factories_) {
     for (const auto& supported_format : factory->GetSupportedFormats()) {
       if (supported_format.IsSameCodec(format))
-        return factory->Create(env, format);
+        return with_fallback(factory->Create(env, format));
     }
   }
 
@@ -208,28 +224,16 @@ std::unique_ptr<webrtc::VideoDecoder> VideoDecoderFactory::Create(
         else
           adjusted.parameters.erase("packetization-mode");
         if (sf.IsSameCodec(adjusted))
-          return factory->Create(env, adjusted);
+          return with_fallback(factory->Create(env, adjusted));
       }
     }
   }
 
   if (vaapi_factory_) {
-    auto wrap_vaapi = [&](std::unique_ptr<webrtc::VideoDecoder> hw)
-        -> std::unique_ptr<webrtc::VideoDecoder> {
-      if (!hw) {
-        return nullptr;
-      }
-      if (auto sw = create_software(format)) {
-        return webrtc::CreateVideoDecoderSoftwareFallbackWrapper(
-            env, std::move(sw), std::move(hw));
-      }
-      return hw;
-    };
-
     for (const auto& supported_format : vaapi_factory_->GetSupportedFormats()) {
       if (supported_format.IsSameCodec(format)) {
         if (auto hw = vaapi_factory_->Create(env, format)) {
-          return wrap_vaapi(std::move(hw));
+          return with_fallback(std::move(hw));
         }
         break;
       }

@@ -7,6 +7,8 @@ src/backend/mod.rs
 src/backend/out_of_office.rs
 src/backend/personal.rs
 src/backend/recap.rs
+src/backend/reminders.rs
+src/backend/scheduled.rs
 src/calendar.rs
 src/calls/effects.rs
 src/calls/launcher.rs
@@ -18,6 +20,7 @@ src/format.rs
 src/orgs.rs
 src/out_of_office.rs
 src/recap.rs
+src/reminders.rs
 src/status.rs
 src/switch_account.rs
 src/system_lines.rs
@@ -39,6 +42,7 @@ src/ui/call/recording.rs
 src/ui/call/ring.rs
 src/ui/call/share_stage.rs
 src/ui/call/share_view.rs
+src/ui/call/timer.rs
 src/ui/call/transfer.rs
 src/ui/call/window.rs
 src/ui/composer.rs
@@ -52,10 +56,13 @@ src/ui/new_chat.rs
 src/ui/out_of_office.rs
 src/ui/preferences.rs
 src/ui/recap.rs
+src/ui/reminders.rs
 src/ui/rows.rs
+src/ui/scheduled.rs
 src/ui/shortcuts.rs
 src/ui/sidebar.rs
 src/ui/status.rs
+src/ui/voice.rs
 src/ui/window.rs
 data/io.github.wolfanger.Conflux.desktop
 data/io.github.wolfanger.Conflux.metainfo.xml

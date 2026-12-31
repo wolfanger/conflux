@@ -62,6 +62,9 @@ fn fixed_line(english: &str) -> Option<String> {
         // `added_preview`: people who were added or came by themselves.
         teams_core::USER_ADDED_PREVIEW => gettext("User added"),
         teams_core::USER_JOINED_PREVIEW => gettext("User joined"),
+        teams_core::BOT_ADDED_PREVIEW => gettext("Bot added"),
+        teams_core::MEETING_STARTED_PREVIEW => gettext("Meeting started"),
+        teams_core::MEETING_ENDED_PREVIEW => gettext("Meeting ended"),
         _ => return None,
     })
 }
@@ -93,6 +96,25 @@ fn roster_line(event: &RosterEvent) -> String {
             Some(app) => tr!("{actor} added {app} to the chat.", actor = actor, app = app),
             None => tr!("{actor} added an app to the chat.", actor = actor),
         },
+        RosterChange::AppRemoved => tr!(
+            "{actor} removed {people} from the chat.",
+            actor = actor,
+            people = event.app_name.clone().unwrap_or_else(|| {
+                // Translators: an app without a name in "{actor} removed {people} from the chat.".
+                gettext("an app")
+            }),
+        ),
+        RosterChange::MessagePinned => tr!("{actor} pinned a message.", actor = actor),
+        RosterChange::MessageUnpinned => tr!("{actor} unpinned a message.", actor = actor),
+        RosterChange::PictureChanged => {
+            tr!("{actor} changed the group profile picture.", actor = actor)
+        }
+        RosterChange::RetentionDeleted => {
+            gettext("We've deleted older messages due to your org's retention policy.")
+        }
+        RosterChange::EarlierHidden => {
+            gettext("You won't see messages that were sent before you joined the chat.")
+        }
         RosterChange::Invited => trn!(
             "{people} was invited to the meeting.",
             "{people} were invited to the meeting.",
@@ -230,7 +252,7 @@ mod tests {
 
     use super::*;
 
-    const CHANGES: [RosterChange; 7] = [
+    const CHANGES: [RosterChange; 13] = [
         RosterChange::Added,
         RosterChange::Removed,
         RosterChange::Left,
@@ -238,6 +260,12 @@ mod tests {
         RosterChange::AppAdded,
         RosterChange::Invited,
         RosterChange::MeetingNamed,
+        RosterChange::AppRemoved,
+        RosterChange::MessagePinned,
+        RosterChange::MessageUnpinned,
+        RosterChange::PictureChanged,
+        RosterChange::RetentionDeleted,
+        RosterChange::EarlierHidden,
     ];
     const PHASES: [CallPhase; 6] = [
         CallPhase::Started,
@@ -279,6 +307,7 @@ mod tests {
             participant_ids: Vec::new(),
             participant_names: Vec::new(),
             recording: None,
+            huddle: false,
         }
     }
 
@@ -365,7 +394,7 @@ mod tests {
                 }
             })
             .collect();
-        assert_eq!(texts.len(), 14, "{texts:?}");
+        assert_eq!(texts.len(), 17, "{texts:?}");
         for text in &texts {
             assert_eq!(fixed_line(text).as_ref(), Some(text));
         }
@@ -373,7 +402,7 @@ mod tests {
             .iter()
             .filter(|text| teams_core::is_event_preview(text))
             .count();
-        assert_eq!(events, 6);
+        assert_eq!(events, 9);
     }
 
     #[test]

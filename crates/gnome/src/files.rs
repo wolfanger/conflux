@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use percent_encoding::percent_decode_str;
 use store::MessageRecord;
-use teams_core::{DriveEntry, FileCard, FileKind, LibraryFile};
+use teams_core::{DriveEntry, DriveItemVersion, FileCard, FileKind, LibraryFile};
 
 const FALLBACK_FILE_NAME: &str = "download";
 const MAX_EXTENSION_BYTES: usize = 10;
@@ -484,6 +484,7 @@ pub fn library_file(
         name: entry.name.clone(),
         size: entry.size,
         cached_url: entry.download_url.clone().filter(|_| fresh),
+        version_id: None,
     }
 }
 
@@ -569,6 +570,20 @@ pub fn entry_subtitle(entry: &DriveEntry, now: DateTime<Local>, clock: Clock) ->
     }
 }
 
+/// A version's line: when, by whom and its size, as far as known.
+pub fn version_subtitle(version: &DriveItemVersion, clock: Clock) -> String {
+    let at = version
+        .modified_at
+        .map(|at| list_time(at, Local::now(), clock));
+    let size = version.size.map(size_label);
+    [at, version.modified_by.clone(), size]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
 /// What a search finds a library entry by: its name and who changed it last.
 pub fn entry_search_text(entry: &DriveEntry) -> String {
     search_text([
@@ -611,7 +626,10 @@ mod tests {
             modified_at: None,
             modified_by: None,
             child_count,
+            folder_color: None,
             download_url: None,
+            parent_item_id: None,
+            e_tag: None,
         }
     }
 

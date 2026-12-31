@@ -9,7 +9,7 @@ use crate::format::{Clock, day_label};
 use crate::i18n::{gettext, tr, trn};
 use std::collections::VecDeque;
 
-use chatsvc::{Occurrence, RecordingDetails, TranscriptTurn};
+use chatsvc::{AttendanceReport, Occurrence, RecordingDetails, TranscriptTurn};
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 
 pub fn title() -> String {
@@ -31,6 +31,33 @@ pub fn no_lines() -> String {
 
 pub fn no_attendees() -> String {
     gettext("No attendees recorded.")
+}
+
+/// Someone's part in the meeting, as the service names it; one it does not know stays as it is.
+pub fn role_label(role: &str) -> String {
+    match role {
+        "Organizer" => gettext("Organizer"),
+        "Presenter" => gettext("Presenter"),
+        "Attendee" => gettext("Attendee"),
+        other => other.to_owned(),
+    }
+}
+
+/// The report's summary, as Teams': how many came, how long the meeting was and how long people
+/// stayed on average. The meeting's length is left out while the report does not tell it.
+pub fn attendance_summary(report: &AttendanceReport) -> Vec<(String, String)> {
+    let mut summary = vec![(gettext("Participants"), report.people.len().to_string())];
+    if report.meeting_seconds() > 0 {
+        summary.push((
+            gettext("Meeting duration"),
+            span_label(report.meeting_seconds()),
+        ));
+    }
+    summary.push((
+        gettext("Average attendance time"),
+        span_label(report.average_seconds()),
+    ));
+    summary
 }
 
 pub fn attendance_off() -> String {
@@ -297,7 +324,10 @@ impl<V> Listed<V> {
 /// three of its standup. The newest expires late, the older two within the week; the oldest
 /// recorded only its sound.
 pub mod demo {
-    use chatsvc::{Attendance, AttendanceRecord, Occurrence, RecordingDetails, TranscriptTurn};
+    use chatsvc::{
+        Attendance, AttendanceRecord, AttendanceReport, AttendanceVisit, Occurrence,
+        RecordingDetails, TranscriptTurn,
+    };
     use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone, Utc};
 
     pub const RECAP_CHAT: &str = "demo-chat-sync";
@@ -371,6 +401,7 @@ pub mod demo {
                 duration_seconds: Some(1620 + index as u64 * 95),
                 organizer_id: Some(ORGANIZER_ID.to_owned()),
                 audio_only: false,
+                file: None,
             })
             .collect()
     }
@@ -379,6 +410,7 @@ pub mod demo {
         let newest = occurrence.message_id.ends_with('0');
         RecordingDetails {
             item_url: occurrence.recording_url.clone(),
+            expiry_url: None,
             audio_only: occurrence.message_id.ends_with('2'),
             transcript_only: false,
             duration_seconds: occurrence.duration_seconds,
@@ -407,18 +439,39 @@ pub mod demo {
 
     pub fn attendance(occurrence: &Occurrence, now: DateTime<Utc>) -> Attendance {
         let start = occurrence.started_at.unwrap_or(now);
-        let record = |name: &str, joined: i64, left: i64| AttendanceRecord {
-            name: name.to_owned(),
-            joined_at: Some(start + Duration::minutes(joined)),
-            left_at: Some(start + Duration::minutes(left)),
-            duration_seconds: ((left - joined) * 60) as u64,
+        let at = |minutes| Some(start + Duration::minutes(minutes));
+        let record = |name: &str, role: &str, visits: &[(i64, i64)]| {
+            let visits: Vec<AttendanceVisit> = visits
+                .iter()
+                .map(|(joined, left)| AttendanceVisit {
+                    joined_at: at(*joined),
+                    left_at: at(*left),
+                    duration_seconds: ((left - joined) * 60) as u64,
+                })
+                .collect();
+            AttendanceRecord {
+                name: name.to_owned(),
+                email: format!(
+                    "{}@contoso.example",
+                    name.split(' ').next().unwrap_or(name).to_lowercase()
+                ),
+                role: role.to_owned(),
+                joined_at: visits.first().and_then(|visit| visit.joined_at),
+                left_at: visits.last().and_then(|visit| visit.left_at),
+                duration_seconds: visits.iter().map(|visit| visit.duration_seconds).sum(),
+                visits,
+            }
         };
-        Attendance::Report(vec![
-            record("Sam Sample", 0, 28),
-            record("Jonas Weber", 0, 28),
-            record("Mei Lin", 1, 28),
-            record("Tomás Ortega", 3, 21),
-        ])
+        Attendance::Report(AttendanceReport {
+            started_at: at(0),
+            ended_at: at(28),
+            people: vec![
+                record("Sam Sample", "Organizer", &[(0, 28)]),
+                record("Jonas Weber", "Presenter", &[(0, 28)]),
+                record("Mei Lin", "Attendee", &[(1, 28)]),
+                record("Tomás Ortega", "Attendee", &[(3, 12), (14, 21)]),
+            ],
+        })
     }
 }
 
@@ -445,6 +498,7 @@ mod tests {
             duration_seconds: None,
             organizer_id: None,
             audio_only: false,
+            file: None,
         }
     }
 
@@ -458,9 +512,27 @@ mod tests {
     }
 
     #[test]
+    fn the_attendance_summary_counts_every_visit() {
+        let now = Utc::now();
+        let meeting = &demo::occurrences(demo::RECAP_CHAT, now)[0];
+        let chatsvc::Attendance::Report(mut report) = demo::attendance(meeting, now) else {
+            panic!("the demo has a report");
+        };
+        let summary = attendance_summary(&report);
+        let values: Vec<&str> = summary.iter().map(|(_, value)| value.as_str()).collect();
+        // 28, 28, 27 and 9 + 7 minutes.
+        assert_eq!(values, ["4", "28 min", "24 min"]);
+        report.ended_at = None;
+        assert_eq!(attendance_summary(&report).len(), 2);
+        assert_eq!(role_label("Presenter"), "Presenter");
+        assert_eq!(role_label("Coorganizer"), "Coorganizer");
+    }
+
+    #[test]
     fn transcript_only_sessions_show_no_recording_card() {
         let details = |transcript_only| RecordingDetails {
             item_url: String::new(),
+            expiry_url: None,
             audio_only: false,
             transcript_only,
             duration_seconds: None,

@@ -191,7 +191,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   on by default in Ubuntu). Conflux works without it.
 - **Faster video in calls** (optional): install `libva-dev` / `libva-devel` for Intel and AMD, or
   the CUDA toolkit for NVIDIA, before the first build. If you add them later, run
-  `cargo clean -p webrtc-sys`. Such a build still runs on computers without that hardware.
+  `cargo clean -p webrtc-sys`. Such a build still runs on computers without that hardware. For a
+  package, install both and build with `LK_REQUIRE_HW_VIDEO=1`: the build then stops if one is
+  missing, instead of leaving that hardware out.
 - **Too old:** Debian 12 and Ubuntu 24.04 LTS have older GTK and libadwaita. Use a newer release.
 
 ## Credits

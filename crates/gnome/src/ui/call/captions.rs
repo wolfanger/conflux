@@ -3,6 +3,7 @@
 //! `crates/app-call-model/src/model.rs`, the transcript in `transcript.rs` there, and the texts of
 //! `crates/app/src/views/call_organizer.rs` and `call_transcript.rs`.
 
+use super::transcript::{Transcript, TranscriptEntry};
 use crate::i18n::gettext;
 use std::time::{Duration, Instant};
 
@@ -14,8 +15,6 @@ pub const SHOWN: Duration = Duration::from_secs(4);
 const FADE: Duration = Duration::from_secs(1);
 /// The band shows the two newest lines.
 const LINES: usize = 2;
-/// A growing partial result updates its entry while it is among the newest ones.
-const RECENT_WINDOW: usize = 16;
 
 pub fn turn_on() -> String {
     gettext("Turn On Live Captions")
@@ -48,20 +47,12 @@ fn someone() -> String {
 /// One line of the band: what someone is saying, partial results replacing it as they grow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionLine {
-    pub id: String,
+    /// The place of its transcript entry.
+    entry: usize,
     pub speaker: String,
     pub text: String,
     /// When its newest words came.
     pub at: Instant,
-}
-
-/// One utterance in the transcript, at its time since the call connected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TranscriptEntry {
-    pub id: String,
-    pub speaker: String,
-    pub text: String,
-    pub offset: Duration,
 }
 
 /// The call's captions: on or off, the band's lines, the whole transcript since they first came
@@ -70,8 +61,8 @@ pub struct TranscriptEntry {
 pub struct Captions {
     pub state: CaptionState,
     lines: Vec<CaptionLine>,
-    transcript: Vec<TranscriptEntry>,
-    /// The spoken language picked (a tag of `calling::SPOKEN_LANGUAGES`).
+    transcript: Transcript,
+    /// The spoken language picked, or the meeting's (a tag of `calling::SPOKEN_LANGUAGES`).
     pub language: Option<String>,
     /// Picked but not sent yet: it goes once the captions are on.
     language_pending: bool,
@@ -82,7 +73,7 @@ impl Default for Captions {
         Captions {
             state: CaptionState::Off,
             lines: Vec::new(),
-            transcript: Vec::new(),
+            transcript: Transcript::default(),
             language: None,
             language_pending: false,
         }
@@ -103,7 +94,8 @@ impl Captions {
     }
 
     /// A caption from the engine, `at` when it came, `since` when the call connected. Returns
-    /// the place of its transcript entry; nothing while the captions are off.
+    /// the place of its transcript entry; nothing while the captions are off or when a late
+    /// result has nothing new.
     pub fn note(
         &mut self,
         entry: CaptionEntry,
@@ -119,45 +111,29 @@ impl Captions {
             entry.display_name
         };
         let offset = since.map_or(Duration::ZERO, |since| at.saturating_duration_since(since));
-        let place = self.note_transcript(TranscriptEntry {
-            id: entry.id.clone(),
-            speaker: speaker.clone(),
-            text: entry.text.clone(),
-            offset,
-        });
-        let line = CaptionLine {
+        let (place, noted) = self.transcript.note(TranscriptEntry {
             id: entry.id,
+            id_source: entry.id_source,
             speaker,
             text: entry.text,
+            offset,
+            user_id: entry.user_id,
+            is_final: entry.is_final,
+            updated: at,
+        })?;
+        let line = CaptionLine {
+            entry: place,
+            speaker: noted.speaker.clone(),
+            text: noted.text.clone(),
             at,
         };
         match self.lines.last_mut() {
-            Some(last) if last.id == line.id => *last = line,
+            Some(last) if last.entry == line.entry => *last = line,
             _ => self.lines.push(line),
         }
         let surplus = self.lines.len().saturating_sub(LINES);
         self.lines.drain(..surplus);
         Some(place)
-    }
-
-    /// A growing partial result updates its entry and keeps its time and place.
-    fn note_transcript(&mut self, entry: TranscriptEntry) -> usize {
-        let start = self.transcript.len().saturating_sub(RECENT_WINDOW);
-        let known = self.transcript[start..]
-            .iter()
-            .rposition(|existing| existing.id == entry.id);
-        match known {
-            Some(position) => {
-                let existing = &mut self.transcript[start + position];
-                existing.speaker = entry.speaker;
-                existing.text = entry.text;
-                start + position
-            }
-            None => {
-                self.transcript.push(entry);
-                self.transcript.len() - 1
-            }
-        }
     }
 
     /// The lines the band shows `now`, with their opacity: fading out in their last second.
@@ -174,12 +150,27 @@ impl Captions {
     }
 
     pub fn transcript(&self) -> &[TranscriptEntry] {
-        &self.transcript
+        self.transcript.entries()
     }
 
     pub fn choose_language(&mut self, tag: &str) {
         self.language = Some(tag.to_owned());
         self.language_pending = true;
+    }
+
+    /// The language of this meeting: the one picked, else the system's.
+    pub fn spoken_language(&self) -> String {
+        self.language.clone().unwrap_or_else(|| {
+            let names = gtk::glib::language_names();
+            default_language(names.iter().map(|name| name.as_str())).to_owned()
+        })
+    }
+
+    /// The language the meeting's captions run in, unless you just picked another.
+    pub fn meeting_language(&mut self, tag: &str) {
+        if !self.language_pending {
+            self.language = calling::spoken_language(tag).map(str::to_owned);
+        }
     }
 
     /// The language picked, once, when the captions are on to take it.
@@ -206,45 +197,77 @@ pub fn clock_label(offset: Duration) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// A language of `calling::SPOKEN_LANGUAGES` by its tag, translated; another tag keeps the
-/// engine's name.
-pub fn language_name(tag: &str, name: &str) -> String {
-    match tag {
-        "en-US" => gettext("English (US)"),
-        "en-GB" => gettext("English (UK)"),
-        "de-DE" => gettext("German"),
-        "fr-FR" => gettext("French"),
-        "es-ES" => gettext("Spanish"),
-        "it-IT" => gettext("Italian"),
-        "nl-NL" => gettext("Dutch"),
-        "pt-BR" => gettext("Portuguese (Brazil)"),
-        "ja-JP" => gettext("Japanese"),
-        "zh-CN" => gettext("Chinese (Simplified)"),
-        "sv-SE" => gettext("Swedish"),
-        "pl-PL" => gettext("Polish"),
-        _ => name.to_owned(),
-    }
+/// The spoken language to start with while none was picked: the first of `preferred` (the system's
+/// language names, as `it_IT.UTF-8` or `it`) that Teams knows, else its first one.
+fn default_language<'a>(preferred: impl IntoIterator<Item = &'a str>) -> &'static str {
+    preferred
+        .into_iter()
+        .map(|name| name.split(['.', '@']).next().unwrap_or(name))
+        .find_map(calling::spoken_language)
+        .unwrap_or(calling::SPOKEN_LANGUAGES[0].0)
 }
 
 #[cfg(test)]
 mod tests {
+    use calling::captions::CaptionIdSource;
+
     use super::*;
 
     #[test]
-    fn untranslated_language_names_are_the_engines() {
-        for (tag, name) in calling::SPOKEN_LANGUAGES {
-            assert_eq!(language_name(tag, name), name);
-        }
+    fn a_recording_starts_in_the_systems_language_when_teams_knows_it() {
+        assert_eq!(default_language(["it_IT.UTF-8", "it", "C"]), "it-IT");
+        assert_eq!(default_language(["de_AT@euro", "de"]), "de-DE");
+        assert_eq!(default_language(["C"]), "en-US");
+        let mut captions = Captions::default();
+        captions.choose_language("fr-FR");
+        assert_eq!(captions.spoken_language(), "fr-FR");
     }
 
     fn caption(id: &str, speaker: &str, text: &str, is_final: bool) -> CaptionEntry {
         CaptionEntry {
             id: id.into(),
+            id_source: CaptionIdSource::Utterance,
             user_id: "u".into(),
             display_name: speaker.into(),
             text: text.into(),
-            is_final,
+            is_final: Some(is_final),
         }
+    }
+
+    #[test]
+    fn a_growing_result_with_a_new_id_stays_one_entry() {
+        let result = |id: &str, text: &str, is_final| CaptionEntry {
+            id_source: CaptionIdSource::Result,
+            ..caption(id, "Ana", text, is_final)
+        };
+        let mut captions = on();
+        let now = Instant::now();
+        captions.note(result("1", "We ship", false), now, None);
+        captions.note(result("2", "We ship on Friday.", true), now, None);
+        assert_eq!(texts(&captions, now), ["Ana: We ship on Friday."]);
+        captions.note(result("3", "We ship on Friday. Or not", false), now, None);
+        assert_eq!(
+            captions.transcript().len(),
+            2,
+            "a finished one does not grow"
+        );
+    }
+
+    #[test]
+    fn sentences_known_only_by_their_speaker_do_not_replace_each_other() {
+        let spoken = |text: &str, is_final| CaptionEntry {
+            id_source: CaptionIdSource::Speaker,
+            ..caption("u", "Ana", text, is_final)
+        };
+        let mut captions = on();
+        let now = Instant::now();
+        captions.note(spoken("First", false), now, None);
+        captions.note(spoken("First one.", true), now, None);
+        captions.note(spoken("Second one.", true), now, None);
+        assert_eq!(
+            texts(&captions, now),
+            ["Ana: First one.", "Ana: Second one."]
+        );
     }
 
     fn on() -> Captions {
@@ -337,28 +360,13 @@ mod tests {
     }
 
     #[test]
-    fn an_old_id_far_back_is_a_new_entry() {
-        let mut captions = on();
-        let now = Instant::now();
-        captions.note(caption("a", "Ana", "first", true), now, None);
-        for index in 0..RECENT_WINDOW {
-            captions.note(
-                caption(&format!("x{index}"), "Bo", "filler", true),
-                now,
-                None,
-            );
-        }
-        assert_eq!(
-            captions.note(caption("a", "Ana", "again", true), now, None),
-            Some(RECENT_WINDOW + 1)
-        );
-        assert_eq!(captions.transcript()[0].text, "first");
-    }
-
-    #[test]
     fn the_search_matches_text_and_speaker_ignoring_case() {
         let entry = TranscriptEntry {
             id: "1".into(),
+            id_source: CaptionIdSource::Utterance,
+            user_id: "u".into(),
+            is_final: Some(true),
+            updated: Instant::now(),
             speaker: "Ana Example".into(),
             text: "The build is green".into(),
             offset: Duration::ZERO,
@@ -367,6 +375,28 @@ mod tests {
         assert!(matches(&entry, " ana "));
         assert!(matches(&entry, "   "));
         assert!(!matches(&entry, "red"));
+    }
+
+    #[test]
+    fn the_meetings_language_counts_unless_another_was_just_picked() {
+        let mut captions = Captions::default();
+        captions.meeting_language("de-DE");
+        assert_eq!(captions.spoken_language().to_lowercase(), "de-de");
+        captions.choose_language("it-IT");
+        captions.meeting_language("de-DE");
+        assert_eq!(captions.spoken_language(), "it-IT");
+    }
+
+    #[test]
+    fn a_late_partial_does_not_undo_the_finished_sentence() {
+        let mut captions = on();
+        let now = Instant::now();
+        captions.note(caption("1", "Ana", "We ship today.", true), now, None);
+        assert_eq!(
+            captions.note(caption("1", "Ana", "We ship", false), now, None),
+            None
+        );
+        assert_eq!(captions.transcript()[0].text, "We ship today.");
     }
 
     #[test]

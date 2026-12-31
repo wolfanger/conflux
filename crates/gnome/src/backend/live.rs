@@ -1412,7 +1412,7 @@ async fn handle_commands(
                 &events,
                 Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
             ),
-            Command::Forward { done, .. } => {
+            Command::Forward { done, .. } | Command::SendVoice { done, .. } => {
                 let _ = done.try_send(Err(not_connected()));
             }
             Command::LoadAutomaticReplies { done } => {
@@ -1711,6 +1711,21 @@ async fn run_command(
                 emit(events, Event::Failed(text.to_owned()));
             }
         }
+        Command::SendVoice {
+            conversation_id,
+            clip,
+            done,
+        } => {
+            let outcome = engine
+                .send_voice_note(&conversation_id, &clip.bytes, clip.seconds)
+                .await
+                .map(|_| ())
+                .map_err(|error| {
+                    log::warn!("voice message not sent: {error}");
+                    shorten(&error.to_string())
+                });
+            let _ = done.try_send(outcome);
+        }
         Command::Forward {
             source_conversation_id,
             target_conversation_id,
@@ -1739,7 +1754,7 @@ async fn run_command(
             thread_root_id,
         } => {
             if let Err(error) = engine
-                .send_typing(&conversation_id, thread_root_id.as_deref(), true)
+                .send_typing(&conversation_id, thread_root_id.as_deref())
                 .await
             {
                 log::debug!("typing not sent: {error}");

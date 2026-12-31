@@ -310,7 +310,7 @@ impl Launcher {
         self.ready_engine()
             .await
             .ok()?
-            .accept_ring(ring_id, mode)
+            .accept_ring(ring_id, mode, false)
             .await
     }
 

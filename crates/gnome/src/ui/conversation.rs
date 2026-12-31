@@ -15,7 +15,9 @@ use super::forward;
 use super::rows::{self, FocusAfter, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
-use crate::backend::{Body, Command, history};
+use calling::voice_recording::VoiceRecording;
+
+use crate::backend::{Body, Change, Command, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
@@ -67,6 +69,8 @@ pub struct Conversation {
     selection: RefCell<Option<forward::Selection>>,
     /// The pictures in the checked messages, for the limit of 5.
     selected_images: Cell<usize>,
+    /// Chats whose message is being scheduled right now.
+    scheduling: RefCell<std::collections::HashSet<String>>,
     /// Each listed message's check while checking, to show what can be checked next.
     checks: RefCell<HashMap<String, glib::WeakRef<gtk::CheckButton>>>,
     /// "2 selected", Cancel and Next in place of the box while checking.
@@ -93,6 +97,13 @@ struct FocusedRow {
     shown: Row,
     below: Option<Row>,
     index: usize,
+}
+
+/// How often the scheduled messages are read again, in seconds (as Rusty Teams).
+const SCHEDULED_TICK: u32 = 60;
+
+fn time_passed() -> String {
+    gettext("This time has already passed.")
 }
 
 impl Conversation {
@@ -223,6 +234,7 @@ impl Conversation {
             uploaded: Cell::new(false),
             selection: RefCell::default(),
             selected_images: Cell::new(0),
+            scheduling: RefCell::default(),
             checks: RefCell::default(),
             select_bar,
             select_count,
@@ -346,6 +358,8 @@ impl Conversation {
             };
             conversation.send(outgoing)
         });
+        conversation.connect_voice();
+        conversation.connect_schedule();
         let weak = Rc::downgrade(&conversation);
         conversation.composer.connect_typing(move || {
             if let Some(conversation) = weak.upgrade() {
@@ -581,7 +595,7 @@ impl Conversation {
         *self.drafts.borrow_mut() = drafts;
     }
 
-    pub fn open(&self, target: Target) {
+    pub fn open(self: &Rc<Self>, target: Target) {
         if let Some(previous) = self.target.borrow().as_ref() {
             // While editing, the draft is what was in the box before, not the edited message.
             let draft = self.composer.draft_body();
@@ -621,9 +635,17 @@ impl Conversation {
         }
         self.model.remove_all();
         self.rows.borrow_mut().clear();
+        // A recording belongs to the chat it was started in, and waits there.
+        self.composer.recorder.show_chat(&target.id);
+        self.composer.allow_voice(!target.channel);
+        self.composer.allow_schedule(self.can_schedule(&target));
+        self.composer
+            .set_busy(self.scheduling.borrow().contains(&target.id));
+        self.show_waiting(0);
         *self.target.borrow_mut() = Some(target.clone());
         self.place_composer();
         self.reload();
+        self.read_scheduled();
         self.context.backend.send(match target.thread_root {
             Some(root_id) => Command::OpenThread {
                 channel_id: target.id,
@@ -1118,6 +1140,319 @@ impl Conversation {
         });
     }
 
+    /// Remind Me at one of Teams' times, or at a picked one ("custom").
+    fn remind(self: &Rc<Self>, message_id: String, key: &str) {
+        // Read now: another conversation can open behind the dialog.
+        let Some((target, record)) = self.record(&message_id) else {
+            return;
+        };
+        if let Some(choice) = crate::reminders::Choice::from_key(key) {
+            let at = choice.at(chrono::Local::now());
+            self.set_reminder(crate::reminders::on_message(&record, target.channel, at));
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        super::scheduled::ask(
+            &self.widget,
+            &gettext("Remind Me"),
+            &gettext("Teams reminds you of the message at this time."),
+            &gettext("Set Reminder"),
+            move |at| match (weak.upgrade(), at) {
+                (Some(conversation), Some(at)) => conversation
+                    .set_reminder(crate::reminders::on_message(&record, target.channel, at)),
+                (Some(conversation), None) => conversation.toast(&time_passed()),
+                _ => {}
+            },
+        );
+    }
+
+    fn set_reminder(self: &Rc<Self>, reminder: store::ReminderRecord) {
+        let at = reminder.remind_at;
+        let (weak, context) = (Rc::downgrade(self), self.context.clone());
+        glib::spawn_future_local(async move {
+            let outcome = context.backend.set_reminder(reminder).await;
+            let Some(conversation) = weak.upgrade() else {
+                return;
+            };
+            match outcome {
+                // One for now shows by itself.
+                Ok(()) if at <= chrono::Utc::now() => {}
+                Ok(()) => conversation.toast(&tr!(
+                    "Reminder: {time}",
+                    time = crate::reminders::when(at, Clock::current())
+                )),
+                Err(reason) => {
+                    log::warn!("reminder not set: {reason}");
+                    conversation.toast(&gettext("Couldn't change the reminder."));
+                }
+            }
+        });
+    }
+
+    fn remove_reminder(self: &Rc<Self>, message_id: String) {
+        let Some(chat) = self
+            .target
+            .borrow()
+            .as_ref()
+            .map(|target| target.id.clone())
+        else {
+            return;
+        };
+        let (weak, context) = (Rc::downgrade(self), self.context.clone());
+        glib::spawn_future_local(async move {
+            let outcome = context
+                .backend
+                .end_reminder(&chat, &message_id, false)
+                .await;
+            if let (Err(reason), Some(conversation)) = (outcome, weak.upgrade()) {
+                log::warn!("reminder not removed: {reason}");
+                conversation.toast(&gettext("Couldn't change the reminder."));
+            }
+        });
+    }
+
+    fn connect_schedule(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.composer.connect_schedule(move || {
+            let Some(conversation) = weak.upgrade() else {
+                return;
+            };
+            let Some(id) = conversation.open_id() else {
+                return;
+            };
+            // Read now: another conversation can open behind the dialog.
+            let body = conversation.composer.body();
+            let weak = weak.clone();
+            super::scheduled::ask(
+                &conversation.widget,
+                &gettext("Schedule Message"),
+                &gettext("Teams sends it at this time, also when Conflux is closed."),
+                &gettext("Schedule"),
+                move |at| match (weak.upgrade(), at) {
+                    (Some(conversation), Some(at)) => {
+                        conversation.schedule(id.clone(), body.clone(), at)
+                    }
+                    (Some(conversation), None) => conversation.toast(&time_passed()),
+                    _ => {}
+                },
+            );
+        });
+        let weak = Rc::downgrade(self);
+        self.composer.waiting.connect_clicked(move |_| {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.show_scheduled();
+            }
+        });
+        // Messages leave the list at their time, and other clients change it.
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(SCHEDULED_TICK, move || {
+            let Some(conversation) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if conversation.widget.is_mapped() {
+                conversation.read_scheduled();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    fn open_id(&self) -> Option<String> {
+        self.target
+            .borrow()
+            .as_ref()
+            .map(|target| target.id.clone())
+    }
+
+    /// The box is emptied once Teams has the message, and only if it still holds it. Until then
+    /// it can be neither sent nor scheduled again.
+    fn schedule(self: &Rc<Self>, id: String, body: Body, at: chrono::DateTime<chrono::Utc>) {
+        if !self.scheduling.borrow_mut().insert(id.clone()) {
+            return;
+        }
+        self.composer
+            .set_busy(self.open_id().is_some_and(|open| open == id));
+        let weak = Rc::downgrade(self);
+        let context = self.context.clone();
+        glib::spawn_future_local(async move {
+            let outcome = context.backend.schedule(&id, body.clone(), at).await;
+            let Some(conversation) = weak.upgrade() else {
+                return;
+            };
+            conversation.scheduling.borrow_mut().remove(&id);
+            let here = conversation.open_id().as_ref() == Some(&id);
+            if here {
+                conversation.composer.set_busy(false);
+            }
+            match outcome {
+                Ok(()) => {
+                    if here {
+                        conversation.composer.clear_sent(&body);
+                    }
+                    // What was typed since stays.
+                    conversation
+                        .drafts
+                        .borrow_mut()
+                        .retain(|chat, draft| *chat != id || *draft != body);
+                    conversation.toast(&tr!(
+                        "Scheduled for {time}",
+                        time = crate::reminders::when(at, Clock::current())
+                    ));
+                    conversation.read_scheduled();
+                }
+                Err(reason) => {
+                    conversation.toast(&tr!("Couldn't schedule: {error}", error = reason));
+                }
+            }
+        });
+    }
+
+    /// The list as it is now, not as it was when the chat opened.
+    fn show_scheduled(self: &Rc<Self>) {
+        let Some(id) = self.open_id() else {
+            return;
+        };
+        // A second click while the list is read would open it twice.
+        self.composer.waiting.set_sensitive(false);
+        let (weak, context) = (Rc::downgrade(self), self.context.clone());
+        glib::spawn_future_local(async move {
+            let waiting = context.backend.scheduled(&id).await;
+            let Some(conversation) = weak.upgrade() else {
+                return;
+            };
+            conversation.composer.waiting.set_sensitive(true);
+            if conversation.open_id().as_ref() != Some(&id) {
+                return;
+            }
+            let waiting = match waiting {
+                Ok(waiting) => waiting,
+                Err(reason) => {
+                    log::warn!("scheduled messages not read: {reason}");
+                    conversation.toast(&gettext("Could Not Load Scheduled Messages"));
+                    return;
+                }
+            };
+            conversation.show_waiting(waiting.len());
+            if waiting.is_empty() {
+                return;
+            }
+            let weak = weak.clone();
+            super::scheduled::show(
+                &conversation.context,
+                &conversation.widget,
+                &waiting,
+                move |outcome| {
+                    if let Some(conversation) = weak.upgrade() {
+                        match outcome {
+                            Ok(Change::Made) => {}
+                            Ok(Change::TooLate) => conversation
+                                .toast(&gettext("The time has passed. Check if it was sent.")),
+                            Err(reason) => {
+                                log::warn!("scheduled message not changed: {reason}");
+                                conversation
+                                    .toast(&gettext("Couldn't change the scheduled message."));
+                            }
+                        }
+                        conversation.read_scheduled();
+                    }
+                },
+            );
+        });
+    }
+
+    fn show_waiting(&self, count: usize) {
+        let button = &self.composer.waiting;
+        button.set_label(&super::scheduled::count_label(count));
+        button.set_visible(count > 0);
+    }
+
+    /// How many messages wait to be sent in the open chat.
+    fn read_scheduled(self: &Rc<Self>) {
+        let id = self
+            .target
+            .borrow()
+            .as_ref()
+            .filter(|target| self.can_schedule(target))
+            .map(|target| target.id.clone());
+        let Some(id) = id else {
+            self.show_waiting(0);
+            return;
+        };
+        let (weak, context) = (Rc::downgrade(self), self.context.clone());
+        glib::spawn_future_local(async move {
+            let waiting = context.backend.scheduled(&id).await;
+            let Some(conversation) = weak
+                .upgrade()
+                .filter(|conversation| conversation.open_id().as_ref() == Some(&id))
+            else {
+                return;
+            };
+            match waiting {
+                Ok(waiting) => conversation.show_waiting(waiting.len()),
+                Err(reason) => log::warn!("scheduled messages not read: {reason}"),
+            }
+        });
+    }
+
+    /// Not channels (a post's subject and thread are not taken along) and not your notes, which
+    /// Teams refuses.
+    fn can_schedule(&self, target: &Target) -> bool {
+        !target.channel
+            && !target.id.starts_with(crate::calls::NOTES_PREFIX)
+            && self.context.backend.capabilities().later
+    }
+
+    /// Record a Voice Message: the bar in place of the box, with the microphone of the calls. The
+    /// demo records silence and leaves the real one alone.
+    fn connect_voice(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.composer.connect_record(move || {
+            let Some(conversation) = weak.upgrade() else {
+                return;
+            };
+            let backend = &conversation.context.backend;
+            let recording = if backend.demo {
+                VoiceRecording::silence()
+            } else {
+                VoiceRecording::start(crate::calls::load_device(
+                    &backend.store,
+                    crate::calls::INPUT_KEY,
+                ))
+            };
+            conversation.composer.recorder.start(recording);
+        });
+        let (sender, closer, reporter) = (
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+            Rc::downgrade(self),
+        );
+        self.composer.recorder.connect(
+            move |chat, clip| {
+                let (done, answer) = async_channel::bounded(1);
+                if let Some(conversation) = sender.upgrade() {
+                    if conversation.open_id().as_deref() == Some(chat) {
+                        conversation.stick.set(true);
+                    }
+                    conversation.context.backend.send(Command::SendVoice {
+                        conversation_id: chat.to_owned(),
+                        clip,
+                        done,
+                    });
+                }
+                answer
+            },
+            move |shown| {
+                if let Some(conversation) = closer.upgrade() {
+                    conversation.composer.set_recording(shown);
+                }
+            },
+            move |text| {
+                if let Some(conversation) = reporter.upgrade() {
+                    conversation.toast(text);
+                }
+            },
+        );
+    }
+
     fn send(&self, outgoing: Outgoing) -> bool {
         let Some(target) = self.target.borrow().clone() else {
             return false;
@@ -1224,7 +1559,17 @@ impl Conversation {
                 this.react(&id, &key);
             }
         });
+        add("remind", pair, |this, parameter| {
+            if let Some((id, key)) = parameter.get::<(String, String)>() {
+                this.remind(id, &key);
+            }
+        });
         let id = glib::VariantTy::STRING;
+        add("remind-remove", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.remove_reminder(id);
+            }
+        });
         add("reply", id, |this, parameter| {
             if let Some(id) = parameter.get::<String>() {
                 this.reply(&id);

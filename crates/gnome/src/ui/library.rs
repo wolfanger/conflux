@@ -418,10 +418,18 @@ impl FolderView {
             .build();
         row.add_prefix(&gtk::Image::from_icon_name(files::entry_icon(entry)));
         if !entry.is_folder() {
-            super::files::library_file_row(context, &row, entry, self.listed_at.get());
+            super::files::library_file_row(
+                context,
+                &row,
+                entry,
+                self.listed_at.get(),
+                self.change_menu(&row, entry).as_ref(),
+            );
             return row;
         }
-        row.add_suffix(&folder_menu(&row, &entry.web_url));
+        let more = folder_menu(&row, &entry.web_url);
+        super::files::add_section(&more, self.change_menu(&row, entry).as_ref());
+        row.add_suffix(&more);
         row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
         let (library, entry) = (self.library.clone(), entry.clone());
         row.connect_activated(move |_| {
@@ -432,52 +440,273 @@ impl FolderView {
         row
     }
 
-    /// New Folder…: asks for the name, creates the folder and lists it.
-    fn ask_folder_name(self: &Rc<Self>, button: &gtk::Button) {
-        let name = gtk::Entry::builder()
-            .placeholder_text(gettext("Folder Name"))
-            .activates_default(true)
+    /// Rename… and Delete…, for what can be changed safely here: not a linked folder.
+    fn change_menu(self: &Rc<Self>, row: &adw::ActionRow, entry: &DriveEntry) -> Option<gio::Menu> {
+        let parent = self.folder.borrow().as_ref().map(DriveEntry::folder)?;
+        if !entry.can_modify_in(&parent) {
+            return None;
+        }
+        let actions = gio::SimpleActionGroup::new();
+        let rename = gio::SimpleAction::new("rename", None);
+        let delete = gio::SimpleAction::new("delete", None);
+        for (action, deletes) in [(&rename, false), (&delete, true)] {
+            let (view, row, entry) = (Rc::downgrade(self), row.downgrade(), entry.clone());
+            action.connect_activate(move |_, _| {
+                if let (Some(view), Some(row)) = (view.upgrade(), row.upgrade()) {
+                    if deletes {
+                        view.ask_delete(&row, &entry);
+                    } else {
+                        view.ask_new_name(&row, &entry);
+                    }
+                }
+            });
+            actions.add_action(action);
+        }
+        row.insert_action_group("change", Some(&actions));
+        let menu = gio::Menu::new();
+        if !entry.is_folder() {
+            let versions = gio::SimpleAction::new("versions", None);
+            let (view, row, entry) = (Rc::downgrade(self), row.downgrade(), entry.clone());
+            versions.connect_activate(move |_, _| {
+                if let (Some(view), Some(row)) = (view.upgrade(), row.upgrade()) {
+                    view.show_versions(&row, &entry);
+                }
+            });
+            actions.add_action(&versions);
+            menu.append(Some(&gettext("Version History…")), Some("change.versions"));
+        }
+        menu.append(Some(&gettext("Rename…")), Some("change.rename"));
+        menu.append(Some(&gettext("Delete…")), Some("change.delete"));
+        Some(menu)
+    }
+
+    /// The file's versions; each older one can be restored.
+    fn show_versions(self: &Rc<Self>, row: &adw::ActionRow, entry: &DriveEntry) {
+        let page = adw::PreferencesPage::new();
+        let bar = adw::HeaderBar::new();
+        let view = adw::ToolbarView::builder().content(&page).build();
+        view.add_top_bar(&bar);
+        let dialog = adw::Dialog::builder()
+            .title(tr!("Version History: {name}", name = entry.name))
+            .content_width(460)
+            .content_height(420)
+            .child(&view)
             .build();
-        let dialog = adw::AlertDialog::new(Some(gettext("New Folder").as_str()), None);
-        let reason = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(["caption", "dimmed"])
-            .visible(false)
-            .build();
-        let extra = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        extra.append(&name);
-        extra.append(&reason);
-        dialog.set_extra_child(Some(&extra));
+        self.list_versions(&dialog, &view, entry);
+        dialog.present(Some(row));
+    }
+
+    fn list_versions(
+        self: &Rc<Self>,
+        dialog: &adw::Dialog,
+        view: &adw::ToolbarView,
+        entry: &DriveEntry,
+    ) {
+        let Some(library) = self.library.upgrade() else {
+            return;
+        };
+        view.set_content(Some(&adw::Spinner::new()));
+        let (weak, entry) = (Rc::downgrade(self), entry.clone());
+        let (dialog, shown) = (dialog.downgrade(), view.downgrade());
+        glib::spawn_future_local(async move {
+            let versions = library.context.backend.library_versions(&entry).await;
+            let (Some(this), Some(dialog), Some(view)) =
+                (weak.upgrade(), dialog.upgrade(), shown.upgrade())
+            else {
+                return;
+            };
+            let versions = match versions {
+                Ok(versions) if !versions.is_empty() => versions,
+                Ok(_) => {
+                    let empty = adw::StatusPage::builder()
+                        .title(gettext("No previous versions found."))
+                        .build();
+                    view.set_content(Some(&empty));
+                    return;
+                }
+                Err(reason) => {
+                    log::warn!("versions not listed: {reason}");
+                    let failed = adw::StatusPage::builder()
+                        .title(gettext("Could Not Load Versions"))
+                        .description(glib::markup_escape_text(&reason))
+                        .build();
+                    view.set_content(Some(&failed));
+                    return;
+                }
+            };
+            let group = adw::PreferencesGroup::new();
+            for (index, version) in versions.iter().enumerate() {
+                let row = adw::ActionRow::builder()
+                    .title(tr!("Version {id}", id = version.id))
+                    .subtitle(files::version_subtitle(version, Clock::current()))
+                    .use_markup(false)
+                    .build();
+                if index == 0 {
+                    let current = gtk::Label::builder()
+                        .label(gettext("Current"))
+                        .css_classes(["dimmed"])
+                        .build();
+                    row.add_suffix(&current);
+                } else {
+                    let restore = gtk::Button::builder()
+                        .label(gettext("Restore"))
+                        .valign(gtk::Align::Center)
+                        .build();
+                    let (weak, dialog, view) =
+                        (Rc::downgrade(&this), dialog.downgrade(), view.downgrade());
+                    let (entry, id) = (entry.clone(), version.id.clone());
+                    restore.connect_clicked(move |_| {
+                        if let (Some(this), Some(dialog), Some(view)) =
+                            (weak.upgrade(), dialog.upgrade(), view.upgrade())
+                        {
+                            this.ask_restore(&dialog, &view, &entry, &id);
+                        }
+                    });
+                    row.add_suffix(&restore);
+                }
+                group.add(&row);
+            }
+            let page = adw::PreferencesPage::new();
+            page.add(&group);
+            view.set_content(Some(&page));
+        });
+    }
+
+    fn ask_restore(
+        self: &Rc<Self>,
+        dialog: &adw::Dialog,
+        view: &adw::ToolbarView,
+        entry: &DriveEntry,
+        version_id: &str,
+    ) {
+        let alert = adw::AlertDialog::new(
+            Some(&tr!(
+                "Restore version {id} of “{name}”?",
+                id = version_id,
+                name = entry.name
+            )),
+            Some(&gettext(
+                "This creates a new current version with the contents of the selected version.",
+            )),
+        );
+        alert.add_responses(&[
+            ("cancel", &gettext("Cancel")),
+            ("restore", &gettext("Restore")),
+        ]);
+        alert.set_response_appearance("restore", adw::ResponseAppearance::Suggested);
+        alert.set_default_response(Some("restore"));
+        alert.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        let (over, view) = (dialog.downgrade(), view.downgrade());
+        let (entry, id) = (entry.clone(), version_id.to_owned());
+        alert.connect_response(Some("restore"), move |_, _| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            let (Some(library), Some(parent)) = (
+                this.library.upgrade(),
+                this.folder.borrow().as_ref().map(DriveEntry::folder),
+            ) else {
+                return;
+            };
+            let (over, view) = (over.clone(), view.clone());
+            let (entry, id) = (entry.clone(), id.clone());
+            glib::spawn_future_local(async move {
+                let backend = &library.context.backend;
+                match backend.restore_library_version(&parent, &entry, &id).await {
+                    Ok(()) => library.toast(&tr!("Restored version {id}.", id = id)),
+                    Err(reason) => library.toast(&reason),
+                }
+                this.load(true);
+                // The file has a new version: its old state cannot be changed from here again.
+                if let (Some(over), Some(_)) = (over.upgrade(), view.upgrade()) {
+                    over.close();
+                }
+            });
+        });
+        alert.present(Some(dialog));
+    }
+
+    fn ask_new_name(self: &Rc<Self>, row: &adw::ActionRow, entry: &DriveEntry) {
+        let (weak, entry) = (Rc::downgrade(self), entry.clone());
+        let old = entry.name.clone();
+        ask_name(
+            row,
+            &gettext("Rename"),
+            &gettext("Name"),
+            &old,
+            &gettext("Rename"),
+            move |name| {
+                if let Some(view) = weak.upgrade().filter(|_| name != entry.name) {
+                    view.change(&entry, Some(name.to_owned()));
+                }
+            },
+        );
+    }
+
+    fn ask_delete(self: &Rc<Self>, row: &adw::ActionRow, entry: &DriveEntry) {
+        let dialog = adw::AlertDialog::new(
+            Some(&tr!("Delete “{name}”?", name = entry.name)),
+            Some(&gettext(
+                "The item and any folder contents will go to the recycle bin.",
+            )),
+        );
         dialog.add_responses(&[
             ("cancel", &gettext("Cancel")),
-            ("create", &gettext("Create")),
+            ("delete", &gettext("Delete")),
         ]);
-        dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
-        dialog.set_response_enabled("create", false);
-        dialog.set_default_response(Some("create"));
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
-        {
-            let dialog = dialog.downgrade();
-            name.connect_changed(move |name| {
-                let problem = files::folder_name_problem(&name.text());
-                if let Some(dialog) = dialog.upgrade() {
-                    dialog.set_response_enabled("create", problem.is_none());
-                }
-                // Nothing typed yet is not an error to point out.
-                let shown = problem.filter(|_| !name.text().is_empty());
-                reason.set_label(shown.as_deref().unwrap_or_default());
-                reason.set_visible(shown.is_some());
-                name.set_css_classes(if shown.is_some() { &["error"] } else { &[] });
-            });
-        }
-        let weak = Rc::downgrade(self);
-        dialog.connect_response(Some("create"), move |_, _| {
+        let (weak, entry) = (Rc::downgrade(self), entry.clone());
+        dialog.connect_response(Some("delete"), move |_, _| {
             if let Some(view) = weak.upgrade() {
-                view.create_folder(&name.text());
+                view.change(&entry, None);
             }
         });
-        dialog.present(Some(button));
+        dialog.present(Some(row));
+    }
+
+    /// Renames the entry, or deletes it without a `name`, and lists the folder again: also after
+    /// a failure, as someone else may have changed it.
+    fn change(self: &Rc<Self>, entry: &DriveEntry, name: Option<String>) {
+        let (Some(library), Some(parent)) = (
+            self.library.upgrade(),
+            self.folder.borrow().as_ref().map(DriveEntry::folder),
+        ) else {
+            return;
+        };
+        let (weak, entry) = (Rc::downgrade(self), entry.clone());
+        glib::spawn_future_local(async move {
+            let outcome = library
+                .context
+                .backend
+                .change_library_item(&parent, &entry, name.as_deref())
+                .await;
+            if let Err(reason) = outcome {
+                library.toast(&reason);
+            }
+            if let Some(view) = weak.upgrade() {
+                view.load(true);
+            }
+        });
+    }
+
+    /// New Folder…: asks for the name, creates the folder and lists it.
+    fn ask_folder_name(self: &Rc<Self>, button: &gtk::Button) {
+        let weak = Rc::downgrade(self);
+        ask_name(
+            button,
+            &gettext("New Folder"),
+            &gettext("Folder Name"),
+            "",
+            &gettext("Create"),
+            move |name| {
+                if let Some(view) = weak.upgrade() {
+                    view.create_folder(name);
+                }
+            },
+        );
     }
 
     fn create_folder(self: &Rc<Self>, name: &str) {
@@ -597,6 +826,55 @@ impl FolderView {
             view.upload.set_visible(false);
         });
     }
+}
+
+/// Asks for a file's or folder's name; `done` gets one that SharePoint takes.
+fn ask_name(
+    parent: &impl IsA<gtk::Widget>,
+    heading: &str,
+    placeholder: &str,
+    old: &str,
+    label: &str,
+    done: impl Fn(&str) + 'static,
+) {
+    let name = gtk::Entry::builder()
+        .placeholder_text(placeholder)
+        .text(old)
+        .activates_default(true)
+        .build();
+    let dialog = adw::AlertDialog::new(Some(heading), None);
+    let reason = gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["caption", "dimmed"])
+        .visible(false)
+        .build();
+    let extra = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    extra.append(&name);
+    extra.append(&reason);
+    dialog.set_extra_child(Some(&extra));
+    dialog.add_responses(&[("cancel", &gettext("Cancel")), ("done", label)]);
+    dialog.set_response_appearance("done", adw::ResponseAppearance::Suggested);
+    dialog.set_response_enabled("done", files::folder_name_problem(old).is_none());
+    dialog.set_default_response(Some("done"));
+    dialog.set_close_response("cancel");
+    {
+        let dialog = dialog.downgrade();
+        name.connect_changed(move |name| {
+            let problem = files::folder_name_problem(&name.text());
+            if let Some(dialog) = dialog.upgrade() {
+                dialog.set_response_enabled("done", problem.is_none());
+            }
+            // Nothing typed yet is not an error to point out.
+            let shown = problem.filter(|_| !name.text().is_empty());
+            reason.set_label(shown.as_deref().unwrap_or_default());
+            reason.set_visible(shown.is_some());
+            name.set_css_classes(if shown.is_some() { &["error"] } else { &[] });
+        });
+    }
+    dialog.set_focus(Some(&name));
+    dialog.connect_response(Some("done"), move |_, _| done(&name.text()));
+    dialog.present(Some(parent));
 }
 
 /// A folder's menu: Open in Browser and Copy Link.

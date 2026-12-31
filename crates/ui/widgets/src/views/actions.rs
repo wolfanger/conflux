@@ -31,11 +31,21 @@ actions!(
         SetHeading3,
         ToggleCodeBlock,
         ToggleQuote,
+        ToggleNumberedList,
+        ToggleBulletedList,
+        ToggleImportant,
+        AttachFile,
         EditLastMessage
     ]
 );
 
 actions!(
     teams,
-    [ReplyToHovered, OpenSwitcher, NewChat, ToggleCallMute]
+    [
+        ReplyToHovered,
+        OpenSwitcher,
+        OpenSearch,
+        NewChat,
+        ToggleCallMute
+    ]
 );

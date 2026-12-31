@@ -327,11 +327,12 @@ fn fill(
     // cancellation. Invitations from others are declined instead.
     if event.response == ResponseType::Organizer {
         let group = adw::PreferencesGroup::new();
-        // Graph's attendee list may leave out the organizer: anyone else gets a cancellation.
-        let invited = event
-            .attendees
-            .iter()
-            .any(|attendee| attendee.response != ResponseType::Organizer);
+        // Outlook often lists the organizer as an attendee: only someone else gets a cancellation.
+        let invited = !event.cancelled
+            && event
+                .attendees
+                .iter()
+                .any(|attendee| !event.is_organizer(attendee));
         let label = delete_label(invited);
         let delete = gtk::Button::builder()
             .label(label)
@@ -397,13 +398,40 @@ fn confirm_delete(
         )
     };
     let alert = adw::AlertDialog::new(Some(&heading), Some(&body));
+    let note = adw::EntryRow::builder()
+        .title(gettext("Add a note (optional)"))
+        .build();
+    if invited {
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        list.append(&note);
+        alert.set_extra_child(Some(&list));
+    }
     alert.add_response("keep", &gettext("Keep"));
-    alert.add_response("delete", &delete_label(invited));
+    if event.series_master_id.is_some() {
+        let (one, all) = if invited {
+            (gettext("Cancel Occurrence"), gettext("Cancel Series"))
+        } else {
+            (gettext("Delete Occurrence"), gettext("Delete Series"))
+        };
+        alert.add_response("series", &all);
+        alert.set_response_appearance("series", adw::ResponseAppearance::Destructive);
+        alert.add_response("delete", &one);
+    } else {
+        alert.add_response("delete", &delete_label(invited));
+    }
     alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
     alert.set_default_response(Some("keep"));
     alert.set_close_response("keep");
     let (ui_weak, event, details) = (Rc::downgrade(ui), event.clone(), details.downgrade());
-    alert.connect_response(Some("delete"), move |_, _| {
+    alert.connect_response(None, move |_, response| {
+        let series = response == "series";
+        if !series && response != "delete" {
+            return;
+        }
+        let note = invited.then(|| note.text().trim().to_owned());
         if let Some(details) = details.upgrade() {
             details.close();
         }
@@ -412,7 +440,7 @@ fn confirm_delete(
         };
         let event = event.clone();
         glib::spawn_future_local(async move {
-            match ui.context.backend.delete_event(&event).await {
+            match ui.context.backend.delete_event(&event, note, series).await {
                 Ok(()) => ui.changed(),
                 Err(error) => {
                     log::warn!("meeting not deleted: {error}");

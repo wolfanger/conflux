@@ -11,6 +11,8 @@ mod recording;
 mod ring;
 mod share_stage;
 mod share_view;
+mod timer;
+mod transcript;
 mod transfer;
 pub mod window;
 
@@ -94,6 +96,7 @@ struct Ring {
 }
 
 type Leftover = Box<dyn Fn(&str, &Body, Vec<std::path::PathBuf>)>;
+type VoiceLeftover = Box<dyn Fn(&Rc<super::voice::Recorder>)>;
 
 /// Live meeting lookups, one at a time. A channel change while one runs may come after the
 /// answer was read, so it queues one more, as Rusty Teams' `refresh_live_meeting` (a burst of
@@ -159,6 +162,8 @@ pub struct CallUi {
     toast: RefCell<Option<ShowToast>>,
     /// Gives text left in a call's chat panel to the main window's chat when the call ends.
     leftover: RefCell<Option<Leftover>>,
+    /// The same for its voice messages.
+    voice_leftover: RefCell<Option<VoiceLeftover>>,
     /// Your home organization: a meeting of another one may not be recorded by you. Calls run
     /// on the home tenant, also while a guest org is open (Rusty Teams' `apply_recording_rights`).
     home_tenant: RefCell<Option<String>>,
@@ -200,6 +205,7 @@ impl CallUi {
             ring_ticker: RefCell::default(),
             toast: RefCell::default(),
             leftover: RefCell::default(),
+            voice_leftover: RefCell::default(),
             home_tenant: RefCell::default(),
             meet_now_pending: Cell::new(false),
             staged: Cell::new(0),
@@ -374,6 +380,17 @@ impl CallUi {
     pub fn keep_unsent(&self, conversation_id: &str, body: &Body, files: Vec<std::path::PathBuf>) {
         if let Some(keep) = self.leftover.borrow().as_ref() {
             keep(conversation_id, body, files);
+        }
+    }
+
+    pub fn set_voice_leftover(&self, keep: impl Fn(&Rc<super::voice::Recorder>) + 'static) {
+        *self.voice_leftover.borrow_mut() = Some(Box::new(keep));
+    }
+
+    /// Voice messages an ended call's chat panel did not send, for the main window's chat.
+    pub fn keep_voice(&self, recorder: &Rc<super::voice::Recorder>) {
+        if let Some(keep) = self.voice_leftover.borrow().as_ref() {
+            keep(recorder);
         }
     }
 
@@ -677,14 +694,44 @@ impl CallUi {
         });
     }
 
+    /// Joins the breakout room, or the main meeting again: muted, as the engine joins every
+    /// meeting and as Rusty Teams does here. Other people hear you there.
+    fn follow(self: &Rc<Self>, moving: calls::Moving) {
+        if self.in_call() {
+            return;
+        }
+        let title = moving.info.shown_title();
+        self.start(moving.info);
+        if let Some(call) = self.current.borrow().as_ref() {
+            // Said in the new window: the old one is gone.
+            call.notice(&match &moving.main {
+                Some(_) => tr!("Moving you to {room}", room = title),
+                None => gettext("Moving you back to the main meeting"),
+            });
+            call.set_main_meeting(moving.main);
+        }
+    }
+
+    /// Demo only: the organizer opens a breakout room.
+    pub fn demo_breakout(&self) {
+        if let Some(call) = self.current.borrow().as_ref() {
+            call.begin_move(calling::BreakoutMove {
+                room_name: "Room 1".to_owned(),
+                target: calls::demo::room_target(),
+                returning: false,
+            });
+        }
+    }
+
     /// A call window says its call ended.
-    pub(super) fn call_ended(&self, window: &Rc<CallWindow>, reason: &EndReason) {
+    pub(super) fn call_ended(self: &Rc<Self>, window: &Rc<CallWindow>, reason: &EndReason) {
         if let EndReason::Failed(text) = reason {
             self.notice(text);
         }
         self.calls_changed();
         let output = window.model().output.clone();
-        if !matches!(reason, EndReason::Cancelled) {
+        let moving = window.model().moving.clone();
+        if moving.is_none() && !matches!(reason, EndReason::Cancelled) {
             *self.tone.borrow_mut() = Player::play(Tone::CallEnded, &output);
         }
         let is = |slot: &RefCell<Option<Rc<CallWindow>>>| {
@@ -721,6 +768,11 @@ impl CallUi {
                 held.notice(&consult_ended());
                 self.current.replace(Some(held));
             }
+        }
+        if let Some(moving) = moving {
+            // Once this window has finished closing.
+            let this = self.clone();
+            glib::idle_add_local_once(move || this.follow(moving));
         }
         // Keep the window object while its end page is up; it goes with the next call.
     }
@@ -1045,7 +1097,7 @@ impl CallUi {
         let Some(ring) = self.signal(ring_id, RingSignal::Accept) else {
             return;
         };
-        // One call at a time: answering ends the running one and the held one, as in Rusty Teams.
+        // One call at a time: answering ends the running one and the held one.
         self.hang_up_all();
         let info = CallInfo {
             video: mode == AcceptMode::Video,

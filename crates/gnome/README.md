@@ -121,6 +121,8 @@ quit Conflux to change between them.
   its own list, by name and who changed it last. Subfolders and what is inside files are not
   searched: that is SharePoint's search (Graph's drive search), which the backend crates do not
   offer yet. On the first page, the search also narrows "In Messages"
+- In a channel's library, the menu of a file or folder you may change: Rename…, Delete… (to the
+  recycle bin) and, for a file, Version History… with Restore for the older versions
 - Channel posts as cards with their replies, Reply and new posts. As in Rusty Teams, the Posts
   feed is ordered by each post's newest activity (a reply moves its post), each time naming its
   day ("Yesterday 09:20", "Mon 14:05"); Preferences › General › Channel Posts picks Newest
@@ -131,6 +133,16 @@ quit Conflux to change between them.
   Ctrl+U work anyway. With the bar shown Enter starts a new line and Ctrl+Enter sends; lists go
   on with Enter and end on an empty item. Edit keeps the formatting (offered when the box can
   hold all of the message: not for colours, sizes, tables or a quoted message)
+- Voice messages in chats: the microphone button records, with Discard and Send; a voice message
+  plays in the conversation. A recording ends when it goes out of sight (another chat or page, the
+  window hidden) and waits in its chat to be sent or discarded
+- Schedule Send in chats (work accounts): the clock beside Send appears once there is text and asks
+  for the day and time. Teams keeps the message and sends it, also when Conflux is closed. "1
+  scheduled message" above the box lists what waits, with Send Now and Delete. Replies, attached
+  files and channel posts cannot be scheduled here
+- Remind Me in a message's menu (work accounts): Now, Later Today, Tomorrow, Next Week or a time of
+  your own. A notification opens the message when it is due. Reminders in the main menu lists
+  them, with Complete and Remove. They are kept in the Teams account
 - @mentions: typing "@" lists the chat's members (and Everyone in a group chat); in a channel
   also the channel, its team and the team's tags; then people from the directory, each with a
   line saying what it is (job title or email, Channel, Team, Tag); arrows, Enter or Tab pick,
@@ -266,7 +278,8 @@ quit Conflux to change between them.
   (Alt+Shift+C). Teams' captions service joins the meeting; the two newest lines show over the
   bottom of the stage on a dark band, the speaker in bold, growing word by word while Teams
   recognizes them and fading four seconds after the last word. Spoken Language in the same menu
-  tells Teams which language is spoken (twelve languages, as Rusty Teams offers)
+  tells Teams which language is spoken (the 57 Teams offers, by their own names); a recording
+  starts in the one picked, else in the system's
 - The live transcript: Show Transcript in the More menu opens it beside the call, in the Chat
   panel's place (and turns the captions on, which it is made of): everything said since, who said
   it and when, with a search and Jump to Latest. It lasts as long as the call
@@ -284,7 +297,7 @@ quit Conflux to change between them.
   its recording (length, Audio only, when it expires, as a warning within a week; Play in the
   browser, Download with a save dialog and progress, and Delete for its organizer, which asks
   first), its transcript with a search that marks the hits and Download .vtt and .docx, who
-  attended (Name, Joined, Left, Duration, or that the organization turned the reports off), and
+  attended (how many, how long on average; Name, Role, Joined, Left, Duration and each visit, or that the organization turned the reports off), and
   the files shared in the chat. A meeting that was only transcribed shows its transcript without
   a recording. Listing a chat's recordings reads its whole history, so it runs once per chat and
   session until a new recording arrives. A recording's "Recording is ready" line in the chat has
@@ -304,6 +317,16 @@ quit Conflux to change between them.
   engine says the computer holds the video back, Rusty Teams' second banner says "Your computer
   is overloaded. Turning off video effects may help." with Turn Off Effects (background, framing,
   brightness and soft focus off; the mirror stays) and Close
+- The meeting timer, as Teams' shared countdown: Timer… in the call's More menu asks for the minutes
+  (1 to 100); the time left then shows in everyone's header, amber near the end and red over time.
+  A sound plays when it reaches zero. Its menu there has Pause or Resume, Reset and Cancel Timer. Organizers, co-organizers and
+  presenters change it, attendees only see it
+- Notices when someone in the meeting muted you and when you speak while muted, the latter with
+  Unmute
+- Breakout rooms, for participants: when the organizer opens your room you move there, and back
+  when it closes; Return to Main Meeting in the More menu goes back earlier. You join muted, as in
+  every meeting. Creating and managing rooms is not here (main menu › Simulate Breakout Room in
+  `--demo`)
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
@@ -311,7 +334,8 @@ quit Conflux to change between them.
   status as its tooltip and under the name in the chat header ("Available", "In a call"); the
   last one known shows at start. Each state has its own shape as well as its colour: a disc for
   available, a square for busy, a bar for do not disturb, clock hands for away, an arrow for out
-  of office, a ring for offline. Screen readers hear it with a chat's unread and muted signs
+  of office, a ring for offline. Someone out of office who is active shows both in words
+  ("Available, Out of office"). Screen readers hear it with a chat's unread and muted signs
 - Your Teams status: your picture with the presence dot in the sidebar header; Available, Busy,
   Do not disturb, Be right back, Appear away and Appear offline, a duration, Reset status and a
   status message. They are saved to the Teams account, so every Teams client shows them
@@ -348,12 +372,13 @@ quit Conflux to change between them.
   and out of office looks; meetings in the color of their first Outlook category that has one
   (the mailbox's master categories, read once), in the grid and as a bar in the agenda, as in
   Rusty Teams and Teams; a meeting's details with Join, Copy join info, Chat with
-  participants, Accept / Tentative / Decline, attendees and the description; delete or cancel
-  your own; Forward a meeting someone else organizes (Forward Occurrence and Forward Series for
+  participants, Accept / Tentative / Decline, attendees and the description; delete your own, or
+  cancel it with a note to everyone invited, one occurrence or the whole series;
+  Forward a meeting someone else organizes (Forward Occurrence and Forward Series for
   one of a series), as in Rusty Teams: "Forward meeting" or "Forward series" finds people as New
   chat does, with "Add a note (optional)", and Outlook sends them the invitation (in the demo
   nothing is sent; the Weekly sync is one of a series); New meeting (title, people from your chats or an email address, date, start, end,
-  repeat, show as, details; always with a Teams link), also by clicking free time in the grid;
+  repeat with its last day (Teams' proposal until you pick one), show as, details; always with a Teams link), also by clicking free time in the grid;
   Meet now. Meetings remind 5 minutes ahead and at the start with a notification that joins.
   The calendar is cached for the next start
 - Settings laid out like Teams': General (with the notifications), Devices (speaker, microphone, test
@@ -380,10 +405,10 @@ quit Conflux to change between them.
   (the account menu is your picture and name), no files to attach or download (they open in
   the browser) and no @mentions; Preferences has no Devices page
 
-Not yet: Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
+Not yet: managing breakout rooms, merging two calls, Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
 Teams' calendar picker), Flatpak; from Rusty Teams' calls,
 caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work. Answering a call while in another one ends the first one
-(and a held one), as Rusty Teams does; Teams would put it on hold.
+(and a held one); Teams and Rusty Teams 0.13.0 put it on hold.
 
 In `--demo`, calls are scripted (nothing is sent and no audio device, camera or screen is
 opened) and the main menu has "Simulate Incoming Call". In demo chats your message is seen by

@@ -139,6 +139,13 @@ impl RoomField {
         (!text.is_empty()).then_some(text)
     }
 
+    /// Fills in a place that is not a picked room.
+    pub fn set_location(&mut self, place: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query
+            .update(cx, |query, cx| query.set_value(place, window, cx));
+        self.open = false;
+    }
+
     pub fn set_people(&mut self, people: usize, cx: &mut Context<Self>) {
         if self.people != people {
             self.people = people;
@@ -149,6 +156,11 @@ impl RoomField {
     pub fn set_repeats(&mut self, repeats: bool, cx: &mut Context<Self>) {
         self.repeats = repeats;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn checked_window(&self) -> Option<MeetingWindow> {
+        self.window
     }
 
     /// The time the rooms are checked for; `None` while the form has no valid one.
@@ -299,12 +311,13 @@ impl RoomField {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             InputEvent::Change => {
-                self.open = true;
+                // A place filled in by the form opens no list.
+                self.open = self.query.focus_handle(cx).is_focused(window);
                 self.ignore_text = false;
                 self.highlighted = None;
                 self.scroll_to_top();
@@ -480,7 +493,7 @@ impl RoomField {
                 div()
                     .max_w(px(CHIP_NAME_MAX_WIDTH))
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(room.name.clone()),
             )
@@ -538,7 +551,7 @@ impl RoomField {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(name),
                     )
@@ -601,7 +614,7 @@ impl RoomField {
                     div()
                         .px(px(6.))
                         .pb(px(4.))
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_muted())
                         .child(label)
@@ -609,7 +622,7 @@ impl RoomField {
                 .children(note.map(|note| {
                     div()
                         .p(px(6.))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(note)
                 }))
@@ -641,7 +654,7 @@ impl RoomField {
                             .cursor_pointer()
                             .when(browse_highlighted, |row| row.bg(theme::popup_hover()))
                             .hover(|row| row.bg(theme::popup_hover()))
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(icon(IconName::Building2, 15., theme::text_muted()))
                             .child(tr("calls.meeting.rooms_browse"))

@@ -176,6 +176,10 @@ fn notice_template(key: &str) -> Option<String> {
         DEVICE_DISCONNECTED_USING_NOTICE => gettext("%{detail} disconnected. Using %{detail2}."),
         STOP_REASON_MACOS => gettext("macOS stopped the capture"),
         STOP_REASON_SYSTEM => gettext("the system stopped the capture"),
+        STOP_REASON_NO_PICTURE => gettext("the system delivered no picture"),
+        MUTED_BY_SOMEONE_NOTICE => gettext("You've been muted. Someone in the meeting muted you."),
+        SPEAKING_WHILE_MUTED_NOTICE => gettext("Your microphone is muted."),
+        MEETING_TIMER_FAILED_NOTICE => gettext("Could not update the meeting timer"),
         _ => return None,
     })
 }
@@ -187,7 +191,7 @@ pub const SEGMENTS: u8 = 17;
 const FLOOR_DB: f32 = -60.;
 
 /// Which parts of the window an update touched.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Changed {
     Nothing,
     Status,
@@ -204,11 +208,17 @@ pub enum Changed {
     Transfer {
         succeeded: bool,
     },
+    /// This is a breakout room, with the way back known.
+    Room,
+    /// The organizer opened your breakout room, or closed it.
+    Breakout(calling::BreakoutMove),
     /// The link a consulted transfer replaces.
     Replacement(Replacement),
     Notice(String),
     /// Your hand went up or down.
     Hand,
+    /// The meeting's countdown timer was started, changed or taken away.
+    Timer,
     /// The meeting's chat became known.
     Chat,
     /// Someone reacted: shown floating over the stage for a moment.
@@ -254,6 +264,12 @@ pub struct Tile {
 #[derive(Debug, Clone)]
 pub struct CallModel {
     pub info: CallInfo,
+    /// In a breakout room: its main meeting.
+    pub main_meeting: Option<CallInfo>,
+    /// Leaving for a breakout room, or back to the main meeting.
+    pub moving: Option<crate::calls::Moving>,
+    /// You left yourself: nothing is joined after this call.
+    pub leaving: bool,
     pub state: CallState,
     pub progress: Option<Progress>,
     pub muted: bool,
@@ -314,6 +330,8 @@ pub struct CallModel {
     pub health: HealthState,
     /// A whiteboard someone shares with the meeting.
     pub whiteboard: Option<calling::ContentShare>,
+    /// The meeting's countdown while it runs or is paused.
+    pub timer: Option<calling::MeetingTimerState>,
 }
 
 impl CallModel {
@@ -346,6 +364,9 @@ impl CallModel {
             roster: Vec::new(),
             own_role: (None, false),
             join_organizer: false,
+            main_meeting: None,
+            moving: None,
+            leaving: false,
             own_hand: false,
             meeting_chat: None,
             own_reactions: Vec::new(),
@@ -365,6 +386,7 @@ impl CallModel {
             recording_policy: RecordingPolicy::default(),
             health: HealthState::default(),
             whiteboard: None,
+            timer: None,
         }
     }
 
@@ -472,7 +494,18 @@ impl CallModel {
             }
             CallUpdate::TransferResult { succeeded } => Changed::Transfer { succeeded },
             CallUpdate::ReplacementLink(replacement) => Changed::Replacement(replacement),
+            CallUpdate::BreakoutMove(moved) => Changed::Breakout(moved),
+            // Nothing to tell someone who may not unmute.
+            CallUpdate::Notice(text)
+                if text == calling::notices::SPEAKING_WHILE_MUTED_NOTICE && !self.can_unmute() =>
+            {
+                Changed::Nothing
+            }
             CallUpdate::Notice(text) => Changed::Notice(text),
+            CallUpdate::SpokenLanguage(tag) => {
+                self.captions.meeting_language(&tag);
+                Changed::Nothing
+            }
             CallUpdate::OwnHand(hand) => {
                 self.own_hand = hand.is_some();
                 Changed::Hand
@@ -557,8 +590,40 @@ impl CallModel {
                 Changed::Share
             }
             CallUpdate::WhiteboardUrl(url) => Changed::WhiteboardUrl(url),
+            // A room joined directly, not by a move from its main meeting.
+            CallUpdate::BreakoutRoom { main } => {
+                if self.main_meeting.is_none() {
+                    self.main_meeting = Some(CallInfo::of_meeting(main));
+                }
+                Changed::Room
+            }
+            CallUpdate::MeetingTimer(timer) => {
+                self.timer = timer.is_active().then_some(timer);
+                Changed::Timer
+            }
             _ => Changed::Nothing,
         }
+    }
+
+    /// The room closed under you: back to the main meeting, as Rusty Teams' `room_closed_move`.
+    pub fn follow_closed_room(&mut self, reason: &EndReason) {
+        if self.leaving
+            || self.moving.is_some()
+            || *reason != EndReason::Remote(calling::EndKind::RoomClosed)
+        {
+            return;
+        }
+        self.moving = self.main_meeting.as_ref().and_then(|main| {
+            Some(crate::calls::Moving {
+                info: CallInfo {
+                    video: false,
+                    people: Vec::new(),
+                    meeting: Some(main.meeting.clone()?),
+                    ..main.clone()
+                },
+                main: None,
+            })
+        });
     }
 
     pub fn connected_since(&self) -> Option<Instant> {
@@ -891,6 +956,7 @@ impl CallModel {
             .map(|tile| VideoWant {
                 mri: tile.mri,
                 detail,
+                width: 0,
             })
             .collect()
     }
@@ -904,6 +970,14 @@ impl CallModel {
     /// (`toggle_call_captions`): the engine needs the meeting's chat for its captions bot.
     pub fn can_caption(&self) -> bool {
         self.info.kind == CallKind::Meeting && self.can_react()
+    }
+
+    /// Organizers, co-organizers and presenters set the meeting's timer, as in Teams.
+    pub fn can_edit_timer(&self) -> bool {
+        let (role, organizer) = self.own_role;
+        self.info.kind == CallKind::Meeting
+            && self.can_react()
+            && (organizer || matches!(role, Some(MeetingRole::Organizer | MeetingRole::Presenter)))
     }
 
     /// The header's sign that the meeting is recorded or transcribed (Rusty Teams'
@@ -1124,6 +1198,7 @@ mod tests {
             vec![VideoWant {
                 mri: "8:orgid:ana".to_owned(),
                 detail: TileDetail::Stage,
+                width: 0,
             }]
         );
         assert_eq!(
@@ -1228,6 +1303,42 @@ mod tests {
         assert!(!model.can_transfer());
         model.apply(CallUpdate::Hold(HoldState::Remote));
         assert!(!model.can_hold());
+    }
+
+    #[test]
+    fn a_closed_room_leads_back_unless_you_left() {
+        let closed = EndReason::Remote(calling::EndKind::RoomClosed);
+        let main = crate::calls::demo::meeting_target(None);
+        let planning = CallInfo::of_meeting(crate::calls::demo::room_target());
+        let joined = |info| {
+            let system = DeviceChoice::SystemDefault;
+            CallModel::new(
+                info,
+                system.clone(),
+                system.clone(),
+                MicSettings::default(),
+                system,
+            )
+        };
+        let room = || {
+            let mut model = joined(planning.clone());
+            let changed = model.apply(CallUpdate::BreakoutRoom { main: main.clone() });
+            assert_eq!(changed, Changed::Room);
+            model
+        };
+        let mut back = room();
+        back.follow_closed_room(&closed);
+        assert_eq!(back.moving.unwrap().info.meeting, Some(main.clone()));
+        let mut left = room();
+        left.leaving = true;
+        left.follow_closed_room(&closed);
+        assert!(left.moving.is_none());
+        let mut dropped = room();
+        dropped.follow_closed_room(&EndReason::Dropped);
+        assert!(dropped.moving.is_none());
+        let mut meeting = joined(planning.clone());
+        meeting.follow_closed_room(&closed);
+        assert!(meeting.moving.is_none(), "not a room");
     }
 
     #[test]
@@ -1561,10 +1672,11 @@ mod tests {
         let caption = |text: &str| {
             CallUpdate::Caption(calling::CaptionEntry {
                 id: "u1".to_owned(),
+                id_source: calling::captions::CaptionIdSource::Utterance,
                 user_id: "8:orgid:ana".to_owned(),
                 display_name: "Ana".to_owned(),
                 text: text.to_owned(),
-                is_final: false,
+                is_final: Some(false),
             })
         };
         let mut model = direct();
@@ -1652,6 +1764,35 @@ mod tests {
         assert!(model.unheard().unwrap().contains("while sharing sound"));
         model.apply(CallUpdate::Microphone(calling::MicStatus::Ready));
         assert_eq!(model.unheard(), None);
+    }
+
+    #[test]
+    fn presenters_set_the_timer_and_everyone_sees_it_until_it_is_cancelled() {
+        let mut model = direct();
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(!model.can_edit_timer(), "not in a 1:1 call");
+        model.info.kind = CallKind::Meeting;
+        model.own_role = (Some(MeetingRole::Attendee), false);
+        assert!(!model.can_edit_timer());
+        model.own_role = (Some(MeetingRole::Presenter), false);
+        assert!(model.can_edit_timer());
+        let step = |timer: Option<&calling::MeetingTimerState>, action, sequence| {
+            calling::meeting_timer::apply_action(timer, action, sequence, 0).expect("a change")
+        };
+        let start = calling::MeetingTimerAction::Start {
+            duration_ms: 60_000,
+        };
+        let started = step(None, start, 1);
+        assert_eq!(
+            model.apply(CallUpdate::MeetingTimer(started.clone())),
+            Changed::Timer
+        );
+        assert!(model.timer.is_some());
+        let over = step(Some(&started), calling::MeetingTimerAction::Cancel, 2);
+        model.apply(CallUpdate::MeetingTimer(over));
+        assert!(model.timer.is_none());
     }
 
     /// Every key `calling::notices` declares, read from its source so a new one is not missed.

@@ -557,6 +557,26 @@ fn collect_hidden_until(updates: Option<&Value>, conversations: &[Value]) -> Has
     hidden
 }
 
+/// A chat's people and its bots, named from `name_hints` where the listing leaves the name out.
+fn graph_people(
+    members: Vec<NativeMember>,
+    name_hints: &HashMap<String, String>,
+) -> (Vec<Value>, Vec<Value>) {
+    let (bots, people): (Vec<_>, Vec<_>) = members.into_iter().partition(NativeMember::is_bot);
+    let named = |members: Vec<NativeMember>| {
+        members
+            .into_iter()
+            .map(|mut member| {
+                if member.name.is_none() {
+                    member.name = name_hints.get(&member.user_id).cloned();
+                }
+                graph_member(&member, None)
+            })
+            .collect()
+    };
+    (named(people), named(bots))
+}
+
 /// Turns the CSA `chats` array into store rows.
 fn map_csa_chats(
     store: &Store,
@@ -571,16 +591,8 @@ fn map_csa_chats(
         .into_iter()
         .flatten()
         .filter_map(|chat| {
-            let members = aggregator_members(chat)
-                .into_iter()
-                .map(|mut member| {
-                    if member.name.is_none() {
-                        member.name = name_hints.get(&member.user_id).cloned();
-                    }
-                    graph_member(&member, None)
-                })
-                .collect();
-            let graph = graph_chat_from_aggregator(chat, members)?;
+            let (members, bots) = graph_people(aggregator_members(chat), name_hints);
+            let graph = graph_chat_from_aggregator(chat, members, bots)?;
             let mut record = chat_record(&graph, my_user_id);
             record.read_from_server = false;
             keep_local_read(stored.get(store, &record.id).as_ref(), &mut record);
@@ -887,16 +899,12 @@ fn chat_record_from_conversation(
             target.remove("topic");
         }
     }
-    let graph_members = members
-        .into_iter()
-        .map(|mut member| {
-            if member.name.is_none() {
-                member.name = name_hints.get(&member.user_id).cloned();
-            }
-            graph_member(&member, None)
-        })
-        .collect();
-    let graph = graph_chat(&normalized, graph_members)?;
+    let (members, bots) = graph_people(members, name_hints);
+    let mut graph = graph_chat(&normalized, members, bots)?;
+    if let Some(viewpoint) = &mut graph.viewpoint {
+        // Reading a chat of a personal account sends no bookmark, so a mark would never go.
+        viewpoint.bookmark = None;
+    }
     let mut record = chat_record(&graph, my_user_id);
     record.read_from_server = false;
     if thread_properties.is_none() && record.picture_url.is_none() {
@@ -914,6 +922,7 @@ fn chat_record_from_conversation(
 fn stored_native_members(chat: &store::ChatRecord) -> Vec<NativeMember> {
     chat.members
         .iter()
+        .chain(&chat.bots)
         .filter_map(|member| {
             let user_id = member.user_id.as_ref()?.clone();
             let name =

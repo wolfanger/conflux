@@ -31,7 +31,7 @@ pub fn echo_name() -> String {
 
 const ONE_ON_ONE_KIND: &str = "oneOnOne";
 const GROUP_KIND: &str = "group";
-const NOTES_PREFIX: &str = "48:notes";
+pub const NOTES_PREFIX: &str = "48:notes";
 
 /// Store meta keys, the same as the Rusty Teams app uses.
 pub const INPUT_KEY: &str = "call_input";
@@ -98,6 +98,43 @@ pub struct CallInfo {
     pub thread_root: Option<String>,
 }
 
+/// The organizer opened or closed the breakout rooms: this call ends and `info` is joined.
+#[derive(Debug, Clone)]
+pub struct Moving {
+    pub info: CallInfo,
+    /// The main meeting to return to; `None` on the way back to it.
+    pub main: Option<CallInfo>,
+}
+
+/// Where a move goes from the meeting `here`; `main` is its main meeting, in a room.
+pub fn moving(here: &CallInfo, main: Option<&CallInfo>, moved: calling::BreakoutMove) -> Moving {
+    let main = main.unwrap_or(here).clone();
+    if moved.returning {
+        return Moving {
+            info: CallInfo {
+                meeting: Some(moved.target),
+                video: false,
+                people: Vec::new(),
+                ..main
+            },
+            main: None,
+        };
+    }
+    Moving {
+        info: CallInfo {
+            kind: CallKind::Meeting,
+            title: moved.room_name,
+            conversation_id: Some(moved.target.thread_id.clone()),
+            people: Vec::new(),
+            incoming: false,
+            video: false,
+            meeting: Some(moved.target),
+            thread_root: None,
+        },
+        main: Some(main),
+    }
+}
+
 impl CallInfo {
     /// The title the windows show; a meeting without a chat title is "Meeting" in your language.
     pub fn shown_title(&self) -> String {
@@ -114,6 +151,20 @@ impl CallInfo {
             meeting::UNTITLED.to_owned()
         } else {
             self.title.clone()
+        }
+    }
+
+    /// A meeting known only by its address.
+    pub fn of_meeting(target: calling::MeetingTarget) -> CallInfo {
+        CallInfo {
+            kind: CallKind::Meeting,
+            title: String::new(),
+            conversation_id: Some(target.thread_id.clone()),
+            people: Vec::new(),
+            incoming: false,
+            video: false,
+            meeting: Some(target),
+            thread_root: None,
         }
     }
 
@@ -680,6 +731,40 @@ pub fn share_label(source: &calling::ShareSource) -> String {
 mod tests {
     use super::*;
     use store::MemberRecord;
+
+    #[test]
+    fn a_room_remembers_its_main_meeting_and_a_second_room_too() {
+        let target = |thread: &str| calling::MeetingTarget {
+            thread_id: thread.to_owned(),
+            ..demo::meeting_target(None)
+        };
+        let moved = |room: &str, thread: &str, returning| calling::BreakoutMove {
+            room_name: room.to_owned(),
+            target: target(thread),
+            returning,
+        };
+        let planning = CallInfo {
+            kind: CallKind::Meeting,
+            title: "Planning".into(),
+            meeting: Some(target("main")),
+            video: true,
+            ..CallInfo::test()
+        };
+        let first = moving(&planning, None, moved("Room 1", "one", false));
+        assert_eq!(first.info.title, "Room 1");
+        assert_eq!(first.info.meeting, Some(target("one")));
+        assert!(!first.info.video);
+        let second = moving(
+            &first.info,
+            first.main.as_ref(),
+            moved("Room 2", "two", false),
+        );
+        assert_eq!(second.main.as_ref().unwrap().title, "Planning");
+        let back = moving(&second.info, second.main.as_ref(), moved("", "main", true));
+        assert_eq!(back.info.title, "Planning");
+        assert_eq!(back.info.meeting, Some(target("main")));
+        assert!(back.main.is_none());
+    }
 
     #[test]
     fn a_meeting_without_a_title_shows_and_sends_meeting() {

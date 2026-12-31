@@ -89,10 +89,10 @@ impl Backend {
             return Ok(demo::attendance(occurrence, Utc::now()));
         }
         let engine = self.live_engine()?;
-        let chat_id = chat_id.to_owned();
+        let (chat_id, held_at) = (chat_id.to_owned(), occurrence.started_at);
         crate::runtime::run(async move {
             Recap::new(engine.remote().session())
-                .attendance(&chat_id)
+                .attendance(&chat_id, held_at)
                 .await
                 .map_err(|error| error.to_string())
         })

@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use crate::error::BrowserError;
 
@@ -38,17 +40,20 @@ pub(crate) const LINUX_CHROME_NAMES: &[&str] = &[
 const MACOS_CHROME_NAMES: [&str; 3] = ["google-chrome", "chromium", "chrome"];
 /// Chromium-based browsers in order of preference; each one gets its own profile, so the user's
 /// everyday browser stays untouched.
-pub(crate) const MACOS_CHROME_APP_PATHS: [&str; 6] = [
+pub(crate) const MACOS_CHROME_APP_PATHS: [&str; 7] = [
     "Google Chrome.app/Contents/MacOS/Google Chrome",
     "Chromium.app/Contents/MacOS/Chromium",
     "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     "Brave Browser.app/Contents/MacOS/Brave Browser",
+    "Brave Origin.app/Contents/MacOS/Brave Origin",
     "Helium.app/Contents/MacOS/Helium",
     "Vivaldi.app/Contents/MacOS/Vivaldi",
 ];
 /// Firefox-based browsers, tried only when no Chromium browser is installed.
-pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 4] = [
+pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 5] = [
     "Firefox.app/Contents/MacOS/firefox",
+    // Zen ships as "Zen Browser.app" on macOS; older builds used "Zen.app".
+    "Zen Browser.app/Contents/MacOS/zen",
     "Zen.app/Contents/MacOS/zen",
     "LibreWolf.app/Contents/MacOS/librewolf",
     "Floorp.app/Contents/MacOS/floorp",
@@ -82,10 +87,16 @@ pub(crate) fn flatpak_export_dirs(data_dir: Option<&Path>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `path` sits in a directory shaped like a Flatpak export folder.
+pub(crate) fn looks_like_flatpak_export(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.ends_with(FLATPAK_EXPORTS))
+}
+
 /// The app ID and engine of a Flatpak browser export such as
 /// `/var/lib/flatpak/exports/bin/org.mozilla.firefox`.
 pub(crate) fn flatpak_browser(path: &Path) -> Option<(&'static str, Engine)> {
-    if !path.parent()?.ends_with(FLATPAK_EXPORTS) {
+    if !looks_like_flatpak_export(path) {
         return None;
     }
     let name = path.file_name()?.to_str()?;
@@ -303,14 +314,54 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub fn of_executable(path: &Path) -> Engine {
-        if let Some((_, engine)) = flatpak_browser(path) {
-            engine
-        } else if crate::process::is_firefox_image(&path.to_string_lossy()) {
-            Engine::Firefox
-        } else {
-            Engine::Chromium
+    /// The engine of `path` when it is one of the supported browsers, else `None`.
+    pub fn classify(path: &Path) -> Option<Engine> {
+        if let Some(engine) = Self::classify_executable(path) {
+            return Some(engine);
         }
+        let image = path.to_string_lossy();
+        if crate::process::is_firefox_image(&image) {
+            return Some(Engine::Firefox);
+        }
+        if crate::process::is_chrome_image(&image) {
+            return Some(Engine::Chromium);
+        }
+        None
+    }
+
+    /// The engine of an executable the user picked by path. Exact executable names only:
+    /// process-image prefixes such as `zen` or `chrome` also match `zenity` and `chromedriver`.
+    pub fn classify_executable(path: &Path) -> Option<Engine> {
+        if let Some((_, engine)) = flatpak_browser(path) {
+            return Some(engine);
+        }
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            let lower = name.to_ascii_lowercase();
+            let base = lower.strip_suffix(".exe").unwrap_or(&lower);
+            if LINUX_FIREFOX_NAMES.contains(&base)
+                || matches!(base, "firefox-esr" | "firefox-bin" | "waterfox")
+            {
+                return Some(Engine::Firefox);
+            }
+            if LINUX_CHROME_NAMES.contains(&base)
+                || matches!(
+                    base,
+                    "google chrome"
+                        | "brave browser"
+                        | "brave origin"
+                        | "microsoft edge"
+                        | "msedge"
+                        | "vivaldi"
+                )
+            {
+                return Some(Engine::Chromium);
+            }
+        }
+        crate::sign_in_choice::bundle_engine(path)
+    }
+
+    pub fn of_executable(path: &Path) -> Engine {
+        Engine::classify(path).unwrap_or(Engine::Chromium)
     }
 }
 
@@ -357,11 +408,27 @@ pub(crate) enum BrowserSearch {
     },
 }
 
+/// The debugging port, the same one for every clone: a new number reaches all of them.
+#[derive(Debug, Clone)]
+pub struct Port(Arc<AtomicU16>);
+
+impl Port {
+    pub fn get(&self) -> u16 {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl From<u16> for Port {
+    fn from(port: u16) -> Self {
+        Port(Arc::new(AtomicU16::new(port)))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub platform: Platform,
     pub engine: Engine,
-    pub port: u16,
+    port: Port,
     pub profile: String,
     pub mode_file: PathBuf,
     profile_parent: String,
@@ -532,7 +599,7 @@ impl Config {
                 Config {
                     platform,
                     engine: Engine::Chromium,
-                    port,
+                    port: port.into(),
                     debug_port_forced: false,
                     // Built with the platform's '/' like with_profile_name, not the
                     // host's separator: the string is a Linux path whoever builds it.
@@ -558,7 +625,7 @@ impl Config {
                 Config {
                     platform,
                     engine: Engine::Chromium,
-                    port,
+                    port: port.into(),
                     debug_port_forced: false,
                     profile: format!("{}/{}", path_text(&data_dir), PROFILE_NAME),
                     mode_file: data_dir.join(format!("{PROFILE_NAME}.mode")),
@@ -586,7 +653,7 @@ impl Config {
                 Config {
                     platform,
                     engine: Engine::Chromium,
-                    port,
+                    port: port.into(),
                     debug_port_forced: false,
                     profile: format!("{local}\\{PROFILE_NAME}"),
                     mode_file: PathBuf::from(to_local(&format!("{local}\\{PROFILE_NAME}.mode"))),
@@ -599,8 +666,27 @@ impl Config {
         Ok(config)
     }
 
+    pub fn port(&self) -> u16 {
+        self.port.get()
+    }
+
+    pub(crate) fn shared_port(&self) -> Port {
+        self.port.clone()
+    }
+
+    /// Call right before the browser starts. A Firefox can be driven by any program that knows the
+    /// port and is faster than the app, and the number of an earlier start can be known.
+    pub(crate) fn renew_port(&self) {
+        let ours = matches!(self.platform, Platform::Linux | Platform::Macos)
+            && self.engine == Engine::Firefox
+            && !self.debug_port_forced;
+        if ours && let Some(port) = crate::launch::random_free_port() {
+            self.port.0.store(port, Ordering::Release);
+        }
+    }
+
     pub fn with_port(mut self, port: u16) -> Config {
-        self.port = port;
+        self.port = port.into();
         self
     }
 
@@ -608,7 +694,7 @@ impl Config {
     /// Any program on the computer can drive a browser through that port, so only a developer
     /// asks for it ([`DEBUG_PORT_ENV`]).
     pub fn with_debug_port(mut self, port: u16) -> Config {
-        self.port = port;
+        self.port = port.into();
         self.debug_port_forced = true;
         self
     }
@@ -954,6 +1040,9 @@ mod tests {
         assert!(files.contains(&PathBuf::from(
             "/Applications/Helium.app/Contents/MacOS/Helium"
         )));
+        assert!(files.contains(&PathBuf::from(
+            "/Applications/Brave Origin.app/Contents/MacOS/Brave Origin"
+        )));
         assert!(names.iter().any(|name| name == "google-chrome"));
         assert_eq!(
             config.with_profile_name("x").profile,
@@ -994,13 +1083,35 @@ mod tests {
     }
 
     #[test]
+    fn every_start_of_a_firefox_has_a_new_port_that_all_clones_see() {
+        let firefox = Config {
+            engine: Engine::Firefox,
+            ..resolved(Platform::Linux)
+        }
+        .with_port(9333);
+        let clone = firefox.clone();
+        let mut seen = std::collections::HashSet::from([9333]);
+        for _ in 0..3 {
+            firefox.renew_port();
+            assert_eq!(clone.port(), firefox.port());
+            seen.insert(clone.port());
+        }
+        assert!(seen.len() > 2, "{seen:?}");
+        let asked_for = firefox.clone().with_debug_port(9444);
+        asked_for.renew_port();
+        let chromium = resolved(Platform::Linux).with_port(9555);
+        chromium.renew_port();
+        assert_eq!((asked_for.port(), chromium.port()), (9444, 9555));
+    }
+
+    #[test]
     fn overrides_port_and_profile_name() {
         let to_local = |path: &str| windows_path_to_wsl(path);
         let config = Config::resolve(Platform::Wsl, 9222, &windows_inputs(&to_local))
             .unwrap()
             .with_port(9333)
             .with_profile_name("rusty-teams-chrome-test");
-        assert_eq!(config.port, 9333);
+        assert_eq!(config.port(), 9333);
         assert_eq!(
             config.profile,
             r"C:\Users\me\AppData\Local\rusty-teams-chrome-test"
@@ -1088,6 +1199,17 @@ mod tests {
             config.profile,
             "/Users/joe/Library/Application Support/rusty-teams-firefox"
         );
+        let found = find_browser(&config.search, &OsString::new(), &|path| {
+            path == Path::new(zen)
+        });
+        assert_eq!(found.unwrap(), PathBuf::from(zen));
+    }
+
+    #[test]
+    fn zen_browser_app_is_found_as_the_firefox_fallback() {
+        let zen = "/Applications/Zen Browser.app/Contents/MacOS/zen";
+        let config = select(&[zen], None);
+        assert_eq!(config.engine, Engine::Firefox);
         let found = find_browser(&config.search, &OsString::new(), &|path| {
             path == Path::new(zen)
         });
@@ -1433,7 +1555,7 @@ mod tests {
         assert!(!resolved(Platform::Windows).uses_pipe());
         let forced = resolved(Platform::Linux).with_debug_port(9333);
         assert!(!forced.uses_pipe());
-        assert_eq!(forced.port, 9333);
+        assert_eq!(forced.port(), 9333);
         // A later account port keeps the developer's request for a port.
         assert!(!forced.clone().with_port(9444).uses_pipe());
         assert!(forced.debug_port_requested());
