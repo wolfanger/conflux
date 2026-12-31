@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use chrono::{DateTime, Duration, Utc};
 use futures_util::stream::{self, StreamExt};
 use graph::Photo;
+use image::ImageDecoder;
 use store::{AvatarRecord, ChatRecord, is_bot_id};
 
 use crate::engine::SyncEngine;
@@ -155,10 +156,18 @@ fn chosen_square(bytes: &[u8], formats: &[image::ImageFormat]) -> Result<image::
     {
         return Err(Error::ChatPicture("not a picture Teams takes"));
     }
-    reader.limits(limits);
-    let picture = reader
-        .decode()
-        .map_err(|_| Error::ChatPicture("the picture cannot be read"))?;
+    reader.limits(limits.clone());
+    let unreadable = |_| Error::ChatPicture("the picture cannot be read");
+    let mut decoder = reader.into_decoder().map_err(unreadable)?;
+    limits
+        .check_dimensions(decoder.dimensions().0, decoder.dimensions().1)
+        .and_then(|()| limits.reserve(decoder.total_bytes()))
+        .and_then(|()| decoder.set_limits(limits))
+        .map_err(unreadable)?;
+    // Phones store a turned photo with a note of how to hold it, which the upload would lose.
+    let orientation = decoder.orientation().map_err(unreadable)?;
+    let mut picture = image::DynamicImage::from_decoder(decoder).map_err(unreadable)?;
+    picture.apply_orientation(orientation);
     let side = picture.width().min(picture.height());
     let square = picture.crop_imm(
         (picture.width() - side) / 2,
@@ -250,6 +259,7 @@ impl<R: Remote> SyncEngine<R> {
             .chunks(AVATAR_BATCH)
             .chain(people.chunks(AVATAR_BATCH))
         {
+            let asked_at = Utc::now();
             let photos = match chunk.first() {
                 Some(key) if key.starts_with(TEAM_AVATAR_PREFIX) => {
                     let team_ids: Vec<String> = chunk
@@ -279,6 +289,13 @@ impl<R: Remote> SyncEngine<R> {
                 };
                 fetched_any = true;
                 let previous = self.store.avatar(user_id)?;
+                // A picture set in the meantime is newer than this answer.
+                if previous
+                    .as_ref()
+                    .is_some_and(|record| record.fetched_at > asked_at)
+                {
+                    continue;
+                }
                 if previous.as_ref().and_then(|record| record.bytes.as_deref()) != bytes.as_deref()
                 {
                     changed.push(user_id.clone());
@@ -546,6 +563,29 @@ mod tests {
             .unwrap();
         let picture = prepare_group_picture(&bytes).unwrap();
         assert!(picture.jpeg.len() <= MAX_GROUP_PICTURE_JPEG_BYTES);
+    }
+
+    #[test]
+    fn a_photo_is_turned_the_way_it_was_taken() {
+        let photo = image::RgbImage::from_fn(200, 100, |x, _| {
+            image::Rgb(if x < 100 { [255, 0, 0] } else { [0, 0, 255] })
+        });
+        let mut plain = std::io::Cursor::new(Vec::new());
+        photo
+            .write_to(&mut plain, image::ImageFormat::Jpeg)
+            .unwrap();
+        // Orientation 6: to be shown turned a quarter to the right.
+        let mut exif = b"\xFF\xD8\xFF\xE1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+        exif.extend(b"\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
+        exif.extend(&plain.into_inner()[2..]);
+        for prepare in [prepare_profile_picture, prepare_group_picture] {
+            let picture = prepare(&exif).unwrap();
+            let shown = image::load_from_memory(&picture.jpeg).unwrap().to_rgb8();
+            let (middle, end) = (shown.width() / 2, shown.height() - 10);
+            let (top, bottom) = (shown.get_pixel(middle, 10), shown.get_pixel(middle, end));
+            assert!(top[0] > 200 && top[2] < 60, "{top:?}");
+            assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+        }
     }
 
     #[test]

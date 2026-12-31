@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-31 13:34+0100\n"
+"POT-Creation-Date: 2026-12-31 13:40+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: French\n"
@@ -477,35 +477,35 @@ msgstr "Vous n'êtes pas autorisé à modifier cet élément."
 msgid "Not done: {reason}"
 msgstr "Action non effectuée : {reason}"
 
-#: src/backend/live.rs:1499 src/backend/personal.rs:39
+#: src/backend/live.rs:1502 src/backend/personal.rs:39
 msgid "not connected to Teams yet"
 msgstr "pas encore connecté à Teams"
 
-#: src/backend/live.rs:1736 src/backend/personal.rs:623
+#: src/backend/live.rs:1739 src/backend/personal.rs:623
 msgid "Status failed"
 msgstr "Échec du changement de statut"
 
-#: src/backend/live.rs:1745 src/backend/personal.rs:627
+#: src/backend/live.rs:1748 src/backend/personal.rs:627
 msgid "Status message failed"
 msgstr "Échec de la mise à jour du message de statut"
 
-#: src/backend/live.rs:1930 src/backend/personal.rs:59
+#: src/backend/live.rs:1933 src/backend/personal.rs:59
 msgid "Could not edit the message"
 msgstr "Impossible de modifier le message"
 
-#: src/backend/live.rs:1934
+#: src/backend/live.rs:1937
 msgid "Could not save the setting"
 msgstr "Impossible d’enregistrer le paramètre"
 
-#: src/backend/live.rs:1945 src/backend/personal.rs:63
+#: src/backend/live.rs:1948 src/backend/personal.rs:63
 msgid "Could not delete the message"
 msgstr "Impossible de supprimer le message"
 
-#: src/backend/live.rs:1949 src/backend/personal.rs:67
+#: src/backend/live.rs:1952 src/backend/personal.rs:67
 msgid "Could not restore the message"
 msgstr "Impossible de restaurer le message"
 
-#: src/backend/live.rs:2070
+#: src/backend/live.rs:2073
 msgid "the upload has no id"
 msgstr "le fichier importé n’a pas d’identifiant"
 
@@ -1963,7 +1963,7 @@ msgstr "Impossible de rejoindre cette réunion depuis ici"
 #: src/ui/calendar/new_meeting.rs:41 src/ui/calendar/new_meeting.rs:383
 #: src/ui/call/rooms.rs:904 src/ui/chat_people.rs:521
 #: src/ui/out_of_office.rs:238 src/ui/out_of_office.rs:617
-#: src/ui/own_picture.rs:78 src/ui/status.rs:475 src/ui/teams/dialogs.rs:184
+#: src/ui/own_picture.rs:87 src/ui/status.rs:475 src/ui/teams/dialogs.rs:184
 #: src/ui/teams/dialogs.rs:530 src/ui/teams/manage.rs:1294
 msgid "Save"
 msgstr "Enregistrer"
@@ -3990,7 +3990,7 @@ msgstr "Impossible d'ouvrir l'image."
 msgid "Choose a picture smaller than 4 MB."
 msgstr "Choisissez une image de moins de 4 Mo."
 
-#: src/ui/form.rs:332 src/ui/own_picture.rs:78
+#: src/ui/form.rs:332 src/ui/own_picture.rs:87
 msgid "Change Picture"
 msgstr "Modifier l'image"
 
@@ -4337,19 +4337,19 @@ msgstr "Lecture des réponses automatiques…"
 msgid "Automatic Replies Could Not Be Read"
 msgstr "Impossible de lire les réponses automatiques"
 
-#: src/ui/own_picture.rs:44
+#: src/ui/own_picture.rs:54
 msgid "Your organization doesn't allow changing your picture."
 msgstr "Votre organisation ne permet pas de modifier votre image."
 
-#: src/ui/own_picture.rs:88
+#: src/ui/own_picture.rs:96
 msgid "Choose Picture…"
 msgstr "Choisir une image…"
 
-#: src/ui/own_picture.rs:93
+#: src/ui/own_picture.rs:101
 msgid "Remove Picture"
 msgstr "Supprimer l'image"
 
-#: src/ui/own_picture.rs:105
+#: src/ui/own_picture.rs:113
 msgid "Everyone in your organization sees your picture."
 msgstr "Toute votre organisation voit votre image."
 

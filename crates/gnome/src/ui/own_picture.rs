@@ -10,6 +10,7 @@ use teams_core::GroupPicture;
 use super::Ctx;
 use super::form::{Form, PictureOf, pick_picture, went_wrong};
 use crate::backend::Command;
+use crate::calls::meeting::not_connected;
 use crate::i18n::gettext;
 
 #[derive(Clone)]
@@ -36,6 +37,15 @@ impl State {
     }
 }
 
+/// Why it did not work. The other reasons are in the log.
+fn problem(error: String) -> String {
+    if error == not_connected() {
+        error
+    } else {
+        went_wrong()
+    }
+}
+
 /// What the organization's answer means here.
 fn permission(answer: Result<bool, String>) -> Result<(), String> {
     match answer {
@@ -43,8 +53,7 @@ fn permission(answer: Result<bool, String>) -> Result<(), String> {
         Ok(false) => Err(gettext(
             "Your organization doesn't allow changing your picture.",
         )),
-        // The reason is in the log.
-        Err(_) => Err(went_wrong()),
+        Err(error) => Err(problem(error)),
     }
 }
 
@@ -69,8 +78,8 @@ async fn save(context: &Ctx, change: Change) -> Result<(), String> {
         .backend
         .send(Command::ChangeOwnPicture { picture, reply });
     match answer.recv().await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(_)) | Err(_) => Err(went_wrong()),
+        Ok(answer) => answer.map_err(problem),
+        Err(_) => Err(went_wrong()),
     }
 }
 
@@ -82,7 +91,6 @@ pub fn open(context: &Ctx, near: &gtk::Widget) {
 
     let name = context.backend.my_name().unwrap_or_default();
     let preview = context.avatar(context.me().as_deref(), &name, 128);
-    let had_picture = preview.custom_image().is_some();
     preview.set_halign(gtk::Align::Center);
     let choose = gtk::Button::builder()
         .label(gettext("Choose Picture…"))
@@ -125,7 +133,8 @@ pub fn open(context: &Ctx, near: &gtk::Widget) {
         let (weak, chosen) = (weak.clone(), chosen.clone());
         let (shown, removes) = (shown.clone(), removes.clone());
         pick_picture(button.upcast_ref(), PictureOf::Profile, move |picked| {
-            let Some(form) = weak.upgrade() else {
+            // A picture chosen while another is saved would be lost with the dialog.
+            let Some(form) = weak.upgrade().filter(|form| !form.busy.get()) else {
                 return;
             };
             let picked = picked.and_then(|picture| {
@@ -150,8 +159,7 @@ pub fn open(context: &Ctx, near: &gtk::Widget) {
     remove.connect_clicked(move |button| {
         preview.set_custom_image(gdk::Paintable::NONE);
         button.set_sensitive(false);
-        // Without a picture before, there is only the one just chosen to take back.
-        removed.borrow_mut().change = had_picture.then_some(Change::Remove);
+        removed.borrow_mut().change = Some(Change::Remove);
         if let Some(form) = weak.upgrade() {
             form.check();
         }
@@ -160,7 +168,13 @@ pub fn open(context: &Ctx, near: &gtk::Widget) {
     let (sender, saved) = (context.clone(), state.clone());
     form.submit(move || {
         let (context, change) = (sender.clone(), saved.borrow().change.clone()?);
-        Some(async move { save(&context, change).await })
+        let buttons = buttons.clone();
+        buttons.set_sensitive(false);
+        Some(async move {
+            let answer = save(&context, change).await;
+            buttons.set_sensitive(true);
+            answer
+        })
     });
     form.present(near);
 
@@ -171,7 +185,8 @@ pub fn open(context: &Ctx, near: &gtk::Widget) {
             return;
         };
         choose.set_sensitive(allowed.is_ok());
-        remove.set_sensitive(allowed.is_ok() && had_picture);
+        // Also without a picture here: it may have been set elsewhere since this one was fetched.
+        remove.set_sensitive(allowed.is_ok());
         state.borrow_mut().allowed = Some(allowed);
         form.check();
     });
@@ -197,5 +212,7 @@ mod tests {
         );
         state.allowed = Some(permission(Err("offline".to_owned())));
         assert_eq!(state.ready(), Err(went_wrong()));
+        state.allowed = Some(permission(Err(not_connected())));
+        assert_eq!(state.ready(), Err(not_connected()));
     }
 }

@@ -1424,10 +1424,10 @@ async fn handle_commands(
                 let _ = reply.try_send(Err(not_connected()));
             }
             Command::MayChangePicture(reply) => {
-                let _ = reply.try_send(Err(not_connected()));
+                let _ = reply.try_send(Err(crate::calls::meeting::not_connected()));
             }
             Command::ChangeOwnPicture { reply, .. } => {
-                let _ = reply.try_send(Err(not_connected()));
+                let _ = reply.try_send(Err(crate::calls::meeting::not_connected()));
             }
             Command::NewChat { body, .. } => emit(
                 &events,
@@ -1488,7 +1488,10 @@ async fn change_own_picture(
     let done = match picture {
         Some(picture) => engine.set_own_picture(&me, picture).await,
         None => {
-            let name = meta(super::META_DISPLAY_NAME).unwrap_or_default();
+            // Without it everybody would see an empty picture.
+            let name = meta(super::META_DISPLAY_NAME)
+                .filter(|name| !name.trim().is_empty())
+                .ok_or("your own name is not known yet")?;
             engine.remove_own_picture(&me, &name).await
         }
     };
