@@ -519,6 +519,7 @@ impl Window {
                 if let Some(next) = next
                     && shown.as_deref() == Some("conversation")
                     && !window.split.is_collapsed()
+                    && window.sidebar.shows_chats()
                 {
                     window.open_id(next);
                 }

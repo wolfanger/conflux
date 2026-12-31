@@ -26,6 +26,7 @@ pub struct Form {
     pub busy: Cell<bool>,
     ready: RefCell<Option<Box<Ready>>>,
     near: RefCell<Option<gtk::Widget>>,
+    closed: Cell<bool>,
 }
 
 impl Form {
@@ -79,6 +80,7 @@ impl Form {
             busy: Cell::new(false),
             ready: RefCell::default(),
             near: RefCell::default(),
+            closed: Cell::new(false),
         })
     }
 
@@ -90,7 +92,7 @@ impl Form {
     /// Beside the button, or as a notice when the dialog was closed in the meantime.
     fn fail(&self, problem: &str) {
         let near = self.near.borrow().clone();
-        match near.filter(|_| self.dialog.root().is_none()) {
+        match near.filter(|_| self.closed.get()) {
             Some(near) => toast(&near, problem),
             None => self.say(Some(problem)),
         }
@@ -136,7 +138,9 @@ impl Form {
     pub fn keep(self: &Rc<Self>) {
         let kept = RefCell::new(Some(self.clone()));
         self.dialog.connect_closed(move |_| {
-            kept.take();
+            if let Some(form) = kept.take() {
+                form.closed.set(true);
+            }
         });
     }
 

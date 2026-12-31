@@ -1297,6 +1297,11 @@ impl Sidebar {
         Some((item.title, item.subtitle))
     }
 
+    /// Whether the Chat page is the one shown.
+    pub fn shows_chats(&self) -> bool {
+        self.stack.visible_child_name().as_deref() == Some("chat")
+    }
+
     /// The chat that takes the place of this one when it goes: the next in the list, or the one
     /// before the last.
     pub fn chat_after(&self, id: &str) -> Option<String> {
