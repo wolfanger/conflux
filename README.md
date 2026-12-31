@@ -51,8 +51,8 @@ All screenshots show the made-up `--demo` data.
 
 A short tour for your first day. The pictures show the `--demo` data, so you can try all of this
 without an account. With a personal Microsoft account (the free Teams), Conflux has chats only:
-no **Activity**, **Teams** or **Calendar**, no **New Chat**, no files to attach, no calls and no
-status.
+no **Activity**, **Teams** or **Calendar**, no **New Chat**, no changing of a chat's people or
+name, no files to attach, no calls and no status.
 
 ### Signing in
 
@@ -77,6 +77,15 @@ for the others. Menu or Shift+F10 then opens the same menu, and Tab goes on to t
 and buttons.
 
 <img src="crates/gnome/data/screenshots/usage/message-actions.png" alt="A chat with the reaction bar over one of your own messages and its menu open: Reply, Forward, Copy Text, Edit, Delete and Remind Me" width="760">
+
+The people symbol with a number, at the top right of a group chat, shows who is in it. **Add
+People…** there asks how much of the chat they may read: nothing from before, the last days or
+all of it. The × beside someone removes them, once the chat has three people or more, and **Leave
+Chat…** takes you out. **Name Group Chat…** and **Change Picture…** change it for everyone, and
+everyone in the chat sees a line about such changes. In a chat of two, **Add People** starts a new
+group chat, and the two of you keep yours.
+
+<img src="crates/gnome/data/screenshots/usage/chat-people.png" alt="A group chat with its people open: four participants, a button to remove each of the others, and Add People, Name Group Chat, Change Picture and Leave Chat" width="760">
 
 ### Teams and channels
 

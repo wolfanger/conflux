@@ -189,6 +189,11 @@ quit Conflux to change between them.
 - New chat (pencil button, Ctrl+N): pick people from your chats or the directory in "To:", name a
   group if you like; the first message makes the chat. One person you already chat with gets
   the message in that chat
+- The people of a group or meeting chat, from the button with their number in its header: Add People
+  with no history, that of the last days or all of it, Remove From Chat and Leave Chat from three
+  people on, as in Rusty Teams; a click on someone opens your chat with them. A group chat can be
+  named and get a PNG or JPEG picture, which the chat list shows. In a 1:1 chat Add People opens
+  New Chat with both of you and the people picked. Not in personal accounts
 - Live updates over the Teams realtime socket, read state synced to Teams. As in Rusty Teams,
   a live start that fails waits longer each time (up to 5 minutes, with jitter, from the start
   again after the computer wakes, the network comes back or a sign-in finishes); while live
