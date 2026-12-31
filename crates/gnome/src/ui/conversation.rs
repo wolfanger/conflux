@@ -525,6 +525,12 @@ impl Conversation {
                 conversation.typed();
             }
         });
+        let weak = Rc::downgrade(&conversation);
+        conversation.composer.connect_edit_ended(move || {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.edit_ended();
+            }
+        });
         conversation
     }
 
@@ -773,16 +779,19 @@ impl Conversation {
     /// The conversation is gone from the lists. What was typed stays while this window does,
     /// should it come back, but is not counted as unsent.
     pub fn leave(&self) {
+        let answers = self.answers();
         if let Some(target) = self.target.take() {
             let draft = self.composer.draft_body();
             self.drafts.borrow_mut().remove(&target.key());
             if !draft.is_empty() {
-                let mut drafts = self.drafts.borrow_mut();
-                drafts.insert(target.key(), draft);
+                self.drafts.borrow_mut().insert(target.key(), draft);
+                let mut replies = self.unsent_replies.borrow_mut();
+                replies.insert(target.key(), answers);
             }
             self.forget_drafts(&target.id);
         }
         self.composer.reset();
+        self.share_next(false);
     }
 
     /// The texts for a conversation that is gone, and for its threads.
@@ -833,8 +842,15 @@ impl Conversation {
         *self.unsent_replies.borrow_mut() = replies;
     }
 
-    /// What the text in the box answers.
+    /// What the text in the box answers, or during an edit the text waiting behind it.
     fn answers(&self) -> ReplyTo {
+        if self.composer.is_editing() {
+            let key = self.target().map(|target| target.key());
+            let replies = self.unsent_replies.borrow();
+            return key
+                .and_then(|key| replies.get(&key).cloned())
+                .unwrap_or_default();
+        }
         ReplyTo {
             thread_root_id: self.composer.thread_root(),
             quote_ids: self.composer.quoted(),
@@ -847,16 +863,19 @@ impl Conversation {
             // While editing, the draft is what was in the box before, not the edited message.
             let draft = self.composer.draft_body();
             let mut drafts = self.drafts.borrow_mut();
+            let answers = self.answers();
             let mut replies = self.unsent_replies.borrow_mut();
             if draft.is_empty() {
                 drafts.remove(&previous.key());
                 replies.remove(&previous.key());
             } else {
                 drafts.insert(previous.key(), draft);
-                replies.insert(previous.key(), self.answers());
+                replies.insert(previous.key(), answers);
             }
         }
         self.composer.reset();
+        // Where a reply goes is chosen for one thread, not for the next.
+        self.share_next(false);
         // An upload of another conversation shows there again with its next step.
         self.hide_upload();
         self.typing_sent.set(None);
@@ -1404,8 +1423,10 @@ impl Conversation {
             .as_ref()
             .is_some_and(|target| target.key() == conversation);
         if open {
-            // Ending an edit puts back what was in the box before it.
-            let free = !self.composer.is_editing() && self.composer.text().trim().is_empty();
+            if self.composer.is_editing() {
+                return self.composer.put_behind_edit(body, files);
+            }
+            let free = self.composer.text().trim().is_empty();
             if free {
                 self.composer.set_body(body);
             }
@@ -1431,11 +1452,22 @@ impl Conversation {
     /// A text that came back answers again what it answered, now or when its conversation opens.
     pub fn restore_reply(&self, conversation: &str, reply: ReplyTo) {
         let open = self.target().is_some_and(|open| open.key() == conversation);
-        if open {
+        if open && !self.composer.is_editing() {
             self.answer_again(&reply);
         } else {
             let mut replies = self.unsent_replies.borrow_mut();
             replies.insert(conversation.to_owned(), reply);
+        }
+    }
+
+    /// A message that came back during the edit is in the box now.
+    fn edit_ended(&self) {
+        let Some(key) = self.target().map(|target| target.key()) else {
+            return;
+        };
+        let waiting = self.unsent_replies.borrow_mut().remove(&key);
+        if let Some(reply) = waiting {
+            self.answer_again(&reply);
         }
     }
 

@@ -161,8 +161,6 @@ impl ThreadPane {
         let shown = Some((target.id.clone(), root.to_owned()));
         if *self.shown.borrow() != shown {
             self.shown.replace(shown);
-            // Where a reply goes is chosen for one thread, not for the next.
-            self.send_to.set_selected(0);
             self.conversation.open(Target {
                 thread_root: Some(root.to_owned()),
                 ..target.clone()

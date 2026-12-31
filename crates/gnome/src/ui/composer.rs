@@ -162,6 +162,7 @@ pub struct Composer {
     quiet: Cell<bool>,
     on_send: RefCell<Option<SendHandler>>,
     on_typing: RefCell<Option<TypingHandler>>,
+    on_edit_ended: RefCell<Option<TypingHandler>>,
     format_toggle: gtk::ToggleButton,
     format_buttons: Vec<(Format, gtk::ToggleButton)>,
     /// The buttons are being set to the text's formats: not a click.
@@ -481,6 +482,7 @@ impl Composer {
             quiet: Cell::new(false),
             on_send: RefCell::default(),
             on_typing: RefCell::default(),
+            on_edit_ended: RefCell::default(),
             format_toggle,
             format_buttons,
             syncing: Cell::new(false),
@@ -711,6 +713,17 @@ impl Composer {
         *self.on_typing.borrow_mut() = Some(Box::new(handler));
     }
 
+    /// Called once an edit is over and the box has again what was in it before.
+    pub fn connect_edit_ended(&self, handler: impl Fn() + 'static) {
+        *self.on_edit_ended.borrow_mut() = Some(Box::new(handler));
+    }
+
+    fn edit_ended(&self) {
+        if let Some(handler) = self.on_edit_ended.borrow().as_ref() {
+            handler();
+        }
+    }
+
     fn update_send(&self) {
         // A list marker alone is not a message.
         let has_text = self.text().lines().any(|line| {
@@ -784,15 +797,22 @@ impl Composer {
         self.set_mode(Mode::New);
         self.set_body(&after);
         self.draw_files();
+        if editing {
+            self.edit_ended();
+        }
     }
 
     /// Ends a reply or an edit; an edit puts back what was in the box before.
     fn cancel(&self) {
+        let editing = self.is_editing();
         let mode = self.mode.replace(Mode::New);
         if let Mode::Edit { before, .. } = mode {
             self.set_body(&before);
         }
         self.set_mode(Mode::New);
+        if editing {
+            self.edit_ended();
+        }
     }
 
     fn set_mode(&self, mode: Mode) {
@@ -909,6 +929,18 @@ impl Composer {
         self.set_mode(Mode::New);
     }
 
+    /// An unsent message waits behind the edit for its end. Whether there was room for its text.
+    pub fn put_behind_edit(&self, body: &Body, files: Vec<PathBuf>) -> bool {
+        self.files.borrow_mut().extend(files);
+        match &mut *self.mode.borrow_mut() {
+            Mode::Edit { before, .. } if before.is_empty() => {
+                *before = body.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// `body` went out another way: it leaves the box, also the one waiting behind an edit. What
     /// was typed or attached since stays.
     pub fn clear_sent(&self, body: &Body) {
@@ -977,6 +1009,7 @@ impl Composer {
         if let Mode::Edit { before, .. } = self.mode.replace(Mode::New) {
             self.set_body(&before);
         }
+        self.edit_ended();
     }
 
     fn draw_quotes(&self, quotes: &[Quote]) {
