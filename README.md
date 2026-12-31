@@ -25,6 +25,19 @@ cargo run -p conflux              # your Teams account
 crates/gnome/install.sh           # install to ~/.local with a menu entry
 ```
 
+Ready-made packages:
+
+- **Arch Linux** (AUR): `conflux-teams` builds from source, `conflux-teams-bin` installs the
+  ready-made program.
+- **Ubuntu 26.10**: download the `.deb` from the
+  [latest release](https://github.com/wolfanger/conflux/releases/latest), then run
+  `sudo apt install ./conflux-teams_*.deb`.
+- **Other distributions**: the `.tar.zst` there holds the program for GTK 4.18, libadwaita 1.7 and
+  glibc 2.44 or newer. Voice messages need GStreamer's libav plugin (`gst-libav`).
+
+The ready-made ones have no hardware video for NVIDIA cards in calls; those use the processor.
+Build `conflux-teams` with `cuda` installed to get it.
+
 The app is in [`crates/gnome`](crates/gnome); its README lists what works, how it is built and
 how sign-in works. [Building](#building) lists what to install first.
 
@@ -228,7 +241,7 @@ MIT licensed (see `LICENSE`). This repository keeps its history and its crates, 
 GPUI app in `crates/app`, so backend fixes can be merged from there:
 
 ```sh
-git fetch upstream && git merge upstream/main
+git fetch --no-tags upstream && git merge upstream/main
 ```
 
 ## License

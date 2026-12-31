@@ -2,12 +2,17 @@
 # Builds the GNOME app and installs it for the current user.
 #   crates/gnome/install.sh             install to ~/.local (or $PREFIX)
 #   crates/gnome/install.sh --uninstall remove it again (cache and sign-in profile stay)
+#   DESTDIR=<dir> PREFIX=/usr crates/gnome/install.sh --no-build
+#                                       for packages: put an already built app into <dir>/usr
 # Translations (po/LINGUAS) need msgfmt from GNU gettext; without it the app installs in English.
 set -euo pipefail
 
 APP_ID=io.github.wolfanger.Conflux
 PREFIX="${PREFIX:-$HOME/.local}"
+# Where the files are written. They differ only for a package, which is built in a folder of its own.
+DEST="${DESTDIR:-}$PREFIX"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
 DATA="$ROOT/crates/gnome/data"
 PO="$ROOT/crates/gnome/po"
 # The languages translated in po/, one per line of po/LINGUAS (the last line may lack its newline).
@@ -56,20 +61,22 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   exit 0
 fi
 
-# GTK 4.18 and libadwaita 1.7 are the oldest the app builds against (crates/gnome/Cargo.toml).
-if ! pkg-config --atleast-version=4.18 gtk4 || ! pkg-config --atleast-version=1.7 libadwaita-1; then
-  echo "Building Conflux needs pkg-config and the development files of GTK 4.18 and libadwaita 1.7 or newer." >&2
-  echo "The packages for your distribution: https://github.com/wolfanger/conflux#building" >&2
-  exit 1
-fi
-
-# The workspace links with mold; fall back to lld when mold is missing.
-if ! command -v mold >/dev/null && [[ -z "${RUSTFLAGS:-}" ]]; then
-  if command -v ld.lld >/dev/null; then
-    export RUSTFLAGS="-C link-arg=-fuse-ld=lld"
-  else
-    echo "Install mold or lld to link the app." >&2
+if [[ "${1:-}" != "--no-build" ]]; then
+  # GTK 4.18 and libadwaita 1.7 are the oldest the app builds against (crates/gnome/Cargo.toml).
+  if ! pkg-config --atleast-version=4.18 gtk4 || ! pkg-config --atleast-version=1.7 libadwaita-1; then
+    echo "Building Conflux needs pkg-config and the development files of GTK 4.18 and libadwaita 1.7 or newer." >&2
+    echo "The packages for your distribution: https://github.com/wolfanger/conflux#building" >&2
     exit 1
+  fi
+
+  # The workspace links with mold; fall back to lld when mold is missing.
+  if ! command -v mold >/dev/null && [[ -z "${RUSTFLAGS:-}" ]]; then
+    if command -v ld.lld >/dev/null; then
+      export RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+    else
+      echo "Install mold or lld to link the app." >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -94,25 +101,29 @@ if [[ ${#languages[@]} -gt 0 ]]; then
   msgfmt --xml -d "$PO" --template "$DATA/$APP_ID.metainfo.xml" -o "$STAGE/$APP_ID.metainfo.xml"
 fi
 
-cargo build --release -p conflux --manifest-path "$ROOT/Cargo.toml"
+if [[ "${1:-}" != "--no-build" ]]; then
+  cargo build --release -p conflux --manifest-path "$ROOT/Cargo.toml"
+fi
 
-install -Dm755 "$ROOT/target/release/conflux" "$PREFIX/bin/conflux"
+install -Dm755 "$TARGET/release/conflux" "$DEST/bin/conflux"
 for language in "${languages[@]}"; do
-  install -Dm644 "$STAGE/$language.mo" "$PREFIX/share/locale/$language/LC_MESSAGES/conflux.mo"
+  install -Dm644 "$STAGE/$language.mo" "$DEST/share/locale/$language/LC_MESSAGES/conflux.mo"
 done
-install -Dm644 "$STAGE/$APP_ID.desktop" "$PREFIX/share/applications/$APP_ID.desktop"
-install -Dm644 "$STAGE/$APP_ID.metainfo.xml" "$PREFIX/share/metainfo/$APP_ID.metainfo.xml"
-sed -i "s|^Exec=.*|Exec=$PREFIX/bin/conflux|" "$PREFIX/share/applications/$APP_ID.desktop"
+install -Dm644 "$STAGE/$APP_ID.desktop" "$DEST/share/applications/$APP_ID.desktop"
+install -Dm644 "$STAGE/$APP_ID.metainfo.xml" "$DEST/share/metainfo/$APP_ID.metainfo.xml"
+sed -i "s|^Exec=.*|Exec=$PREFIX/bin/conflux|" "$DEST/share/applications/$APP_ID.desktop"
 install -Dm644 "$DATA/icons/hicolor/scalable/apps/$APP_ID.svg" \
-  "$PREFIX/share/icons/hicolor/scalable/apps/$APP_ID.svg"
+  "$DEST/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg" \
-  "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
+  "$DEST/share/icons/hicolor/scalable/actions/$APP_ID-send-symbolic.svg"
 install -Dm644 "$DATA/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg" \
-  "$PREFIX/share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
+  "$DEST/share/icons/hicolor/scalable/actions/$APP_ID-chat-symbolic.svg"
 install -Dm644 "$DATA/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg" \
-  "$PREFIX/share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
+  "$DEST/share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
 install -Dm644 "$DATA/icons/hicolor/symbolic/apps/$APP_ID-unread-symbolic.svg" \
-  "$PREFIX/share/icons/hicolor/symbolic/apps/$APP_ID-unread-symbolic.svg"
+  "$DEST/share/icons/hicolor/symbolic/apps/$APP_ID-unread-symbolic.svg"
+# A package holds only its own files; what follows is for the user who runs this script.
+if [[ -n "${DESTDIR:-}" ]]; then exit 0; fi
 for file in "${old_files[@]}"; do rm -f "$PREFIX/$file"; done
 # A login entry of Teams RS starts the old program: it now starts Conflux.
 AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"

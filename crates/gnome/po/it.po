@@ -4,9 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: conflux 0.1.0\n"
+"Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-31 13:40+0100\n"
+"POT-Creation-Date: 2026-12-31 15:00+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Italian\n"
@@ -132,7 +132,52 @@ msgstr "Un thread aperto accanto al suo canale"
 msgid "The files library of a team channel"
 msgstr "La raccolta di file di un canale di un team"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:96
+#: data/io.github.wolfanger.Conflux.metainfo.xml:97
+msgid "Based on Rusty Teams 0.13.0. New in this release:"
+msgstr "Basata su Rusty Teams 0.13.0. Novità di questa versione:"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:99
+msgid "Conflux speaks French, German, Italian and Spanish"
+msgstr "Conflux parla italiano, francese, spagnolo e tedesco"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:100
+msgid "Teams can be created and joined, and teams and channels managed, in the app"
+msgstr "Dall’app è possibile creare team e parteciparvi, e gestire team e canali"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:101
+msgid ""
+"Threads open beside their conversation, and a reply can quote several "
+"messages"
+msgstr ""
+"I thread si aprono accanto alla conversazione e una risposta può citare più "
+"messaggi"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:102
+msgid ""
+"The people, name and picture of a chat can be changed, and so can your own "
+"picture"
+msgstr ""
+"È possibile modificare le persone, il nome e l’immagine di una chat, e anche "
+"la propria immagine"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:103
+msgid ""
+"Answering a second call holds the first, two calls can be merged, and "
+"organizers manage breakout rooms"
+msgstr ""
+"Rispondendo a una seconda chiamata la prima viene messa in attesa, due "
+"chiamate si possono unire e gli organizzatori gestiscono le stanze di lavoro"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:104
+msgid "Voice messages, scheduled messages, message reminders and forwarding"
+msgstr ""
+"Messaggi vocali, messaggi pianificati, promemoria dei messaggi e inoltro"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:105
+msgid "Automatic replies while you are out of office"
+msgstr "Risposte automatiche quando si è fuori sede"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:111
 msgid "The first Conflux release, based on Rusty Teams 0.10.0."
 msgstr "La prima versione di Conflux, basata su Rusty Teams 0.10.0."
 
@@ -1740,7 +1785,7 @@ msgstr[1] "{names} hanno pubblicato un nuovo messaggio"
 msgid "{actor} added you to a team"
 msgstr "{actor} ti ha aggiunto a un team"
 
-#: src/ui/activity.rs:167 src/ui/sidebar.rs:455
+#: src/ui/activity.rs:167 src/ui/sidebar.rs:458
 msgid "Activity"
 msgstr "Attività"
 
@@ -1756,7 +1801,7 @@ msgstr "Menzioni, risposte e reazioni vengono mostrate qui"
 msgid "Mark All as Read"
 msgstr "Segna tutto come letto"
 
-#: src/ui/activity.rs:360 src/ui/sidebar.rs:132
+#: src/ui/activity.rs:360 src/ui/sidebar.rs:135
 msgid "Unread"
 msgstr "Da leggere"
 
@@ -3208,7 +3253,7 @@ msgid "React"
 msgstr "Reagisci"
 
 #: src/ui/call/window.rs:851 src/ui/call/window.rs:906 src/ui/sidebar.rs:65
-#: src/ui/sidebar.rs:201 src/ui/sidebar.rs:462 src/ui/window.rs:278
+#: src/ui/sidebar.rs:204 src/ui/sidebar.rs:465 src/ui/window.rs:278
 msgid "Chat"
 msgstr "Chat"
 
@@ -3730,7 +3775,7 @@ msgid "Uploading “{file}”…"
 msgstr "Caricamento di «{file}»…"
 
 #: src/ui/conversation.rs:1495 src/ui/conversation.rs:2055
-#: src/ui/forward.rs:271 src/ui/rows.rs:423 src/ui/sidebar.rs:777
+#: src/ui/forward.rs:271 src/ui/rows.rs:423 src/ui/sidebar.rs:780
 #: src/ui/teams/manage.rs:1214
 msgid "Unknown"
 msgstr "Sconosciuto"
@@ -3895,7 +3940,7 @@ msgstr "Nessun risultato"
 msgid "Try a different search"
 msgstr "Provare un altro criterio di ricerca"
 
-#: src/ui/files.rs:890 src/ui/sidebar.rs:498
+#: src/ui/files.rs:890 src/ui/sidebar.rs:501
 msgid "Search (Ctrl+F)"
 msgstr "Cerca (Ctrl+F)"
 
@@ -3993,7 +4038,7 @@ msgstr "Inoltra questo messaggio"
 msgid "You can forward to any chat or channel."
 msgstr "È possibile inoltrare a qualsiasi chat o canale."
 
-#: src/ui/forward.rs:35 src/ui/sidebar.rs:512
+#: src/ui/forward.rs:35 src/ui/sidebar.rs:515
 msgid "Search chats and channels"
 msgstr "Cerca chat e canali"
 
@@ -4332,15 +4377,15 @@ msgstr "Impossibile leggere le risposte automatiche"
 msgid "Your organization doesn't allow changing your picture."
 msgstr "La tua organizzazione non consente di cambiare l'immagine."
 
-#: src/ui/own_picture.rs:96
+#: src/ui/own_picture.rs:97
 msgid "Choose Picture…"
 msgstr "Scegli immagine…"
 
-#: src/ui/own_picture.rs:101
+#: src/ui/own_picture.rs:102
 msgid "Remove Picture"
 msgstr "Rimuovi immagine"
 
-#: src/ui/own_picture.rs:113
+#: src/ui/own_picture.rs:114
 msgid "Everyone in your organization sees your picture."
 msgstr "Tutti nella tua organizzazione vedono la tua immagine."
 
@@ -4688,7 +4733,7 @@ msgstr "Messaggio vocale"
 msgid "This message has been deleted."
 msgstr "Questo messaggio è stato eliminato."
 
-#: src/ui/rows.rs:679 src/ui/sidebar.rs:874
+#: src/ui/rows.rs:679 src/ui/sidebar.rs:877
 #, rust-format
 msgid "{name}, {time}: {text}"
 msgstr "{name}, {time}: {text}"
@@ -4792,7 +4837,7 @@ msgstr "Videochiamata o riunione immediata"
 msgid "Shared Files and Links"
 msgstr "File e link condivisi"
 
-#: src/ui/shortcuts.rs:30 src/ui/sidebar.rs:383 src/ui/sidebar.rs:390
+#: src/ui/shortcuts.rs:30 src/ui/sidebar.rs:386 src/ui/sidebar.rs:393
 msgid "Messages"
 msgstr "Messaggi"
 
@@ -4906,55 +4951,55 @@ msgstr "Tu: {text}"
 msgid "{first}: {text}"
 msgstr "{first}: {text}"
 
-#: src/ui/sidebar.rs:135 src/ui/sidebar.rs:937
+#: src/ui/sidebar.rs:138 src/ui/sidebar.rs:943
 msgctxt "muted chat"
 msgid "Muted"
 msgstr "Notifiche disattivate"
 
-#: src/ui/sidebar.rs:204
+#: src/ui/sidebar.rs:207
 #, rust-format
 msgid "Group chat, {count} participant"
 msgid_plural "Group chat, {count} participants"
 msgstr[0] "Chat di gruppo, {count} partecipante"
 msgstr[1] "Chat di gruppo, {count} partecipanti"
 
-#: src/ui/sidebar.rs:365 src/ui/sidebar.rs:634
+#: src/ui/sidebar.rs:368 src/ui/sidebar.rs:637
 msgid "No Chats"
 msgstr "Nessuna chat"
 
-#: src/ui/sidebar.rs:375
+#: src/ui/sidebar.rs:378
 msgid "No Teams"
 msgstr "Nessun team"
 
-#: src/ui/sidebar.rs:409
+#: src/ui/sidebar.rs:412
 msgid "Loading older chats"
 msgstr "Caricamento delle chat meno recenti"
 
-#: src/ui/sidebar.rs:422
+#: src/ui/sidebar.rs:425
 msgid "Create Team…"
 msgstr "Crea team…"
 
-#: src/ui/sidebar.rs:423
+#: src/ui/sidebar.rs:426
 msgid "Join Team…"
 msgstr "Partecipa al team…"
 
-#: src/ui/sidebar.rs:469
+#: src/ui/sidebar.rs:472
 msgid "Teams"
 msgstr "Team"
 
-#: src/ui/sidebar.rs:476 src/ui/window.rs:461
+#: src/ui/sidebar.rs:479 src/ui/window.rs:461
 msgid "Calendar"
 msgstr "Calendario"
 
-#: src/ui/sidebar.rs:505
+#: src/ui/sidebar.rs:508
 msgid "New Chat (Ctrl+N)"
 msgstr "Nuova chat (Ctrl+N)"
 
-#: src/ui/sidebar.rs:514
+#: src/ui/sidebar.rs:517
 msgid "Search chats"
 msgstr "Cerca nelle chat"
 
-#: src/ui/sidebar.rs:632
+#: src/ui/sidebar.rs:635
 msgid "No Results"
 msgstr "Nessun risultato"
 

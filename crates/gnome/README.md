@@ -625,14 +625,33 @@ copy the binary to `<prefix>/bin` beside `<prefix>/share/locale`, and run it wit
 ## Keeping up with upstream
 
 ```sh
-git fetch upstream
+git fetch --no-tags upstream
 git merge upstream/main       # backend fixes; conflicts stay in README.md and AGENTS.md
 cargo test -p conflux
 ```
 
-Conflux has its own version (`version` in `Cargo.toml`, a `<release>` in the metainfo for each
-one), separate from Rusty Teams' workspace version. After merging an upstream release, update
-`BASED_ON` in `src/main.rs`; the About dialog shows it.
+After merging an upstream release, update `BASED_ON` in `src/main.rs`; the About dialog shows it.
+
+## Releasing
+
+Conflux has its own version, separate from Rusty Teams' workspace version: new features raise the
+middle number (0.2.0 to 0.3.0), a release with only fixes the last one (0.2.0 to 0.2.1). The
+version is `version` in `Cargo.toml`. The rest follows it:
+
+1. Set the version, add a `<release>` with the changes at the top of the metainfo, and run
+   `cargo update -p conflux --offline` for `Cargo.lock`.
+2. Run `po/update-pot.sh` and translate the new texts ([Translating](#translating)).
+3. Commit, then run `packaging/conflux/build-release.sh`. It stops when the version is not the same
+   everywhere, and builds the program and the `.deb` for Ubuntu 26.10 into `dist/conflux/` in a
+   container (needs docker).
+4. Tag that commit `v<version>`, push both, and attach the files in `dist/conflux/` to the GitHub
+   release.
+5. Update `pkgver` and the checksums of the AUR packages `conflux-teams` (from source) and
+   `conflux-teams-bin` (the program built in step 3).
+
+Rusty Teams' tags have the same form (`v0.12.0`). Fetch upstream with `--no-tags`, or they get in
+the way of Conflux's own: before step 4, `git log -1 v<version>` must find no tag or this release.
+Delete a tag of Rusty Teams with `git tag -d v<version>`; never push one.
 
 The application id is `io.github.wolfanger.Conflux`: `APP_ID` in `src/main.rs`, the file names
 in `data/`, and `install.sh`. Until 2026-12-15 the app was Teams RS (`io.github.teamsrsgnome.TeamsRs`,

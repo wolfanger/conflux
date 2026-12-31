@@ -91,6 +91,21 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.0" date="2026-12-31">
+      <url type="details">https://github.com/wolfanger/conflux/releases/tag/v0.2.0</url>
+      <description>
+        <p>Based on Rusty Teams 0.13.0. New in this release:</p>
+        <ul>
+          <li>Conflux speaks French, German, Italian and Spanish</li>
+          <li>Teams can be created and joined, and teams and channels managed, in the app</li>
+          <li>Threads open beside their conversation, and a reply can quote several messages</li>
+          <li>The people, name and picture of a chat can be changed, and so can your own picture</li>
+          <li>Answering a second call holds the first, two calls can be merged, and organizers manage breakout rooms</li>
+          <li>Voice messages, scheduled messages, message reminders and forwarding</li>
+          <li>Automatic replies while you are out of office</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-16">
       <description>
         <p>The first Conflux release, based on Rusty Teams 0.10.0.</p>

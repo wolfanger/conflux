@@ -80,7 +80,9 @@ Conflux links dynamically to the system's GTK 4, libadwaita, GLib/GIO, Pango, Ca
 GDK-Pixbuf, Graphene, GStreamer and ALSA (LGPL-2.1-or-later, Cairo also MPL-1.1), libdbus
 (AFL-2.1 or GPL-2.0-or-later), libwayland (MIT) and, for translations, the libintl functions
 of the C library (glibc: LGPL-2.1-or-later; musl: MIT). It loads ONNX Runtime (MIT) at run
-time when installed. None of them is part of this repository or of Conflux's binary.
+time when installed. None of them is part of this repository or of a binary built from it, with one
+exception: the ready-made program and the `.deb` of a release carry ONNX Runtime 1.31.1 inside
+(`packaging/conflux/package.sh`; notices in `packaging/licenses/onnxruntime.txt`).
 
 ## libwebrtc
 
