@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::browser_host::BrowserHost;
 use super::live_backoff::Wakes;
-use super::{Body, Command, Event, EventSender, META_DISPLAY_NAME, META_USER_ID, emit};
+use super::{Body, Command, Event, EventSender, META_DISPLAY_NAME, META_USER_ID, ReplyTo, emit};
 
 /// The page-fetch session once it is connected.
 pub(crate) type SessionWatch = watch::Receiver<Option<Session>>;
@@ -293,14 +293,19 @@ pub(super) async fn handle_commands(
             Command::Send {
                 conversation_id,
                 thread_root_id,
+                quote_ids,
+                share_in_main,
                 body,
                 files,
-                ..
             } => emit(
                 &events,
                 Event::SendFailed {
                     conversation_id,
-                    thread_root_id,
+                    reply: ReplyTo {
+                        thread_root_id,
+                        quote_ids,
+                        share_in_main,
+                    },
                     body,
                     files,
                     error: not_connected(),
@@ -314,7 +319,7 @@ pub(super) async fn handle_commands(
                 &events,
                 Event::SendFailed {
                     conversation_id,
-                    thread_root_id: None,
+                    reply: ReplyTo::default(),
                     body,
                     files,
                     error: not_connected(),
@@ -389,8 +394,7 @@ async fn run_command(
             thread_root_id,
             quote_ids,
             files,
-            // Personal chats have no threads.
-            share_in_main: _,
+            share_in_main,
         } => {
             let sent = if !files.is_empty() {
                 Err(files_unsupported())
@@ -413,7 +417,11 @@ async fn run_command(
                     emit(
                         events,
                         Event::SendFailed {
-                            thread_root_id,
+                            reply: ReplyTo {
+                                thread_root_id,
+                                quote_ids,
+                                share_in_main,
+                            },
                             conversation_id,
                             body,
                             files,
@@ -430,7 +438,7 @@ async fn run_command(
         } => emit(
             events,
             Event::SendFailed {
-                thread_root_id: None,
+                reply: ReplyTo::default(),
                 conversation_id: channel_id,
                 body,
                 files,

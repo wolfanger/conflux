@@ -792,7 +792,7 @@ impl Window {
             }
             Event::SendFailed {
                 conversation_id,
-                thread_root_id,
+                reply,
                 body,
                 files,
                 error,
@@ -818,20 +818,22 @@ impl Window {
                         .timeout(6)
                         .build(),
                 );
-                let key = thread_key(&conversation_id, thread_root_id.as_deref());
+                let key = thread_key(&conversation_id, reply.thread_root_id.as_deref());
                 let has_threads = self
                     .context
                     .backend
                     .store
                     .channel_threaded(&conversation_id);
                 // A reply to a post was written in the channel's own box.
-                let own_box = thread_root_id.is_none()
+                let own_box = reply.thread_root_id.is_none()
                     || (conversation_id.ends_with(".tacv2") && !has_threads.unwrap_or(false));
-                if own_box {
-                    self.conversation
-                        .restore_unsent(&conversation_id, &body, files);
+                let (view, key) = if own_box {
+                    (&self.conversation, conversation_id)
                 } else {
-                    self.thread.conversation.restore_unsent(&key, &body, files);
+                    (&self.thread.conversation, key)
+                };
+                if view.restore_unsent(&key, &body, files) {
+                    view.restore_reply(&key, reply);
                 }
             }
         }
@@ -975,8 +977,12 @@ impl Window {
     }
 
     pub fn set_drafts(&self, drafts: std::collections::HashMap<String, crate::backend::Body>) {
-        self.thread.conversation.set_drafts(drafts.clone());
-        self.conversation.set_drafts(drafts);
+        // Each view keeps its own: one that has both would bring back what the other sent.
+        let (threads, own) = drafts
+            .into_iter()
+            .partition(|(key, _)| super::is_thread_key(key));
+        self.thread.conversation.set_drafts(threads);
+        self.conversation.set_drafts(own);
     }
 
     pub fn orgs(&self) -> Orgs {
@@ -1114,18 +1120,21 @@ impl Window {
         self.banner.set_revealed(true);
     }
 
-    /// `activated`: clicked or Enter. A selection that only follows the arrow keys loads the
-    /// conversation but does not leave the list when the window is narrow.
     /// The open channel got another name, or is gone: deleted, left or with its team.
     fn follow_channel(&self) {
         let Some(target) = self.conversation.target().filter(|target| target.channel) else {
             return;
         };
         let store = &self.context.backend.store;
+        // New Chat has the header to itself, with this conversation still behind it.
+        let shown = self.content_stack.visible_child_name().as_deref() == Some("conversation");
         match store.channel(&target.id) {
             Ok(Some(channel)) => {
                 self.conversation.access_changed();
                 self.thread.conversation.access_changed();
+                if !shown {
+                    return;
+                }
                 let team = store.team(&channel.team_id).ok().flatten();
                 self.title.set_title(&channel.name);
                 if let Some(team) = team {
@@ -1133,8 +1142,11 @@ impl Window {
                 }
             }
             Ok(None) => {
-                self.thread.close();
+                self.thread.channel_gone(&target.id);
                 self.conversation.leave();
+                if !shown {
+                    return;
+                }
                 self.title.set_title("");
                 self.title.set_subtitle("");
                 self.call_action.set_enabled(false);
@@ -1148,15 +1160,15 @@ impl Window {
                 if let Some(shared) = shared.and_downcast::<gio::SimpleAction>() {
                     shared.set_enabled(false);
                 }
-                if self.content_stack.visible_child_name().as_deref() == Some("conversation") {
-                    self.content_stack.set_visible_child_name("empty");
-                    self.split.set_show_content(false);
-                }
+                self.content_stack.set_visible_child_name("empty");
+                self.split.set_show_content(false);
             }
             Err(error) => log::warn!("open channel not read: {error}"),
         }
     }
 
+    /// `activated`: clicked or Enter. A selection that only follows the arrow keys loads the
+    /// conversation but does not leave the list when the window is narrow.
     fn open(&self, target: Target, activated: bool) {
         // A message link of another conversation no longer waits.
         let other = self

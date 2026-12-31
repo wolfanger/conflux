@@ -9,7 +9,7 @@ use chrono::Local;
 use gtk::{gio, glib, pango};
 use store::{ChatRecord, Sidebar as SidebarData};
 
-use super::teams::Teams;
+use super::teams::{self, ChannelRights, TeamMenu, Teams};
 use super::{Ctx, Target, splice_diff};
 use crate::format::{self, Clock};
 use crate::i18n::{gettext, pgettext, tr, trn};
@@ -33,6 +33,7 @@ struct ChatItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChannelItem {
+    menu: ChannelRights,
     id: String,
     name: String,
     unread: bool,
@@ -40,8 +41,7 @@ struct ChannelItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TeamItem {
-    /// What its menus depend on: the rows are drawn again when it changes.
-    menu: (store::TeamRights, bool),
+    menu: TeamMenu,
     id: String,
     name: String,
     channels: Vec<ChannelItem>,
@@ -146,24 +146,29 @@ fn describe(row: &gtk::ListBoxRow, signs: &str) {
     }
 }
 
-fn team_items(data: &SidebarData) -> Vec<TeamItem> {
+/// `general`: the id of a team's General channel, by the team's.
+fn team_items(data: &SidebarData, general: impl Fn(&str) -> Option<String>) -> Vec<TeamItem> {
     data.teams
         .iter()
         .filter(|team| !team.hidden)
-        .map(|team| TeamItem {
-            menu: super::teams::menu_of(team),
-            id: team.team.id.clone(),
-            name: team.team.name.clone(),
-            channels: team
-                .channels
-                .iter()
-                .filter(|channel| !team.hidden_channel_ids.contains(&channel.id))
-                .map(|channel| ChannelItem {
-                    id: channel.id.clone(),
-                    name: channel.name.clone(),
-                    unread: channel.unread,
-                })
-                .collect(),
+        .map(|team| {
+            let general = general(&team.team.id);
+            TeamItem {
+                menu: teams::menu_of(team),
+                id: team.team.id.clone(),
+                name: team.team.name.clone(),
+                channels: team
+                    .channels
+                    .iter()
+                    .filter(|channel| !team.hidden_channel_ids.contains(&channel.id))
+                    .map(|channel| ChannelItem {
+                        menu: teams::rights_in(team, channel, general.as_deref()),
+                        id: channel.id.clone(),
+                        name: channel.name.clone(),
+                        unread: channel.unread,
+                    })
+                    .collect(),
+            }
         })
         .collect()
 }
@@ -209,7 +214,7 @@ pub fn places(data: &SidebarData, me: Option<&str>) -> Vec<Place> {
             },
         }
     });
-    let channels = team_items(data).into_iter().flat_map(|team| {
+    let channels = team_items(data, |_| None).into_iter().flat_map(|team| {
         team.channels.into_iter().map(move |channel| Place {
             label: format!("{} / {}", team.name, channel.name),
             kind: team.name.clone(),
@@ -1082,7 +1087,8 @@ impl Sidebar {
         splice_diff(&self.chat_model, &mut self.chat_items.borrow_mut(), items);
         self.suppress.set(false);
         self.reselect_chat();
-        let teams = team_items(&data);
+        let store = &self.context.backend.store;
+        let teams = team_items(&data, |team| store.team_thread_id(team).ok().flatten());
         if *self.teams.borrow() != teams {
             if self.teams.borrow().is_empty() {
                 // First load: open every team, as Teams does for a short list.
@@ -1222,7 +1228,12 @@ impl Sidebar {
             }
             let expanded = !query.is_empty() || self.expanded.borrow().contains(&team.id);
             let (row, content) = team_header(&team.name, expanded);
-            self.team_menus.add_menu(&row, &content, &team.id, false);
+            Teams::add_menu(
+                &row,
+                &content,
+                &Teams::team_model(team.menu, &team.id),
+                false,
+            );
             self.team_list.append(&row);
             rows.push(TeamRow::Team(team.id.clone()));
             if !expanded {
@@ -1230,7 +1241,8 @@ impl Sidebar {
             }
             for channel in channels {
                 let (row, content) = channel_row(channel);
-                self.team_menus.add_menu(&row, &content, &channel.id, true);
+                let menu = Teams::channel_model(channel.menu, &channel.id);
+                Teams::add_menu(&row, &content, &menu, true);
                 self.team_list.append(&row);
                 if selected.as_deref() == Some(channel.id.as_str()) {
                     selected_row = Some(row);

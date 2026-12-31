@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use store::{ChannelLock, SidebarTeam, TeamRights};
+use store::{ChannelLock, ChannelRecord, SidebarTeam, TeamRights};
 
 use super::Ctx;
 use crate::backend::Command;
@@ -96,9 +96,32 @@ fn is_archived(team: &SidebarTeam) -> bool {
     })
 }
 
-/// What the menus of a team and its channels are made of.
-pub fn menu_of(team: &SidebarTeam) -> (TeamRights, bool) {
-    (team.rights, is_archived(team))
+/// What the menu of this team offers.
+pub fn menu_of(team: &SidebarTeam) -> TeamMenu {
+    team_menu(team.rights, is_archived(team))
+}
+
+/// What the menu of this channel offers. `general`: the id of the team's General channel.
+pub fn rights_in(
+    team: &SidebarTeam,
+    channel: &ChannelRecord,
+    general: Option<&str>,
+) -> ChannelRights {
+    let kind = kind_of(channel, general);
+    channel_rights(
+        team.rights,
+        kind,
+        team.channel_access(&channel.id).can_leave,
+        is_archived(team),
+    )
+}
+
+fn kind_of(channel: &ChannelRecord, general: Option<&str>) -> ChannelKind {
+    ChannelKind::of(
+        &channel.name,
+        general == Some(channel.id.as_str()),
+        channel.membership_type.as_deref(),
+    )
 }
 
 /// A channel as its dialogs need it.
@@ -211,31 +234,16 @@ impl Teams {
             Some((team, channel))
         })?;
         let general = store.team_thread_id(&team.team.id).ok().flatten();
-        let kind = ChannelKind::of(
-            &channel.name,
-            general.as_deref() == Some(id),
-            channel.membership_type.as_deref(),
-        );
         Some(Channel {
             id: id.to_owned(),
             name: channel.name.clone(),
-            kind,
+            kind: kind_of(channel, general.as_deref()),
             threaded: store.channel_threaded(id).unwrap_or(false),
-            rights: channel_rights(
-                team.rights,
-                kind,
-                team.channel_access(id).can_leave,
-                is_archived(team),
-            ),
+            rights: rights_in(team, channel, general.as_deref()),
         })
     }
 
-    fn team_model(&self, id: &str) -> Option<gio::Menu> {
-        let mut offered = None;
-        self.with_team(id, |team| {
-            offered = Some(team_menu(team.rights, is_archived(team)));
-        });
-        let offered = offered?;
+    pub fn team_model(offered: TeamMenu, id: &str) -> gio::Menu {
         let section = |entries: &[(bool, String, &str)]| {
             let section = gio::Menu::new();
             for (_, label, action) in entries.iter().filter(|entry| entry.0) {
@@ -269,11 +277,10 @@ impl Teams {
                 menu.append_section(None, &section);
             }
         }
-        Some(menu)
+        menu
     }
 
-    fn channel_model(&self, id: &str) -> Option<gio::Menu> {
-        let rights = self.channel(id)?.rights;
+    pub fn channel_model(rights: ChannelRights, id: &str) -> gio::Menu {
         let menu = gio::Menu::new();
         for (offered, label, action) in [
             (rights.edit, gettext("Edit Channel…"), "team.channel-edit"),
@@ -292,23 +299,18 @@ impl Teams {
                 menu.append_item(&entry(&label, action, id));
             }
         }
-        (menu.n_items() > 0).then_some(menu)
+        menu
     }
 
     /// The menu at the end of a row, also by a right click on it. A channel you can do nothing
     /// with has none.
-    pub fn add_menu(&self, row: &gtk::ListBoxRow, content: &gtk::Box, id: &str, channel: bool) {
-        let model = if channel {
-            self.channel_model(id)
-        } else {
-            self.team_model(id)
-        };
-        let Some(model) = model else {
+    pub fn add_menu(row: &gtk::ListBoxRow, content: &gtk::Box, model: &gio::Menu, channel: bool) {
+        if model.n_items() == 0 {
             return;
-        };
+        }
         let button = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
-            .menu_model(&model)
+            .menu_model(model)
             .tooltip_text(if channel {
                 gettext("Channel Options")
             } else {

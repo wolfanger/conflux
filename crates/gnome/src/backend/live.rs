@@ -20,8 +20,8 @@ use super::browser_host::BrowserHost;
 use super::live_backoff::Wakes;
 use super::renewal_wait::RenewalWait;
 use super::{
-    Backend, Body, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for,
-    reaction_failed, teams_reaction,
+    Backend, Body, Command, Connection, Event, EventSender, Events, ReplyTo, Tasks, emit,
+    incoming_for, reaction_failed, teams_reaction,
 };
 use crate::account::TeamsContext;
 use crate::i18n::{gettext, gettext_noop, tr};
@@ -1385,14 +1385,19 @@ async fn handle_commands(
             Command::Send {
                 conversation_id,
                 thread_root_id,
+                quote_ids,
+                share_in_main,
                 body,
                 files,
-                ..
             } => emit(
                 &events,
                 Event::SendFailed {
                     conversation_id,
-                    thread_root_id,
+                    reply: ReplyTo {
+                        thread_root_id,
+                        quote_ids,
+                        share_in_main,
+                    },
                     body,
                     files,
                     error: not_connected(),
@@ -1406,7 +1411,7 @@ async fn handle_commands(
                 &events,
                 Event::SendFailed {
                     conversation_id,
-                    thread_root_id: None,
+                    reply: ReplyTo::default(),
                     body,
                     files,
                     error: not_connected(),
@@ -1580,7 +1585,11 @@ async fn run_command(
                     events,
                     Event::SendFailed {
                         conversation_id,
-                        thread_root_id,
+                        reply: ReplyTo {
+                            thread_root_id,
+                            quote_ids,
+                            share_in_main,
+                        },
                         body,
                         files,
                         error: shorten(&error.to_string()),
@@ -1599,7 +1608,7 @@ async fn run_command(
                 emit(
                     events,
                     Event::SendFailed {
-                        thread_root_id: None,
+                        reply: ReplyTo::default(),
                         conversation_id: channel_id,
                         body,
                         files,
@@ -1852,7 +1861,7 @@ async fn run_command(
                 emit(
                     events,
                     Event::SendFailed {
-                        thread_root_id: None,
+                        reply: ReplyTo::default(),
                         conversation_id: chat_id,
                         body,
                         files: Vec::new(),

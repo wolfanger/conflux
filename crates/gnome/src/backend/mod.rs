@@ -269,8 +269,7 @@ pub enum Event {
     /// Sending failed: the text goes back into the composer if it is still empty.
     SendFailed {
         conversation_id: String,
-        /// The thread it was for.
-        thread_root_id: Option<String>,
+        reply: ReplyTo,
         body: Body,
         /// The files it carried, to attach again.
         files: Vec<std::path::PathBuf>,
@@ -327,6 +326,15 @@ pub enum Event {
     /// The work path was refused a personal Microsoft account (`AADSTS9002332`): the account
     /// folder goes over to the personal path, as Rusty Teams' `SwitchToPersonal` relaunch.
     SwitchToPersonal,
+}
+
+/// What a message answers: its thread, the messages it quotes, and whether a reply in a chat's
+/// thread goes to the chat too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub thread_root_id: Option<String>,
+    pub quote_ids: Vec<String>,
+    pub share_in_main: bool,
 }
 
 /// A person found for New chat.

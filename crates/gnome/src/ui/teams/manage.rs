@@ -173,6 +173,8 @@ pub fn show(context: &Ctx, near: &gtk::Widget, team: &SidebarTeam) {
     let create_tag = gtk::Button::builder()
         .label(gettext("Create Tag"))
         .valign(gtk::Align::Center)
+        // Its people come from the members.
+        .sensitive(false)
         .visible(false)
         .build();
     tag_group.set_header_suffix(Some(&create_tag));
@@ -281,6 +283,7 @@ impl Manage {
             Ok(TeamAnswer::Members(members)) if !members.is_empty() => {
                 this.members.replace(members);
                 this.add_member.set_visible(this.i_own_it());
+                this.create_tag.set_sensitive(true);
                 this.draw_members();
             }
             _ => say(
@@ -901,8 +904,14 @@ impl Manage {
             team_id: self.team_id.clone(),
             change,
         };
+        // One change at a time: two could reach Teams in the other order. The row's own
+        // sensitivity belongs to the permission it needs.
         let row = row.clone();
+        row.set_can_target(false);
+        row.set_focusable(false);
         self.ask(request, move |this, answer| {
+            row.set_can_target(true);
+            row.set_focusable(true);
             if answer.is_err() {
                 this.filling.set(true);
                 row.set_active(!on);
@@ -938,7 +947,9 @@ impl Manage {
                 change: TeamSettingChange::GiphyRating(chosen),
             };
             let (row, saved) = (row.clone(), saved.clone());
+            row.set_sensitive(false);
             this.ask(request, move |this, answer| {
+                row.set_sensitive(true);
                 if answer.is_ok() {
                     saved.set(chosen);
                     return;
@@ -972,10 +983,12 @@ impl Manage {
         }
         group.add(&row);
         let code: Rc<RefCell<Option<String>>> = Rc::default();
+        // Without knowing it no code is offered: a new one would replace the one people have.
+        let known = Rc::new(Cell::new(false));
         let show: Rc<dyn Fn(Result<TeamAnswer, String>)> = {
             let (row, copy) = (row.downgrade(), copy.downgrade());
             let (new, remove) = (new.downgrade(), remove.downgrade());
-            let (code, weak) = (code.clone(), Rc::downgrade(self));
+            let (code, weak, known) = (code.clone(), Rc::downgrade(self), known.clone());
             Rc::new(move |answer| {
                 let (Some(row), Some(copy), Some(new), Some(remove)) = (
                     row.upgrade(),
@@ -989,12 +1002,19 @@ impl Manage {
                 match answer {
                     Ok(TeamAnswer::Code(now)) => {
                         code.replace(now);
+                        known.set(true);
                     }
                     _ => {
                         if let Some(this) = weak.upgrade() {
                             this.toast(&went_wrong());
                         }
                     }
+                }
+                new.set_visible(true);
+                if !known.get() {
+                    row.set_title(&gettext("Couldn't load the code"));
+                    new.set_label(&gettext("Try Again"));
+                    return;
                 }
                 let code = code.borrow();
                 row.set_title(&match code.as_deref() {
@@ -1003,7 +1023,6 @@ impl Manage {
                 });
                 copy.set_visible(code.is_some());
                 remove.set_visible(code.is_some());
-                new.set_visible(true);
                 new.set_label(&if code.is_some() {
                     gettext("Reset")
                 } else {
@@ -1017,12 +1036,9 @@ impl Manage {
                 copy.clipboard().set_text(code);
             }
         });
-        for (button, request) in [
-            (&new, JoinCodeRequest::New),
-            (&remove, JoinCodeRequest::Remove),
-        ] {
+        let ask: Rc<dyn Fn(JoinCodeRequest)> = {
             let (weak, show, row) = (Rc::downgrade(self), show.clone(), row.downgrade());
-            button.connect_clicked(move |_| {
+            Rc::new(move |request| {
                 if let (Some(this), Some(row)) = (weak.upgrade(), row.upgrade()) {
                     row.set_sensitive(false);
                     let request = TeamRequest::JoinCode {
@@ -1032,8 +1048,41 @@ impl Manage {
                     let show = show.clone();
                     this.ask(request, move |_, answer| show(answer));
                 }
-            });
-        }
+            })
+        };
+        let (weak, asks, now) = (Rc::downgrade(self), ask.clone(), code.clone());
+        new.connect_clicked(move |_| {
+            let Some(this) = weak.upgrade() else {
+                return;
+            };
+            if !known.get() {
+                asks(JoinCodeRequest::Read);
+            } else if now.borrow().is_none() {
+                asks(JoinCodeRequest::New);
+            } else {
+                let asks = asks.clone();
+                this.confirm(
+                    &gettext("Reset the team code?"),
+                    &gettext("Resetting team code will generate a new join code"),
+                    &gettext("Reset"),
+                    true,
+                    Rc::new(move || asks(JoinCodeRequest::New)),
+                );
+            }
+        });
+        let weak = Rc::downgrade(self);
+        remove.connect_clicked(move |_| {
+            if let Some(this) = weak.upgrade() {
+                let ask = ask.clone();
+                this.confirm(
+                    &gettext("Remove the team code?"),
+                    &gettext("Nobody can join the team with it any more."),
+                    &gettext("Remove"),
+                    true,
+                    Rc::new(move || ask(JoinCodeRequest::Remove)),
+                );
+            }
+        });
         let request = TeamRequest::JoinCode {
             team_id: self.team_id.clone(),
             request: JoinCodeRequest::Read,
@@ -1109,19 +1158,26 @@ impl Manage {
                 }
             });
         }
-        let (weak, loaded) = (Rc::downgrade(self), Cell::new(false));
+        let (weak, loaded) = (Rc::downgrade(self), Rc::new(Cell::new(false)));
         row.connect_expanded_notify(move |row| {
             if let Some(this) = weak.upgrade()
                 && row.is_expanded()
                 && !loaded.replace(true)
             {
-                this.load_tag_people(row, &tag, may_change);
+                this.load_tag_people(row, &tag, may_change, loaded.clone());
             }
         });
         row
     }
 
-    fn load_tag_people(self: &Rc<Self>, row: &adw::ExpanderRow, tag: &TeamTag, may_change: bool) {
+    /// `loaded` is set back when it fails: opening the tag again asks again.
+    fn load_tag_people(
+        self: &Rc<Self>,
+        row: &adw::ExpanderRow,
+        tag: &TeamTag,
+        may_change: bool,
+        loaded: Rc<Cell<bool>>,
+    ) {
         let request = TeamRequest::TagPeople {
             team_id: self.team_id.clone(),
             tag_id: tag.tag_id.clone(),
@@ -1129,6 +1185,7 @@ impl Manage {
         let (row, tag) = (row.clone(), tag.clone());
         self.ask(request, move |this, answer| {
             let Ok(TeamAnswer::TagPeople(people)) = answer else {
+                loaded.set(false);
                 this.toast(&went_wrong());
                 return;
             };

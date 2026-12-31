@@ -19,7 +19,7 @@ use super::{Ctx, Target, splice_diff};
 
 use calling::voice_recording::VoiceRecording;
 
-use crate::backend::{Body, Change, Command, history};
+use crate::backend::{Body, Change, Command, ReplyTo, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
@@ -95,8 +95,15 @@ pub struct Conversation {
     threads_seen: RefCell<HashMap<(String, String), DateTime<Utc>>>,
     /// The next reply goes to the chat as well as into the thread.
     share_in_main: Cell<bool>,
+    /// Shows that choice, and hears that a reply took it with it.
+    show_share: RefCell<Option<ShowShare>>,
+    /// What unsent texts of other conversations answer, to answer it again when they open.
+    unsent_replies: RefCell<HashMap<String, ReplyTo>>,
+    /// What was typed for conversations that went away.
+    gone_drafts: RefCell<HashMap<String, Body>>,
 }
 
+type ShowShare = Rc<dyn Fn(bool)>;
 type OpenThread = Rc<dyn Fn(&Target, &str, Option<&str>)>;
 
 /// Where the keyboard focus was in the window, to give it back when the row it is in is made
@@ -220,6 +227,19 @@ impl Conversation {
         let unread_after = state.ok().flatten().and_then(|state| state.unread_after);
         let id = newest.message_id.parse::<i64>().ok();
         unread_after.zip(id).is_some_and(|(after, id)| id > after)
+    }
+
+    pub fn connect_share(&self, show: impl Fn(bool) + 'static) {
+        self.show_share.replace(Some(Rc::new(show)));
+    }
+
+    /// "Send to: Thread and Chat" is for one reply.
+    fn share_next(&self, share: bool) {
+        self.share_in_main.set(share);
+        let show = self.show_share.borrow().clone();
+        if let Some(show) = show {
+            show(share);
+        }
     }
 
     pub fn set_share_in_main(&self, share: bool) {
@@ -376,6 +396,9 @@ impl Conversation {
             read_until: Cell::default(),
             threads_seen: RefCell::default(),
             share_in_main: Cell::default(),
+            show_share: RefCell::default(),
+            unsent_replies: RefCell::default(),
+            gone_drafts: RefCell::default(),
         });
         conversation.install_actions();
         let weak = Rc::downgrade(&conversation);
@@ -747,11 +770,15 @@ impl Conversation {
         });
     }
 
-    /// The conversation is gone, and what was typed for it.
+    /// The conversation is gone from the lists. What was typed stays for as long as the app runs,
+    /// should it come back, but is not counted as unsent.
     pub fn leave(&self) {
         if let Some(target) = self.target.take() {
+            let draft = self.composer.draft_body();
             self.drafts.borrow_mut().remove(&target.key());
-            self.unsent_files.borrow_mut().remove(&target.key());
+            if !draft.is_empty() {
+                self.gone_drafts.borrow_mut().insert(target.key(), draft);
+            }
         }
         self.composer.reset();
     }
@@ -794,6 +821,7 @@ impl Conversation {
         self.typing_sent.set(None);
         self.set_typing(None);
         let draft = self.drafts.borrow().get(&target.key()).cloned();
+        let draft = draft.or_else(|| self.gone_drafts.borrow_mut().remove(&target.key()));
         self.composer.set_body(&draft.unwrap_or_default());
         let unsent = self.unsent_files.borrow_mut().remove(&target.key());
         if let Some(files) = unsent {
@@ -834,6 +862,10 @@ impl Conversation {
         self.show_lock(&target);
         self.place_composer();
         self.reload();
+        let unsent = self.unsent_replies.borrow_mut().remove(&target.key());
+        if let Some(reply) = unsent {
+            self.answer_again(&reply);
+        }
         self.read_scheduled();
         self.context.backend.send(match target.thread_root {
             Some(root_id) => Command::OpenThread {
@@ -1322,23 +1354,27 @@ impl Conversation {
     /// A message that could not be sent goes back into the composer, unless the user is already
     /// writing something else there.
     /// Its files are attached again, at once or when the conversation opens.
-    /// `conversation`: the key of its target.
-    pub fn restore_unsent(&self, conversation: &str, body: &Body, files: Vec<PathBuf>) {
+    /// `conversation`: the key of its target. Whether the text is there again: what was typed
+    /// since stays.
+    pub fn restore_unsent(&self, conversation: &str, body: &Body, files: Vec<PathBuf>) -> bool {
         let open = self
             .target
             .borrow()
             .as_ref()
             .is_some_and(|target| target.key() == conversation);
         if open {
-            if self.composer.text().trim().is_empty() {
+            let free = self.composer.text().trim().is_empty();
+            if free {
                 self.composer.set_body(body);
             }
             self.composer.add_files(files);
+            free
         } else {
-            self.drafts
-                .borrow_mut()
-                .entry(conversation.to_owned())
-                .or_insert_with(|| body.clone());
+            let mut drafts = self.drafts.borrow_mut();
+            let free = !drafts.contains_key(conversation);
+            if free {
+                drafts.insert(conversation.to_owned(), body.clone());
+            }
             if !files.is_empty() {
                 self.unsent_files
                     .borrow_mut()
@@ -1346,7 +1382,37 @@ impl Conversation {
                     .or_default()
                     .extend(files);
             }
+            free
         }
+    }
+
+    /// A text that came back answers again what it answered, now or when its conversation opens.
+    pub fn restore_reply(&self, conversation: &str, reply: ReplyTo) {
+        let open = self.target().is_some_and(|open| open.key() == conversation);
+        if open {
+            self.answer_again(&reply);
+        } else if reply != ReplyTo::default() {
+            let mut replies = self.unsent_replies.borrow_mut();
+            replies.insert(conversation.to_owned(), reply);
+        }
+    }
+
+    fn answer_again(&self, reply: &ReplyTo) {
+        for id in &reply.quote_ids {
+            self.reply(id);
+        }
+        // A reply to a post without a quote: without its post it would go out as a new one.
+        let in_box = self
+            .target()
+            .is_some_and(|target| target.thread_root.is_none());
+        if let Some(root) = reply.thread_root_id.as_deref().filter(|_| in_box)
+            && self.composer.thread_root().as_deref() != Some(root)
+        {
+            let post = self.record(root).and_then(|(_, post)| post.sender_name);
+            let author = post.unwrap_or_else(|| gettext("Unknown"));
+            self.composer.set_reply((root.to_owned(), author));
+        }
+        self.share_next(reply.share_in_main);
     }
 
     fn load_older(&self) {
@@ -1718,6 +1784,7 @@ impl Conversation {
             },
         };
         backend.send(command);
+        self.share_next(false);
         true
     }
 

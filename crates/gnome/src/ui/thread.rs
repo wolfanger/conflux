@@ -142,6 +142,12 @@ impl ThreadPane {
                 this.conversation.set_share_in_main(choice.selected() == 1);
             }
         });
+        let send_to = self.send_to.downgrade();
+        self.conversation.connect_share(move |share| {
+            if let Some(send_to) = send_to.upgrade() {
+                send_to.set_selected(u32::from(share));
+            }
+        });
         let weak = Rc::downgrade(self);
         self.main
             .connect_open_thread(move |target, root, message_id| {
@@ -176,6 +182,15 @@ impl ThreadPane {
 
     pub fn close(&self) {
         self.split.set_show_sidebar(false);
+    }
+
+    /// The conversation is gone, and its threads with it.
+    pub fn channel_gone(&self, conversation_id: &str) {
+        self.close();
+        let target = self.conversation.target();
+        if target.is_some_and(|target| target.id == conversation_id) {
+            self.conversation.leave();
+        }
     }
 
     /// Another conversation opened: its threads are its own.

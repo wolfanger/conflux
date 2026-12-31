@@ -52,6 +52,11 @@ impl Target {
     }
 }
 
+/// Whether this is the key of a thread and not of a whole conversation.
+pub fn is_thread_key(key: &str) -> bool {
+    key.contains(";messageid=")
+}
+
 pub fn thread_key(conversation_id: &str, root: Option<&str>) -> String {
     match root {
         Some(root) => format!("{conversation_id};messageid={root}"),
@@ -221,6 +226,13 @@ mod tests {
                     .borrow::<i32>()
             })
             .collect()
+    }
+
+    #[test]
+    fn a_thread_and_its_conversation_keep_their_drafts_apart() {
+        let thread = thread_key("19:a@thread.tacv2", Some("1700"));
+        assert!(is_thread_key(&thread));
+        assert!(!is_thread_key(&thread_key("19:a@thread.tacv2", None)));
     }
 
     #[test]
