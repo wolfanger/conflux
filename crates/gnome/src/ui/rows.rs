@@ -12,7 +12,7 @@ use store::{MessageImportance, MessageRecord};
 
 use super::Ctx;
 use crate::format::{self, Clock};
-use crate::i18n::{gettext, pgettext, tr};
+use crate::i18n::{gettext, pgettext, tr, trn};
 use crate::markup;
 use crate::settings::ChannelPostOrder;
 
@@ -21,6 +21,8 @@ const GROUP_GAP_MINUTES: i64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageItem {
+    /// The message's thread, where the conversation has threads.
+    pub thread: Option<ThreadLine>,
     pub id: String,
     pub sender_id: Option<String>,
     pub sender_name: String,
@@ -411,6 +413,7 @@ fn item(
     };
     let my_id = me;
     MessageItem {
+        thread: None,
         id: record.message_id.clone(),
         sender_id: record.sender_id.clone(),
         sender_name: record
@@ -480,6 +483,97 @@ pub fn chat_rows(
         previous = Some((record.sender_id.clone(), record.created_at));
     }
     rows
+}
+
+/// The replies of a message in a conversation with threads. They open beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ThreadLine {
+    pub count: usize,
+    /// When the newest reply came.
+    pub time: String,
+    /// It came since you last looked.
+    pub is_new: bool,
+}
+
+/// The message whose thread this one is in, if it is a reply.
+pub fn thread_of(record: &MessageRecord) -> Option<&str> {
+    let root = record.reply_to_id.as_deref();
+    root.filter(|root| *root != record.message_id)
+}
+
+/// Rows of a conversation with threads: the messages, and replies sent to it as well; the other
+/// replies only as a count. `shared`: the replies sent to it as well, which the store keeps
+/// apart from the messages. `is_new` tells of a thread's newest reply, by its root.
+pub fn threaded_rows(
+    records: &[MessageRecord],
+    shared: &HashSet<String>,
+    me: Option<&str>,
+    today: NaiveDate,
+    clock: Clock,
+    is_new: impl Fn(&str, &MessageRecord) -> bool,
+) -> Vec<Row> {
+    let mut threads: HashMap<&str, (usize, &MessageRecord)> = HashMap::new();
+    for record in records.iter().filter(|record| !record.deleted) {
+        if let Some(root) = thread_of(record) {
+            let thread = threads.entry(root).or_insert((0, record));
+            thread.0 += 1;
+            if record.created_at >= thread.1.created_at {
+                thread.1 = record;
+            }
+        }
+    }
+    let shown: Vec<MessageRecord> = records
+        .iter()
+        .filter(|record| thread_of(record).is_none() || shared.contains(&record.message_id))
+        .cloned()
+        .collect();
+    let mut rows = chat_rows(&shown, me, today, clock);
+    for row in &mut rows {
+        let Row::Message(item) = row else {
+            continue;
+        };
+        let line = threads
+            .get(item.id.as_str())
+            .map(|(count, newest)| ThreadLine {
+                count: *count,
+                time: format::time(newest.created_at, clock),
+                is_new: is_new(&item.id, newest),
+            });
+        item.thread = Some(line.unwrap_or_default());
+    }
+    rows
+}
+
+/// "2 replies · 10:41" under a message; opens its thread.
+fn thread_button(item: &MessageItem) -> Option<gtk::Widget> {
+    let thread = item.thread.as_ref().filter(|thread| thread.count > 0)?;
+    let line = gtk::Box::builder().spacing(6).build();
+    if thread.is_new {
+        let dot = gtk::Label::builder()
+            .label(gettext("New"))
+            .css_classes(["caption-heading", "accent"])
+            .build();
+        line.append(&dot);
+    }
+    let count = trn!(
+        "{count} reply",
+        "{count} replies",
+        thread.count,
+        count = thread.count
+    );
+    let label = gtk::Label::builder()
+        .label(format!("{count} · {}", thread.time))
+        .css_classes(["caption"])
+        .build();
+    line.append(&label);
+    let button = gtk::Button::builder()
+        .child(&line)
+        .tooltip_text(gettext("Open Thread"))
+        .action_name("msg.thread")
+        .action_target(&item.id.to_variant())
+        .css_classes(["flat", "thread-button"])
+        .build();
+    Some(button.upcast())
 }
 
 /// Channel rows: one card per post with its cached replies under it, as Rusty Teams'
@@ -909,6 +1003,9 @@ fn action_bar(
     };
     let add = |label: &str, action: &str| menu.append_item(&entry(label, action));
     add(&gettext("Reply"), "msg.reply");
+    if item.thread.is_some() {
+        add(&gettext("Reply in Thread"), "msg.thread");
+    }
     // After Reply, as in Teams and Rusty Teams' message menu; deleted messages have no menu. In
     // a chat it asks whether this message goes or several.
     if context.backend.capabilities().forward {
@@ -1475,6 +1572,14 @@ pub fn message_widget(
             gtk::Align::Start
         });
         content.append(&reactions);
+    }
+    if let Some(thread) = thread_button(item) {
+        thread.set_halign(if item.own {
+            gtk::Align::End
+        } else {
+            gtk::Align::Start
+        });
+        content.append(&thread);
     }
     row.append(&content);
     line.upcast()
@@ -2199,6 +2304,45 @@ mod tests {
                 })
                 .unwrap()
         })
+    }
+
+    #[test]
+    fn replies_are_counted_under_their_message_unless_sent_to_the_chat_too() {
+        let at = |minutes| noon() + Duration::minutes(minutes);
+        let mut shared = record("r2", "ben", at(3), Some("a"));
+        shared.shared_in_main = true;
+        let conversation = shared.conversation_id.clone();
+        let mut gone = record("r3", "ben", at(4), Some("a"));
+        gone.deleted = true;
+        let records = [
+            record("a", "ana", at(0), None),
+            record("r1", "ben", at(1), Some("a")),
+            record("b", "cleo", at(2), None),
+            shared,
+            gone,
+        ];
+        let store = store::Store::open_in_memory().unwrap();
+        store.upsert_messages(&records).unwrap();
+        let records = store.messages(&conversation, None, 50).unwrap();
+        let rows = threaded_rows(
+            &records,
+            &store.shared_reply_ids(&conversation).unwrap(),
+            None,
+            today(),
+            Clock::current(),
+            |root, newest| root == "a" && newest.message_id == "r2",
+        );
+        let shown: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Message(item) => {
+                    let thread = item.thread.as_ref().expect("threads");
+                    Some((item.id.as_str(), thread.count, thread.is_new))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, [("a", 2, true), ("b", 0, false), ("r2", 0, false)]);
     }
 
     #[test]

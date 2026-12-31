@@ -19,6 +19,7 @@ mod scheduled;
 pub mod shortcuts;
 mod sidebar;
 mod status;
+mod thread;
 pub mod voice;
 pub mod window;
 
@@ -41,6 +42,20 @@ pub struct Target {
     /// One post of the channel and its replies, where messages go as replies: a channel
     /// meeting's chat beside the call.
     pub thread_root: Option<String>,
+}
+
+impl Target {
+    /// What unsent text belongs to: the conversation, or one thread of it.
+    pub fn key(&self) -> String {
+        thread_key(&self.id, self.thread_root.as_deref())
+    }
+}
+
+pub fn thread_key(conversation_id: &str, root: Option<&str>) -> String {
+    match root {
+        Some(root) => format!("{conversation_id};messageid={root}"),
+        None => conversation_id.to_owned(),
+    }
 }
 
 /// Shared by every view: the backend and the avatar pictures read from the cache.

@@ -130,6 +130,10 @@ quit Conflux to change between them.
   First (newest at the bottom, the box below)
 - Reply quotes a message, and up to five of them in one message: Reply on another one adds it, its
   × takes it away and Escape drops them all. In a channel the quotes are of one post's thread
+- Threads, in channels laid out as threads and in chats Teams gave threads: "2 replies" under a
+  message opens them beside the conversation (over it in a narrow window), Reply in Thread starts
+  one, "New" marks replies you have not seen. A channel's thread can be followed and unfollowed;
+  a reply in a chat's thread can go to the chat as well. Unsent text stays with its thread
 - Formatted messages, as Teams' composer: Format (Ctrl+Shift+X) shows bold, italic, underline,
   strikethrough, code, bulleted and numbered lists, quote and Insert link; Ctrl+B, Ctrl+I and
   Ctrl+U work anyway. With the bar shown Enter starts a new line and Ctrl+Enter sends; lists go

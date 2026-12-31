@@ -1384,11 +1384,21 @@ async fn handle_commands(
         match command {
             Command::Send {
                 conversation_id,
+                thread_root_id,
                 body,
                 files,
                 ..
-            }
-            | Command::Post {
+            } => emit(
+                &events,
+                Event::SendFailed {
+                    conversation_id,
+                    thread_root_id,
+                    body,
+                    files,
+                    error: not_connected(),
+                },
+            ),
+            Command::Post {
                 channel_id: conversation_id,
                 body,
                 files,
@@ -1396,6 +1406,7 @@ async fn handle_commands(
                 &events,
                 Event::SendFailed {
                     conversation_id,
+                    thread_root_id: None,
                     body,
                     files,
                     error: not_connected(),
@@ -1462,6 +1473,23 @@ async fn run_command(
     command: Command,
 ) {
     match command {
+        Command::FollowThread {
+            channel_id,
+            root_id,
+            follow,
+            done,
+        } => {
+            let followed = engine
+                .set_post_followed(&channel_id, &root_id, follow)
+                .await;
+            if let Ok(Some(error)) = &followed {
+                log::debug!("post follow annotation not written: {error}");
+            }
+            let followed = followed
+                .map(|_| ())
+                .map_err(|error| shorten(&error.to_string()));
+            let _ = done.try_send(followed);
+        }
         Command::Open(id) => {
             if let Err(error) = engine.fetch_newer(&id).await {
                 log::warn!("conversation not refreshed: {error}");
@@ -1470,6 +1498,11 @@ async fn run_command(
             // are left out there. Live updates keep it current from then on.
             if let Err(error) = engine.refresh_receipts(&id).await {
                 log::debug!("read receipts not read: {error}");
+            }
+            // Which threads you follow, and which have replies you have not read.
+            if engine.store().channel_threaded(&id).unwrap_or(false) {
+                engine.read_thread_states(&id, THREAD_STATES_AGE).await;
+                emit(events, Event::MessagesChanged(id));
             }
         }
         Command::OpenThread {
@@ -1512,6 +1545,7 @@ async fn run_command(
             body,
             thread_root_id,
             quote_ids,
+            share_in_main,
             files,
         } => {
             let sent = send(
@@ -1519,7 +1553,7 @@ async fn run_command(
                 events,
                 &conversation_id,
                 &body,
-                Placement::from(thread_root_id.as_deref(), &quote_ids),
+                Placement::from(thread_root_id.as_deref(), share_in_main, &quote_ids),
                 &files,
             )
             .await;
@@ -1529,6 +1563,7 @@ async fn run_command(
                     events,
                     Event::SendFailed {
                         conversation_id,
+                        thread_root_id,
                         body,
                         files,
                         error: shorten(&error.to_string()),
@@ -1547,6 +1582,7 @@ async fn run_command(
                 emit(
                     events,
                     Event::SendFailed {
+                        thread_root_id: None,
                         conversation_id: channel_id,
                         body,
                         files,
@@ -1799,6 +1835,7 @@ async fn run_command(
                 emit(
                     events,
                     Event::SendFailed {
+                        thread_root_id: None,
                         conversation_id: chat_id,
                         body,
                         files: Vec::new(),
@@ -1833,13 +1870,21 @@ fn restore_failed() -> String {
     gettext("Could not restore the message")
 }
 
+/// Threads read less than this ago are not read again when their channel opens.
+const THREAD_STATES_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Where a message goes.
 enum Placement<'a> {
     /// A chat message, or a channel reply in that post's thread.
-    Message { thread_root_id: Option<&'a str> },
+    Message {
+        thread_root_id: Option<&'a str>,
+        /// A reply in a chat's thread that shows in the chat as well.
+        share_in_main: bool,
+    },
     /// A reply quoting these messages, in a channel in that post's thread.
     Quote {
         thread_root_id: Option<&'a str>,
+        share_in_main: bool,
         ids: Vec<&'a str>,
     },
     /// A new channel post.
@@ -1847,12 +1892,16 @@ enum Placement<'a> {
 }
 
 impl<'a> Placement<'a> {
-    fn from(thread_root_id: Option<&'a str>, quote_ids: &'a [String]) -> Self {
+    fn from(thread_root_id: Option<&'a str>, share_in_main: bool, quote_ids: &'a [String]) -> Self {
         if quote_ids.is_empty() {
-            return Placement::Message { thread_root_id };
+            return Placement::Message {
+                thread_root_id,
+                share_in_main,
+            };
         }
         Placement::Quote {
             thread_root_id,
+            share_in_main,
             ids: quote_ids.iter().map(String::as_str).collect(),
         }
     }
@@ -1898,7 +1947,16 @@ async fn send_uploading(
     files: &[std::path::PathBuf],
     uploads: &mut Vec<teams_core::UploadedFile>,
 ) -> Result<(), String> {
-    let mut extras = teams_core::MessageExtras::default();
+    let share_in_main = match placement {
+        Placement::Message { share_in_main, .. } | Placement::Quote { share_in_main, .. } => {
+            share_in_main
+        }
+        Placement::Post => false,
+    };
+    let mut extras = teams_core::MessageExtras {
+        share_in_main,
+        ..teams_core::MessageExtras::default()
+    };
     for path in files {
         let name = path
             .file_name()
@@ -1947,6 +2005,7 @@ async fn send_uploading(
         Placement::Quote {
             thread_root_id,
             ids,
+            ..
         } => {
             engine
                 .reply_in_thread_with_extras(
@@ -1959,7 +2018,7 @@ async fn send_uploading(
                 )
                 .await
         }
-        Placement::Message { thread_root_id } => {
+        Placement::Message { thread_root_id, .. } => {
             engine
                 .send_message_with_extras(conversation_id, &html, thread_root_id, mentions, &extras)
                 .await

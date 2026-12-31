@@ -63,6 +63,7 @@ src/ui/scheduled.rs
 src/ui/shortcuts.rs
 src/ui/sidebar.rs
 src/ui/status.rs
+src/ui/thread.rs
 src/ui/voice.rs
 src/ui/window.rs
 data/io.github.wolfanger.Conflux.desktop

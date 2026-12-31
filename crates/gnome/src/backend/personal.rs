@@ -292,11 +292,21 @@ pub(super) async fn handle_commands(
         match command {
             Command::Send {
                 conversation_id,
+                thread_root_id,
                 body,
                 files,
                 ..
-            }
-            | Command::Post {
+            } => emit(
+                &events,
+                Event::SendFailed {
+                    conversation_id,
+                    thread_root_id,
+                    body,
+                    files,
+                    error: not_connected(),
+                },
+            ),
+            Command::Post {
                 channel_id: conversation_id,
                 body,
                 files,
@@ -304,6 +314,7 @@ pub(super) async fn handle_commands(
                 &events,
                 Event::SendFailed {
                     conversation_id,
+                    thread_root_id: None,
                     body,
                     files,
                     error: not_connected(),
@@ -378,6 +389,8 @@ async fn run_command(
             thread_root_id,
             quote_ids,
             files,
+            // Personal chats have no threads.
+            share_in_main: _,
         } => {
             let sent = if !files.is_empty() {
                 Err(files_unsupported())
@@ -400,6 +413,7 @@ async fn run_command(
                     emit(
                         events,
                         Event::SendFailed {
+                            thread_root_id,
                             conversation_id,
                             body,
                             files,
@@ -416,6 +430,7 @@ async fn run_command(
         } => emit(
             events,
             Event::SendFailed {
+                thread_root_id: None,
                 conversation_id: channel_id,
                 body,
                 files,
@@ -630,6 +645,9 @@ async fn run_command(
                 }
                 Err(error) => log::warn!("older personal messages not loaded: {error}"),
             }
+        }
+        Command::FollowThread { done, .. } => {
+            let _ = done.try_send(Err(only_chats()));
         }
         Command::OpenThread { .. }
         | Command::LoadOlderChats { .. }

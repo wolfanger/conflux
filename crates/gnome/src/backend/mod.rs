@@ -119,9 +119,18 @@ pub enum Command {
         /// The messages it quotes, in this order, as Teams' Reply does; in a channel those of the
         /// thread.
         quote_ids: Vec<String>,
+        /// A reply in a chat's thread that shows in the chat as well.
+        share_in_main: bool,
         /// Files to upload and attach (chat files go to your OneDrive, channel files to the
         /// channel's folder, as Teams does).
         files: Vec<std::path::PathBuf>,
+    },
+    /// Follow or unfollow a channel's thread. `done` hears when Teams has it, or why not.
+    FollowThread {
+        channel_id: String,
+        root_id: String,
+        follow: bool,
+        done: async_channel::Sender<Result<(), String>>,
     },
     /// A recorded voice message for a chat. `done` hears when Teams has it, or why not.
     SendVoice {
@@ -254,6 +263,8 @@ pub enum Event {
     /// Sending failed: the text goes back into the composer if it is still empty.
     SendFailed {
         conversation_id: String,
+        /// The thread it was for.
+        thread_root_id: Option<String>,
         body: Body,
         /// The files it carried, to attach again.
         files: Vec<std::path::PathBuf>,

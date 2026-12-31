@@ -38,6 +38,9 @@ const SURPRISE_DELAY: Duration = Duration::from_secs(20);
 /// Echo Bot "types" this long before it answers, so the typing line shows in the demo.
 const ECHO_DELAY: Duration = Duration::from_millis(2500);
 
+/// The channel laid out as threads.
+const THREADS_CHANNEL: &str = "demo-ch-design-reviews";
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// The messages a demo receipt looks through after yours.
@@ -407,6 +410,7 @@ async fn run(
                 body,
                 thread_root_id,
                 quote_ids,
+                share_in_main,
                 files,
             } => {
                 let mut html = if body.is_empty() {
@@ -421,6 +425,7 @@ async fn run(
                     .collect();
                 html.insert_str(0, &quotes);
                 let mut record = message(&conversation_id, (ME, MY_NAME), Utc::now(), &html);
+                record.shared_in_main = share_in_main && thread_root_id.is_some();
                 record.reply_to_id = thread_root_id;
                 let record = attach(record, &files);
                 let (store, events) = (store.clone(), events.clone());
@@ -634,6 +639,20 @@ async fn run(
                     emit(&events, Event::ReceiptsChanged(None));
                 }
                 let _ = saved.try_send(done);
+            }
+            Command::FollowThread {
+                channel_id,
+                root_id,
+                follow,
+                done,
+            } => {
+                let state = if follow {
+                    teams_core::PostFollowState::ExplicitFollow
+                } else {
+                    teams_core::PostFollowState::ExplicitUnfollow
+                };
+                let followed = store.set_thread_follow(&channel_id, &root_id, state.code());
+                let _ = done.try_send(followed.map(|_| ()).map_err(|error| error.to_string()));
             }
             Command::Open(_)
             | Command::OpenThread { .. }
@@ -1393,6 +1412,97 @@ fn seed_chats(store: &Store, context: TeamsContext) {
     }
 }
 
+/// Reviews is laid out as threads and Release planning has one: a question with its answers.
+fn seed_threads(store: &Store) {
+    let layout = |id: &str, threaded: bool| store::ChannelLayoutRecord {
+        channel_id: id.to_owned(),
+        general: id.ends_with("general") || id.ends_with("general@thread.tacv2"),
+        hidden: false,
+        tabs: Vec::new(),
+        notifications: store::ChannelNotifications::default(),
+        substrate_group_id: None,
+        threaded,
+        external_members: false,
+        access: store::ChannelAccess::default(),
+    };
+    let team = |id: &str, owner: bool, channels: Vec<store::ChannelLayoutRecord>| {
+        store::TeamLayoutRecord {
+            team_id: id.to_owned(),
+            copy_blocked: false,
+            hidden: false,
+            rights: store::TeamRights {
+                owner,
+                add_channel: true,
+                add_private_channel: true,
+                edit_channel: owner,
+                delete_channel: owner,
+                leave: true,
+                add_workflow: false,
+            },
+            channels,
+        }
+    };
+    let _ = store.replace_team_layout(&[
+        team(
+            "demo-team-design",
+            true,
+            vec![
+                layout("demo-ch-design-general", false),
+                layout(THREADS_CHANNEL, true),
+            ],
+        ),
+        team(
+            "demo-team-platform",
+            false,
+            vec![
+                layout("19:demo-platform-general@thread.tacv2", false),
+                layout("demo-ch-platform-deploy", false),
+                layout("demo-ch-platform-incidents", false),
+            ],
+        ),
+    ]);
+    if let Ok(Some(mut chat)) = store.chat(SURPRISE_CHAT) {
+        chat.threaded = Some(true);
+        let _ = store.upsert_chats(&[chat]);
+    }
+    let mut messages = Vec::new();
+    for (conversation, days, question, answers) in [
+        (
+            THREADS_CHANNEL,
+            4,
+            "<p>New icons for the sidebar: outline or filled?</p>",
+            [
+                (MEI, "<p>Outline reads better at 16 px.</p>"),
+                (JONAS, "<p>Agreed, filled only for the selected tab.</p>"),
+            ],
+        ),
+        (
+            SURPRISE_CHAT,
+            0,
+            "<p>Who writes the release notes this time?</p>",
+            [
+                (JONAS, "<p>I can take the first half.</p>"),
+                (PRIYA, "<p>Then I do the second.</p>"),
+            ],
+        ),
+    ] {
+        let root = message(conversation, TOMAS, at(days, 8, 10), question);
+        for (index, (sender, text)) in answers.into_iter().enumerate() {
+            let mut answer = message(conversation, sender, at(days, 8, 12 + index as u32), text);
+            answer.reply_to_id = Some(root.message_id.clone());
+            messages.push(answer);
+        }
+        messages.push(root);
+    }
+    messages.push(message(
+        THREADS_CHANNEL,
+        MEI,
+        at(4, 9, 0),
+        "<p>The contrast check of the dark theme is done.</p>",
+    ));
+    let _ = store.upsert_messages(&messages);
+}
+
 fn seed_teams(store: &Store) {
     let teams = vec![
         TeamRecord {
@@ -1450,6 +1560,8 @@ fn seed_teams(store: &Store) {
             4,
         ),
     ]);
+
+    seed_threads(store);
 
     let general = "19:demo-platform-general@thread.tacv2";
     let post = message(
