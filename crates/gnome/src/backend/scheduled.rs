@@ -142,7 +142,8 @@ impl Backend {
                 conversation_id: message.conversation_id,
                 body: message.body,
                 thread_root_id: None,
-                quote_id: None,
+                quote_ids: Vec::new(),
+                share_in_main: false,
                 files: Vec::new(),
             });
         }
@@ -182,7 +183,8 @@ impl Backend {
                 conversation_id: message.conversation_id.clone(),
                 body: message.body.clone(),
                 thread_root_id: None,
-                quote_id: None,
+                quote_ids: Vec::new(),
+                share_in_main: false,
                 files: Vec::new(),
             });
             return Ok(Change::Made);

@@ -9,6 +9,7 @@ use chrono::Local;
 use gtk::{gio, glib, pango};
 use store::{ChatRecord, Sidebar as SidebarData};
 
+use super::teams::{self, ChannelRights, TeamMenu, Teams};
 use super::{Ctx, Target, splice_diff};
 use crate::format::{self, Clock};
 use crate::i18n::{gettext, pgettext, tr, trn};
@@ -32,6 +33,7 @@ struct ChatItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChannelItem {
+    menu: ChannelRights,
     id: String,
     name: String,
     unread: bool,
@@ -39,6 +41,7 @@ struct ChannelItem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TeamItem {
+    menu: TeamMenu,
     id: String,
     name: String,
     channels: Vec<ChannelItem>,
@@ -143,23 +146,29 @@ fn describe(row: &gtk::ListBoxRow, signs: &str) {
     }
 }
 
-fn team_items(data: &SidebarData) -> Vec<TeamItem> {
+/// `general`: the id of a team's General channel, by the team's.
+fn team_items(data: &SidebarData, general: impl Fn(&str) -> Option<String>) -> Vec<TeamItem> {
     data.teams
         .iter()
         .filter(|team| !team.hidden)
-        .map(|team| TeamItem {
-            id: team.team.id.clone(),
-            name: team.team.name.clone(),
-            channels: team
-                .channels
-                .iter()
-                .filter(|channel| !team.hidden_channel_ids.contains(&channel.id))
-                .map(|channel| ChannelItem {
-                    id: channel.id.clone(),
-                    name: channel.name.clone(),
-                    unread: channel.unread,
-                })
-                .collect(),
+        .map(|team| {
+            let general = general(&team.team.id);
+            TeamItem {
+                menu: teams::menu_of(team),
+                id: team.team.id.clone(),
+                name: team.team.name.clone(),
+                channels: team
+                    .channels
+                    .iter()
+                    .filter(|channel| !team.hidden_channel_ids.contains(&channel.id))
+                    .map(|channel| ChannelItem {
+                        menu: teams::rights_in(team, channel, general.as_deref()),
+                        id: channel.id.clone(),
+                        name: channel.name.clone(),
+                        unread: channel.unread,
+                    })
+                    .collect(),
+            }
         })
         .collect()
 }
@@ -205,7 +214,7 @@ pub fn places(data: &SidebarData, me: Option<&str>) -> Vec<Place> {
             },
         }
     });
-    let channels = team_items(data).into_iter().flat_map(|team| {
+    let channels = team_items(data, |_| None).into_iter().flat_map(|team| {
         team.channels.into_iter().map(move |channel| Place {
             label: format!("{} / {}", team.name, channel.name),
             kind: team.name.clone(),
@@ -298,6 +307,8 @@ pub struct Sidebar {
     /// Mark All as Read runs: the list does not grow until it ends, so the end does not check.
     marking_all: Cell<bool>,
     team_list: gtk::ListBox,
+    /// The menus of teams and channels, and what they open.
+    team_menus: Teams,
     teams: RefCell<Vec<TeamItem>>,
     team_rows: RefCell<Vec<TeamRow>>,
     expanded: RefCell<HashSet<String>>,
@@ -404,6 +415,32 @@ impl Sidebar {
             .child(&chat_page)
             .build();
 
+        let create_team = gtk::Button::with_label(&gettext("Create Team…"));
+        let join_team = gtk::Button::with_label(&gettext("Join Team…"));
+        let team_actions = gtk::Box::builder()
+            .homogeneous(true)
+            .spacing(6)
+            .margin_start(6)
+            .margin_end(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        for button in [&join_team, &create_team] {
+            button.add_css_class("flat");
+            team_actions.append(button);
+        }
+        let team_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        team_page.append(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vexpand(true)
+                .child(&team_list)
+                .build(),
+        );
+        team_page.append(&team_actions);
+
+        let team_menus = Teams::install(context.clone(), &team_list);
+
         // A personal account has only chats (Rusty Teams' rail hides the rest for it).
         let capabilities = context.backend.capabilities();
         let stack = adw::ViewStack::new();
@@ -423,10 +460,7 @@ impl Sidebar {
         );
         stack
             .add_titled_with_icon(
-                &gtk::ScrolledWindow::builder()
-                    .hscrollbar_policy(gtk::PolicyType::Never)
-                    .child(&team_list)
-                    .build(),
+                &team_page,
                 Some("teams"),
                 &gettext("Teams"),
                 "system-users-symbolic",
@@ -513,6 +547,7 @@ impl Sidebar {
             end_check: Cell::new(None),
             older_asked: Cell::new(false),
             marking_all: Cell::new(false),
+            team_menus,
             team_list,
             teams: RefCell::default(),
             team_rows: RefCell::default(),
@@ -559,6 +594,20 @@ impl Sidebar {
             }
         });
         let weak = Rc::downgrade(&sidebar);
+        let teams = sidebar.team_menus.clone();
+        let near = sidebar.team_list.downgrade();
+        create_team.connect_clicked(move |_| {
+            if let Some(near) = near.upgrade() {
+                teams.create_team(near.upcast_ref());
+            }
+        });
+        let teams = sidebar.team_menus.clone();
+        let near = sidebar.team_list.downgrade();
+        join_team.connect_clicked(move |_| {
+            if let Some(near) = near.upgrade() {
+                teams.join_team(near.upcast_ref());
+            }
+        });
         sidebar.team_list.connect_row_activated(move |_, row| {
             if let Some(sidebar) = weak.upgrade() {
                 sidebar.team_row_activated(row.index());
@@ -1038,7 +1087,8 @@ impl Sidebar {
         splice_diff(&self.chat_model, &mut self.chat_items.borrow_mut(), items);
         self.suppress.set(false);
         self.reselect_chat();
-        let teams = team_items(&data);
+        let store = &self.context.backend.store;
+        let teams = team_items(&data, |team| store.team_thread_id(team).ok().flatten());
         if *self.teams.borrow() != teams {
             if self.teams.borrow().is_empty() {
                 // First load: open every team, as Teams does for a short list.
@@ -1177,13 +1227,22 @@ impl Sidebar {
                 continue;
             }
             let expanded = !query.is_empty() || self.expanded.borrow().contains(&team.id);
-            self.team_list.append(&team_header(&team.name, expanded));
+            let (row, content) = team_header(&team.name, expanded);
+            Teams::add_menu(
+                &row,
+                &content,
+                &Teams::team_model(team.menu, &team.id),
+                false,
+            );
+            self.team_list.append(&row);
             rows.push(TeamRow::Team(team.id.clone()));
             if !expanded {
                 continue;
             }
             for channel in channels {
-                let row = channel_row(channel);
+                let (row, content) = channel_row(channel);
+                let menu = Teams::channel_model(channel.menu, &channel.id);
+                Teams::add_menu(&row, &content, &menu, true);
                 self.team_list.append(&row);
                 if selected.as_deref() == Some(channel.id.as_str()) {
                     selected_row = Some(row);
@@ -1297,7 +1356,7 @@ impl Sidebar {
     }
 }
 
-fn team_header(name: &str, expanded: bool) -> gtk::ListBoxRow {
+fn team_header(name: &str, expanded: bool) -> (gtk::ListBoxRow, gtk::Box) {
     let avatar = adw::Avatar::new(28, Some(name), true);
     let label = gtk::Label::builder()
         .label(name)
@@ -1323,10 +1382,10 @@ fn team_header(name: &str, expanded: bool) -> gtk::ListBoxRow {
         .selectable(false)
         .build();
     row.update_state(&[gtk::accessible::State::Expanded(Some(expanded))]);
-    row
+    (row, content)
 }
 
-fn channel_row(channel: &ChannelItem) -> gtk::ListBoxRow {
+fn channel_row(channel: &ChannelItem) -> (gtk::ListBoxRow, gtk::Box) {
     let label = gtk::Label::builder()
         .label(&channel.name)
         .xalign(0.0)
@@ -1335,12 +1394,14 @@ fn channel_row(channel: &ChannelItem) -> gtk::ListBoxRow {
         // Under the team's name: its avatar (28) and the gap (12).
         .margin_start(40)
         .build();
-    let row = gtk::ListBoxRow::builder().child(&label).build();
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    content.append(&label);
+    let row = gtk::ListBoxRow::builder().child(&content).build();
     if channel.unread {
         label.add_css_class("heading");
         describe(&row, &spoken_signs(true, false, None));
     }
-    row
+    (row, content)
 }
 
 /// A search snippet with its matched words in bold.

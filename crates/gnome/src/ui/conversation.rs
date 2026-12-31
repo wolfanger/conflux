@@ -1,8 +1,10 @@
 //! The open chat or channel: message list and composer.
 
+use chrono::{DateTime, Utc};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use store::MessageRecord;
 
 use adw::prelude::*;
 use std::path::PathBuf;
@@ -10,14 +12,14 @@ use std::time::Instant;
 
 use gtk::{gdk, gio, glib};
 
-use super::composer::{Composer, MentionChoice, Outgoing};
+use super::composer::{Composer, MAX_QUOTES, MentionChoice, Outgoing, Quote};
 use super::forward;
 use super::rows::{self, FocusAfter, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
 use calling::voice_recording::VoiceRecording;
 
-use crate::backend::{Body, Change, Command, history};
+use crate::backend::{Body, Change, Command, Drafts, ReplyTo, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
@@ -52,6 +54,8 @@ pub struct Conversation {
     /// The gap ([`history::gap`]) an older page was asked for on its own.
     gap_asked: Rc<Cell<Option<chrono::DateTime<chrono::Utc>>>>,
     pub composer: Rc<Composer>,
+    /// Why you cannot write here, in place of the message box.
+    locked: gtk::Label,
     drafts: RefCell<HashMap<String, Body>>,
     /// "Mei Lin is typing..." above the composer.
     typing_label: gtk::Label,
@@ -78,7 +82,29 @@ pub struct Conversation {
     select_count: gtk::Label,
     select_next: gtk::Button,
     focus: FocusTrail,
+    /// Shows one thread beside its conversation.
+    pane: bool,
+    /// Opens a thread beside this conversation, at one of its messages. Without it, threads show
+    /// among the messages.
+    open_thread: RefCell<Option<OpenThread>>,
+    /// The open conversation has threads: replies are not among its messages.
+    threads: Cell<bool>,
+    /// Up to when the open chat was read as it opened.
+    read_until: Cell<Option<DateTime<Utc>>>,
+    /// The newest reply seen of the threads opened here, by conversation and root.
+    threads_seen: RefCell<HashMap<(String, String), DateTime<Utc>>>,
+    /// The next reply goes to the chat as well as into the thread.
+    share_in_main: Cell<bool>,
+    /// Shows that choice, and hears that a reply took it with it.
+    show_share: RefCell<Option<ShowShare>>,
+    /// What unsent texts of other conversations answer, to answer it again when they open.
+    unsent_replies: RefCell<HashMap<String, ReplyTo>>,
+    /// What was typed for conversations that went away.
+    gone_drafts: RefCell<HashMap<String, Body>>,
 }
+
+type ShowShare = Rc<dyn Fn(bool)>;
+type OpenThread = Rc<dyn Fn(&Target, &str, Option<&str>)>;
 
 /// Where the keyboard focus was in the window, to give it back when the row it is in is made
 /// again.
@@ -102,12 +128,125 @@ struct FocusedRow {
 /// How often the scheduled messages are read again, in seconds (as Rusty Teams).
 const SCHEDULED_TICK: u32 = 60;
 
+fn lock_text(lock: store::ChannelLock, reply: bool) -> String {
+    use store::ChannelLock as Lock;
+    match (lock, reply) {
+        (Lock::TeamArchived, _) => {
+            gettext("This team was archived, so you can't post any more messages.")
+        }
+        (Lock::ChannelArchived, _) => {
+            gettext("This channel was archived, so you can't post any more messages.")
+        }
+        (Lock::Muted, true) => gettext("You've been muted, so you can't reply."),
+        (Lock::Muted, false) => gettext("You've been muted, so you can't start a conversation."),
+        (Lock::Moderated, true) => gettext("Only channel moderators can reply."),
+        (Lock::Moderated, false) => gettext("Only channel moderators can post in this channel."),
+    }
+}
+
 fn time_passed() -> String {
     gettext("This time has already passed.")
 }
 
 impl Conversation {
     pub fn new(context: Ctx) -> Rc<Conversation> {
+        Self::build(context, false)
+    }
+
+    /// One thread beside its conversation, as messages and not as a post's card.
+    pub fn thread_pane(context: Ctx) -> Rc<Conversation> {
+        Self::build(context, true)
+    }
+
+    pub fn connect_open_thread(&self, open: impl Fn(&Target, &str, Option<&str>) + 'static) {
+        self.open_thread.replace(Some(Rc::new(open)));
+    }
+
+    /// Whether replies of this conversation open beside it: a channel laid out as threads, or a
+    /// chat Teams gave threads.
+    fn has_threads(&self, target: &Target) -> bool {
+        if self.open_thread.borrow().is_none() || target.thread_root.is_some() {
+            return false;
+        }
+        let store = &self.context.backend.store;
+        if target.channel {
+            return store.channel_threaded(&target.id).unwrap_or(false);
+        }
+        let chat = store.chat(&target.id).ok().flatten();
+        chat.is_some_and(|chat| chat.threaded == Some(true))
+    }
+
+    /// Opens the thread of this message, at the message if it is a reply.
+    fn show_thread(&self, message_id: &str) -> bool {
+        let Some((target, record)) = self.record(message_id) else {
+            return false;
+        };
+        let open = self.open_thread.borrow().clone();
+        let Some(open) = open.filter(|_| self.threads.get()) else {
+            return false;
+        };
+        let reply = rows::thread_of(&record);
+        let root = reply.unwrap_or(message_id);
+        open(&target, root, reply.map(|_| message_id));
+        true
+    }
+
+    /// The thread was looked at: "New" goes, until the next reply.
+    pub fn thread_seen(&self, conversation_id: &str, root: &str) {
+        let store = &self.context.backend.store;
+        let replies = store.thread_messages(conversation_id, root);
+        let newest = replies
+            .unwrap_or_default()
+            .iter()
+            .map(|reply| reply.created_at)
+            .max();
+        if let Some(newest) = newest {
+            let key = (conversation_id.to_owned(), root.to_owned());
+            let before = self.threads_seen.borrow_mut().insert(key, newest);
+            if before != Some(newest) {
+                self.reload();
+            }
+        }
+    }
+
+    fn thread_is_new(&self, target: &Target, root: &str, newest: &MessageRecord) -> bool {
+        if newest.sender_id.is_some() && newest.sender_id == self.context.me() {
+            return false;
+        }
+        let key = (target.id.clone(), root.to_owned());
+        let seen = self.threads_seen.borrow().get(&key).copied();
+        if seen.is_some_and(|seen| newest.created_at <= seen) {
+            return false;
+        }
+        if !target.channel {
+            let read = self.read_until.get();
+            return read.is_some_and(|read| newest.created_at > read);
+        }
+        // Teams keeps the newest reply read of each thread, by its id.
+        let state = self.context.backend.store.thread_state(&target.id, root);
+        let unread_after = state.ok().flatten().and_then(|state| state.unread_after);
+        let id = newest.message_id.parse::<i64>().ok();
+        unread_after.zip(id).is_some_and(|(after, id)| id > after)
+    }
+
+    pub fn connect_share(&self, show: impl Fn(bool) + 'static) {
+        self.show_share.replace(Some(Rc::new(show)));
+    }
+
+    /// "Send to: Thread and Chat" is for one reply.
+    fn share_next(&self, share: bool) {
+        self.share_in_main.set(share);
+        let show = self.show_share.borrow().clone();
+        if let Some(show) = show {
+            show(share);
+        }
+    }
+
+    pub fn set_share_in_main(&self, share: bool) {
+        self.share_in_main.set(share);
+    }
+
+    fn build(context: Ctx, pane: bool) -> Rc<Conversation> {
         let model = gio::ListStore::new::<glib::BoxedAnyObject>();
         // The arrow keys go from message to message, Tab through the controls of one and then on
         // to the box: not through every message on the way.
@@ -173,6 +312,16 @@ impl Conversation {
         widget.append(&typing_clamp);
         widget.append(&upload);
         widget.append(&composer.widget);
+        let locked = gtk::Label::builder()
+            .wrap(true)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(12)
+            .margin_bottom(18)
+            .visible(false)
+            .css_classes(["dimmed"])
+            .build();
+        widget.append(&locked);
         // Rusty Teams' forward footer: the count, Cancel and Next.
         let select_count = gtk::Label::builder()
             .xalign(0.0)
@@ -240,6 +389,16 @@ impl Conversation {
             select_count,
             select_next,
             focus: FocusTrail::default(),
+            locked,
+            pane,
+            open_thread: RefCell::default(),
+            threads: Cell::default(),
+            read_until: Cell::default(),
+            threads_seen: RefCell::default(),
+            share_in_main: Cell::default(),
+            show_share: RefCell::default(),
+            unsent_replies: RefCell::default(),
+            gone_drafts: RefCell::default(),
         });
         conversation.install_actions();
         let weak = Rc::downgrade(&conversation);
@@ -366,6 +525,12 @@ impl Conversation {
                 conversation.typed();
             }
         });
+        let weak = Rc::downgrade(&conversation);
+        conversation.composer.connect_edit_ended(move || {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.edit_ended();
+            }
+        });
         conversation
     }
 
@@ -446,7 +611,7 @@ impl Conversation {
                     &list_row,
                     move |id, author| {
                         if let Some(conversation) = weak.upgrade() {
-                            conversation.composer.set_reply(id, &author, "");
+                            conversation.composer.set_reply((id, author));
                         }
                     },
                 )
@@ -492,6 +657,7 @@ impl Conversation {
                 .borrow()
                 .as_ref()
                 .is_some_and(|target| target.channel && target.thread_root.is_none())
+            && !self.threads.get()
     }
 
     /// Where the newest messages are, so the view stays there.
@@ -513,6 +679,42 @@ impl Conversation {
     }
 
     /// The box above a channel's posts when the newest come first, else below the messages.
+    /// The message box, or why there is none: an archived team, a moderated channel.
+    fn show_lock(&self, target: &Target) {
+        let reply = target.thread_root.is_some();
+        let sidebar = if target.channel {
+            self.context.backend.store.sidebar().unwrap_or_default()
+        } else {
+            store::Sidebar::default()
+        };
+        let team = sidebar
+            .teams
+            .iter()
+            .find(|team| team.channels.iter().any(|channel| channel.id == target.id));
+        let access = team
+            .map(|team| team.channel_access(&target.id))
+            .unwrap_or_default();
+        let lock = if reply {
+            access.reply_lock
+        } else {
+            access.post_lock
+        };
+        self.locked
+            .set_label(&lock.map(|lock| lock_text(lock, reply)).unwrap_or_default());
+        self.locked.set_visible(lock.is_some());
+        // Replies to the posts of a channel go through its one box: only a lock of both hides it.
+        let writes =
+            lock.is_none() || (!reply && !self.threads.get() && access.reply_lock.is_none());
+        self.composer.widget.set_visible(writes);
+    }
+
+    /// The team or channel changed: archived, restored, or who can write.
+    pub fn access_changed(&self) {
+        if let Some(target) = self.target() {
+            self.show_lock(&target);
+        }
+    }
+
     fn place_composer(&self) {
         let parts: [&gtk::Widget; 4] = [
             self.scroller.upcast_ref(),
@@ -574,25 +776,86 @@ impl Conversation {
         });
     }
 
+    /// The conversation is gone from the lists. What was typed stays while this window does,
+    /// should it come back, but is not counted as unsent.
+    pub fn leave(&self) {
+        let answers = self.answers();
+        if let Some(target) = self.target.take() {
+            let draft = self.composer.draft_body();
+            self.drafts.borrow_mut().remove(&target.key());
+            if !draft.is_empty() {
+                self.drafts.borrow_mut().insert(target.key(), draft);
+                let mut replies = self.unsent_replies.borrow_mut();
+                replies.insert(target.key(), answers);
+            }
+            self.forget_drafts(&target.id);
+        }
+        self.composer.reset();
+        self.share_next(false);
+    }
+
+    /// The texts for a conversation that is gone, and for its threads.
+    pub fn forget_drafts(&self, conversation_id: &str) {
+        let threads = super::thread_key(conversation_id, Some(""));
+        let mut gone = self.gone_drafts.borrow_mut();
+        self.drafts.borrow_mut().retain(|key, body| {
+            let of_it = key == conversation_id || key.starts_with(&threads);
+            if of_it {
+                gone.insert(key.clone(), body.clone());
+            }
+            !of_it
+        });
+    }
+
     pub fn target(&self) -> Option<Target> {
         self.target.borrow().clone()
     }
 
     /// The unsent drafts, the open conversation's box included, kept across a switch of
     /// organization.
-    pub fn drafts(&self) -> HashMap<String, Body> {
+    pub fn drafts(&self) -> Drafts {
         let mut drafts = self.drafts.borrow().clone();
+        let mut replies = self.unsent_replies.borrow().clone();
         if let Some(target) = self.target.borrow().as_ref() {
             let draft = self.composer.draft_body();
             if !draft.is_empty() {
-                drafts.insert(target.id.clone(), draft);
+                drafts.insert(target.key(), draft);
+                replies.insert(target.key(), self.answers());
             }
         }
         drafts
+            .into_iter()
+            .map(|(key, body)| {
+                let reply = replies.remove(&key).unwrap_or_default();
+                (key, (body, reply))
+            })
+            .collect()
     }
 
-    pub fn set_drafts(&self, drafts: HashMap<String, Body>) {
-        *self.drafts.borrow_mut() = drafts;
+    pub fn set_drafts(&self, drafts: Drafts) {
+        let (mut bodies, mut replies) = (HashMap::new(), HashMap::new());
+        for (key, (body, reply)) in drafts {
+            replies.insert(key.clone(), reply);
+            bodies.insert(key, body);
+        }
+        *self.drafts.borrow_mut() = bodies;
+        *self.unsent_replies.borrow_mut() = replies;
+    }
+
+    /// What the text in the box answers, or during an edit the text waiting behind it.
+    fn answers(&self) -> ReplyTo {
+        if self.composer.is_editing() {
+            let key = self.target().map(|target| target.key());
+            let replies = self.unsent_replies.borrow();
+            return key
+                .and_then(|key| replies.get(&key).cloned())
+                .unwrap_or_default();
+        }
+        ReplyTo {
+            thread_root_id: self.composer.thread_root(),
+            quote_ids: self.composer.quoted(),
+            share_in_main: self.share_in_main.get(),
+        }
     }
 
     pub fn open(self: &Rc<Self>, target: Target) {
@@ -600,28 +863,35 @@ impl Conversation {
             // While editing, the draft is what was in the box before, not the edited message.
             let draft = self.composer.draft_body();
             let mut drafts = self.drafts.borrow_mut();
+            let answers = self.answers();
+            let mut replies = self.unsent_replies.borrow_mut();
             if draft.is_empty() {
-                drafts.remove(&previous.id);
+                drafts.remove(&previous.key());
+                replies.remove(&previous.key());
             } else {
-                drafts.insert(previous.id.clone(), draft);
+                drafts.insert(previous.key(), draft);
+                replies.insert(previous.key(), answers);
             }
         }
         self.composer.reset();
+        // Where a reply goes is chosen for one thread, not for the next.
+        self.share_next(false);
         // An upload of another conversation shows there again with its next step.
         self.hide_upload();
         self.typing_sent.set(None);
         self.set_typing(None);
-        let draft = self.drafts.borrow().get(&target.id).cloned();
+        let draft = self.drafts.borrow().get(&target.key()).cloned();
+        let draft = draft.or_else(|| self.gone_drafts.borrow_mut().remove(&target.key()));
         self.composer.set_body(&draft.unwrap_or_default());
-        let unsent = self.unsent_files.borrow_mut().remove(&target.id);
+        let unsent = self.unsent_files.borrow_mut().remove(&target.key());
         if let Some(files) = unsent {
             self.composer.add_files(files);
         }
         self.composer
             .set_placeholder(&match (target.channel, &target.thread_root) {
-                (true, Some(_)) => gettext("Reply"),
+                (_, Some(_)) => gettext("Reply"),
                 (true, None) => gettext("Start a post"),
-                (false, _) => gettext("Type a message"),
+                (false, None) => gettext("Type a message"),
             });
         self.limit.set(PAGE);
         self.gap_asked.set(None);
@@ -637,14 +907,25 @@ impl Conversation {
         self.rows.borrow_mut().clear();
         // A recording belongs to the chat it was started in, and waits there.
         self.composer.recorder.show_chat(&target.id);
-        self.composer.allow_voice(!target.channel);
+        // A voice message goes to a chat, not into its thread.
+        self.composer
+            .allow_voice(!target.channel && target.thread_root.is_none());
         self.composer.allow_schedule(self.can_schedule(&target));
         self.composer
             .set_busy(self.scheduling.borrow().contains(&target.id));
         self.show_waiting(0);
+        self.threads.set(self.has_threads(&target));
+        let chat = self.context.backend.store.chat(&target.id);
+        let chat = chat.ok().flatten().filter(|_| self.threads.get());
+        self.read_until.set(chat.and_then(|chat| chat.last_read_at));
         *self.target.borrow_mut() = Some(target.clone());
+        self.show_lock(&target);
         self.place_composer();
         self.reload();
+        let unsent = self.unsent_replies.borrow_mut().remove(&target.key());
+        if let Some(reply) = unsent {
+            self.answer_again(&reply);
+        }
         self.read_scheduled();
         self.context.backend.send(match target.thread_root {
             Some(root_id) => Command::OpenThread {
@@ -698,7 +979,27 @@ impl Conversation {
             records
         };
         let me = self.context.me();
-        let mut rows = if target.channel {
+        // The layout of a channel can change while it is open.
+        let threads = self.has_threads(&target);
+        if self.threads.replace(threads) != threads {
+            self.place_composer();
+        }
+        let shared = if threads {
+            let store = &self.context.backend.store;
+            store.shared_reply_ids(&target.id).unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
+        let mut rows = if target.channel && threads {
+            rows::threaded_rows(
+                &records,
+                &shared,
+                me.as_deref(),
+                rows::today(),
+                Clock::current(),
+                |root, newest| self.thread_is_new(&target, root, newest),
+            )
+        } else if target.channel && !self.pane {
             rows::channel_rows(
                 &records,
                 me.as_deref(),
@@ -707,8 +1008,18 @@ impl Conversation {
                 Clock::current(),
             )
         } else {
-            let mut rows =
-                rows::chat_rows(&records, me.as_deref(), rows::today(), Clock::current());
+            let mut rows = if threads {
+                rows::threaded_rows(
+                    &records,
+                    &shared,
+                    me.as_deref(),
+                    rows::today(),
+                    Clock::current(),
+                    |root, newest| self.thread_is_new(&target, root, newest),
+                )
+            } else {
+                rows::chat_rows(&records, me.as_deref(), rows::today(), Clock::current())
+            };
             let backend = &self.context.backend;
             rows::add_receipts(&mut rows, |id| {
                 records
@@ -1005,6 +1316,15 @@ impl Conversation {
     /// rows, then the view scrolls to it and marks it for a moment.
     /// False when the message is not in the cache (or too far back).
     pub fn reveal(self: &Rc<Self>, message_id: &str) -> bool {
+        // A reply is in its thread, not among these messages.
+        let reply = self.record(message_id).is_some_and(|(target, record)| {
+            let store = &self.context.backend.store;
+            let shared = store.shared_reply_ids(&target.id).unwrap_or_default();
+            rows::thread_of(&record).is_some() && !shared.contains(message_id)
+        });
+        if reply && self.show_thread(message_id) {
+            return true;
+        }
         let holds = |row: &Row| match row {
             Row::Message(item) => item.id == message_id,
             Row::Post { root, replies } => {
@@ -1094,30 +1414,80 @@ impl Conversation {
     /// A message that could not be sent goes back into the composer, unless the user is already
     /// writing something else there.
     /// Its files are attached again, at once or when the conversation opens.
-    pub fn restore_unsent(&self, conversation_id: &str, body: &Body, files: Vec<PathBuf>) {
+    /// `conversation`: the key of its target. Whether the text is there again: what was typed
+    /// since stays.
+    pub fn restore_unsent(&self, conversation: &str, body: &Body, files: Vec<PathBuf>) -> bool {
         let open = self
             .target
             .borrow()
             .as_ref()
-            .is_some_and(|target| target.id == conversation_id);
+            .is_some_and(|target| target.key() == conversation);
         if open {
-            if self.composer.text().trim().is_empty() {
+            if self.composer.is_editing() {
+                return self.composer.put_behind_edit(body, files);
+            }
+            let free = self.composer.text().trim().is_empty();
+            if free {
                 self.composer.set_body(body);
             }
             self.composer.add_files(files);
+            free
         } else {
-            self.drafts
-                .borrow_mut()
-                .entry(conversation_id.to_owned())
-                .or_insert_with(|| body.clone());
+            let mut drafts = self.drafts.borrow_mut();
+            let free = !drafts.contains_key(conversation);
+            if free {
+                drafts.insert(conversation.to_owned(), body.clone());
+            }
             if !files.is_empty() {
                 self.unsent_files
                     .borrow_mut()
-                    .entry(conversation_id.to_owned())
+                    .entry(conversation.to_owned())
                     .or_default()
                     .extend(files);
             }
+            free
         }
+    }
+
+    /// A text that came back answers again what it answered, now or when its conversation opens.
+    pub fn restore_reply(&self, conversation: &str, reply: ReplyTo) {
+        let open = self.target().is_some_and(|open| open.key() == conversation);
+        if open && !self.composer.is_editing() {
+            self.answer_again(&reply);
+        } else {
+            let mut replies = self.unsent_replies.borrow_mut();
+            replies.insert(conversation.to_owned(), reply);
+        }
+    }
+
+    /// A message that came back during the edit is in the box now.
+    fn edit_ended(&self) {
+        let Some(key) = self.target().map(|target| target.key()) else {
+            return;
+        };
+        let waiting = self.unsent_replies.borrow_mut().remove(&key);
+        if let Some(reply) = waiting {
+            self.answer_again(&reply);
+        }
+    }
+
+    fn answer_again(&self, reply: &ReplyTo) {
+        self.composer.end_reply();
+        for id in &reply.quote_ids {
+            self.reply(id);
+        }
+        // A reply to a post without a quote: without its post it would go out as a new one.
+        let in_box = self
+            .target()
+            .is_some_and(|target| target.thread_root.is_none());
+        if let Some(root) = reply.thread_root_id.as_deref().filter(|_| in_box)
+            && self.composer.thread_root().as_deref() != Some(root)
+        {
+            let post = self.record(root).and_then(|(_, post)| post.sender_name);
+            let author = post.unwrap_or_else(|| gettext("Unknown"));
+            self.composer.set_reply((root.to_owned(), author));
+        }
+        self.share_next(reply.share_in_main);
     }
 
     fn load_older(&self) {
@@ -1397,6 +1767,7 @@ impl Conversation {
     /// Teams refuses.
     fn can_schedule(&self, target: &Target) -> bool {
         !target.channel
+            && target.thread_root.is_none()
             && !target.id.starts_with(crate::calls::NOTES_PREFIX)
             && self.context.backend.capabilities().later
     }
@@ -1457,7 +1828,7 @@ impl Conversation {
         let Some(target) = self.target.borrow().clone() else {
             return false;
         };
-        self.drafts.borrow_mut().remove(&target.id);
+        self.drafts.borrow_mut().remove(&target.key());
         self.typing_sent.set(None);
         let backend = &self.context.backend;
         if let Some(message_id) = outgoing.edit {
@@ -1470,31 +1841,25 @@ impl Conversation {
         }
         self.stick.set(true);
         // A one-thread view replies to its post, whatever Reply was clicked in it.
-        let reply_to = target.thread_root.or(outgoing.reply_to);
-        let command = match (target.channel, reply_to) {
+        let thread_root = target.thread_root.or(outgoing.thread_root);
+        let command = match (target.channel, thread_root) {
             (true, None) => Command::Post {
                 channel_id: target.id,
                 body: outgoing.body,
                 files: outgoing.files,
             },
-            // A channel reply goes into the post's thread.
-            (true, thread_root_id) => Command::Send {
+            // A reply goes into its thread, and quotes its messages, as Teams' Reply does.
+            (_, thread_root_id) => Command::Send {
                 conversation_id: target.id,
                 body: outgoing.body,
                 thread_root_id,
-                quote_id: None,
-                files: outgoing.files,
-            },
-            // A chat reply quotes the message, as Teams' Reply does.
-            (false, quote_id) => Command::Send {
-                conversation_id: target.id,
-                body: outgoing.body,
-                thread_root_id: None,
-                quote_id,
+                quote_ids: outgoing.quotes,
+                share_in_main: self.share_in_main.get(),
                 files: outgoing.files,
             },
         };
         backend.send(command);
+        self.share_next(false);
         true
     }
 
@@ -1510,7 +1875,7 @@ impl Conversation {
         self.typing_sent.set(Some(now));
         // In a channel thread the signal goes to that thread.
         let thread_root_id = if target.channel {
-            target.thread_root.or_else(|| self.composer.reply_to())
+            target.thread_root.or_else(|| self.composer.thread_root())
         } else {
             None
         };
@@ -1575,6 +1940,11 @@ impl Conversation {
                 this.reply(&id);
             }
         });
+        add("thread", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.show_thread(&id);
+            }
+        });
         add("forward", id, |this, parameter| {
             if let Some(id) = parameter.get::<String>() {
                 this.forward(&[id]);
@@ -1624,7 +1994,7 @@ impl Conversation {
     }
 
     /// A short note in the window that shows this view (the main one or a call's).
-    fn toast(&self, text: &str) {
+    pub fn toast(&self, text: &str) {
         let overlay = self
             .widget
             .ancestor(adw::ToastOverlay::static_type())
@@ -1660,26 +2030,42 @@ impl Conversation {
         });
     }
 
-    /// Reply: in a chat the next message quotes this one; in a channel it goes into the thread.
+    /// Reply: the next message quotes this one, with those chosen before; in a channel it goes into
+    /// the thread.
     fn reply(&self, message_id: &str) {
         let Some((target, record)) = self.record(message_id) else {
             return;
         };
+        // Beside a channel its thread has a box of its own.
+        if target.channel && self.threads.get() {
+            self.show_thread(message_id);
+            return;
+        }
         let author = record
             .sender_name
             .clone()
             .unwrap_or_else(|| gettext("Unknown"));
-        if target.channel {
-            let root = record.reply_to_id.clone().unwrap_or(record.message_id);
-            self.composer.set_reply(root, &author, "");
-        } else {
-            // A forward without a comment quotes its original (Rusty Teams #245).
-            let mut preview = teams_core::readable_text(&record);
-            if preview.is_empty() {
-                preview = teams_core::forwarded_texts(&record).join("\n");
-            }
-            self.composer
-                .set_reply(record.message_id.clone(), &author, &preview);
+        // A forward without a comment quotes its original (Rusty Teams #245).
+        let mut preview = teams_core::readable_text(&record);
+        if preview.is_empty() {
+            preview = teams_core::forwarded_texts(&record).join("\n");
+        }
+        let root = target.channel.then(|| {
+            let id = record.reply_to_id.clone();
+            let id = id.unwrap_or_else(|| record.message_id.clone());
+            let post = self.record(&id).and_then(|(_, post)| post.sender_name);
+            (id, post.unwrap_or_else(|| author.clone()))
+        });
+        let quote = Quote {
+            id: record.message_id,
+            author,
+            preview,
+        };
+        if !self.composer.quote(root, quote) {
+            self.toast(&tr!(
+                "Up to {count} quoted replies can be added at a time.",
+                count = MAX_QUOTES,
+            ));
         }
     }
 

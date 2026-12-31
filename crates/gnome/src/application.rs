@@ -35,7 +35,7 @@ struct State {
     /// The guest org the backend runs (`None`: home), which `orgs.json` may no longer name.
     open_guest: RefCell<Option<String>>,
     /// Unsent drafts per organization (`None`: home), kept across switches.
-    drafts: RefCell<HashMap<Option<String>, HashMap<String, backend::Body>>>,
+    drafts: RefCell<HashMap<Option<String>, backend::Drafts>>,
     /// The same for voice messages: the recorder of the organization's last window.
     voices: RefCell<HashMap<Option<String>, Rc<Recorder>>>,
     /// The tray icon, from the first window on; it shows while a tray host is there.

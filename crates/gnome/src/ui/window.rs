@@ -13,7 +13,8 @@ use super::conversation::Conversation;
 use super::new_chat::NewChat;
 use super::sidebar::Sidebar;
 use super::status::StatusMenu;
-use super::{Context, Ctx, Target};
+use super::thread::ThreadPane;
+use super::{Context, Ctx, Target, thread_key};
 use crate::backend::{Backend, Command, Connection, Event, Incoming, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
@@ -26,6 +27,8 @@ pub struct Window {
     context: Ctx,
     sidebar: Rc<Sidebar>,
     conversation: Rc<Conversation>,
+    /// One of its threads beside it.
+    thread: Rc<ThreadPane>,
     split: adw::NavigationSplitView,
     title: adw::WindowTitle,
     content_stack: gtk::Stack,
@@ -249,7 +252,8 @@ impl Window {
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();
         content_stack.add_named(&empty, Some("empty"));
-        content_stack.add_named(&conversation.widget, Some("conversation"));
+        let thread = ThreadPane::new(context.clone(), conversation.clone());
+        content_stack.add_named(&thread.widget, Some("conversation"));
         let new_chat = NewChat::new(context.clone());
         content_stack.add_named(&new_chat.widget, Some("new-chat"));
         let content_view = adw::ToolbarView::new();
@@ -351,6 +355,7 @@ impl Window {
             context,
             sidebar,
             conversation,
+            thread,
             split,
             title,
             content_stack,
@@ -590,6 +595,7 @@ impl Window {
     pub fn clock_changed(&self) {
         self.sidebar.refresh();
         self.conversation.clock_changed();
+        self.thread.conversation.clock_changed();
         self.activity.reload();
         self.calendar.clock_changed();
         self.status.refresh();
@@ -660,10 +666,12 @@ impl Window {
             Event::SidebarChanged if self.marking_all.get() => {}
             Event::SidebarChanged => {
                 self.sidebar.refresh();
+                self.follow_channel();
                 self.update_root();
             }
             Event::MessagesChanged(id) => {
                 self.calls.chat_changed(&id);
+                self.thread.messages_changed(&id);
                 if !self.typing.borrow().is_empty() {
                     self.typing_answered(&id);
                 }
@@ -697,6 +705,7 @@ impl Window {
                 self.status.identity_changed();
                 self.sidebar.redraw();
                 self.conversation.redraw();
+                self.thread.conversation.redraw();
                 self.calls.redraw_chat();
             }
             Event::Incoming(incoming) => self.notify(incoming),
@@ -783,6 +792,7 @@ impl Window {
             }
             Event::SendFailed {
                 conversation_id,
+                reply,
                 body,
                 files,
                 error,
@@ -808,8 +818,23 @@ impl Window {
                         .timeout(6)
                         .build(),
                 );
-                self.conversation
-                    .restore_unsent(&conversation_id, &body, files);
+                let key = thread_key(&conversation_id, reply.thread_root_id.as_deref());
+                let has_threads = self
+                    .context
+                    .backend
+                    .store
+                    .channel_threaded(&conversation_id);
+                // A reply to a post was written in the channel's own box.
+                let own_box = reply.thread_root_id.is_none()
+                    || (conversation_id.ends_with(".tacv2") && !has_threads.unwrap_or(false));
+                let (view, key) = if own_box {
+                    (&self.conversation, conversation_id)
+                } else {
+                    (&self.thread.conversation, key)
+                };
+                if view.restore_unsent(&key, &body, files) {
+                    view.restore_reply(&key, reply);
+                }
             }
         }
     }
@@ -930,8 +955,10 @@ impl Window {
         self.update_banner();
     }
 
-    pub fn drafts(&self) -> std::collections::HashMap<String, crate::backend::Body> {
-        self.conversation.drafts()
+    pub fn drafts(&self) -> crate::backend::Drafts {
+        let mut drafts = self.conversation.drafts();
+        drafts.extend(self.thread.conversation.drafts());
+        drafts
     }
 
     pub fn recorder(&self) -> &Rc<super::voice::Recorder> {
@@ -944,12 +971,18 @@ impl Window {
         let new_chat = self.content_stack.visible_child_name().as_deref() == Some("new-chat");
         !self.drafts().is_empty()
             || self.conversation.composer.is_editing()
+            || self.thread.conversation.composer.is_editing()
             || self.recorder().has_unsent()
             || (new_chat && !self.new_chat.composer.text().trim().is_empty())
     }
 
-    pub fn set_drafts(&self, drafts: std::collections::HashMap<String, crate::backend::Body>) {
-        self.conversation.set_drafts(drafts);
+    pub fn set_drafts(&self, drafts: crate::backend::Drafts) {
+        // Each view keeps its own: one that has both would bring back what the other sent.
+        let (threads, own) = drafts
+            .into_iter()
+            .partition(|(key, _)| super::is_thread_key(key));
+        self.thread.conversation.set_drafts(threads);
+        self.conversation.set_drafts(own);
     }
 
     pub fn orgs(&self) -> Orgs {
@@ -1087,6 +1120,53 @@ impl Window {
         self.banner.set_revealed(true);
     }
 
+    /// The open channel got another name, or is gone: deleted, left or with its team.
+    fn follow_channel(&self) {
+        let Some(target) = self.conversation.target().filter(|target| target.channel) else {
+            return;
+        };
+        let store = &self.context.backend.store;
+        // New Chat has the header to itself, with this conversation still behind it.
+        let shown = self.content_stack.visible_child_name().as_deref() == Some("conversation");
+        match store.channel(&target.id) {
+            Ok(Some(channel)) => {
+                self.conversation.access_changed();
+                self.thread.conversation.access_changed();
+                if !shown {
+                    return;
+                }
+                let team = store.team(&channel.team_id).ok().flatten();
+                self.title.set_title(&channel.name);
+                if let Some(team) = team {
+                    self.title.set_subtitle(&team.name);
+                }
+            }
+            Ok(None) => {
+                self.thread.channel_gone(&target.id);
+                self.conversation.leave();
+                if !shown {
+                    return;
+                }
+                self.title.set_title("");
+                self.title.set_subtitle("");
+                self.call_action.set_enabled(false);
+                self.video_action.set_enabled(false);
+                for button in [&self.meet_button, &self.join_button, &self.recap_button] {
+                    button.set_visible(false);
+                }
+                // The check of a running meeting that is on its way shows no button again.
+                self.join_check.set(self.join_check.get() + 1);
+                let shared = self.window.lookup_action("shared");
+                if let Some(shared) = shared.and_downcast::<gio::SimpleAction>() {
+                    shared.set_enabled(false);
+                }
+                self.content_stack.set_visible_child_name("empty");
+                self.split.set_show_content(false);
+            }
+            Err(error) => log::warn!("open channel not read: {error}"),
+        }
+    }
+
     /// `activated`: clicked or Enter. A selection that only follows the arrow keys loads the
     /// conversation but does not leave the list when the window is narrow.
     fn open(&self, target: Target, activated: bool) {
@@ -1127,6 +1207,7 @@ impl Window {
         self.refresh_join(&target, true);
         self.refresh_recap(&target);
         self.content_stack.set_visible_child_name("conversation");
+        self.thread.leave(&target.id);
         self.conversation.open(target.clone());
         self.withdraw(&target.id);
         self.mark_read_if_seen();

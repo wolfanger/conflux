@@ -20,8 +20,8 @@ use super::browser_host::BrowserHost;
 use super::live_backoff::Wakes;
 use super::renewal_wait::RenewalWait;
 use super::{
-    Backend, Body, Command, Connection, Event, EventSender, Events, Tasks, emit, incoming_for,
-    reaction_failed, teams_reaction,
+    Backend, Body, Command, Connection, Event, EventSender, Events, ReplyTo, Tasks, emit,
+    incoming_for, reaction_failed, teams_reaction,
 };
 use crate::account::TeamsContext;
 use crate::i18n::{gettext, gettext_noop, tr};
@@ -1384,11 +1384,26 @@ async fn handle_commands(
         match command {
             Command::Send {
                 conversation_id,
+                thread_root_id,
+                quote_ids,
+                share_in_main,
                 body,
                 files,
-                ..
-            }
-            | Command::Post {
+            } => emit(
+                &events,
+                Event::SendFailed {
+                    conversation_id,
+                    reply: ReplyTo {
+                        thread_root_id,
+                        quote_ids,
+                        share_in_main,
+                    },
+                    body,
+                    files,
+                    error: not_connected(),
+                },
+            ),
+            Command::Post {
                 channel_id: conversation_id,
                 body,
                 files,
@@ -1396,11 +1411,15 @@ async fn handle_commands(
                 &events,
                 Event::SendFailed {
                     conversation_id,
+                    reply: ReplyTo::default(),
                     body,
                     files,
                     error: not_connected(),
                 },
             ),
+            Command::Team { reply, .. } => {
+                let _ = reply.try_send(Err(not_connected()));
+            }
             Command::NewChat { body, .. } => emit(
                 &events,
                 Event::NewChatFailed {
@@ -1462,6 +1481,37 @@ async fn run_command(
     command: Command,
 ) {
     match command {
+        Command::Team { request, reply } => {
+            let redraws = request.redraws();
+            let (answer, changed) = super::teams::ask(engine, request).await;
+            if let Err(error) = &answer {
+                log::warn!("team request failed: {error}");
+            }
+            if changed {
+                emit(events, Event::SidebarChanged);
+            }
+            if let Some(id) = redraws {
+                emit(events, Event::MessagesChanged(id));
+            }
+            let _ = reply.try_send(answer);
+        }
+        Command::FollowThread {
+            channel_id,
+            root_id,
+            follow,
+            done,
+        } => {
+            let followed = engine
+                .set_post_followed(&channel_id, &root_id, follow)
+                .await;
+            if let Ok(Some(error)) = &followed {
+                log::debug!("post follow annotation not written: {error}");
+            }
+            let followed = followed
+                .map(|_| ())
+                .map_err(|error| shorten(&error.to_string()));
+            let _ = done.try_send(followed);
+        }
         Command::Open(id) => {
             if let Err(error) = engine.fetch_newer(&id).await {
                 log::warn!("conversation not refreshed: {error}");
@@ -1470,6 +1520,11 @@ async fn run_command(
             // are left out there. Live updates keep it current from then on.
             if let Err(error) = engine.refresh_receipts(&id).await {
                 log::debug!("read receipts not read: {error}");
+            }
+            // Which threads you follow, and which have replies you have not read.
+            if engine.store().channel_threaded(&id).unwrap_or(false) {
+                engine.read_thread_states(&id, THREAD_STATES_AGE).await;
+                emit(events, Event::MessagesChanged(id));
             }
         }
         Command::OpenThread {
@@ -1511,7 +1566,8 @@ async fn run_command(
             conversation_id,
             body,
             thread_root_id,
-            quote_id,
+            quote_ids,
+            share_in_main,
             files,
         } => {
             let sent = send(
@@ -1519,7 +1575,7 @@ async fn run_command(
                 events,
                 &conversation_id,
                 &body,
-                Placement::from(thread_root_id.as_deref(), quote_id.as_deref()),
+                Placement::from(thread_root_id.as_deref(), share_in_main, &quote_ids),
                 &files,
             )
             .await;
@@ -1529,6 +1585,11 @@ async fn run_command(
                     events,
                     Event::SendFailed {
                         conversation_id,
+                        reply: ReplyTo {
+                            thread_root_id,
+                            quote_ids,
+                            share_in_main,
+                        },
                         body,
                         files,
                         error: shorten(&error.to_string()),
@@ -1547,6 +1608,7 @@ async fn run_command(
                 emit(
                     events,
                     Event::SendFailed {
+                        reply: ReplyTo::default(),
                         conversation_id: channel_id,
                         body,
                         files,
@@ -1799,6 +1861,7 @@ async fn run_command(
                 emit(
                     events,
                     Event::SendFailed {
+                        reply: ReplyTo::default(),
                         conversation_id: chat_id,
                         body,
                         files: Vec::new(),
@@ -1833,21 +1896,39 @@ fn restore_failed() -> String {
     gettext("Could not restore the message")
 }
 
+/// Threads read less than this ago are not read again when their channel opens.
+const THREAD_STATES_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Where a message goes.
 enum Placement<'a> {
     /// A chat message, or a channel reply in that post's thread.
-    Message { thread_root_id: Option<&'a str> },
-    /// A chat reply quoting that message.
-    Quote(&'a str),
+    Message {
+        thread_root_id: Option<&'a str>,
+        /// A reply in a chat's thread that shows in the chat as well.
+        share_in_main: bool,
+    },
+    /// A reply quoting these messages, in a channel in that post's thread.
+    Quote {
+        thread_root_id: Option<&'a str>,
+        share_in_main: bool,
+        ids: Vec<&'a str>,
+    },
     /// A new channel post.
     Post,
 }
 
 impl<'a> Placement<'a> {
-    fn from(thread_root_id: Option<&'a str>, quote_id: Option<&'a str>) -> Self {
-        match quote_id {
-            Some(quote_id) => Placement::Quote(quote_id),
-            None => Placement::Message { thread_root_id },
+    fn from(thread_root_id: Option<&'a str>, share_in_main: bool, quote_ids: &'a [String]) -> Self {
+        if quote_ids.is_empty() {
+            return Placement::Message {
+                thread_root_id,
+                share_in_main,
+            };
+        }
+        Placement::Quote {
+            thread_root_id,
+            share_in_main,
+            ids: quote_ids.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -1892,7 +1973,16 @@ async fn send_uploading(
     files: &[std::path::PathBuf],
     uploads: &mut Vec<teams_core::UploadedFile>,
 ) -> Result<(), String> {
-    let mut extras = teams_core::MessageExtras::default();
+    let share_in_main = match placement {
+        Placement::Message { share_in_main, .. } | Placement::Quote { share_in_main, .. } => {
+            share_in_main
+        }
+        Placement::Post => false,
+    };
+    let mut extras = teams_core::MessageExtras {
+        share_in_main,
+        ..teams_core::MessageExtras::default()
+    };
     for path in files {
         let name = path
             .file_name()
@@ -1938,12 +2028,23 @@ async fn send_uploading(
     };
     let mentions = &body.mentions;
     let sent = match placement {
-        Placement::Quote(quote_id) => {
+        Placement::Quote {
+            thread_root_id,
+            ids,
+            ..
+        } => {
             engine
-                .reply_to_with_extras(conversation_id, quote_id, &html, mentions, &extras)
+                .reply_in_thread_with_extras(
+                    conversation_id,
+                    &ids,
+                    thread_root_id,
+                    &html,
+                    mentions,
+                    &extras,
+                )
                 .await
         }
-        Placement::Message { thread_root_id } => {
+        Placement::Message { thread_root_id, .. } => {
             engine
                 .send_message_with_extras(conversation_id, &html, thread_root_id, mentions, &extras)
                 .await

@@ -23,6 +23,7 @@ mod personal_sync;
 mod recap;
 mod reminders;
 mod scheduled;
+pub mod teams;
 pub use recap::RecapFile;
 pub use scheduled::{Change, Scheduled};
 mod renewal_wait;
@@ -116,11 +117,26 @@ pub enum Command {
         body: Body,
         /// Channel reply: the post it answers.
         thread_root_id: Option<String>,
-        /// Chat reply: the message it quotes, as Teams' Reply does in chats.
-        quote_id: Option<String>,
+        /// The messages it quotes, in this order, as Teams' Reply does; in a channel those of the
+        /// thread.
+        quote_ids: Vec<String>,
+        /// A reply in a chat's thread that shows in the chat as well.
+        share_in_main: bool,
         /// Files to upload and attach (chat files go to your OneDrive, channel files to the
         /// channel's folder, as Teams does).
         files: Vec<std::path::PathBuf>,
+    },
+    /// Something about a team or its channels. `reply` hears the answer, or why there is none.
+    Team {
+        request: teams::TeamRequest,
+        reply: teams::Reply,
+    },
+    /// Follow or unfollow a channel's thread. `done` hears when Teams has it, or why not.
+    FollowThread {
+        channel_id: String,
+        root_id: String,
+        follow: bool,
+        done: async_channel::Sender<Result<(), String>>,
     },
     /// A recorded voice message for a chat. `done` hears when Teams has it, or why not.
     SendVoice {
@@ -253,6 +269,7 @@ pub enum Event {
     /// Sending failed: the text goes back into the composer if it is still empty.
     SendFailed {
         conversation_id: String,
+        reply: ReplyTo,
         body: Body,
         /// The files it carried, to attach again.
         files: Vec<std::path::PathBuf>,
@@ -310,6 +327,18 @@ pub enum Event {
     /// folder goes over to the personal path, as Rusty Teams' `SwitchToPersonal` relaunch.
     SwitchToPersonal,
 }
+
+/// What a message answers: its thread, the messages it quotes, and whether a reply in a chat's
+/// thread goes to the chat too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub thread_root_id: Option<String>,
+    pub quote_ids: Vec<String>,
+    pub share_in_main: bool,
+}
+
+/// Unsent texts by conversation or thread, and what each answers.
+pub type Drafts = std::collections::HashMap<String, (Body, ReplyTo)>;
 
 /// A person found for New chat.
 #[derive(Debug, Clone, PartialEq, Eq)]

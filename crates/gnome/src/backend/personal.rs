@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::browser_host::BrowserHost;
 use super::live_backoff::Wakes;
-use super::{Body, Command, Event, EventSender, META_DISPLAY_NAME, META_USER_ID, emit};
+use super::{Body, Command, Event, EventSender, META_DISPLAY_NAME, META_USER_ID, ReplyTo, emit};
 
 /// The page-fetch session once it is connected.
 pub(crate) type SessionWatch = watch::Receiver<Option<Session>>;
@@ -292,11 +292,26 @@ pub(super) async fn handle_commands(
         match command {
             Command::Send {
                 conversation_id,
+                thread_root_id,
+                quote_ids,
+                share_in_main,
                 body,
                 files,
-                ..
-            }
-            | Command::Post {
+            } => emit(
+                &events,
+                Event::SendFailed {
+                    conversation_id,
+                    reply: ReplyTo {
+                        thread_root_id,
+                        quote_ids,
+                        share_in_main,
+                    },
+                    body,
+                    files,
+                    error: not_connected(),
+                },
+            ),
+            Command::Post {
                 channel_id: conversation_id,
                 body,
                 files,
@@ -304,6 +319,7 @@ pub(super) async fn handle_commands(
                 &events,
                 Event::SendFailed {
                     conversation_id,
+                    reply: ReplyTo::default(),
                     body,
                     files,
                     error: not_connected(),
@@ -376,15 +392,16 @@ async fn run_command(
             conversation_id,
             body,
             thread_root_id,
-            quote_id,
+            quote_ids,
             files,
+            share_in_main,
         } => {
             let sent = if !files.is_empty() {
                 Err(files_unsupported())
             } else if thread_root_id.is_some() {
                 Err(only_chats())
             } else {
-                send(session, store, &conversation_id, &body, quote_id.as_deref()).await
+                send(session, store, &conversation_id, &body, &quote_ids).await
             };
             match sent {
                 Ok(()) => {
@@ -400,6 +417,11 @@ async fn run_command(
                     emit(
                         events,
                         Event::SendFailed {
+                            reply: ReplyTo {
+                                thread_root_id,
+                                quote_ids,
+                                share_in_main,
+                            },
                             conversation_id,
                             body,
                             files,
@@ -416,6 +438,7 @@ async fn run_command(
         } => emit(
             events,
             Event::SendFailed {
+                reply: ReplyTo::default(),
                 conversation_id: channel_id,
                 body,
                 files,
@@ -631,6 +654,12 @@ async fn run_command(
                 Err(error) => log::warn!("older personal messages not loaded: {error}"),
             }
         }
+        Command::Team { reply, .. } => {
+            let _ = reply.try_send(Err(only_chats()));
+        }
+        Command::FollowThread { done, .. } => {
+            let _ = done.try_send(Err(only_chats()));
+        }
         Command::OpenThread { .. }
         | Command::LoadOlderChats { .. }
         | Command::Typing { .. }
@@ -745,13 +774,16 @@ async fn send(
     store: &Store,
     conversation_id: &str,
     body: &Body,
-    quote_id: Option<&str>,
+    quote_ids: &[String],
 ) -> Result<(), String> {
     let display_name = my_display_name(store);
-    let quoted = quote_id.and_then(|id| stored_message(store, conversation_id, id));
+    let quoted: Vec<MessageRecord> = quote_ids
+        .iter()
+        .filter_map(|id| stored_message(store, conversation_id, id))
+        .collect();
     // No @mentions: the window offers none for a personal account.
-    let html = with_quote(quoted.as_ref(), &body.html);
-    let properties = message_properties(quoted.as_ref());
+    let html = with_quotes(&quoted, &body.html);
+    let properties = message_properties(&quoted);
     let messages = chatsvc::personal::messages(session);
     let message_id = chatsvc::personal::post_html_message_with_properties(
         &messages,
@@ -796,25 +828,23 @@ async fn send(
     Ok(())
 }
 
-/// The quoted message above the text, as Rusty Teams' `with_personal_quote`.
-fn with_quote(quoted: Option<&MessageRecord>, html: &str) -> String {
-    match quoted {
-        Some(record) => {
-            let quote = teams_core::QuoteInfo {
-                message_id: record.message_id.clone(),
-                preview: teams_core::readable_text(record),
-                sender_name: record.sender_name.clone(),
-            };
-            format!("{}{html}", teams_core::quote_html(&quote))
-        }
-        None => html.to_owned(),
-    }
+/// The quoted messages above the text, as Rusty Teams' `with_personal_quote`.
+fn with_quotes(quoted: &[MessageRecord], html: &str) -> String {
+    let quotes = quoted.iter().map(|record| {
+        teams_core::quote_html(&teams_core::QuoteInfo {
+            message_id: record.message_id.clone(),
+            preview: teams_core::readable_text(record),
+            sender_name: record.sender_name.clone(),
+        })
+    });
+    quotes.chain([html.to_owned()]).collect()
 }
 
 /// The properties of a posted message, as Rusty Teams' `personal_message_properties`: a quote
 /// names its message in `qtdMsgs`, as the work client does.
-fn message_properties(quoted: Option<&MessageRecord>) -> Value {
+fn message_properties(quoted: &[MessageRecord]) -> Value {
     let quoted: Vec<Value> = quoted
+        .iter()
         .map(|record| {
             let sender = record
                 .sender_id
@@ -824,7 +854,6 @@ fn message_properties(quoted: Option<&MessageRecord>) -> Value {
             let time = record.created_at.timestamp_millis();
             json!({"messageId": record.message_id, "sender": sender, "time": time})
         })
-        .into_iter()
         .collect();
     json!({
         "importance": null,
@@ -1049,7 +1078,7 @@ mod tests {
     #[test]
     fn a_quote_names_its_message_in_the_properties_as_teams_writes_them() {
         let quoted = record("1700", "quoted.ana", "<p>Lunch?</p>");
-        let properties = message_properties(Some(&quoted));
+        let properties = message_properties(std::slice::from_ref(&quoted));
         let quoted: Value = serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
         assert_eq!(quoted[0]["messageId"], "1700");
         assert_eq!(quoted[0]["sender"], "8:live:quoted.ana");
@@ -1057,7 +1086,7 @@ mod tests {
         assert_eq!(properties["mentions"], "[]");
         assert_eq!(properties["files"], "[]");
         assert_eq!(properties["formatVariant"], "TEAMS");
-        let plain = message_properties(None);
+        let plain = message_properties(&[]);
         assert_eq!(plain["qtdMsgs"], "[]");
         assert!(plain["importance"].is_null());
     }
@@ -1069,12 +1098,26 @@ mod tests {
     }
 
     #[test]
+    fn several_quotes_go_above_the_text_in_their_order() {
+        let quoted = [
+            record("1700", "ana", "<p>Lunch?</p>"),
+            record("1800", "ben", "<p>Where?</p>"),
+        ];
+        let html = with_quotes(&quoted, "<p>Noon, downstairs</p>");
+        let at = |text: &str| html.find(text).expect(text);
+        assert!(at("Lunch?") < at("Where?") && at("Where?") < at("Noon"));
+        let properties = message_properties(&quoted);
+        let named: Value = serde_json::from_str(properties["qtdMsgs"].as_str().unwrap()).unwrap();
+        assert_eq!(named[1]["messageId"], "1800");
+    }
+
+    #[test]
     fn a_quote_goes_above_the_text() {
         let quoted = record("1700", "ana", "<p>Lunch?</p>");
-        let html = with_quote(Some(&quoted), "<p>Yes!</p>");
+        let html = with_quotes(std::slice::from_ref(&quoted), "<p>Yes!</p>");
         assert!(html.ends_with("<p>Yes!</p>"));
         assert!(html.contains("Lunch?"));
-        assert_eq!(with_quote(None, "<p>Yes!</p>"), "<p>Yes!</p>");
+        assert_eq!(with_quotes(&[], "<p>Yes!</p>"), "<p>Yes!</p>");
     }
 
     #[test]

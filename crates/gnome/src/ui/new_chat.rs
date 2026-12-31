@@ -504,7 +504,8 @@ impl NewChat {
                 conversation_id: chat_id.clone(),
                 body: outgoing.body,
                 thread_root_id: None,
-                quote_id: None,
+                quote_ids: Vec::new(),
+                share_in_main: false,
                 files: Vec::new(),
             });
             if let Some(open) = self.open_chat.borrow().as_ref() {

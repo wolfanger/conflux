@@ -128,6 +128,19 @@ quit Conflux to change between them.
   day ("Yesterday 09:20", "Mon 14:05"); Preferences › General › Channel Posts picks Newest
   Activity First (Teams' default: newest on top, the box to start a post above them) or Oldest
   First (newest at the bottom, the box below)
+- Reply quotes a message, and up to five of them in one message: Reply on another one adds it, its
+  × takes it away and Escape drops them all. In a channel the quotes are of one post's thread
+- Teams and channels, from the menu at the end of a row (or a right click on it), each entry only
+  for those Teams lets use it: Add, Edit, Leave and Delete Channel, a channel's layout as posts or
+  threads, Edit Team with its privacy, Change Picture, Archive, Restore, Leave and Delete Team.
+  Create Team and Join Team (by name or with a code) are below the list. Manage Team shows who
+  asked to join, members with their role, the channels with the deleted ones to restore, tags with
+  their people, and for owners the join code and what members and guests may do. An archived team
+  or a moderated channel says why you cannot write there
+- Threads, in channels laid out as threads and in chats Teams gave threads: "2 replies" under a
+  message opens them beside the conversation (over it in a narrow window), Reply in Thread starts
+  one, "New" marks replies you have not seen. A channel's thread can be followed and unfollowed;
+  a reply in a chat's thread can go to the chat as well. Unsent text stays with its thread
 - Formatted messages, as Teams' composer: Format (Ctrl+Shift+X) shows bold, italic, underline,
   strikethrough, code, bulleted and numbered lists, quote and Insert link; Ctrl+B, Ctrl+I and
   Ctrl+U work anyway. With the bar shown Enter starts a new line and Ctrl+Enter sends; lists go
@@ -325,8 +338,7 @@ quit Conflux to change between them.
   Unmute
 - Breakout rooms, for participants: when the organizer opens your room you move there, and back
   when it closes; Return to Main Meeting in the More menu goes back earlier. You join muted, as in
-  every meeting. Creating and managing rooms is not here (main menu › Simulate Breakout Room in
-  `--demo`)
+  every meeting (main menu › Simulate Breakout Room in `--demo`)
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
