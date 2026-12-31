@@ -18,6 +18,7 @@ use crate::settings::Settings;
 use crate::switch_account::{Kept, Places, Plan};
 use crate::tray::{self, Tray};
 use crate::ui::call::{CallUi, ZoomStep};
+use crate::ui::voice::Recorder;
 use crate::ui::window::Window;
 use crate::{APP_ID, APP_NAME, Arguments};
 
@@ -35,6 +36,8 @@ struct State {
     open_guest: RefCell<Option<String>>,
     /// Unsent drafts per organization (`None`: home), kept across switches.
     drafts: RefCell<HashMap<Option<String>, HashMap<String, backend::Body>>>,
+    /// The same for voice messages: the recorder of the organization's last window.
+    voices: RefCell<HashMap<Option<String>, Rc<Recorder>>>,
     /// The tray icon, from the first window on; it shows while a tray host is there.
     tray: RefCell<Option<Rc<Tray>>>,
     /// The unread count on the dock's icon.
@@ -72,6 +75,7 @@ pub fn run(arguments: Arguments) -> glib::ExitCode {
         generation: Cell::new(0),
         open_guest: RefCell::default(),
         drafts: RefCell::default(),
+        voices: RefCell::default(),
         tray: RefCell::default(),
         badge: RefCell::default(),
         first_start: RefCell::default(),
@@ -163,6 +167,9 @@ fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
         Some(gettext("_Mark All as Read").as_str()),
         Some("win.mark-all-read"),
     );
+    if context.capabilities().later {
+        list.append(Some(gettext("_Reminders").as_str()), Some("app.reminders"));
+    }
     menu.append_section(None, &list);
     let calls = context.capabilities().calls;
     if demo && calls {
@@ -170,6 +177,10 @@ fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
         scenes.append(
             Some(&gettext("Simulate Incoming Call")),
             Some("app.demo-incoming-call"),
+        );
+        scenes.append(
+            Some(&gettext("Simulate Breakout Room")),
+            Some("app.demo-breakout"),
         );
         menu.append_section(Some(&gettext("Demo")), &scenes);
     }
@@ -436,7 +447,8 @@ fn keep_and_open(
     let keep = move || account::keep(context, &email);
     let window = state.window.borrow().clone();
     let unsent = window.is_some_and(|window| window.has_unsent())
-        || state.drafts.borrow().values().any(|org| !org.is_empty());
+        || state.drafts.borrow().values().any(|org| !org.is_empty())
+        || state.voices.borrow().values().any(|org| org.has_unsent());
     if !unsent {
         open_other(app, state, prompt, keep);
         return;
@@ -732,6 +744,10 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         let generation = state.generation.get() + 1;
         state.generation.set(generation);
         let previous = state.open_guest.replace(target.clone());
+        state
+            .voices
+            .borrow_mut()
+            .insert(previous.clone(), window.recorder().clone());
         state.drafts.borrow_mut().insert(previous, window.drafts());
         *state.backend.borrow_mut() = Some(switched.clone());
         let replacement = Window::new(
@@ -743,6 +759,9 @@ fn switch_org(app: &adw::Application, state: &Rc<State>, org_id: &str) {
         );
         if let Some(drafts) = state.drafts.borrow_mut().remove(&target) {
             replacement.set_drafts(drafts);
+        }
+        if let Some(recorder) = state.voices.borrow_mut().remove(&target) {
+            recorder.leave_to(replacement.recorder());
         }
         replace_window(&state, &window, replacement);
         state.switching.set(false);
@@ -977,6 +996,36 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build()
     };
+    // A message's reminder opens the message.
+    let open_message = {
+        let state = state.clone();
+        gio::ActionEntry::builder("open-message")
+            .parameter_type(Some(
+                glib::VariantTy::new("(ss)").expect("valid variant type"),
+            ))
+            .activate(move |_: &adw::Application, _, parameter| {
+                let Some((chat, message)) =
+                    parameter.and_then(|value| value.get::<(String, String)>())
+                else {
+                    return;
+                };
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.window.present();
+                    window.show_message(&chat, Some(&message));
+                }
+            })
+            .build()
+    };
+    let reminders = {
+        let state = state.clone();
+        gio::ActionEntry::builder("reminders")
+            .activate(move |_: &adw::Application, _, _| {
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.show_reminders();
+                }
+            })
+            .build()
+    };
     // Meeting reminders: Join, and a click on the notification shows the calendar.
     let join_meeting = {
         let state = state.clone();
@@ -1037,6 +1086,8 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
         about,
         preferences,
         open,
+        open_message,
+        reminders,
         join_meeting,
         show_calendar,
         switch,
@@ -1118,6 +1169,7 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
         app.set_accels_for_action(&format!("app.{name}"), accels);
     }
     if state.arguments.demo {
+        let breakout_state = state.clone();
         let state = state.clone();
         let demo_ring = gio::ActionEntry::builder("demo-incoming-call")
             .activate(move |_: &adw::Application, _, _| {
@@ -1126,7 +1178,17 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
                 }
             })
             .build();
-        app.add_action_entries([demo_ring]);
+        let demo_breakout = gio::ActionEntry::builder("demo-breakout")
+            .activate({
+                let state = breakout_state;
+                move |_: &adw::Application, _, _| {
+                    if let Some(window) = state.window.borrow().as_ref() {
+                        window.calls().demo_breakout();
+                    }
+                }
+            })
+            .build();
+        app.add_action_entries([demo_ring, demo_breakout]);
     }
     app.set_accels_for_action("app.quit", &["<Control>q"]);
     app.set_accels_for_action("win.audio-call", &["<Alt><Shift>a"]);

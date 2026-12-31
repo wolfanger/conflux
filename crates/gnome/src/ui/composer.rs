@@ -111,6 +111,17 @@ pub struct Composer {
     context_detail: gtk::Label,
     files_box: gtk::FlowBox,
     attach_button: gtk::Button,
+    voice_button: gtk::Button,
+    schedule_button: gtk::Button,
+    /// Messages can be scheduled here.
+    schedulable: Cell<bool>,
+    /// The message in the box is being scheduled.
+    busy: Cell<bool>,
+    /// "2 scheduled messages", above the box.
+    pub waiting: gtk::Button,
+    /// The buttons and the message box, hidden while a voice message is recorded.
+    input: gtk::Box,
+    pub recorder: Rc<super::voice::Recorder>,
     send_button: gtk::Button,
     mode: RefCell<Mode>,
     files: RefCell<Vec<PathBuf>>,
@@ -302,7 +313,29 @@ impl Composer {
         input.append(&format_toggle);
         input.append(&attach_button);
         input.append(&emoji_button);
+        let voice_button = gtk::Button::builder()
+            .icon_name("audio-input-microphone-symbolic")
+            .tooltip_text(gettext("Record a Voice Message"))
+            .valign(gtk::Align::End)
+            .visible(false)
+            .css_classes(["flat", "circular"])
+            .build();
+        let recorder = super::voice::Recorder::new();
+        input.append(&voice_button);
         input.append(&field);
+        let schedule_button = gtk::Button::builder()
+            .icon_name("alarm-symbolic")
+            .tooltip_text(gettext("Schedule Send"))
+            .valign(gtk::Align::End)
+            .visible(false)
+            .css_classes(["flat", "circular"])
+            .build();
+        let waiting = gtk::Button::builder()
+            .halign(gtk::Align::Start)
+            .visible(false)
+            .css_classes(["flat", "caption"])
+            .build();
+        input.append(&schedule_button);
         input.append(&send_button);
 
         let context_title = gtk::Label::builder()
@@ -358,7 +391,9 @@ impl Composer {
         widget.append(&context_bar);
         widget.append(&files_box);
         widget.append(&format_bar);
+        widget.append(&waiting);
         widget.append(&input);
+        widget.append(&recorder.widget);
         // As wide as the messages above it (`Conversation`'s clamp).
         let clamp = adw::Clamp::builder()
             .maximum_size(960)
@@ -390,6 +425,13 @@ impl Composer {
             context_detail,
             files_box,
             attach_button,
+            voice_button,
+            schedule_button,
+            schedulable: Cell::new(false),
+            busy: Cell::new(false),
+            waiting: waiting.clone(),
+            input: input.clone(),
+            recorder,
             send_button,
             mode: RefCell::new(Mode::New),
             files: RefCell::default(),
@@ -642,7 +684,16 @@ impl Composer {
             Mode::Edit { .. } => has_text,
             _ => has_text || !self.files.borrow().is_empty(),
         };
-        self.send_button.set_sensitive(ready);
+        let busy = self.busy.get();
+        self.send_button.set_sensitive(ready && !busy);
+        self.schedule_button.set_sensitive(!busy);
+        // Only new text: a reply's quote and files are not taken along.
+        self.schedule_button.set_visible(
+            self.schedulable.get()
+                && has_text
+                && matches!(*self.mode.borrow(), Mode::New)
+                && self.files.borrow().is_empty(),
+        );
     }
 
     fn submit(&self) {
@@ -701,6 +752,8 @@ impl Composer {
         let editing = matches!(mode, Mode::Edit { .. });
         self.context_bar.set_reveal_child(mode != Mode::New);
         self.attach_button.set_sensitive(!editing);
+        // A voice message takes no quote along.
+        self.voice_button.set_sensitive(mode == Mode::New);
         self.files_box
             .set_visible(!editing && !self.files.borrow().is_empty());
         *self.mode.borrow_mut() = mode;
@@ -778,6 +831,20 @@ impl Composer {
         self.files.borrow_mut().clear();
         self.draw_files();
         self.set_mode(Mode::New);
+    }
+
+    /// `body` went out another way: it leaves the box, also the one waiting behind an edit. What
+    /// was typed or attached since stays.
+    pub fn clear_sent(&self, body: &Body) {
+        if let Mode::Edit { before, .. } = &mut *self.mode.borrow_mut() {
+            if before == body {
+                *before = Body::default();
+            }
+            return;
+        }
+        if self.body() == *body {
+            self.set_body(&Body::default());
+        }
     }
 
     /// The next send answers this message: `(id, author, its text)`.
@@ -1453,6 +1520,38 @@ impl Composer {
 
     pub fn focus(&self) {
         self.view.grab_focus();
+    }
+
+    /// The message is being scheduled: it must not go out twice.
+    pub fn set_busy(&self, busy: bool) {
+        self.busy.set(busy);
+        self.update_send();
+    }
+
+    pub fn allow_schedule(&self, allowed: bool) {
+        self.schedulable.set(allowed);
+        self.update_send();
+    }
+
+    pub fn connect_schedule(&self, handler: impl Fn() + 'static) {
+        self.schedule_button.connect_clicked(move |_| handler());
+    }
+
+    /// Voice messages go to chats only, as in Teams.
+    pub fn allow_voice(&self, allowed: bool) {
+        self.voice_button.set_visible(allowed);
+    }
+
+    pub fn connect_record(&self, handler: impl Fn() + 'static) {
+        self.voice_button.connect_clicked(move |_| handler());
+    }
+
+    /// The recording bar in place of the message box.
+    pub fn set_recording(&self, recording: bool) {
+        self.input.set_visible(!recording);
+        if !recording {
+            self.view.grab_focus();
+        }
     }
 
     /// Hides Attach where files cannot go yet (a chat that does not exist).

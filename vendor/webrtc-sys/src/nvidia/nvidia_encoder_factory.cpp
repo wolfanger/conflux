@@ -233,10 +233,8 @@ NvidiaVideoEncoderFactory::NvidiaVideoEncoderFactory() {
   };
   supported_formats_.push_back(SdpVideoFormat("H264", baselineParameters));
 
-  // Advertise HEVC/H265 with default parameters.
-  supported_formats_.push_back(SdpVideoFormat("H265"));
-  // Some stacks use 'HEVC' name.
-  supported_formats_.push_back(SdpVideoFormat("HEVC"));
+  // H265 is not advertised: Teams calls do not use it, and with it in the
+  // offer, a renegotiated screen share gets clashing RTP extension ids.
 
   if (IsAv1Supported()) {
     absl::InlinedVector<ScalabilityMode, kScalabilityModeCount>

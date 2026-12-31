@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
 use crate::sdp::parse;
@@ -201,8 +201,62 @@ pub fn keep_media_running(browser_answer: &str, browser_offer: &str) -> String {
     rewrite_directions(browser_answer, |line| offered.get(line.mid).copied())
 }
 
+/// Keeps non-rejected audio lines sending in libwebrtc when a remote answer
+/// downgrades audio to `inactive` or `sendonly`. libwebrtc does not restart an
+/// `AudioSendStream` once an inactive/recvonly local negotiation stops it.
+pub fn keep_audio_running(browser_answer: &str, browser_offer: &str) -> String {
+    let offer_lines: Vec<String> = browser_offer
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect();
+    let offered: HashMap<String, &'static str> = sections(&offer_lines)
+        .into_iter()
+        .filter(|section| section.kind == "audio")
+        .filter_map(|section| {
+            let port = offer_lines[section.start].split(' ').nth(1)?;
+            if port == REJECTED_PORT {
+                return None;
+            }
+            let direction = offer_lines[section.direction_line?].strip_prefix("a=")?;
+            matches!(direction, "sendrecv" | "sendonly")
+                .then_some((section.mid, mirrored(direction)))
+        })
+        .collect();
+    let answer_lines: Vec<String> = browser_answer
+        .split('\n')
+        .map(|line| line.trim_end_matches('\r').to_owned())
+        .collect();
+    let rejected: HashSet<String> = sections(&answer_lines)
+        .into_iter()
+        .filter(|section| {
+            section.kind == "audio"
+                && answer_lines[section.start].split(' ').nth(1) == Some(REJECTED_PORT)
+        })
+        .map(|section| section.mid)
+        .collect();
+    rewrite_directions(browser_answer, |line| {
+        (line.kind == "audio" && !rejected.contains(line.mid))
+            .then(|| offered.get(line.mid).copied())
+            .flatten()
+    })
+}
+
 pub fn all_inactive(sdp: &str) -> String {
     rewrite_directions(sdp, |_| Some(INACTIVE))
+}
+
+/// Whether every non-rejected audio section in `teams_sdp` refuses our
+/// outgoing audio (`inactive` or `sendonly`).
+pub fn is_audio_inactive(teams_sdp: &str) -> bool {
+    parse(teams_sdp).is_ok_and(|description| {
+        let mut audio = description
+            .media
+            .iter()
+            .filter(|line| line.kind == "audio" && line.port != REJECTED_PORT)
+            .peekable();
+        audio.peek().is_some()
+            && audio.all(|line| matches!(line.direction(), Some(INACTIVE | "sendonly")))
+    })
 }
 
 pub fn is_hold(teams_sdp: &str) -> Result<bool> {
@@ -231,18 +285,24 @@ pub fn offer_sends_video(teams_sdp: &str) -> bool {
     })
 }
 
-pub fn offer_modalities(video: bool, sharing: bool) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareModality {
+    None,
+    Viewer,
+    Sharer,
+}
+
+pub fn offer_modalities(video: bool, sharing: ShareModality) -> Vec<String> {
     let mut modalities = accepted_modalities(video);
-    // Like the Teams web client: without a share of our own we view others'.
-    // Without `ScreenViewer` the mixer forwards no remote screen video.
-    modalities.push(
-        if sharing {
-            SCREEN_SHARER
-        } else {
-            SCREEN_VIEWER
-        }
-        .to_owned(),
-    );
+    // Matches Teams `getSignalingMediaTypes`: `ScreenSharer` when sending a
+    // share (`sendonly`), `ScreenViewer` when receiving a share or on a
+    // conference/mixer leg (without `ScreenViewer` the mixer forwards no
+    // remote screen video), and neither on a direct 1:1 leg when nobody shares.
+    match sharing {
+        ShareModality::Sharer => modalities.push(SCREEN_SHARER.to_owned()),
+        ShareModality::Viewer => modalities.push(SCREEN_VIEWER.to_owned()),
+        ShareModality::None => {}
+    }
     modalities
 }
 
@@ -356,6 +416,33 @@ mod tests {
     }
 
     #[test]
+    fn keep_audio_running_preserves_only_non_rejected_audio_lines() {
+        let answer = all_inactive(&OFFER.replace("a=setup:actpass", "a=setup:passive"));
+        let kept = keep_audio_running(&answer, OFFER);
+        assert_eq!(directions(&kept), vec!["sendrecv", "inactive", "inactive"]);
+        let rejected_audio = answer.replace("m=audio 9 ", "m=audio 0 ");
+        let kept_rejected = keep_audio_running(&rejected_audio, OFFER);
+        assert_eq!(
+            directions(&kept_rejected),
+            vec!["inactive", "inactive", "inactive"]
+        );
+    }
+
+    #[test]
+    fn is_audio_inactive_detects_inactive_and_sendonly_audio_only() {
+        assert!(is_audio_inactive(&all_inactive(OFFER)));
+        assert!(!is_audio_inactive(OFFER));
+        let sendonly_audio =
+            rewrite_directions(OFFER, |line| (line.kind == "audio").then_some("sendonly"));
+        assert!(is_audio_inactive(&sendonly_audio));
+        let recvonly_audio =
+            rewrite_directions(OFFER, |line| (line.kind == "audio").then_some("recvonly"));
+        assert!(!is_audio_inactive(&recvonly_audio));
+        let rejected_audio = all_inactive(OFFER).replace("m=audio 9 ", "m=audio 0 ");
+        assert!(!is_audio_inactive(&rejected_audio));
+    }
+
+    #[test]
     fn a_hold_is_every_audio_and_video_line_inactive() {
         assert!(is_hold(&all_inactive(OFFER)).unwrap());
         assert!(!is_hold(OFFER).unwrap());
@@ -399,8 +486,12 @@ mod tests {
     #[test]
     fn an_offer_without_a_share_of_our_own_views_screen_shares() {
         assert_eq!(
-            super::offer_modalities(false, false),
+            super::offer_modalities(false, ShareModality::Viewer),
             vec!["Audio", "ScreenViewer"]
+        );
+        assert_eq!(
+            super::offer_modalities(true, ShareModality::Viewer),
+            vec!["Audio", "Video", "ScreenViewer"]
         );
     }
 
@@ -409,11 +500,19 @@ mod tests {
         assert_eq!(accepted_modalities(false), vec!["Audio"]);
         assert_eq!(accepted_modalities(true), vec!["Audio", "Video"]);
         assert_eq!(
-            super::offer_modalities(false, true),
+            super::offer_modalities(false, ShareModality::None),
+            vec!["Audio"]
+        );
+        assert_eq!(
+            super::offer_modalities(true, ShareModality::None),
+            vec!["Audio", "Video"]
+        );
+        assert_eq!(
+            super::offer_modalities(false, ShareModality::Sharer),
             vec!["Audio", "ScreenSharer"]
         );
         assert_eq!(
-            super::offer_modalities(true, true),
+            super::offer_modalities(true, ShareModality::Sharer),
             vec!["Audio", "Video", "ScreenSharer"]
         );
     }

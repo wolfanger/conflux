@@ -67,6 +67,8 @@ pub struct Capabilities {
     pub new_chat: bool,
     /// Forwarding messages: the work path's chat service call (`forward_messages`).
     pub forward: bool,
+    /// Scheduled messages and message reminders, which Teams' work chat service keeps.
+    pub later: bool,
 }
 
 impl Capabilities {
@@ -82,6 +84,7 @@ impl Capabilities {
             files: work,
             new_chat: work,
             forward: work,
+            later: work,
         }
     }
 }

@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use teams_core::{ActivityItem, ActivitySnapshot};
 
-use super::feed::{Actor, Entry, Feed, Kind};
+use super::feed::{Actor, Entry, EventNews, Feed, Kind};
 use crate::rows::reaction_glyph;
 
 const ORG_USER_PREFIX: &str = "8:orgid:";
@@ -37,7 +37,7 @@ pub fn feed_of(snapshot: &ActivitySnapshot, seen_locally_ms: i64) -> Feed {
     )
 }
 
-fn entry_of(item: &ActivityItem) -> Entry {
+pub fn entry_of(item: &ActivityItem) -> Entry {
     let kind = kind_of(item);
     let conversation_id = match (&item.meeting_thread_id, item.source_thread_id.is_empty()) {
         (Some(meeting_thread_id), true) => meeting_thread_id.clone(),
@@ -76,7 +76,7 @@ fn entry_of(item: &ActivityItem) -> Entry {
             .or_else(|| item.thread_topic.clone()),
         link: item.tap_url.clone(),
         reply_id: channel_reply(item, kind),
-        title: app_title(item),
+        title: app_title(item).or_else(|| event_title(item)),
         event_range: item
             .event_start_ms
             .zip(item.event_end_ms)
@@ -87,6 +87,18 @@ fn entry_of(item: &ActivityItem) -> Entry {
                 ))
             }),
     }
+}
+
+fn event_title(item: &ActivityItem) -> Option<String> {
+    let key = match EventNews::of(&item.activity_subtype)? {
+        EventNews::Created => "state.activity.event_created",
+        EventNews::Updated => "state.activity.event_updated",
+        EventNews::Cancelled => "state.activity.event_cancelled",
+        EventNews::Forwarded | EventNews::OwnForwarded => return None,
+    };
+    let name = item.source_user_name.trim();
+    (item.source_user_id.is_some() && !name.is_empty())
+        .then(|| app_base::ui_locale::tr_with(key, &[("name", name)]))
 }
 
 fn app_title(item: &ActivityItem) -> Option<String> {
@@ -267,12 +279,14 @@ mod tests {
         let channel = entry_of(&item("replyToReply", ""));
         assert_eq!(channel.message_id, "1791367000001");
         assert_eq!(channel.reply_id.as_deref(), Some("1791367000002"));
+        assert_eq!(channel.source_message_id(), "1791367000002");
         let chat = entry_of(&ActivityItem {
             thread_type: Some("chat".into()),
             ..item("mentionInChat", "person")
         });
         assert_eq!(chat.message_id, "1791367000002");
         assert_eq!(chat.reply_id, None);
+        assert_eq!(chat.source_message_id(), "1791367000002");
         assert_eq!(entry_of(&item("call", "missedCall")).message_id, "");
         assert_eq!(chat.actors[0].user_id.as_deref(), Some("user-1"));
     }

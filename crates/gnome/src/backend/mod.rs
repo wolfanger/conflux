@@ -21,7 +21,10 @@ pub use out_of_office::{
 mod personal;
 mod personal_sync;
 mod recap;
+mod reminders;
+mod scheduled;
 pub use recap::RecapFile;
+pub use scheduled::{Change, Scheduled};
 mod renewal_wait;
 
 use crate::i18n::{gettext, tr};
@@ -82,6 +85,8 @@ impl Body {
     }
 }
 
+pub use demo::voice_file as demo_voice_file;
+
 #[derive(Debug, Clone)]
 pub enum Command {
     /// A conversation was opened: fetch what is newer than the cache.
@@ -116,6 +121,12 @@ pub enum Command {
         /// Files to upload and attach (chat files go to your OneDrive, channel files to the
         /// channel's folder, as Teams does).
         files: Vec<std::path::PathBuf>,
+    },
+    /// A recorded voice message for a chat. `done` hears when Teams has it, or why not.
+    SendVoice {
+        conversation_id: String,
+        clip: std::sync::Arc<calling::voice_recording::VoiceClip>,
+        done: async_channel::Sender<Result<(), String>>,
     },
     /// Adds (`on`) or removes your reaction: a Teams reaction id such as `like`.
     React {

@@ -12,6 +12,7 @@ use teams_core::{
 use super::sound_settings::SoundSettings;
 use super::sounds::Ringtone;
 use crate::call::{CallKind, CallModel};
+use chatsvc::sounds::RingtoneCallType;
 
 pub const SOUND_THROTTLE: Duration = Duration::from_secs(10);
 
@@ -75,25 +76,50 @@ impl Corner {
 pub struct Settings {
     /// Master switch: no toast, desktop notification, sound, flash, ring or reminder at all.
     pub all_off: bool,
+    /// Toasts, ring and meeting cards show inside the main window, never as windows of their own
+    /// or as desktop notifications.
+    pub in_app_only: bool,
     pub account: NotificationAccountSettings,
     pub corner: Corner,
     pub flash: bool,
+    pub system_notifications: bool,
+    pub unread_badge: bool,
     pub show_in_tray: bool,
     pub close_to_tray: bool,
     pub mute_in_calls: bool,
+    /// Play Teams' own notification sounds instead of letting the OS alert sound accompany
+    /// Linux desktop notifications.
+    pub use_teams_sound: bool,
     pub sounds: SoundSettings,
+}
+
+impl Settings {
+    /// Linux already routes to its desktop service unless in-app delivery is forced.
+    pub fn use_system_notifications(&self) -> bool {
+        !self.in_app_only && (cfg!(target_os = "linux") || self.system_notifications)
+    }
+
+    /// Whether Rusty Teams plays its own notification sound instead of leaving the alert sound
+    /// to Linux desktop notifications.
+    pub fn plays_teams_notification_sound(&self) -> bool {
+        self.use_teams_sound || !cfg!(target_os = "linux") || !self.use_system_notifications()
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             all_off: false,
+            in_app_only: false,
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
             flash: true,
+            system_notifications: cfg!(target_os = "linux"),
+            unread_badge: true,
             show_in_tray: true,
             close_to_tray: true,
             mute_in_calls: false,
+            use_teams_sound: true,
             sounds: SoundSettings::default(),
         }
     }
@@ -112,7 +138,7 @@ const MAX_ARRIVAL_PICTURES: usize = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Text(String),
-    /// Text with org emoji, whose pictures the toast draws in place of their `:name:`.
+    /// Text with org emoji, whose pictures the toast draws in place of their `:name:`, or mentions.
     EmojiText(TextPreview),
     Image,
 }
@@ -129,6 +155,13 @@ impl Preview {
     pub fn emoji(&self) -> &[PreviewEmoji] {
         match self {
             Preview::EmojiText(preview) => &preview.emoji,
+            Preview::Text(_) | Preview::Image => &[],
+        }
+    }
+
+    pub fn mentions(&self) -> &[std::ops::Range<usize>] {
+        match self {
+            Preview::EmojiText(preview) => &preview.mentions,
             Preview::Text(_) | Preview::Image => &[],
         }
     }
@@ -157,7 +190,10 @@ impl Preview {
 pub struct ChannelSignals {
     pub mentions_channel: bool,
     pub mentions_team: bool,
+    /// A mention of a tag I am in, or of a chat.
     pub mentions_other_group: bool,
+    /// A mention of a tag. The message does not say whether I am in it.
+    pub mentions_tag: bool,
     pub in_my_thread: bool,
     pub hidden: bool,
     pub is_reply: bool,
@@ -169,6 +205,7 @@ pub struct ChatSignals {
     pub meeting: bool,
     pub participated: bool,
     pub desktop: DesktopNotifications,
+    pub from_priority_contact: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +233,11 @@ pub struct Incoming {
 impl Incoming {
     pub fn is_direct(&self) -> bool {
         self.kind == ChatKind::Direct
+    }
+
+    /// Teams counts priority contacts only in a chat with that one person.
+    pub fn is_priority(&self) -> bool {
+        self.is_direct() && self.chat.from_priority_contact
     }
 
     pub fn is_urgent(&self) -> bool {
@@ -239,15 +281,21 @@ pub struct Decision {
     pub urgent_sound: bool,
 }
 
-/// Whether a mention of me counts toward the unread mention dot: an @everyone only while
-/// "Everyone in chat @mentions" still puts it in the feed.
-pub fn unread_mention(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
-    incoming.mentions_me
-        && !(incoming.everyone_only && account.everyone_mentions == ActivityAlert::Off)
-}
-
 pub fn alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
     channel_alerts(account, incoming) && (!incoming.muted || incoming.mentions_me)
+}
+
+/// The same message once it is known that I am in the tag it mentions.
+pub fn with_my_tag(mut incoming: Incoming) -> Incoming {
+    incoming.signals.mentions_other_group = true;
+    incoming
+}
+
+/// Whether the message shows a toast only if I am in the tag it mentions.
+pub fn waits_for_tag(settings: &Settings, incoming: &Incoming, environment: Environment) -> bool {
+    incoming.signals.mentions_tag
+        && !decide(settings, incoming, environment).toast
+        && decide(settings, &with_my_tag(incoming.clone()), environment).toast
 }
 
 /// @channel and @team follow the account's "Channel mentions" and "Team mentions", not the
@@ -348,12 +396,13 @@ const SILENT: Decision = Decision {
 /// Teams lets urgent messages through Do not disturb ("You'll only get notifications for urgent messages and from your priority contacts").
 pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment) -> Decision {
     let urgent = incoming.is_urgent();
+    let breaks_through = urgent || incoming.is_priority();
     let suppressed = settings.all_off
         || !alerts(&settings.account, incoming)
         || !channel_toasts(&settings.account, incoming)
         || environment.chat_in_foreground
         || environment.system_quiet
-        || (environment.own_do_not_disturb && !urgent)
+        || (environment.own_do_not_disturb && !breaks_through)
         || environment.paused
         || (settings.mute_in_calls && environment.in_call)
         || (!urgent && !account_toasts(&settings.account, incoming));
@@ -361,10 +410,14 @@ pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment
         return SILENT;
     }
     let busy_allows = settings.sounds.sound_when_busy || !environment.busy();
+    let normal_sound = match environment.own_do_not_disturb {
+        true => settings.sounds.urgent_sound,
+        false => settings.sounds.notification_sound,
+    };
     let urgent_sound = urgent && settings.sounds.urgent_sound && busy_allows;
     Decision {
         toast: true,
-        sound: urgent_sound || (!urgent && settings.sounds.notification_sound && busy_allows),
+        sound: urgent_sound || (!urgent && normal_sound && busy_allows),
         urgent_sound,
     }
 }
@@ -396,14 +449,19 @@ fn busy_allows_sound(settings: &Settings, busy: bool) -> bool {
     !busy || settings.sounds.sound_when_busy
 }
 
-pub fn ringtone_for(settings: &Settings, in_call: bool, busy: bool) -> Option<Ringtone> {
+pub fn ringtone_for(
+    settings: &Settings,
+    call_type: RingtoneCallType,
+    in_call: bool,
+    busy: bool,
+) -> Option<Ringtone> {
     let audible = !settings.all_off
         && settings.sounds.call_and_meeting_sound
         && busy_allows_sound(settings, busy);
     audible.then_some(if in_call {
         Ringtone::Beep
     } else {
-        settings.sounds.ringtones.regular
+        settings.sounds.ringtones.get(call_type)
     })
 }
 
@@ -483,6 +541,7 @@ mod tests {
         let preview = Preview::EmojiText(TextPreview {
             text: ":ship:".into(),
             emoji: vec![emoji("https://example.com/ship.png"), emoji(&org)],
+            ..TextPreview::default()
         });
         let fetched: Vec<_> = preview
             .arrival_pictures()
@@ -507,6 +566,7 @@ mod tests {
         let preview = Preview::EmojiText(TextPreview {
             text: "abcdef".into(),
             emoji,
+            ..TextPreview::default()
         });
         let fetched: Vec<_> = preview
             .arrival_pictures()
@@ -544,10 +604,25 @@ mod tests {
             decide_proposal(&off, DesktopNotifications::On, Environment::default()),
             SILENT
         );
-        assert_eq!(ringtone_for(&off, false, false), None);
+        assert_eq!(
+            ringtone_for(&off, RingtoneCallType::Regular, false, false),
+            None
+        );
         assert!(!meeting_start_sound(&off, false));
         assert!(!should_flash(&off, true, false));
         assert!(should_flash(&Settings::default(), true, false));
+    }
+
+    #[test]
+    fn keeping_notifications_in_the_app_still_shows_and_sounds_them() {
+        let in_app = Settings {
+            in_app_only: true,
+            ..Settings::default()
+        };
+        assert_eq!(
+            decide(&in_app, &group(), Environment::default()),
+            decide(&Settings::default(), &group(), Environment::default())
+        );
     }
 
     #[test]
@@ -620,6 +695,39 @@ mod tests {
         ] {
             assert_eq!(decide(&Settings::default(), &group(), environment), SILENT);
         }
+    }
+
+    #[test]
+    fn a_priority_contact_passes_do_not_disturb_only_in_the_chat_with_them() {
+        let dnd = Environment {
+            own_do_not_disturb: true,
+            ..Default::default()
+        };
+        let from = |kind, from_priority_contact| Incoming {
+            kind,
+            chat: ChatSignals {
+                from_priority_contact,
+                ..ChatSignals::default()
+            },
+            ..group()
+        };
+        let mut settings = Settings::default();
+        settings.sounds.urgent_sound = true;
+        let shown = decide(&settings, &from(ChatKind::Direct, true), dnd);
+        assert!(shown.toast && shown.sound && !shown.urgent_sound);
+        settings.sounds.urgent_sound = false;
+        let quiet = decide(&settings, &from(ChatKind::Direct, true), dnd);
+        assert!(quiet.toast && !quiet.sound);
+        assert_eq!(
+            decide(&settings, &from(ChatKind::Direct, false), dnd),
+            SILENT
+        );
+        assert_eq!(decide(&settings, &from(group().kind, true), dnd), SILENT);
+        settings.all_off = true;
+        assert_eq!(
+            decide(&settings, &from(ChatKind::Direct, true), dnd),
+            SILENT
+        );
     }
 
     fn urgent() -> Incoming {
@@ -778,13 +886,33 @@ mod tests {
     fn incoming_calls_ring_the_chosen_tone_and_beep_during_a_call() {
         let mut settings = Settings::default();
         settings.sounds.ringtones.regular = Ringtone::Bop;
-        assert_eq!(ringtone_for(&settings, false, false), Some(Ringtone::Bop));
-        assert_eq!(ringtone_for(&settings, true, true), Some(Ringtone::Beep));
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            Some(Ringtone::Bop)
+        );
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, true, true),
+            Some(Ringtone::Beep)
+        );
+        settings.sounds.ringtones.delegate = Ringtone::Ring;
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Delegate, false, false),
+            Some(Ringtone::Ring)
+        );
         settings.sounds.sound_when_busy = false;
-        assert_eq!(ringtone_for(&settings, false, true), None);
-        assert_eq!(ringtone_for(&settings, false, false), Some(Ringtone::Bop));
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, true),
+            None
+        );
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            Some(Ringtone::Bop)
+        );
         settings.sounds.call_and_meeting_sound = false;
-        assert_eq!(ringtone_for(&settings, false, false), None);
+        assert_eq!(
+            ringtone_for(&settings, RingtoneCallType::Regular, false, false),
+            None
+        );
         assert!(!meeting_start_sound(&settings, false));
     }
 
@@ -934,32 +1062,6 @@ mod tests {
     }
 
     #[test]
-    fn an_everyone_lights_the_mention_dot_unless_its_setting_is_off() {
-        let mut everyone = group();
-        everyone.mentions_me = true;
-        everyone.everyone_only = true;
-        everyone.mentions_everyone = true;
-        for (alert, dot) in [
-            (ActivityAlert::BannerAndFeed, true),
-            (ActivityAlert::OnlyFeed, true),
-            (ActivityAlert::Off, false),
-        ] {
-            let account = NotificationAccountSettings {
-                everyone_mentions: alert,
-                ..NotificationAccountSettings::default()
-            };
-            assert_eq!(unread_mention(&account, &everyone), dot, "{alert:?}");
-        }
-        let mut both = everyone.clone();
-        both.everyone_only = false;
-        let off = NotificationAccountSettings {
-            everyone_mentions: ActivityAlert::Off,
-            ..NotificationAccountSettings::default()
-        };
-        assert!(unread_mention(&off, &both));
-    }
-
-    #[test]
     fn mentions_and_replies_preset_drops_plain_channel_posts() {
         let settings =
             with_account(|account| account.preset = NotificationPreset::MentionsAndReplies);
@@ -1062,6 +1164,31 @@ mod tests {
             assert!(channel_alerts(&defaults(), &mention));
             assert!(toast_of(&mention));
         }
+    }
+
+    #[test]
+    fn a_tag_mention_toasts_only_once_i_am_known_to_be_in_the_tag() {
+        let waits = |incoming: &Incoming| {
+            waits_for_tag(&Settings::default(), incoming, Environment::default())
+        };
+        for level in [
+            ChannelNotificationLevel::Off,
+            ChannelNotificationLevel::Feed,
+        ] {
+            let mut post = channel_with(level, false);
+            assert!(!waits(&post));
+            post.signals.mentions_tag = true;
+            assert!(!toast_of(&post));
+            assert!(waits(&post));
+            assert!(toast_of(&with_my_tag(post)));
+        }
+        let mut shown_anyway = channel_with(ChannelNotificationLevel::BannerAndFeed, false);
+        shown_anyway.signals.mentions_tag = true;
+        assert!(toast_of(&shown_anyway) && !waits(&shown_anyway));
+        let mut hidden = channel();
+        hidden.signals.mentions_tag = true;
+        hidden.signals.hidden = true;
+        assert!(!waits(&hidden));
     }
 
     #[test]

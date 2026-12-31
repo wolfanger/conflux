@@ -18,6 +18,7 @@ mod orgs;
 mod out_of_office;
 mod paths;
 mod recap;
+mod reminders;
 mod runtime;
 mod settings;
 mod status;
@@ -36,7 +37,7 @@ pub const APP_NAME: &str = "Conflux";
 pub const PROJECT: &str = "conflux";
 /// The Rusty Teams release whose backend Conflux is built on. Conflux has its own version
 /// (crates/gnome/Cargo.toml); update this when merging a new upstream release.
-pub const BASED_ON: &str = "Rusty Teams 0.12.0";
+pub const BASED_ON: &str = "Rusty Teams 0.13.0";
 
 #[derive(Parser, Debug, Clone)]
 #[command(

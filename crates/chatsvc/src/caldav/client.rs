@@ -385,6 +385,12 @@ fn to_calendar_event(
         organizer_name: parsed.organizer.as_ref().map(|(n, _)| n.clone()),
         organizer_address: parsed.organizer.as_ref().and_then(|(_, a)| a.clone()),
         ical_uid: Some(parsed.uid.clone()),
+        event_type: None,
+        is_series_master: false,
+        last_modified: None,
+        time_zone: None,
+        sensitivity: parsed.private.then(|| "private".to_owned()),
+        sensitivity_label: None,
         response,
         show_as: if parsed.transparent {
             ShowAs::Free
@@ -430,6 +436,9 @@ fn to_calendar_event(
         web_link: None,
         calendar_name: calendar_name.map(str::to_owned),
         categories: Vec::new(),
+        reminder: None,
+        allow_time_proposals: None,
+        appointment: None,
     }
 }
 
@@ -523,6 +532,15 @@ pub fn href_from_object_id(object_id: &str) -> &str {
 mod object_id_tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn a_private_class_is_read_as_private_sensitivity() {
+        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261111T090000Z\r\n\
+                   CLASS:PRIVATE\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let parsed = &crate::ical::parse_calendar(ics)[0];
+        let event = super::to_calendar_event(parsed, "acc", "cal", None);
+        assert_eq!(event.sensitivity.as_deref(), Some("private"));
+    }
 
     #[test]
     fn series_occurrences_get_distinct_ids() {

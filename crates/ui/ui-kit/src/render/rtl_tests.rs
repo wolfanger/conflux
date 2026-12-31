@@ -11,7 +11,9 @@ use gpui_kit::{
     RenderGlyphParams, ShapedGlyph, ShapedRun, Size, Styled as _, StyledText, TextLayout,
     TextRenderingMode, Window, div, hsla, point, px, size,
 };
-use gpui_kit::{ElementId, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
+use gpui_kit::{
+    ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+};
 use unicode_bidi::BidiInfo;
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -243,6 +245,49 @@ impl SelectableWindow {
             .expect("the window is open")
     }
 
+    /// Presses `click_count` times on `from` and drags over `through` before letting go.
+    fn selected_by_drag(&mut self, click_count: usize, from: f32, through: &[f32]) -> String {
+        self.selected_after(|window, cx| {
+            let at = |x: f32| point(px(x), px(5.));
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at(from),
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            for x in through {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position: at(*x),
+                        pressed_button: Some(MouseButton::Left),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: at(through.last().copied().unwrap_or(from)),
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+    }
+
+    /// A place inside `word`: every other word would be selected by a double click elsewhere.
+    fn x_of(&mut self, word: &str) -> f32 {
+        (1..120)
+            .map(|step| step as f32 * 5.)
+            .find(|x| self.selected_by_clicks(*x, 5., 2) == word)
+            .expect("the word is on screen")
+    }
+
     fn selected_by_clicks(&mut self, x: f32, y: f32, click_count: usize) -> String {
         self.selected_after(|window, cx| {
             let position = point(px(x), px(y));
@@ -431,6 +476,16 @@ fn left_to_right_text_keeps_the_usual_layout() {
 }
 
 #[test]
+fn a_greek_word_moves_to_the_next_row_whole() {
+    let message = Painted::new(StyledText::new("Κοινή χρήση οθόνης;"), 8., false);
+    assert_eq!(message.rows(), ["Κοινή", "χρήση", "οθόνης;"]);
+    let with_breathings = Painted::new(StyledText::new("ἡμέρα ἀγαθὴ ᾠδή"), 8., false);
+    assert_eq!(with_breathings.rows(), ["ἡμέρα", "ἀγαθὴ", "ᾠδή"]);
+    let raised_dot = Painted::new(StyledText::new("Καλή μέρα· ναι"), 9., false);
+    assert_eq!(raised_dot.rows(), ["Καλή", "μέρα· ναι"]);
+}
+
+#[test]
 fn a_shaper_that_starts_at_the_right_edge_gives_the_same_rows() {
     for (text, columns) in [
         ("واحد اثنان ثلاثة", 11.),
@@ -511,6 +566,29 @@ fn a_drag_can_end_in_the_middle_of_a_row() {
 }
 
 #[test]
+fn a_drag_after_a_double_click_grows_by_whole_words() {
+    let mut window = SelectableWindow::new(vec![vec!["one two three four"]]);
+    let [one, two, three, four] = ["one", "two", "three", "four"].map(|word| window.x_of(word));
+
+    assert_eq!(window.selected_by_drag(2, two, &[two + 1.]), "two");
+    assert_eq!(window.selected_by_drag(2, two, &[three]), "two three");
+    assert_eq!(
+        window.selected_by_drag(2, three, &[two, one]),
+        "one two three"
+    );
+    // Back over the clicked word and on: it stays selected all the time.
+    assert_eq!(
+        window.selected_by_drag(2, three, &[one, four]),
+        "three four"
+    );
+    assert_eq!(window.selected_by_drag(2, three, &[four, three]), "three");
+    assert_eq!(
+        window.selected_by_drag(3, three, &[one]),
+        "one two three four"
+    );
+}
+
+#[test]
 fn clicking_selects_an_arabic_word_and_then_its_line() {
     let mut window = SelectableWindow::new(vec![vec!["سلام عليكم، جميعا"]]);
     assert_eq!(window.selected_by_clicks(115., 5., 2), "عليكم");
@@ -536,6 +614,14 @@ fn sorted(cells: &[&str]) -> Vec<String> {
 fn a_double_click_takes_both_halves_of_a_persian_word() {
     let mut window = SelectableWindow::new(vec![vec!["می\u{200c}خواهم بروم"]]);
     assert_eq!(window.selected_by_clicks(195., 5., 2), "می\u{200c}خواهم");
+}
+
+#[test]
+fn a_double_click_selects_a_greek_word_without_its_punctuation() {
+    // The Greek question mark and the raised dot have code points among the letters.
+    let mut window = SelectableWindow::new(vec![vec!["Τι ώρα\u{37e} ᾠδή\u{387}"]]);
+    assert_eq!(window.selected_by_clicks(125., 5., 2), "ώρα");
+    assert_eq!(window.selected_by_clicks(175., 5., 2), "ᾠδή");
 }
 
 #[test]

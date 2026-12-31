@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::diagnostics;
+use crate::os_version;
+use crate::repository::{REPOSITORY, repository_url};
 use crate::version;
 
 pub const SUPPORT_BUNDLES_DIR: &str = "support-bundles";
@@ -9,7 +11,6 @@ pub const CALL_DUMPS_DIR: &str = "call-dumps";
 pub const CRASH_LOG_FILE: &str = "crash.log";
 
 /// Upstream tracker — fork mirror has Issues disabled.
-pub const GITHUB_ISSUES_NEW: &str = "https://github.com/danieldaeschle/rusty-teams/issues/new";
 
 /// Runtime facts for Help, `client.md`, clipboard, and issue drafts. English keys only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub struct ClientInfo {
     pub build: String,
     pub os: String,
     pub arch: String,
+    /// Linux only.
+    pub desktop: Option<String>,
     pub session: String,
     pub ui_locale: String,
     pub timezone: String,
@@ -33,6 +36,7 @@ pub struct ClientInfo {
 
 impl ClientInfo {
     pub fn capture(
+        session: &diagnostics::SessionDiagnostics,
         package_version: &str,
         ui_locale: &str,
         signed_in: bool,
@@ -41,17 +45,20 @@ impl ClientInfo {
         audio_output: impl Into<String>,
         camera: impl Into<String>,
     ) -> Self {
-        let logs_root = local_data_dir()
+        let logs_root = session
+            .folder()
             .map(|path| home_relative(&path))
             .unwrap_or_else(|| "unknown".to_owned());
-        let support_bundles_root = support_bundles_dir()
+        let support_bundles_root = session
+            .support_bundles_dir()
             .map(|path| home_relative(&path))
             .unwrap_or_else(|| "unknown".to_owned());
         ClientInfo {
             version: package_version.to_owned(),
             build: version::build_version().to_owned(),
-            os: std::env::consts::OS.to_owned(),
+            os: os_version::label().to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
+            desktop: os_version::desktop(),
             session: desktop_session(),
             ui_locale: ui_locale.to_owned(),
             timezone: timezone_name(),
@@ -67,12 +74,17 @@ impl ClientInfo {
     }
 
     pub fn markdown(&self) -> String {
+        let desktop = self
+            .desktop
+            .as_deref()
+            .map(|desktop| format!("- Desktop: {desktop}\n"))
+            .unwrap_or_default();
         format!(
             "### Client\n\
              - Version: {}\n\
              - Build: {}\n\
-             - OS: {} ({})\n\
-             - Session: {}\n\
+             - OS: {}, {}\n\
+             {desktop}- Session: {}\n\
              - UI language: {}\n\
              - Timezone: {}\n\
              - Signed in: {}\n\
@@ -101,9 +113,29 @@ impl ClientInfo {
         )
     }
 
+    /// OS, architecture, desktop and session for the Help panel.
+    pub fn platform(&self) -> String {
+        [
+            Some(&self.os),
+            Some(&self.arch),
+            self.desktop.as_ref(),
+            Some(&self.session),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" / ")
+    }
+
     pub fn one_line(&self) -> String {
+        let desktop = self
+            .desktop
+            .as_deref()
+            .map(|desktop| format!(" desktop=\"{desktop}\""))
+            .unwrap_or_default();
         format!(
-            "client version={} build={} os={}/{} session={} locale={} tz={} signed_in={} call_reports={} debug_logging={} logs={}",
+            "client version={} build={} os=\"{}\"/{}{desktop} session={} locale={} tz={} signed_in={} call_reports={} debug_logging={} logs={}",
             self.version,
             self.build,
             self.os,
@@ -167,23 +199,11 @@ pub fn local_data_dir() -> Option<PathBuf> {
 }
 
 pub fn diagnostics_log_path() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(diagnostics::DIAGNOSTICS_FILE))
+    local_data_dir().map(|root| root.join(diagnostics::PROCESS_FILE))
 }
 
 pub fn crash_log_path() -> Option<PathBuf> {
     local_data_dir().map(|root| root.join(CRASH_LOG_FILE))
-}
-
-pub fn call_dumps_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(CALL_DUMPS_DIR))
-}
-
-pub fn call_reports_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(CALL_REPORTS_DIR))
-}
-
-pub fn support_bundles_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(SUPPORT_BUNDLES_DIR))
 }
 
 pub fn support_bundles_directory(data_dir: &Path) -> PathBuf {
@@ -324,7 +344,8 @@ pub struct SupportBundlePaths {
 
 pub fn issue_url(client: &ClientInfo, bundle: &SupportBundlePaths) -> String {
     format!(
-        "{GITHUB_ISSUES_NEW}?title={}&body={}",
+        "{}?title={}&body={}",
+        repository_url("issues/new"),
         encode_query(issue_title()),
         encode_query(&issue_body(client, bundle))
     )
@@ -355,6 +376,7 @@ pub fn record_startup_client_line(
         return;
     }
     let info = ClientInfo::capture(
+        &diagnostics::SessionDiagnostics::default(),
         package_version,
         ui_locale,
         signed_in,
@@ -393,9 +415,12 @@ pub fn install_panic_diagnostics_hook() {
     }));
 }
 
-pub fn readme_text() -> &'static str {
-    "Attach the files in this folder to a GitHub issue on danieldaeschle/rusty-teams.\n\
-     The app store, cookies, and tokens are not included.\n"
+pub fn readme_text() -> String {
+    format!(
+        "Attach the files in this folder to a GitHub issue on {REPOSITORY}.\n\
+         The app store, cookies, and tokens are not included. Names, addresses and links are\n\
+         replaced, but look through the files first: a name can still be in them.\n"
+    )
 }
 
 #[cfg(test)]
@@ -406,8 +431,9 @@ mod tests {
         ClientInfo {
             version: "0.3.0".into(),
             build: "abc".into(),
-            os: "linux".into(),
+            os: "Linux (Fedora 43)".into(),
             arch: "x86_64".into(),
+            desktop: Some("GNOME".into()),
             session: "wayland".into(),
             ui_locale: "de".into(),
             timezone: "Europe/Zurich".into(),
@@ -427,13 +453,48 @@ mod tests {
         let text = sample_client().markdown();
         assert!(text.contains("- Version: 0.3.0"));
         assert!(text.contains("- Build: abc"));
-        assert!(text.contains("- OS: linux (x86_64)"));
-        assert!(text.contains("- Session: wayland"));
+        assert!(
+            text.contains(
+                "- OS: Linux (Fedora 43), x86_64\n- Desktop: GNOME\n- Session: wayland\n"
+            )
+        );
         assert!(text.contains("- Signed in: yes"));
         assert!(text.contains("- Call reports: no"));
         assert!(text.contains("- Logs root: /tmp/ms-teams-linux"));
         assert!(text.contains("- Support bundles: /tmp/ms-teams-linux/support-bundles"));
         assert!(!text.contains('@'));
+    }
+
+    #[test]
+    fn help_and_the_log_line_name_the_system_and_the_desktop() {
+        let mut client = sample_client();
+        assert_eq!(
+            client.platform(),
+            "Linux (Fedora 43) / x86_64 / GNOME / wayland"
+        );
+        assert!(
+            client
+                .one_line()
+                .contains(" os=\"Linux (Fedora 43)\"/x86_64 desktop=\"GNOME\" session=wayland ")
+        );
+        client.desktop = None;
+        assert_eq!(client.platform(), "Linux (Fedora 43) / x86_64 / wayland");
+        assert!(client.one_line().contains("/x86_64 session=wayland "));
+    }
+
+    #[test]
+    fn a_system_without_a_desktop_name_has_no_desktop_line() {
+        let client = ClientInfo {
+            os: "macOS 26.1".into(),
+            desktop: None,
+            session: "macos".into(),
+            ..sample_client()
+        };
+        assert!(
+            client
+                .markdown()
+                .contains("- OS: macOS 26.1, x86_64\n- Session: macos\n")
+        );
     }
 
     #[test]
@@ -460,7 +521,7 @@ mod tests {
             folder_name: "support-20260101T000000Z".into(),
         };
         let url = issue_url(&info, &bundle);
-        assert!(url.starts_with(GITHUB_ISSUES_NEW));
+        assert!(url.starts_with(&repository_url("issues/new")));
         assert!(url.contains("title=Bug%20report"));
         assert!(url.contains("body="));
         assert!(url.contains("support-20260101T000000Z"));

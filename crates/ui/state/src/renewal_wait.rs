@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::backend::ConnectionState;
+use app_base::diagnostics::SessionDiagnostics;
 
 /// How long Teams web gets to renew an expired session before the app asks to sign in.
 pub const WAIT: Duration = Duration::from_secs(2 * 60);
@@ -20,6 +21,8 @@ pub const WAIT: Duration = Duration::from_secs(2 * 60);
 struct Expiry {
     since: Option<Instant>,
     asked: bool,
+    /// The chat folders already waited for Teams and asked, see `folder_login`.
+    folders_ask: bool,
 }
 
 impl Expiry {
@@ -39,7 +42,12 @@ impl Expiry {
             now
         });
         if now.duration_since(since) < WAIT {
-            return (ConnectionState::Connecting, line);
+            let state = if self.folders_ask {
+                ConnectionState::LoginRequired
+            } else {
+                ConnectionState::Connecting
+            };
+            return (state, line);
         }
         if !std::mem::replace(&mut self.asked, true) {
             line = Some(format!(
@@ -72,9 +80,17 @@ impl Expiry {
 #[derive(Debug, Default)]
 pub struct RenewalWait {
     expiry: Mutex<Expiry>,
+    log: SessionDiagnostics,
 }
 
 impl RenewalWait {
+    pub fn new(log: SessionDiagnostics) -> Self {
+        RenewalWait {
+            log,
+            ..RenewalWait::default()
+        }
+    }
+
     /// `Connecting` while Teams may still renew the session, then `LoginRequired`.
     pub fn expired(&self) -> ConnectionState {
         self.expired_by("")
@@ -88,7 +104,7 @@ impl RenewalWait {
         };
         let (state, line) = expiry.expired(Instant::now(), reason);
         if let Some(line) = line {
-            crate::diagnostics::record(line);
+            self.log.record(line);
         }
         state
     }
@@ -105,7 +121,7 @@ impl RenewalWait {
         let (state, line) = expiry.expired(Instant::now(), "");
         drop(expiry);
         if let Some(line) = line {
-            crate::diagnostics::record(line);
+            self.log.record(line);
         }
         state
     }
@@ -119,6 +135,20 @@ impl RenewalWait {
         }
     }
 
+    /// Whether Teams had its time to renew this session itself, whatever the folders say.
+    pub fn waited_out(&self) -> bool {
+        self.expiry.lock().map_or(true, |expiry| {
+            expiry.since.is_none_or(|since| since.elapsed() >= WAIT)
+        })
+    }
+
+    /// While the folders ask for a sign-in, an expired session shows that instead of `Connecting`.
+    pub fn folders_ask(&self, ask: bool) {
+        if let Ok(mut expiry) = self.expiry.lock() {
+            expiry.folders_ask = ask;
+        }
+    }
+
     /// A live connection started: the session is valid again.
     pub fn renewed(&self) {
         let line = self
@@ -127,7 +157,7 @@ impl RenewalWait {
             .ok()
             .and_then(|mut expiry| expiry.renewed(Instant::now()));
         if let Some(line) = line {
-            crate::diagnostics::record(line);
+            self.log.record(line);
         }
     }
 }
@@ -152,6 +182,20 @@ mod tests {
         let (state, line) = expiry.expired(start + WAIT * 2, "");
         assert_eq!(state, ConnectionState::LoginRequired);
         assert_eq!(line, None);
+    }
+
+    #[test]
+    fn an_expired_session_does_not_take_back_the_prompt_of_the_folders() {
+        let renewal = RenewalWait::default();
+        renewal.folders_ask(true);
+        assert!(renewal.waited_out(), "a refusal without a wait");
+        assert_eq!(renewal.expired(), ConnectionState::LoginRequired);
+        assert!(!renewal.waited_out(), "Teams keeps its time to renew");
+        renewal.renewed();
+        assert_eq!(renewal.expired(), ConnectionState::LoginRequired);
+        renewal.renewed();
+        renewal.folders_ask(false);
+        assert_eq!(renewal.expired(), ConnectionState::Connecting);
     }
 
     #[test]

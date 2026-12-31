@@ -39,6 +39,7 @@ pub struct MessageItem {
     pub editable: bool,
     pub files: Vec<teams_core::FileCard>,
     pub images: Vec<teams_core::ImageRef>,
+    pub voice_notes: Vec<teams_core::VoiceNote>,
     /// On each message you sent in a chat: whether it was seen.
     pub receipt: Option<Receipt>,
     /// Teams' "Forwarded" label above the message, as Rusty Teams' `forwarded` row flag.
@@ -383,6 +384,11 @@ fn item(
     } else {
         (teams_core::files(record), teams_core::images(record))
     };
+    let voice_notes = if record.deleted {
+        Vec::new()
+    } else {
+        teams_core::voice_notes(&teams_core::attachments(record))
+    };
     // Empty for a deleted message.
     let forwards: Vec<Forward> = teams_core::forwards(record)
         .iter()
@@ -394,7 +400,10 @@ fn item(
         let mut spans = teams_core::message_spans(record);
         teams_core::rename_quoted_senders(&mut spans, |id| senders.get(id).copied());
         let mut markup = markup::spans_to_markup(&spans).trim_end().to_owned();
-        let shown = !files.is_empty() || !images.is_empty() || !forwards.is_empty();
+        let shown = !files.is_empty()
+            || !images.is_empty()
+            || !forwards.is_empty()
+            || !voice_notes.is_empty();
         if markup.is_empty() && !shown && record.attachments_json.len() > 2 {
             markup.push_str(&italic(gettext("[Attachment]")).0);
         }
@@ -422,6 +431,7 @@ fn item(
         editable: editable(record),
         files,
         images,
+        voice_notes,
         receipt: None,
         forwarded: teams_core::is_forwarded(record),
         forwards,
@@ -555,7 +565,9 @@ fn spoken_message(item: &MessageItem) -> String {
         names.join(", ")
     };
     let picture = || {
-        if item.images.is_empty() {
+        if !item.voice_notes.is_empty() {
+            gettext("Voice message")
+        } else if item.images.is_empty() {
             String::new()
         } else {
             gettext("Picture")
@@ -820,6 +832,32 @@ fn reactions_box(item: &MessageItem) -> Option<gtk::Box> {
 /// Between a message and its floating bar.
 const BAR_GAP: i32 = 6;
 
+/// Remind Me with Teams' times and Custom…, or Edit Reminder and Remove Reminder.
+fn fill_reminder_menu(context: &Ctx, menu: &gio::Menu, message_id: &str) {
+    menu.remove_all();
+    let times = gio::Menu::new();
+    let now = Local::now();
+    let add = |label: &str, key: &str| {
+        let entry = gio::MenuItem::new(Some(label), None);
+        entry
+            .set_action_and_target_value(Some("msg.remind"), Some(&(message_id, key).to_variant()));
+        times.append_item(&entry);
+    };
+    for choice in crate::reminders::Choice::ALL {
+        add(&choice.label(now, Clock::current()), choice.key());
+    }
+    add(&gettext("Custom…"), "custom");
+    if context.backend.has_reminder(message_id) {
+        menu.append_submenu(Some(&gettext("Edit Reminder")), &times);
+        let remove = gio::MenuItem::new(Some(&gettext("Remove Reminder")), None);
+        remove
+            .set_action_and_target_value(Some("msg.remind-remove"), Some(&message_id.to_variant()));
+        menu.append_item(&remove);
+    } else {
+        menu.append_submenu(Some(&gettext("Remind Me")), &times);
+    }
+}
+
 /// Where a message's bar is: in a chat, in a channel, or none while messages are checked for a
 /// forward.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -890,6 +928,10 @@ fn action_bar(
         }
         add(&gettext("Delete"), "msg.delete");
     }
+    let reminder = gio::Menu::new();
+    if context.backend.capabilities().later {
+        menu.append_section(None, &reminder);
+    }
     // Any emoji as a reaction, as Teams' "More Reactions": Teams' own key for it.
     // Made when first opened: a chooser holds every emoji, too much for each row.
     let emoji = gtk::MenuButton::builder()
@@ -918,6 +960,11 @@ fn action_bar(
         .menu_model(&menu)
         .css_classes(["flat", "circular"])
         .build();
+    if context.backend.capabilities().later {
+        // Read when it opens: its times count from then, and the message may have a reminder.
+        let (context, id) = (context.clone(), item.id.clone());
+        more.set_create_popup_func(move |_| fill_reminder_menu(&context, &reminder, &id));
+    }
     bar.append(&more);
 
     // A click on the bar leaves the focus where it was (the message box): when the bar hides,
@@ -1254,7 +1301,7 @@ fn importance_label(text: &str, class: &str) -> gtk::Label {
 
 /// The pictures and file cards of a message, below its text.
 fn attachments(context: &Ctx, item: &MessageItem) -> Option<gtk::Box> {
-    if item.files.is_empty() && item.images.is_empty() {
+    if item.files.is_empty() && item.images.is_empty() && item.voice_notes.is_empty() {
         return None;
     }
     let column = gtk::Box::builder()
@@ -1263,6 +1310,9 @@ fn attachments(context: &Ctx, item: &MessageItem) -> Option<gtk::Box> {
         .build();
     for image in &item.images {
         column.append(&super::files::image_widget(context, image));
+    }
+    for note in &item.voice_notes {
+        column.append(&super::voice::player(context, note));
     }
     for card in &item.files {
         column.append(&super::files::file_card(context, card));
@@ -1275,7 +1325,10 @@ fn attachments(context: &Ctx, item: &MessageItem) -> Option<gtk::Box> {
 fn has_text(item: &MessageItem) -> bool {
     item.deleted
         || !item.markup.is_empty()
-        || (item.files.is_empty() && item.images.is_empty() && item.forwards.is_empty())
+        || (item.files.is_empty()
+            && item.images.is_empty()
+            && item.voice_notes.is_empty()
+            && item.forwards.is_empty())
 }
 
 /// What a message shows from its subject to its files: the forwarded label, the text (the
@@ -1744,6 +1797,7 @@ mod tests {
             participant_ids: Vec::new(),
             participant_names: Vec::new(),
             recording,
+            huddle: false,
         };
         let recording = teams_core::Recording {
             name: Some("Sync-Meeting Recording.mp4".into()),

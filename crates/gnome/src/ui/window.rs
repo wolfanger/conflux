@@ -115,6 +115,9 @@ fn message_missing(answered: bool, connection: &Connection) -> String {
 /// the browser.
 const RECAP_LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
+/// How often reminders are looked at, in seconds.
+const REMINDER_TICK: u32 = 5;
+
 pub fn notification_id(conversation_id: &str) -> String {
     crate::paths::notification_id(&format!("conversation-{conversation_id}"))
 }
@@ -475,6 +478,12 @@ impl Window {
         this.calls.set_leftover(move |id, body, files| {
             if let Some(window) = weak.upgrade() {
                 window.conversation.restore_unsent(id, body, files);
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        this.calls.set_voice_leftover(move |recorder| {
+            if let Some(window) = weak.upgrade() {
+                recorder.leave_to(window.recorder());
             }
         });
         this.connect_signals();
@@ -925,12 +934,17 @@ impl Window {
         self.conversation.drafts()
     }
 
-    /// Whether something you wrote is lost when the app restarts: a draft, a message being edited
-    /// or a new chat's first message.
+    pub fn recorder(&self) -> &Rc<super::voice::Recorder> {
+        &self.conversation.composer.recorder
+    }
+
+    /// Whether something you wrote is lost when the app restarts: a draft, a message being edited,
+    /// a new chat's first message or a voice message.
     pub fn has_unsent(&self) -> bool {
         let new_chat = self.content_stack.visible_child_name().as_deref() == Some("new-chat");
         !self.drafts().is_empty()
             || self.conversation.composer.is_editing()
+            || self.recorder().has_unsent()
             || (new_chat && !self.new_chat.composer.text().trim().is_empty())
     }
 
@@ -971,11 +985,61 @@ impl Window {
         *self.connection.borrow_mut() = connection;
         if came_online {
             self.calendar.refresh();
+            self.sync_reminders();
             // Asks again for an older page that failed.
             self.conversation.reload();
         }
         self.update_root();
         self.update_banner();
+    }
+
+    /// Reminders set on another device.
+    fn sync_reminders(&self) {
+        let backend = &self.context.backend;
+        if !backend.capabilities().later {
+            return;
+        }
+        let context = self.context.clone();
+        glib::spawn_future_local(async move {
+            if let Err(reason) = context.backend.sync_reminders().await {
+                log::warn!("reminders not listed: {reason}");
+            }
+        });
+    }
+
+    /// A notification for each reminder that came due; a click opens the message.
+    fn notify_reminders(&self) {
+        let due = self.context.backend.take_due_reminders(chrono::Utc::now());
+        if due.is_empty() || !self.settings.borrow().notifications {
+            return;
+        }
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        for reminder in due {
+            let title = tr!(
+                "Reminder: {name}",
+                name = super::reminders::author(&reminder)
+            );
+            let notification = gio::Notification::new(&title);
+            notification.set_body(Some(&reminder.preview));
+            let (chat, message) = (&reminder.conversation_id, &reminder.message_id);
+            notification.set_default_action_and_target_value(
+                "app.open-message",
+                Some(&(chat.as_str(), message.as_str()).to_variant()),
+            );
+            let id = crate::paths::notification_id(&format!("reminder-{chat}-{message}"));
+            app.send_notification(Some(&id), &notification);
+        }
+    }
+
+    pub fn show_reminders(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        super::reminders::show(&self.context, &self.window, move |chat, message| {
+            if let Some(window) = weak.upgrade() {
+                window.show_message(chat, Some(message));
+            }
+        });
     }
 
     fn update_banner(&self) {
@@ -1109,9 +1173,8 @@ impl Window {
             .set_subtitle(&crate::status::presence_text(label));
     }
 
-    /// Opens a conversation by id, e.g. from a notification.
-    /// Opens a conversation at a message (search, Activity), or says why it cannot.
-    fn show_message(self: &Rc<Self>, conversation_id: &str, message_id: Option<&str>) {
+    /// Opens a conversation at a message (search, Activity, a reminder), or says why it cannot.
+    pub fn show_message(self: &Rc<Self>, conversation_id: &str, message_id: Option<&str>) {
         self.pending_link.replace(None);
         self.open_id(conversation_id);
         let opened = self
@@ -1355,6 +1418,16 @@ impl Window {
                 window.open_id(id);
             }
         });
+        if self.context.backend.capabilities().later {
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_seconds_local(REMINDER_TICK, move || {
+                let Some(window) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                window.notify_reminders();
+                glib::ControlFlow::Continue
+            });
+        }
         // Typing signals stop coming when someone stops: forget them after a while.
         let weak = Rc::downgrade(self);
         glib::timeout_add_seconds_local(2, move || {

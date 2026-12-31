@@ -55,6 +55,7 @@ mod tests {
                 chat("chat-read", false, false),
             ],
             teams: vec![SidebarTeam {
+                access: Default::default(),
                 rights: Default::default(),
                 team: TeamRecord {
                     id: "team".into(),
@@ -63,6 +64,7 @@ mod tests {
                 channels: vec![channel("channel-a"), channel("channel-b")],
                 hidden: false,
                 hidden_channel_ids: vec!["channel-b".into()],
+                threaded_channel_ids: Vec::new(),
                 notifications: Default::default(),
                 mentions: Default::default(),
             }],

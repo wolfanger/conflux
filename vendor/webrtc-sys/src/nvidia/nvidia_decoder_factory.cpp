@@ -92,8 +92,7 @@ std::vector<SdpVideoFormat> SupportedNvDecoderCodecs(CUcontext context) {
                          webrtc::H264Level::kLevel5_1, "1"),
         CreateH264Format(webrtc::H264Profile::kProfileMain,
                          webrtc::H264Level::kLevel5_1, "1"),
-        SdpVideoFormat("H265"),
-        SdpVideoFormat("HEVC"),
+        // No H265, as in the encoder factory.
     };
   }
 

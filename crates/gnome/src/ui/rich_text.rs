@@ -728,7 +728,7 @@ mod tests {
             };
             assert!(teams_core::message_quote(&record).is_some());
             let body = body_of(&record).expect("a reply can be edited");
-            assert_eq!(body.html, "Yes, at noon");
+            assert_eq!(body.html, "<p>Yes, at noon</p>");
         }
     }
 
@@ -855,7 +855,7 @@ mod tests {
         let (sent, placed) = teams_core::apply_mentions(&html, &saved);
         assert_eq!(
             sent,
-            r#"@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at>"#
+            r#"<p>@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at></p>"#
         );
         assert_eq!(placed.len(), 2);
     }
@@ -879,7 +879,10 @@ mod tests {
         }];
         let saved = mentions_of(&runs, Some(std::slice::from_ref(&line)));
         let (sent, placed) = teams_core::apply_mentions(&html_of(vec![line]), &saved);
-        assert_eq!(sent, r#"@Ada asked <at id="0">Ada</at> and @Bo asked"#);
+        assert_eq!(
+            sent,
+            r#"<p>@Ada asked <at id="0">Ada</at> and @Bo asked</p>"#
+        );
         assert_eq!(placed.len(), 1);
     }
 

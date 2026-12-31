@@ -1,3 +1,4 @@
+use crate::sidebar_model::ChannelKind;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -5,14 +6,18 @@ use chrono::Utc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use mcp::{MessageAction, Outcome, ReactionOutcome};
+use store::MessageImportance;
 use teams_core::MentionInput;
 
 use super::{ConversationView, ReactionAttempt, ReactionChange};
+use crate::active_locale::localized_input;
 use crate::agent_api::{self, ProposalEntry};
+use crate::agent_direct::{files_refusal, urgent_refusal};
 use crate::i18n::tr;
+use crate::outbox::new_outbox_id;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
-use crate::views::composer::ComposerEvent;
+use crate::views::composer::{ComposerEvent, ReplyPreview};
 use crate::views::proposal_card::{self, CardActions, FeedbackField, needs_upload, outgoing_for};
 use crate::views::proposal_parts::{CardAction, mentions, picture_files};
 
@@ -33,7 +38,7 @@ impl ConversationView {
         if self.draft_active {
             return None;
         }
-        let conversation_id = self.conversation_id()?;
+        let conversation_id = self.agents_conversation(cx)?;
         if agent_api::proposal(&conversation_id, cx).is_some() {
             return None;
         }
@@ -49,7 +54,7 @@ impl ConversationView {
         if self.draft_active {
             return None;
         }
-        let conversation_id = self.conversation_id()?;
+        let conversation_id = self.agents_conversation(cx)?;
         let Some(entry) = agent_api::proposal(&conversation_id, cx) else {
             let bars: Vec<AnyElement> = [
                 self.render_revision_bar(&conversation_id, cx),
@@ -67,14 +72,28 @@ impl ConversationView {
             .reply_to_message_id
             .as_deref()
             .and_then(|message_id| self.reply_target(message_id, cx))
-            .map(|(_, preview)| {
+            .map(|(_, preview)| preview)
+            .or_else(|| self.forwarded_preview(&entry.proposal, cx))
+            .map(|preview| {
                 let excerpt: String = preview.excerpt.chars().take(QUOTE_CHARS).collect();
                 format!("{}: {excerpt}", preview.author)
             });
         let view = cx.entity();
+        // An MCP client may replace a draft between rendering and the click.
+        let allow_id = entry.proposal.id.clone();
         let action = |handler: fn(&mut Self, &mut Window, &mut Context<Self>)| -> CardAction {
             let view = view.clone();
-            Rc::new(move |window, cx| view.update(cx, |this, cx| handler(this, window, cx)))
+            let id = entry.proposal.id.clone();
+            Rc::new(move |window, cx| {
+                view.update(cx, |this, cx| {
+                    if this
+                        .pending_proposal(cx)
+                        .is_some_and(|(_, entry)| entry.proposal.id == id)
+                    {
+                        handler(this, window, cx);
+                    }
+                })
+            })
         };
         let allow_view = view.clone();
         let actions = CardActions {
@@ -82,7 +101,14 @@ impl ConversationView {
             edit: action(Self::edit_proposal),
             discard: action(Self::discard_proposal),
             allow: Rc::new(move |minutes, window, cx| {
-                allow_view.update(cx, |this, cx| this.send_and_allow(minutes, window, cx))
+                allow_view.update(cx, |this, cx| {
+                    if this
+                        .pending_proposal(cx)
+                        .is_some_and(|(_, entry)| entry.proposal.id == allow_id)
+                    {
+                        this.send_and_allow(minutes, window, cx);
+                    }
+                })
             }),
             request_changes: action(Self::open_feedback),
         };
@@ -95,9 +121,18 @@ impl ConversationView {
                 submit: action(Self::submit_feedback),
                 cancel: action(Self::close_feedback),
             });
-        let max_height = window.viewport_size().height * proposal_card::MAX_HEIGHT_SHARE;
-        let card = proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx)
-            .max_h(max_height);
+        let max_height = px(proposal_card::max_height(f32::from(
+            window.viewport_size().height,
+        )));
+        let card = proposal_card::render(
+            &entry,
+            quote,
+            actions,
+            field.as_ref(),
+            Utc::now(),
+            max_height,
+            cx,
+        );
         let stop_bar = self.render_free_writing_bar(&conversation_id, cx);
         Some(
             div()
@@ -128,7 +163,7 @@ impl ConversationView {
         Some(
             proposal_card::revision_bar(
                 agent,
-                &revision.original_text,
+                &revision.summary(),
                 &revision.feedback,
                 take_over,
                 dismiss,
@@ -138,7 +173,7 @@ impl ConversationView {
     }
 
     fn write_revision_myself(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return;
         };
         let Some(revision) = agent_api::revision(&conversation_id, cx) else {
@@ -149,7 +184,7 @@ impl ConversationView {
             .iter()
             .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
             .collect();
-        let Ok(images) = self
+        let Ok(stored) = self
             .app
             .read(cx)
             .store
@@ -157,17 +192,24 @@ impl ConversationView {
         else {
             return;
         };
+        let (images, files) = mcp::stored_attachments(stored);
+        // Send would drop the files, and the revision with them is gone once it is loaded.
+        if let Some(reason) = files_refusal(self.app.read(cx), &conversation_id, &files) {
+            self.show_notice(&reason, cx);
+            return;
+        }
         let pictures = images
             .into_iter()
-            .map(|image| (image.name, image.bytes))
+            .map(|image| (image.name, image.bytes.to_vec()))
             .collect();
         if self.load_draft(
             &revision.original_text,
             &mentions,
-            pictures,
+            (pictures, &files, revision.gif.as_ref()),
             (
                 revision.reply_to_message_id.as_deref(),
                 revision.subject.as_deref(),
+                MessageImportance::from_stored(revision.importance.as_deref()),
             ),
             window,
             cx,
@@ -181,9 +223,10 @@ impl ConversationView {
             return;
         };
         let agent = agent_api::agent_label(entry.proposal.agent.as_deref());
-        let placeholder =
-            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)]);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let placeholder = move || {
+            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)])
+        };
+        let input = localized_input(placeholder, window, cx);
         input.update(cx, |state, cx| state.focus(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_feedback_event);
         self.feedback = Some(Feedback {
@@ -208,7 +251,7 @@ impl ConversationView {
 
     fn submit_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(conversation_id), Some(feedback)) =
-            (self.conversation_id(), self.feedback.as_ref())
+            (self.agents_conversation(cx), self.feedback.as_ref())
         else {
             return;
         };
@@ -242,30 +285,57 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        agent_api::allow_free_writing(&conversation_id, minutes, &entry.proposal, cx);
-        self.send_proposal(window, cx);
+        if self.try_send_proposal(window, cx) {
+            agent_api::allow_free_writing(&conversation_id, minutes, &entry.proposal, cx);
+        }
     }
 
     pub(super) fn report_composer_activity(&self, event: &ComposerEvent, cx: &App) {
-        let Some(conversation_id) = self.conversation_id().filter(|_| !self.draft_active) else {
+        let Some(conversation_id) = self.agents_conversation(cx).filter(|_| !self.draft_active)
+        else {
             return;
         };
         match event {
-            ComposerEvent::Typing(true) => agent_api::user_typing(&conversation_id, cx),
+            ComposerEvent::Typing => agent_api::user_typing(&conversation_id, cx),
             ComposerEvent::Submit(_) => agent_api::user_sent(&conversation_id, cx),
             _ => {}
         }
     }
 
+    /// Agents work with the home org only, and the notes chat of every org has the same id.
+    fn agents_conversation(&self, cx: &App) -> Option<String> {
+        self.conversation_id()
+            .filter(|_| agent_api::owns_store(&self.app.read(cx).store, cx))
+    }
+
     fn pending_proposal(&self, cx: &App) -> Option<(String, ProposalEntry)> {
-        let conversation_id = self.conversation_id()?;
+        let conversation_id = self.agents_conversation(cx)?;
         let entry = agent_api::proposal(&conversation_id, cx)?;
         Some((conversation_id, entry))
     }
 
+    /// What a draft forwards, from the chat it comes from.
+    fn forwarded_preview(&self, proposal: &mcp::Proposal, cx: &App) -> Option<ReplyPreview> {
+        let from = proposal.forward.as_ref()?;
+        let state = self.app.read(cx);
+        let record = state.message_record(&from.conversation_id, &from.message_id)?;
+        Some(ReplyPreview {
+            message_id: record.message_id.clone(),
+            author: record
+                .sender_name
+                .clone()
+                .unwrap_or_else(|| tr("common.unknown")),
+            excerpt: crate::rows::reply_excerpt(&record),
+        })
+    }
+
     fn send_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.try_send_proposal(window, cx);
+    }
+
+    fn try_send_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
-            return;
+            return false;
         };
         let state = self.app.read(cx);
         let destination = Destination::of(Some(&conversation_id), &state.store);
@@ -278,12 +348,27 @@ impl ConversationView {
         };
         if let Some(reason) = refusal {
             agent_api::fail_proposal(&conversation_id, reason, cx);
-            return;
+            return false;
         }
         if needs_upload(&entry, destination) {
             self.show_notice(&crate::i18n::tr("conversation.notice.large_images"), cx);
             self.edit_proposal(window, cx);
-            return;
+            return false;
+        }
+        if entry
+            .proposal
+            .send_at
+            .is_some_and(|send_at| send_at <= Utc::now())
+        {
+            agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
+            return false;
+        }
+        if let Some(reason) = urgent_refusal(self.app.read(cx), &entry.proposal) {
+            agent_api::fail_proposal(&conversation_id, reason, cx);
+            return false;
+        }
+        if !entry.proposal.files.is_empty() || entry.proposal.goes_as_it_is() {
+            return crate::agent_direct::send_message(&self.app, entry, cx);
         }
         let target = entry
             .proposal
@@ -302,47 +387,170 @@ impl ConversationView {
         let quote = target
             .filter(|(record, _)| !self.in_feed() || record.reply_to_id.is_some())
             .map(|(_, preview)| preview);
-        let outgoing = outgoing_for(&entry, quote, destination);
-        match thread_root {
-            Some(root_id) => self.send_in_thread(root_id, outgoing, window, cx),
-            None => self.send(outgoing, window, cx),
+        let outgoing = outgoing_for(&entry, quote, destination, &self.app.read(cx).custom_emoji);
+        let outbox_id = new_outbox_id();
+        agent_api::expect_delivery(&entry.proposal.id, &outbox_id, cx);
+        if thread_root.is_none() {
+            self.leave_detached(cx);
         }
+        self.send_as(outbox_id, outgoing, thread_root, window, cx);
         agent_api::resolve_proposal(&conversation_id, Outcome::Sent, cx);
+        true
+    }
+
+    /// The composer uploads right away and replaces what it holds.
+    fn check_file_edit(
+        &self,
+        entry: &ProposalEntry,
+        destination: Destination,
+        cx: &App,
+    ) -> Result<(), String> {
+        let state = self.app.read(cx);
+        let proposal = &entry.proposal;
+        if let Some(reason) = files_refusal(state, &proposal.conversation_id, &proposal.files) {
+            return Err(reason);
+        }
+        if state.mode.read_only || !agent_api::owns_store(&state.store, cx) {
+            return Err(tr("proposal.read_only"));
+        }
+        if !state.mode.demo
+            && state
+                .engine
+                .as_ref()
+                .is_none_or(|engine| !agent_api::owns_store(engine.store(), cx))
+        {
+            return Err(tr("proposal.not_connected"));
+        }
+        let reply = entry.proposal.reply_to_message_id.as_deref();
+        let answered = reply.and_then(|id| self.reply_target(id, cx));
+        if destination == Destination::Channel && reply.is_some() && answered.is_none() {
+            return Err(tr("agent_run.message_gone"));
+        }
+        let root = answered.map(|(record, _)| record.reply_to_id.unwrap_or(record.message_id));
+        if let Some(open) = self.mode_thread_root()
+            && root.as_ref() != Some(&open)
+        {
+            return Err(tr("proposal.return_to_posts"));
+        }
+        let composer = if self.in_feed()
+            && let Some(root) = &root
+        {
+            if self.channel_kind(cx) == ChannelKind::Threads {
+                // The answer to a thread is written in the pane, which may hold a draft already,
+                // also while it is closed.
+                if self.pane_root() != Some(root.as_str()) {
+                    if self.keeps_pane(root) {
+                        return Err(tr("proposal.composer_busy"));
+                    }
+                    let key = format!(
+                        "{};messageid={root}",
+                        self.conversation_id().unwrap_or_default()
+                    );
+                    if self.app.read(cx).store.draft(&key).ok().flatten().is_some() {
+                        return Err(tr("proposal.composer_busy"));
+                    }
+                }
+                self.pane_root()
+                    .filter(|open| open == root)
+                    .and_then(|_| self.pane_composer(cx))
+            } else {
+                if self.has_kept_reply(root) {
+                    return Err(tr("proposal.composer_busy"));
+                }
+                self.reply_composer()
+                    .filter(|_| self.reply_root() == Some(root))
+                    .cloned()
+            }
+        } else {
+            Some(self.composer.clone())
+        };
+        let begun_post = self.in_feed()
+            && root.is_none()
+            && (self.has_subject(cx) || self.composer.read(cx).has_headline(cx));
+        if begun_post
+            || composer.is_some_and(|composer| {
+                let composer = composer.read(cx);
+                composer.is_editing() || !composer.is_empty(cx)
+            })
+        {
+            return Err(tr("proposal.composer_busy"));
+        }
+        Ok(())
     }
 
     fn edit_proposal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
+        if entry.status == agent_api::ProposalStatus::Uploading || entry.proposal.goes_as_it_is() {
+            return;
+        }
+        let reply_to = entry.proposal.reply_to_message_id.as_deref();
+        let state = self.app.read(cx);
+        let destination = Destination::of(Some(&conversation_id), &state.store);
+        let uploads = !entry.proposal.files.is_empty() || needs_upload(&entry, destination);
+        if uploads {
+            if let Err(reason) = self.check_file_edit(&entry, destination, cx) {
+                self.show_notice(&reason, cx);
+                return;
+            }
+            // A newer draft took its place and its card is about to show.
+            if !agent_api::take_for_edit(&entry.proposal, cx) {
+                return;
+            }
+        }
+        // The draft is taken already: in a chat it loads without the quote of a message that is gone.
+        let quotes = reply_to.is_some_and(|id| self.reply_target(id, cx).is_some());
+        let reply_to = if uploads && !quotes { None } else { reply_to };
         let mentions = mentions(&entry);
         let pictures = picture_files(&entry);
-        if self.load_draft(
+        let loaded = self.load_draft(
             &entry.proposal.text,
             &mentions,
-            pictures,
+            (pictures, &entry.proposal.files, entry.proposal.gif.as_ref()),
             (
-                entry.proposal.reply_to_message_id.as_deref(),
+                reply_to,
                 entry.proposal.subject.as_deref(),
+                entry.proposal.importance,
             ),
             window,
             cx,
-        ) {
+        );
+        if loaded && !uploads {
             agent_api::resolve_proposal(&conversation_id, Outcome::Edited, cx);
         }
     }
 
-    fn load_draft(
+    pub(super) fn load_draft(
         &mut self,
         text: &str,
         mentions: &[MentionInput],
-        pictures: Vec<(String, Vec<u8>)>,
-        (reply_to, subject): (Option<&str>, Option<&str>),
+        (pictures, files, gif): (
+            Vec<(String, Vec<u8>)>,
+            &[mcp::ProposalFile],
+            Option<&store::GifRecord>,
+        ),
+        (reply_to, subject, importance): (Option<&str>, Option<&str>, MessageImportance),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let in_pane =
+            reply_to.is_some() && self.in_feed() && self.channel_kind(cx) == ChannelKind::Threads;
         if let Some(message_id) = reply_to {
-            if self.reply_target(message_id, cx).is_none() {
+            let Some((record, _)) = self.reply_target(message_id, cx) else {
                 return false;
+            };
+            if in_pane {
+                // The pane may hold a draft of that thread: leave it alone, quotes included.
+                let root_id = record.reply_to_id.unwrap_or(record.message_id);
+                self.open_thread(root_id, window, cx);
+                if self
+                    .pane_composer(cx)
+                    .is_none_or(|pane| !pane.read(cx).is_empty(cx))
+                {
+                    self.show_notice(&tr("proposal.composer_busy"), cx);
+                    return false;
+                }
             }
             // `begin_reply` still cancels an edit and restores the previous draft. Leave
             // edit mode first so a reply takeover does not mix that draft back in.
@@ -358,15 +566,36 @@ impl ConversationView {
             self.open_new_post(window, cx);
             self.restore_subject(subject, window, cx);
         }
-        let composer = match self.reply_composer.clone() {
+        let composer = match self.reply_composer().cloned() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
-            _ => self.composer.clone(),
+            _ => match self.pane_composer(cx) {
+                Some(pane) if in_pane => pane,
+                _ => self.composer.clone(),
+            },
         };
+        let quoted = reply_to
+            .and_then(|message_id| self.reply_target(message_id, cx))
+            .map(|(_, preview)| preview);
         composer.update(cx, |composer, cx| {
-            if reply_to.is_none() {
-                composer.set_reply(None, cx);
+            // A proposal answers its own message only.
+            composer.retain_replies(|_| false, cx);
+            if let Some(quoted) = quoted {
+                composer.add_reply(quoted, cx);
+            }
+            // A revision is dismissed once loaded: keep it unless everything fits.
+            if !composer.has_room_for_proposal(
+                pictures.len() + files.len() + usize::from(gif.is_some()),
+                cx,
+            ) {
+                return false;
             }
             let loaded = composer.load_proposal(text, mentions, pictures, window, cx);
+            // A draft with files left the agent already: keep them even if a picture is missing.
+            composer.add_proposal_files(files, cx);
+            composer.set_importance(importance);
+            if let Some(gif) = gif {
+                composer.insert_remote_image(proposal_card::remote_gif(gif), window, cx);
+            }
             if !loaded || !composer.save_draft_now(cx) {
                 return false;
             }
@@ -376,7 +605,7 @@ impl ConversationView {
     }
 
     fn discard_proposal(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(conversation_id) = self.conversation_id() {
+        if let Some(conversation_id) = self.agents_conversation(cx) {
             agent_api::resolve_proposal(&conversation_id, Outcome::Discarded, cx);
         }
     }
@@ -388,7 +617,7 @@ impl ConversationView {
         emoji: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return;
         };
         let in_flight = self
@@ -434,7 +663,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return;
         };
         let Some(proposal) = agent_api::reaction_proposals(&conversation_id, cx)
@@ -489,7 +718,7 @@ impl ConversationView {
         outcome: ReactionOutcome,
         cx: &mut Context<Self>,
     ) {
-        if let Some(conversation_id) = self.conversation_id() {
+        if let Some(conversation_id) = self.agents_conversation(cx) {
             agent_api::resolve_reaction_proposal(
                 &conversation_id,
                 message_id,
@@ -518,7 +747,7 @@ impl ConversationView {
         proposal_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if let Some(conversation_id) = self.conversation_id() {
+        if let Some(conversation_id) = self.agents_conversation(cx) {
             agent_api::resolve_reaction_proposal(
                 &conversation_id,
                 message_id,
@@ -530,7 +759,7 @@ impl ConversationView {
     }
 
     pub(super) fn refresh_reaction_pills(&mut self, cx: &App) -> HashSet<String> {
-        let Some(conversation_id) = self.conversation_id() else {
+        let Some(conversation_id) = self.agents_conversation(cx) else {
             return HashSet::new();
         };
         let latest = agent_api::reaction_proposals(&conversation_id, cx);
@@ -557,5 +786,266 @@ impl ConversationView {
         }
         self.remeasure_rows_of(&changed, cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+    use mcp::{AgentHub, NewProposal, ProposalFile};
+    use store::{ChannelRecord, ChatRecord, MemberRecord, Store, TeamRecord};
+    use teams_core::{AnnouncementBanner, BannerBackground, Draft};
+
+    use super::ConversationView;
+    use crate::agent_api;
+    use crate::app_state::{AppState, Mode, Selection};
+    use crate::outgoing::Outgoing;
+
+    const CHANNEL: &str = "19:reviews@thread.tacv2";
+
+    #[gpui_kit::test]
+    fn editing_files_waits_while_the_user_has_begun_a_post(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let team = TeamRecord {
+            id: "team".into(),
+            name: "Team".into(),
+        };
+        store.upsert_teams(&[team]).unwrap();
+        let channel = ChannelRecord {
+            id: CHANNEL.into(),
+            team_id: "team".into(),
+            name: "Reviews".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        };
+        store.upsert_channels(&[channel]).unwrap();
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(store.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: CHANNEL.into(),
+                subject: Some("Release 43".into()),
+                files: vec![ProposalFile {
+                    name: "notes.md".into(),
+                    path: None,
+                    bytes: Arc::new(b"# Notes".to_vec()),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let (window, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(Selection::Channel(CHANNEL.into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.in_feed());
+                view.restore_subject(Some("Code freeze"), window, cx);
+                view.edit_proposal(window, cx);
+                assert_eq!(view.subject.read(cx).value().as_ref(), "Code freeze");
+                assert!(view.pending_proposal(cx).is_some(), "subject");
+                view.restore_subject(None, window, cx);
+
+                let announcement = |title: &str| Outgoing {
+                    draft: Draft::plain(""),
+                    subject: None,
+                    mentions: Vec::new(),
+                    replies: Vec::new(),
+                    edit: None,
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    link_preview: None,
+                    importance: Default::default(),
+                    banner: Some(AnnouncementBanner {
+                        title: title.into(),
+                        background: BannerBackground::Color(String::new()),
+                    }),
+                    share_in_main: false,
+                };
+                let composer = view.composer.clone();
+                composer.update(cx, |composer, cx| {
+                    composer.restore(&announcement("Code freeze"), window, cx)
+                });
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_some(), "headline");
+
+                composer.update(cx, |composer, cx| {
+                    composer.restore(&announcement(""), window, cx)
+                });
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_none(), "an empty post");
+                assert_eq!(view.subject.read(cx).value().as_ref(), "Release 43");
+                assert!(!composer.read(cx).is_empty(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_with_files_stays_on_its_card_in_a_chat_with_an_outsider(cx: &mut TestAppContext) {
+        const CHAT: &str = "19:mixed@thread.v2";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(store.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: CHAT.into(),
+                text: "The report".into(),
+                files: vec![ProposalFile {
+                    name: "report.md".into(),
+                    path: None,
+                    bytes: Arc::new(b"# Report".to_vec()),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let app = cx.new(|_| {
+            let mode = Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let mut state = AppState::new(store, mode);
+            state.sidebar.chats = vec![ChatRecord {
+                id: CHAT.into(),
+                kind: "group".into(),
+                members: vec![MemberRecord {
+                    user_id: Some("ann".into()),
+                    display_name: "Ann".into(),
+                }],
+                ..Default::default()
+            }];
+            state.directory.external.insert("ann".into(), None);
+            state.selection = Some(Selection::Chat(CHAT.into()));
+            state
+        });
+        let (window, view) = cx.update(|cx| {
+            let app = app.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_some());
+                assert!(view.composer.read(cx).is_empty(cx));
+            });
+            app.update(cx, |app, _| app.directory.external.clear());
+            view.update(cx, |view, cx| {
+                view.edit_proposal(window, cx);
+                assert!(view.pending_proposal(cx).is_none());
+                assert!(!view.composer.read(cx).is_empty(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_open_chat_is_drawn_again_when_an_agent_proposes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let (_window, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(Selection::Chat("19:open@thread.v2".into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        let drawn = Rc::new(Cell::new(false));
+        cx.update(|cx| {
+            let drawn = drawn.clone();
+            cx.observe(&view, move |_, _| drawn.set(true)).detach();
+            agent_api::handle(cx)
+                .unwrap()
+                .update(cx, |_, cx| cx.notify());
+        });
+        assert!(drawn.get());
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_for_the_notes_shows_only_in_the_org_of_the_agent(cx: &mut TestAppContext) {
+        const NOTES: &str = "48:notes";
+        cx.update(gpui_kit::init);
+        let home = Arc::new(Store::open_in_memory().unwrap());
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        AgentHub::new(home.clone(), Default::default(), sender)
+            .add_proposal(NewProposal {
+                conversation_id: NOTES.into(),
+                text: "The report".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        // The demo's agent server answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(|cx| agent_api::init(home.clone(), true, cx));
+        cx.run_until_parked();
+        let guest = Arc::new(Store::open_in_memory().unwrap());
+        for (store, shown) in [(home, true), (guest, false)] {
+            let app = cx.new(|_| {
+                let mode = Mode {
+                    demo: true,
+                    ..Default::default()
+                };
+                let mut state = AppState::new(store, mode);
+                state.selection = Some(Selection::Chat(NOTES.into()));
+                state
+            });
+            let (window, view) = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(app, window, cx))
+                })
+                .unwrap()
+            });
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    assert_eq!(view.pending_proposal(cx).is_some(), shown);
+                    let card = view.render_proposal_card(false, window, cx);
+                    assert_eq!(card.is_some(), shown);
+                    if !shown {
+                        view.discard_proposal(window, cx);
+                        assert!(agent_api::proposal(NOTES, cx).is_some(), "it stays at home");
+                    }
+                });
+            })
+            .unwrap();
+        }
     }
 }

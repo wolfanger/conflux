@@ -15,7 +15,7 @@ use teams_core::{
 
 use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
-use crate::data::PresenceKind;
+use crate::data::{PresenceKind, shown_presence};
 
 pub const NOTE_LIMIT: usize = 280;
 pub const NOTE_DURATIONS: [NoteDuration; 5] = [
@@ -101,13 +101,21 @@ where
     Zone::Offset: std::fmt::Display,
 {
     match status.forced {
-        Some(forced) => StateSummary {
-            label: state_label(forced.kind),
-            presence: presence_kind_for(forced.kind),
-            until: forced
-                .expires_at
-                .map(|expires_at| until_label(expires_at, now)),
-        },
+        Some(forced) => {
+            let presence = presence_kind_for(forced.kind).with_out_of_office(status.out_of_office);
+            let label = if status.out_of_office {
+                presence.label()
+            } else {
+                state_label(forced.kind)
+            };
+            StateSummary {
+                label,
+                presence,
+                until: forced
+                    .expires_at
+                    .map(|expires_at| until_label(expires_at, now)),
+            }
+        }
         None => StateSummary {
             label: match live.label().as_str() {
                 "" => app_base::ui_locale::tr("status.set_status"),
@@ -192,6 +200,30 @@ pub fn demo_status() -> PresenceStatus {
     }
 }
 
+/// The live connection of a personal account, and the one its own status is followed on.
+#[derive(Default)]
+pub(crate) struct PersonalPresence {
+    pub(crate) endpoint: Option<chatsvc::TrouterEndpoint>,
+    followed: Option<chatsvc::TrouterEndpoint>,
+}
+
+impl PersonalPresence {
+    fn endpoint_id(&self) -> Option<String> {
+        self.endpoint
+            .as_ref()
+            .map(|endpoint| endpoint.endpoint_id.clone())
+    }
+
+    /// The connection to follow on, once for each.
+    fn unfollowed(&mut self) -> Option<chatsvc::TrouterEndpoint> {
+        if self.endpoint == self.followed {
+            return None;
+        }
+        self.followed = self.endpoint.clone();
+        self.endpoint.clone()
+    }
+}
+
 impl AppState {
     pub fn own_presence_kind(&self) -> PresenceKind {
         match &self.directory.me {
@@ -218,6 +250,9 @@ impl AppState {
     }
 
     pub fn refresh_own_status(&mut self, cx: &mut Context<Self>) {
+        if self.personal_session.is_some() {
+            return self.refresh_personal_status(cx);
+        }
         let Some(engine) = self.engine.clone().filter(|_| !self.mode.demo) else {
             return;
         };
@@ -227,8 +262,43 @@ impl AppState {
         self.changed(cx);
     }
 
-    pub fn apply_own_status(&mut self, status: PresenceStatus, cx: &mut Context<Self>) {
+    pub fn apply_own_status(&mut self, mut status: PresenceStatus, cx: &mut Context<Self>) {
+        let now = Utc::now();
+        let new_server = (status.out_of_office, status.out_of_office_note.clone());
+        let can_refresh =
+            !self.mode.demo && self.engine.is_some() && self.mode.capabilities().work_presence;
+        let (server_changed, cache_conflicts) = if self.out_of_office_saving {
+            (false, false)
+        } else {
+            crate::out_of_office::should_invalidate_mailbox_on_server_change(
+                self.server_out_of_office.as_ref(),
+                &new_server,
+                self.out_of_office.as_ref(),
+                now,
+            )
+        };
+        self.server_out_of_office = Some(new_server.clone());
+        if cache_conflicts {
+            self.out_of_office = None;
+            self.out_of_office_snapshot = None;
+            self.out_of_office_timer_target = None;
+            self.out_of_office_timer = None;
+            self.out_of_office_applied_seq = self.out_of_office_read_seq;
+        }
+        crate::out_of_office::apply_effective_out_of_office(
+            &mut status,
+            self.out_of_office.as_ref(),
+            &new_server,
+            now,
+        );
+        let oof_changed = self.own_status.out_of_office != status.out_of_office;
         self.own_status = status;
+        if oof_changed {
+            self.sync_own_presence_after_out_of_office();
+        }
+        if server_changed && can_refresh {
+            drop(self.refresh_out_of_office(cx));
+        }
         cx.emit(AppEvent::Directory);
         cx.notify();
     }
@@ -238,26 +308,51 @@ impl AppState {
         forced: Option<ForcedAvailability>,
         cx: &mut Context<Self>,
     ) {
-        let Some(engine_or_demo) = self.own_status_engine(cx) else {
-            return;
+        let personal = self
+            .personal_session
+            .clone()
+            .filter(|_| self.engine.is_none() && !self.mode.read_only);
+        let engine_or_demo = match &personal {
+            Some(_) => None,
+            None => match self.own_status_engine(cx) {
+                Some(engine_or_demo) => engine_or_demo,
+                None => return,
+            },
         };
         let previous_status = self.own_status.clone();
         let previous_presence = self.own_presence_kind();
         self.own_status = with_forced(&previous_status, forced);
         if let Some(forced) = forced {
-            self.show_own_presence(presence_kind_for(forced.kind), cx);
+            let kind =
+                presence_kind_for(forced.kind).with_out_of_office(self.own_status.out_of_office);
+            self.show_own_presence(kind, cx);
         }
-        let Some(engine) = engine_or_demo else {
+        if personal.is_none() && engine_or_demo.is_none() {
             return;
-        };
+        }
+        let endpoint_id = self.personal_presence.endpoint_id();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.status"),
-            async move { engine.set_own_availability(forced).await },
+            async move {
+                if let Some(session) = personal {
+                    chatsvc::personal::presence_service(&session, endpoint_id)
+                        .set_availability(forced.as_ref())
+                        .await?;
+                }
+                match engine_or_demo {
+                    Some(engine) => engine.set_own_availability(forced).await,
+                    None => Ok(()),
+                }
+            },
             move |state, cx| {
                 state.own_status = previous_status;
                 state.show_own_presence(previous_presence, cx);
             },
-            |_, _| {},
+            |state, cx| {
+                if state.personal_session.is_some() {
+                    state.refresh_own_status(cx);
+                }
+            },
             cx,
         );
     }
@@ -326,6 +421,73 @@ impl AppState {
         .detach();
     }
 
+    fn refresh_personal_status(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(me)) = (&self.personal_session, &self.directory.me) else {
+            return;
+        };
+        let (session, user_id) = (session.clone(), me.user_id.clone());
+        let generation = self.personal_realtime_generation;
+        let read = crate::runtime::spawn(async move {
+            chatsvc::personal::own_status(&session, &user_id).await
+        });
+        let log = self.diagnostics.clone();
+        cx.spawn(async move |this, cx| {
+            let status = match read.await {
+                Ok(Ok(status)) => status,
+                Ok(Err(error)) => {
+                    log.record_debug(format!("personal status not read: {error}"));
+                    return;
+                }
+                Err(_) => return,
+            };
+            let _ = this.update(cx, |state, cx| {
+                if state.personal_realtime_generation != generation {
+                    return;
+                }
+                let availability = teams_core::Availability::from_service(&status.availability);
+                let activity = status
+                    .activity
+                    .as_deref()
+                    .and_then(teams_core::Activity::from_service)
+                    .filter(|activity| *activity != teams_core::Activity::OutOfOffice);
+                let kind = shown_presence(availability, activity, status.out_of_office);
+                state.apply_own_status(status, cx);
+                if let Some(me) = state.directory.me.clone() {
+                    state.directory.set_activity(&me.user_id, activity);
+                }
+                state.show_own_presence(kind, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Changes of the own status, also from another device, arrive on the live connection.
+    pub(crate) fn follow_personal_status(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(me)) = (&self.personal_session, &self.directory.me) else {
+            return;
+        };
+        let Some(endpoint) = self.personal_presence.unfollowed() else {
+            return;
+        };
+        let session = session.clone();
+        let mri = chatsvc::personal::mri_for_user_id(&me.user_id);
+        let following = crate::runtime::spawn(async move {
+            chatsvc::personal::presence_service(&session, None)
+                .follow_only(&endpoint, &[mri])
+                .await
+        });
+        let log = self.diagnostics.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(error)) = following.await {
+                log.record(format!(
+                    "presence: own personal status not followed: {error}"
+                ));
+            }
+            let _ = this.update(cx, |state, cx| state.refresh_own_status(cx));
+        })
+        .detach();
+    }
+
     fn show_own_presence(&mut self, kind: PresenceKind, cx: &mut Context<Self>) {
         if let Some(me) = self
             .directory
@@ -347,7 +509,14 @@ impl AppState {
         match self.engine.clone() {
             Some(engine) => Some(Some(engine)),
             None if self.mode.demo => Some(None),
-            None => None,
+            None => {
+                // How Teams Free writes a status message is not known yet (#984).
+                if self.personal_session.is_some() {
+                    let text = app_base::ui_locale::tr("notice.personal_status_unavailable");
+                    self.raise_notice(text, None, cx);
+                }
+                None
+            }
         }
     }
 }
@@ -457,6 +626,39 @@ mod tests {
         assert_eq!(automatic.until, None);
         let unknown = state_summary(&PresenceStatus::default(), PresenceKind::Unknown, &now);
         assert_eq!(unknown.label.as_str(), "Set status");
+    }
+
+    #[test]
+    fn out_of_office_shows_beside_the_availability_in_the_summary() {
+        let now = local(9, 14, 0);
+        let forced = PresenceStatus {
+            forced: Some(ForcedAvailability {
+                kind: ForcedKind::Available,
+                expires_at: None,
+            }),
+            out_of_office: true,
+            ..PresenceStatus::default()
+        };
+        assert_eq!(
+            state_summary(&forced, PresenceKind::Available, &now),
+            StateSummary {
+                label: "Available, Out of office".to_owned(),
+                presence: PresenceKind::AvailableOutOfOffice,
+                until: None,
+            }
+        );
+        let automatic = PresenceStatus {
+            out_of_office: true,
+            ..PresenceStatus::default()
+        };
+        assert_eq!(
+            state_summary(&automatic, PresenceKind::BusyOutOfOffice, &now),
+            StateSummary {
+                label: "Busy, Out of office".to_owned(),
+                presence: PresenceKind::BusyOutOfOffice,
+                until: None,
+            }
+        );
     }
 
     #[test]

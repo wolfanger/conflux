@@ -155,7 +155,7 @@ impl Shown {
 }
 
 pub fn shown_of(presence: &Presence) -> Shown {
-    if presence.activity == Some(Activity::OutOfOffice) {
+    if out_of_office(presence) {
         return Shown::OutOfOffice;
     }
     match presence.availability {
@@ -179,12 +179,41 @@ fn activity_label(activity: Activity) -> &'static str {
     }
 }
 
+/// Teams says so beside the availability, or as the activity.
+fn out_of_office(presence: &Presence) -> bool {
+    presence.out_of_office || presence.activity == Some(Activity::OutOfOffice)
+}
+
+/// Someone out of office who is active: Teams names both, as here. Away and offline say only out
+/// of office.
+fn active_out_of_office_label(presence: &Presence) -> &'static str {
+    match (presence.activity, presence.availability) {
+        (Some(Activity::InACall), _) => pgettext_noop("presence", "In a call, Out of office"),
+        (Some(Activity::InAConferenceCall | Activity::InAMeeting), _) => {
+            pgettext_noop("presence", "In a meeting, Out of office")
+        }
+        (Some(Activity::Presenting), _) => pgettext_noop("presence", "Presenting, Out of office"),
+        (_, Availability::Available) => pgettext_noop("presence", "Available, Out of office"),
+        (_, Availability::Busy) => pgettext_noop("presence", "Busy, Out of office"),
+        (_, Availability::DoNotDisturb) => {
+            pgettext_noop("presence", "Do not disturb, Out of office")
+        }
+        (_, Availability::Away | Availability::Offline | Availability::Unknown) => {
+            Shown::OutOfOffice.label()
+        }
+    }
+}
+
 /// A presence Teams just reported.
 pub fn seen_live(presence: &Presence) -> Seen {
     let shown = shown_of(presence);
     Seen {
         shown,
-        label: presence.activity.map_or(shown.label(), activity_label),
+        label: if out_of_office(presence) {
+            active_out_of_office_label(presence)
+        } else {
+            presence.activity.map_or(shown.label(), activity_label)
+        },
         badge: true,
     }
 }
@@ -429,6 +458,7 @@ mod presence_tests {
         Presence {
             availability,
             activity,
+            out_of_office: false,
         }
     }
 
@@ -449,8 +479,21 @@ mod presence_tests {
         ));
         assert_eq!(
             (oof.shown, oof.label),
+            (Shown::OutOfOffice, "Available, Out of office")
+        );
+        let away = seen_live(&Presence {
+            out_of_office: true,
+            ..presence(Availability::Away, None)
+        });
+        assert_eq!(
+            (away.shown, away.label),
             (Shown::OutOfOffice, "Out of office")
         );
+        let calling = seen_live(&Presence {
+            out_of_office: true,
+            ..presence(Availability::Busy, Some(Activity::InACall))
+        });
+        assert_eq!(calling.label, "In a call, Out of office");
     }
 
     #[test]

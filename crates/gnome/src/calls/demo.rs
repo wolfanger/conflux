@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use calling::blur::BlurSettings;
+use calling::captions::CaptionIdSource;
 use calling::effects::EffectsThread;
 use calling::health::QualityTracker;
 use calling::video_frame::{VideoKey, VideoPicture, bgra_from_i420};
@@ -180,6 +181,14 @@ pub fn meeting_target(meeting_data: Option<serde_json::Value>) -> calling::Meeti
     }
 }
 
+/// A breakout room of the demo meeting.
+pub fn room_target() -> calling::MeetingTarget {
+    calling::MeetingTarget {
+        thread_id: "19:meeting_demo-room@thread.v2".to_owned(),
+        ..meeting_target(None)
+    }
+}
+
 /// The people already in a demo meeting.
 fn with_guests(mut info: CallInfo) -> CallInfo {
     if info.kind == CallKind::Meeting && info.people.is_empty() {
@@ -205,9 +214,11 @@ pub fn ring() -> calling::IncomingRing {
             display_name: "Priya Natarajan".to_owned(),
         },
         thread_id: Some("demo-chat-priya".to_owned()),
+        message_id: None,
         video: true,
         is_group: false,
         subject: None,
+        call_type: chatsvc::sounds::RingtoneCallType::Regular,
     }
 }
 
@@ -308,10 +319,11 @@ fn demo_caption(tick: u32, speaker: &Person) -> Option<CaptionEntry> {
     let shown = ((step + 1) * CAPTION_WORDS).min(words.len());
     Some(CaptionEntry {
         id: format!("demo-caption-{turn}"),
+        id_source: CaptionIdSource::Utterance,
         user_id: speaker.mri.clone(),
         display_name: speaker.name.clone(),
         text: words[..shown].join(" "),
-        is_final: shown == words.len(),
+        is_final: Some(shown == words.len()),
     })
 }
 
@@ -430,6 +442,8 @@ fn demo_health_sample(second: u32, camera: bool, incoming: bool) -> HealthSample
     } else {
         45. + 5. * wobble(0.8, 2.)
     };
+    // What is left of the sent rate without the voice.
+    let video_sent = if camera { (sent - 40.).max(0.) } else { 0. };
     let within = second % NETWORK_CYCLE_SECONDS;
     if (POOR_NETWORK_SECONDS.0..POOR_NETWORK_SECONDS.1).contains(&within) {
         HealthSample {
@@ -438,6 +452,10 @@ fn demo_health_sample(second: u32, camera: bool, incoming: bool) -> HealthSample
             jitter_ms: 38. + 4. * wobble(1.1, 0.9),
             sent_kbps: sent * 0.6,
             received_kbps: received * 0.55,
+            video_sent_kbps: video_sent * 0.6,
+            video_fps: if camera { 12. } else { 0. },
+            video_width: if camera { 640 } else { 0 },
+            video_height: if camera { 360 } else { 0 },
             limitation: Limitation::Bandwidth,
         }
     } else {
@@ -448,6 +466,10 @@ fn demo_health_sample(second: u32, camera: bool, incoming: bool) -> HealthSample
             jitter_ms: 6. + 2. * wobble(1.1, 0.9),
             sent_kbps: sent,
             received_kbps: received,
+            video_sent_kbps: video_sent,
+            video_fps: if camera { 30. } else { 0. },
+            video_width: if camera { 1280 } else { 0 },
+            video_height: if camera { 720 } else { 0 },
             limitation: if busy {
                 Limitation::Cpu
             } else {
@@ -560,6 +582,7 @@ async fn run(mut control: CallControl, info: CallInfo) {
     let meeting = matches!(info.kind, CallKind::Meeting | CallKind::Group);
     let mut hands: Vec<(String, u64)> = Vec::new();
     let mut next_rank = 1u64;
+    let mut timer: Option<calling::MeetingTimerState> = None;
     let mut guests: Vec<RosterEntry> = Vec::new();
     let mut moderated = Moderated::default();
     // The tick from which live captions are on, once asked for (meetings only, as the engine).
@@ -632,7 +655,8 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     }
                     control.send(CallUpdate::Hold(if held { HoldState::Local } else { HoldState::Active }));
                 }
-                Some(CallCommand::SetHand(up)) if meeting => {
+                Some(command @ (CallCommand::RaiseHand(_) | CallCommand::LowerOwnHand)) if meeting => {
+                    let up = matches!(command, CallCommand::RaiseHand(_));
                     hands.retain(|(mri, _)| mri != OWN_MRI);
                     if up {
                         hands.push((OWN_MRI.to_owned(), next_rank));
@@ -644,8 +668,20 @@ async fn run(mut control: CallControl, info: CallInfo) {
                     let sharer = video.sharer.as_deref();
                     control.send(CallUpdate::Roster(scene(&info, sharer, &hands, &guests, &moderated)));
                 }
+                Some(CallCommand::MeetingTimer(action)) if meeting => {
+                    let next = calling::meeting_timer::apply_action(
+                        timer.as_ref(),
+                        action,
+                        timer.as_ref().map_or(1, |timer| timer.sequence_number + 1),
+                        calling::meeting_timer::now_epoch_ms(),
+                    );
+                    if let Some(next) = next {
+                        timer = Some(next.clone());
+                        control.send(CallUpdate::MeetingTimer(next));
+                    }
+                }
                 // Teams sends your reaction back to you, as here.
-                Some(CallCommand::SendReaction(reaction)) if meeting => {
+                Some(CallCommand::SendReaction(reaction, _)) if meeting => {
                     control.send(CallUpdate::Reaction { mri: OWN_MRI.to_owned(), reaction });
                 }
                 Some(CallCommand::Admit { mri }) => {
@@ -957,10 +993,10 @@ mod tests {
         assert!(
             results[..results.len() - 1]
                 .iter()
-                .all(|entry| !entry.is_final)
+                .all(|entry| entry.is_final == Some(false))
         );
         let last = results.last().expect("a final result");
-        assert!(last.is_final);
+        assert_eq!(last.is_final, Some(true));
         assert_eq!(last.text, sentence);
         assert_eq!(last.display_name, "Ana");
         let next = demo_caption(TURN_TICKS, &ana).expect("the next turn starts");
@@ -1013,6 +1049,7 @@ mod tests {
         send(CallCommand::StartRecording {
             kind: RecordingKind::AudioOnly,
             title: "Weekly sync".to_owned(),
+            language: "en-US".to_owned(),
         });
         let mut seen = Vec::new();
         while seen.last() != Some(&CallUpdate::RecordingPending(false)) {

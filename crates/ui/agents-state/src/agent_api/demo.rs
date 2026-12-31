@@ -26,7 +26,7 @@ const AGENT_DEMO_PROPOSAL: &str = "I ran the regression suite on staging: 412 pa
 pub fn seed(store: &Store) {
     let selected =
         |ids: &[&str]| mcp::Access::Selected(ids.iter().map(|id| (*id).to_owned()).collect());
-    mcp::save_policy(
+    let _ = mcp::save_policy(
         store,
         &mcp::AgentPolicy {
             enabled: true,
@@ -45,17 +45,31 @@ pub fn seed(store: &Store) {
         reply_to_message_id: Some("m1".to_owned()),
         subject: None,
         text: AGENT_DEMO_PROPOSAL.to_owned(),
+        send_at: None,
+        forward: None,
+        messages: Vec::new(),
+        importance: Default::default(),
+        gif: None,
         mentions: vec![store::AgentProposalMention {
             user_id: MARA_ID.to_owned(),
             name: "Mara Lindqvist".to_owned(),
         }],
-        images: vec![store::AttachmentImage {
-            name: "image-1.png".to_owned(),
-            format: "image/png".to_owned(),
-            bytes: encode_png(&MARA),
-            width: Some(PHOTO_SIZE as u32),
-            height: Some(PHOTO_SIZE as u32),
-        }],
+        images: vec![
+            store::AttachmentImage {
+                name: r"C:\Projects\Release 43\Release notes.md".to_owned(),
+                format: "application/octet-stream".to_owned(),
+                bytes: b"# Release notes\n\nThe checklist is ready for review.".to_vec(),
+                width: None,
+                height: None,
+            },
+            store::AttachmentImage {
+                name: r"C:\Projects\Release 43\Regression summary.png".to_owned(),
+                format: "image/png".to_owned(),
+                bytes: encode_png(&MARA),
+                width: Some(PHOTO_SIZE as u32),
+                height: Some(PHOTO_SIZE as u32),
+            },
+        ],
         agent: Some("claude".to_owned()),
         session_id: Some("demo-session-1".to_owned()),
         writer: None,
@@ -70,6 +84,11 @@ pub fn seed(store: &Store) {
         subject: Some("Release 43 checklist".to_owned()),
         text: "- Changelog reviewed\n- Staging smoke test green\n- Rollback plan in the runbook"
             .to_owned(),
+        send_at: None,
+        forward: None,
+        messages: Vec::new(),
+        importance: Default::default(),
+        gif: None,
         mentions: Vec::new(),
         images: Vec::new(),
         agent: Some("claude".to_owned()),

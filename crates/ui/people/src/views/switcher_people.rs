@@ -12,6 +12,7 @@ use super::switcher::Candidate;
 
 const MIN_MEMBER_QUERY_LETTERS: usize = 2;
 const GROUP_KIND: &str = "group";
+const MAX_NAMED_MEMBERS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -156,6 +157,10 @@ impl PeopleIndex {
         hits.into_iter().take(limit).map(Hit::into_result).collect()
     }
 
+    pub fn members(&self) -> impl Iterator<Item = &Member> {
+        self.chats.values().flat_map(|chat| &chat.members)
+    }
+
     /// The latest 1:1 chat with this person, by conversation id.
     pub fn one_on_one_with(&self, user_id: &str) -> Option<&str> {
         self.one_on_ones
@@ -173,6 +178,31 @@ impl PeopleIndex {
             .get(selection.conversation_id())
             .filter(|people| !people.one_on_one)
             .map(|people| people.participants)
+    }
+
+    /// The first names of the others in a named group chat: "Ann, Ben, Cleo, +2".
+    pub fn member_line(&self, selection: &Selection) -> Option<String> {
+        let people = self.chats.get(selection.conversation_id())?;
+        if people.one_on_one || people.unnamed_group || people.members.is_empty() {
+            return None;
+        }
+        let first_name = |member: &Member| {
+            let name = member.name.split_whitespace().next();
+            name.unwrap_or_default().to_owned()
+        };
+        let shown = people.members.iter().take(MAX_NAMED_MEMBERS);
+        let mut names: Vec<String> = shown.map(first_name).collect();
+        let more = people.members.len().saturating_sub(MAX_NAMED_MEMBERS);
+        if more > 0 {
+            names.push(format!("+{more}"));
+        }
+        Some(names.join(", "))
+    }
+
+    /// The other person of a 1:1 chat.
+    pub fn partner(&self, selection: &Selection) -> Option<&str> {
+        let people = self.chats.get(selection.conversation_id())?;
+        people.one_on_one.then(|| people.only_user_id()).flatten()
     }
 
     pub fn is_one_on_one(&self, selection: &Selection) -> bool {

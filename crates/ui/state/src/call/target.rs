@@ -18,10 +18,36 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&Person>) -> Option<CallPlan>
     {
         return None;
     }
+    let fallback_title =
+        Some(chat.title.trim()).filter(|title| !title.is_empty() && *title != "Unknown User");
     let callees: Vec<(String, String)> = others(chat, me)
         .into_iter()
         .filter(|(user_id, _)| !user_id.as_deref().is_some_and(is_bot_id))
-        .filter_map(|(user_id, name)| Some((format!("{ORGID_PREFIX}{}", user_id?), name)))
+        .filter_map(|(user_id, name)| {
+            let id = user_id?;
+            let mri = if id.starts_with("8:") {
+                id
+            } else if id.starts_with("live:") {
+                format!("8:{id}")
+            } else if id.starts_with(".cid.")
+                || (chat.id.starts_with("19:uni01_")
+                    && !id.contains(':')
+                    && uuid::Uuid::try_parse(&id).is_err())
+            {
+                chatsvc::personal::mri_for_user_id(&id)
+            } else {
+                format!("{ORGID_PREFIX}{id}")
+            };
+            let display = if is_one_on_one(chat)
+                && (name.trim().is_empty() || name.trim() == "Unknown User")
+                && let Some(title) = fallback_title
+            {
+                title.to_owned()
+            } else {
+                name
+            };
+            Some((mri, display))
+        })
         .collect();
     let title = match callees.as_slice() {
         [] => return None,
@@ -35,6 +61,26 @@ pub fn plan_for_chat(chat: &ChatRecord, me: Option<&Person>) -> Option<CallPlan>
 /// without anyone else to call has one too.
 pub fn has_group_room(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case(GROUP_KIND) && !is_notes_chat(&chat.id)
+}
+
+/// Teams' `maxRosterSizeInGroupChatChatServiceLimit`: a bigger group has only Meet now, which
+/// rings nobody.
+pub const MAX_RINGING_GROUP: usize = 20;
+
+pub fn too_big_to_ring(chat: &ChatRecord) -> bool {
+    has_group_room(chat) && chat.members.len() > MAX_RINGING_GROUP
+}
+
+pub fn too_big_to_ring_text() -> String {
+    app_base::ui_locale::tr_with(
+        "calls.chrome.group_too_big",
+        &[("count", &MAX_RINGING_GROUP.to_string())],
+    )
+}
+
+/// Teams asks before it rings a group of three or more.
+pub fn asks_before_ringing(chat: &ChatRecord) -> bool {
+    has_group_room(chat) && !too_big_to_ring(chat) && chat.members.len() > 2
 }
 
 /// Teams starts the Echo test call from the Echo chat's call buttons.

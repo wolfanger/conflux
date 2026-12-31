@@ -127,23 +127,31 @@ impl Backend {
         .unwrap_or_else(|| Err(response_failed()))
     }
 
-    /// Deletes the event; for a meeting you organize, Teams sends the cancellation.
-    pub async fn delete_event(&self, event: &CalendarEvent) -> Result<(), String> {
+    /// Deletes the event. With a `note` it is a meeting you organize that is called off: everyone
+    /// invited gets the cancellation with it. `series`: every meeting of its series, not only this.
+    pub async fn delete_event(
+        &self,
+        event: &CalendarEvent,
+        note: Option<String>,
+        series: bool,
+    ) -> Result<(), String> {
+        let (id, uid) = delete_target(event, series);
         if self.demo {
             let mut state = demo_state();
-            state.deleted.insert(event.object_id.clone());
+            state.deleted.insert(id);
             state
                 .created
                 .retain(|created| created.object_id != event.object_id);
             return Ok(());
         }
         let engine = self.live_engine()?;
-        let (id, uid) = (event.object_id.clone(), event.ical_uid.clone());
         crate::runtime::run(async move {
-            Calendar::new(engine.remote().session())
-                .delete_event(&id, uid.as_deref())
-                .await
-                .map_err(|error| error.to_string())
+            let calendar = Calendar::new(engine.remote().session());
+            match note {
+                Some(note) => calendar.cancel_event(&id, uid.as_deref(), &note).await,
+                None => calendar.delete_event(&id, uid.as_deref()).await,
+            }
+            .map_err(|error| error.to_string())
         })
         .await
         .unwrap_or_else(|| Err(delete_failed()))
@@ -158,6 +166,7 @@ impl Backend {
             let event = demo_created(&draft, state.serial);
             let created = CreatedEvent {
                 id: event.object_id.clone(),
+                ical_uid: None,
                 join_url: event.join_url.clone(),
             };
             state.created.push(event);
@@ -396,6 +405,28 @@ fn demo_near(anchor: DateTime<Utc>) -> Vec<CalendarEvent> {
     sync.thread_id = Some("demo-chat-sync".to_owned());
     sync.series = true;
     sync.series_master_id = Some("demo-sync-series".to_owned());
+    // A meeting of your own with a guest: calling it off asks for a note.
+    let mut roadmap = near(
+        "roadmap",
+        "Roadmap sync",
+        420,
+        45,
+        YOU,
+        ResponseType::Organizer,
+    );
+    roadmap.series = true;
+    roadmap.series_master_id = Some("demo-roadmap-series".to_owned());
+    roadmap.attendees = [
+        (YOU, ResponseType::Organizer),
+        (JONAS, ResponseType::Accepted),
+    ]
+    .map(|(name, response)| EventAttendee {
+        name: name.to_owned(),
+        address: None,
+        response,
+        required: true,
+    })
+    .to_vec();
     vec![
         sync,
         near(
@@ -406,14 +437,7 @@ fn demo_near(anchor: DateTime<Utc>) -> Vec<CalendarEvent> {
             JONAS,
             ResponseType::NotResponded,
         ),
-        near(
-            "roadmap",
-            "Roadmap sync",
-            420,
-            45,
-            YOU,
-            ResponseType::Organizer,
-        ),
+        roadmap,
         near(
             "planning",
             "Planning",
@@ -523,6 +547,15 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
     events
 }
 
+/// What to delete: the event, or its whole series by the series' own id. An event's iCal UID finds
+/// it when Graph does not know the id; for a series it would find one meeting, so it is left out.
+fn delete_target(event: &CalendarEvent, series: bool) -> (String, Option<String>) {
+    match event.series_master_id.as_ref().filter(|_| series) {
+        Some(master) => (master.clone(), None),
+        None => (event.object_id.clone(), event.ical_uid.clone()),
+    }
+}
+
 /// One meeting with the roster and description a real invitation has, for the details.
 fn with_demo_details(event: &mut CalendarEvent) {
     let attendee = |name: &str, response, required| EventAttendee {
@@ -589,7 +622,11 @@ fn demo_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
     }
     events.extend(state.created.iter().cloned());
     events.retain(|event| {
-        event.end > from && event.start < to && !state.deleted.contains(&event.object_id)
+        let deleted = |id: &String| state.deleted.contains(id);
+        event.end > from
+            && event.start < to
+            && !deleted(&event.object_id)
+            && !event.series_master_id.as_ref().is_some_and(deleted)
     });
     for event in &mut events {
         if let Some(response) = state.responses.get(&event.object_id) {
@@ -663,11 +700,16 @@ fn new_event(
         local_end,
         time_zone_name,
         attendees,
+        optional_attendees: Vec::new(),
         rooms: Vec::new(),
         repeat: draft.repeat,
         details: draft.details,
         show_as: draft.show_as,
         location: None,
+        options: chatsvc::EventOptions {
+            repeat_until: draft.repeat_until,
+            ..chatsvc::EventOptions::default()
+        },
     }
 }
 
@@ -678,6 +720,15 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::calendar::RepeatChoice;
+
+    fn weekly(first: NaiveDate) -> Repeat {
+        RepeatChoice::Weekly.starting(first)
+    }
+
+    fn weekdays(first: NaiveDate) -> Repeat {
+        RepeatChoice::Weekdays.starting(first)
+    }
 
     /// Picked on a computer in Pacific daylight time (UTC-7).
     fn pacific_draft(
@@ -711,6 +762,7 @@ mod tests {
                 start: time(start),
                 end: time(end),
                 repeat,
+                repeat_until: None,
                 details: String::new(),
                 show_as: ShowAs::Busy,
                 people: Vec::new(),
@@ -746,12 +798,27 @@ mod tests {
     }
 
     #[test]
+    fn a_series_is_deleted_by_its_own_id_and_one_meeting_by_its_own() {
+        let mut event = demo_near(Utc::now())
+            .into_iter()
+            .find(|event| event.subject == "Roadmap sync")
+            .expect("the demo has it");
+        event.ical_uid = Some("uid".to_owned());
+        let one = (event.object_id.clone(), event.ical_uid.clone());
+        assert_eq!(delete_target(&event, false), one);
+        let series = ("demo-roadmap-series".to_owned(), None);
+        assert_eq!(delete_target(&event, true), series);
+        event.series_master_id = None;
+        assert_eq!(delete_target(&event, true), one, "no series to delete");
+    }
+
+    #[test]
     fn a_weekly_meeting_from_another_zone_repeats_on_the_mailbox_day() {
         let body = chatsvc::new_event_body(&berlin(pacific_draft(
             day(14),
             (20, 0),
             (20, 30),
-            Repeat::Weekly,
+            weekly(day(14)),
         )));
         // Wednesday 20:00 in Pacific time is Thursday 05:00 in Berlin.
         assert_eq!(body["start"]["dateTime"], "2026-10-15T05:00:00");
@@ -765,7 +832,7 @@ mod tests {
 
     #[test]
     fn a_weekday_meeting_keeps_the_picked_weekdays_when_the_mailbox_date_is_ahead() {
-        let event = berlin(pacific_draft(day(16), (20, 0), (20, 15), Repeat::Weekdays));
+        let event = berlin(pacific_draft(day(16), (20, 0), (20, 15), weekdays(day(16))));
         assert_eq!(event.day_shift, 1);
         let body = chatsvc::new_event_body(&event);
         // Friday 20:00 in Pacific time is Saturday 05:00 in Berlin: Monday to Friday there
@@ -786,7 +853,7 @@ mod tests {
             day(12),
             (1, 0),
             (1, 30),
-            Repeat::Weekdays,
+            weekdays(day(12)),
         );
         let event = new_event(draft, Some("Pacific Standard Time".into()), Vec::new());
         assert_eq!(event.day_shift, -1);
@@ -796,7 +863,7 @@ mod tests {
         // Monday to Friday in Berlin are Sunday to Thursday in Pacific time.
         assert_eq!(
             body["recurrence"]["pattern"]["daysOfWeek"],
-            json!(["sunday", "monday", "tuesday", "wednesday", "thursday"])
+            json!(["monday", "tuesday", "wednesday", "thursday", "sunday"])
         );
     }
 
@@ -805,7 +872,7 @@ mod tests {
         // Europe left summer time on 25 October 2026, the US leaves it on 1 November: on
         // Wednesday 28 October, 11:00 in Pacific daylight time (UTC-7) is 19:00 in Berlin
         // (UTC+1), not 20:00 as the week before.
-        let event = berlin(pacific_draft(day(28), (11, 0), (11, 30), Repeat::Weekly));
+        let event = berlin(pacific_draft(day(28), (11, 0), (11, 30), weekly(day(28))));
         assert_eq!(
             event.start,
             Utc.with_ymd_and_hms(2026, 10, 28, 18, 0, 0).unwrap()
@@ -817,7 +884,7 @@ mod tests {
 
     #[test]
     fn an_iana_mailbox_zone_is_converted_too() {
-        let draft = pacific_draft(day(14), (11, 0), (11, 30), Repeat::Weekly);
+        let draft = pacific_draft(day(14), (11, 0), (11, 30), weekly(day(14)));
         let event = new_event(draft, Some("Europe/Berlin".into()), Vec::new());
         assert_eq!(event.local_start.to_string(), "2026-10-14 20:00:00");
         assert_eq!(event.day_shift, 0);
@@ -825,7 +892,7 @@ mod tests {
 
     #[test]
     fn the_mailbox_zone_of_the_computer_keeps_the_picked_times() {
-        let draft = pacific_draft(day(14), (11, 0), (11, 30), Repeat::Weekly);
+        let draft = pacific_draft(day(14), (11, 0), (11, 30), weekly(day(14)));
         // Pacific Standard Time is UTC-7 in October, as the computer.
         let event = new_event(draft, Some("Pacific Standard Time".into()), Vec::new());
         assert_eq!(event.local_start.to_string(), "2026-10-14 11:00:00");

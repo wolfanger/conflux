@@ -82,12 +82,90 @@ impl Backend {
         let (parent, name) = (parent.clone(), name.to_owned());
         crate::runtime::run(async move {
             engine
-                .create_library_folder(&parent, &name)
+                .create_library_folder(&parent, &name, true)
                 .await
                 .map_err(|error| failed(&error))
         })
         .await
         .unwrap_or_else(|| Err(stopped()))
+    }
+
+    /// A file's versions, newest first.
+    pub async fn library_versions(
+        &self,
+        file: &DriveEntry,
+    ) -> Result<Vec<graph::DriveItemVersion>, String> {
+        if self.demo {
+            return Ok(demo::library::versions(file));
+        }
+        let engine = self.live_engine()?;
+        let file = file.clone();
+        crate::runtime::run(async move {
+            engine
+                .library_item_versions(&file)
+                .await
+                .map_err(|error| failed(&error))
+        })
+        .await
+        .unwrap_or_else(|| Err(stopped()))
+    }
+
+    /// Makes a new current version with the contents of an older one.
+    pub async fn restore_library_version(
+        &self,
+        parent: &DriveFolder,
+        file: &DriveEntry,
+        version_id: &str,
+    ) -> Result<(), String> {
+        if self.demo {
+            demo::library::restore(file, version_id);
+            return Ok(());
+        }
+        let engine = self.live_engine()?;
+        let (parent, file, version_id) = (parent.clone(), file.clone(), version_id.to_owned());
+        crate::runtime::run(async move {
+            engine
+                .restore_library_item_version(&parent, &file, &version_id)
+                .await
+                .map_err(|error| {
+                    log::warn!("library version not restored: {error}");
+                    change_problem(&error)
+                })
+        })
+        .await
+        .unwrap_or_else(|| Err(unconfirmed()))
+    }
+
+    /// Renames a file or folder, or moves it to the recycle bin without a `name`.
+    pub async fn change_library_item(
+        &self,
+        parent: &DriveFolder,
+        entry: &DriveEntry,
+        name: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(problem) = name.and_then(crate::files::folder_name_problem) {
+            return Err(problem);
+        }
+        if self.demo {
+            return match demo::library::change(&parent.item_id, &entry.id, name) {
+                true => Ok(()),
+                false => Err(name_taken()),
+            };
+        }
+        let engine = self.live_engine()?;
+        let (parent, entry) = (parent.clone(), entry.clone());
+        let name = name.map(str::to_owned);
+        crate::runtime::run(async move {
+            engine
+                .change_library_item(&parent, &entry, name.as_deref())
+                .await
+                .map_err(|error| {
+                    log::warn!("library item not changed: {error}");
+                    change_problem(&error)
+                })
+        })
+        .await
+        .unwrap_or_else(|| Err(unconfirmed()))
     }
 
     /// Uploads a file into the folder, telling how far it got.
@@ -186,10 +264,54 @@ async fn upload(
         }
     };
     engine
-        .upload_to_library(folder, &file_name(path), &bytes, progress)
+        .upload_to_library(folder, &file_name(path), &bytes, true, progress)
         .await
         .map(|_| ())
         .map_err(|error| failed(&error))
+}
+
+fn name_taken() -> String {
+    gettext("The name is already in use or the change conflicts with another operation.")
+}
+
+/// The change may or may not have happened.
+fn unconfirmed() -> String {
+    gettext(
+        "The library change could not be confirmed. Check the original folder and, if deleting, the recycle bin before retrying.",
+    )
+}
+
+/// Why a file was not renamed or deleted, as Rusty Teams' `library_mutation_error_key`.
+fn change_problem(error: &teams_core::Error) -> String {
+    let teams_core::Error::Graph(error) = error else {
+        return gettext("The library change could not be completed.");
+    };
+    let changed =
+        || gettext("The item has changed or cannot be modified safely. Refresh the folder.");
+    match error {
+        graph::Error::Session(session::Error::WriteInterrupted(_))
+        | graph::Error::LibraryMutationUnconfirmed => unconfirmed(),
+        graph::Error::LibraryItemChanged => changed(),
+        graph::Error::LibraryNameTaken => name_taken(),
+        graph::Error::Session(session::Error::Api { status, body, .. }) => {
+            let code = body
+                .pointer("/error/code")
+                .and_then(serde_json::Value::as_str);
+            match (*status, code) {
+                (0 | 408 | 500..=599, _) => unconfirmed(),
+                (423, _) | (_, Some("resourceLocked" | "locked")) => {
+                    gettext("The item is locked. Close it or try again later.")
+                }
+                (401 | 403, _) | (_, Some("accessDenied")) => {
+                    gettext("You do not have permission to change this item.")
+                }
+                (404 | 412, _) => changed(),
+                (409, _) => name_taken(),
+                _ => gettext("The library change could not be completed."),
+            }
+        }
+        _ => gettext("The library change could not be completed."),
+    }
 }
 
 /// The demo pretends to upload, then lists the file.

@@ -21,16 +21,24 @@ pub enum Tone {
     /// An outgoing call rings at the other end.
     Ringback,
     CallEnded,
+    /// The meeting's timer reached zero.
+    TimerOver,
 }
 
 impl Tone {
-    const ALL: [Tone; 3] = [Tone::Ringtone, Tone::Ringback, Tone::CallEnded];
+    const ALL: [Tone; 4] = [
+        Tone::Ringtone,
+        Tone::Ringback,
+        Tone::CallEnded,
+        Tone::TimerOver,
+    ];
 
     fn teams_file(self) -> &'static str {
         match self {
             Tone::Ringtone => Ringtone::Ring.file_name(),
             Tone::Ringback => CallTone::OutgoingRinging.file_name(),
             Tone::CallEnded => CallTone::CallEnded.file_name(),
+            Tone::TimerOver => CallTone::MeetingReminder.file_name(),
         }
     }
 
@@ -39,11 +47,12 @@ impl Tone {
             Tone::Ringtone => Some("phone-incoming-call.oga"),
             Tone::Ringback => Some("phone-outgoing-calling.oga"),
             Tone::CallEnded => None,
+            Tone::TimerOver => Some("complete.oga"),
         }
     }
 
     fn looped(self) -> bool {
-        self != Tone::CallEnded
+        matches!(self, Tone::Ringtone | Tone::Ringback)
     }
 
     fn path(self) -> Option<PathBuf> {

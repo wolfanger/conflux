@@ -10,7 +10,7 @@ use crate::format::{self, Clock};
 use crate::i18n::{gettext, pgettext, tr, trn};
 use std::collections::{HashMap, HashSet};
 
-use chatsvc::{CalendarEvent, Repeat, ResponseType, ShowAs};
+use chatsvc::{CalendarEvent, MonthDay, Repeat, ResponseType, ShowAs};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike,
     Utc, Weekday,
@@ -661,13 +661,71 @@ pub fn response_label(response: ResponseType) -> String {
     }
 }
 
-/// chatsvc's `Repeat::label`, translated.
-pub fn repeat_label(repeat: Repeat) -> String {
-    match repeat {
-        Repeat::Never => gettext("Does not repeat"),
-        Repeat::Daily => gettext("Daily"),
-        Repeat::Weekdays => gettext("Weekdays"),
-        Repeat::Weekly => gettext("Weekly"),
+/// How often a new meeting repeats, as the form offers it. The rest of the series (which day of the
+/// week or month) follows from its first day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatChoice {
+    Never,
+    Weekdays,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+impl RepeatChoice {
+    pub const ALL: [RepeatChoice; 6] = [
+        RepeatChoice::Never,
+        RepeatChoice::Weekdays,
+        RepeatChoice::Daily,
+        RepeatChoice::Weekly,
+        RepeatChoice::Monthly,
+        RepeatChoice::Yearly,
+    ];
+
+    pub fn label(self) -> String {
+        match self {
+            RepeatChoice::Never => gettext("Does not repeat"),
+            RepeatChoice::Weekdays => gettext("Weekdays"),
+            RepeatChoice::Daily => gettext("Daily"),
+            RepeatChoice::Weekly => gettext("Weekly"),
+            RepeatChoice::Monthly => gettext("Monthly"),
+            RepeatChoice::Yearly => gettext("Yearly"),
+        }
+    }
+
+    /// The last day Teams proposes for a series: three months of days, six of weeks, twelve of
+    /// months. Years go on without an end.
+    pub fn until(self, first: NaiveDate) -> Option<NaiveDate> {
+        let months = match self {
+            RepeatChoice::Never | RepeatChoice::Yearly => return None,
+            RepeatChoice::Daily => 3,
+            RepeatChoice::Weekdays | RepeatChoice::Weekly => 6,
+            RepeatChoice::Monthly => 12,
+        };
+        first.checked_add_months(chrono::Months::new(months))
+    }
+
+    /// The series whose first meeting is on `first`.
+    pub fn starting(self, first: NaiveDate) -> Repeat {
+        const WORK_WEEK: [Weekday; 5] = [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+        ];
+        match self {
+            RepeatChoice::Never => Repeat::Never,
+            RepeatChoice::Weekdays => Repeat::weekly_on(WORK_WEEK),
+            RepeatChoice::Daily => Repeat::Daily { every: 1 },
+            RepeatChoice::Weekly => Repeat::weekly_on([first.weekday()]),
+            RepeatChoice::Monthly => Repeat::Monthly {
+                every: 1,
+                on: MonthDay::Date,
+            },
+            RepeatChoice::Yearly => Repeat::Yearly { on: MonthDay::Date },
+        }
     }
 }
 
@@ -772,6 +830,8 @@ pub struct MeetingDraft {
     pub local_start: NaiveDateTime,
     pub local_end: NaiveDateTime,
     pub repeat: Repeat,
+    /// The last day of the series; `None` goes on without an end.
+    pub repeat_until: Option<NaiveDate>,
     pub details: String,
     pub show_as: ShowAs,
     pub people: Vec<Invitee>,
@@ -807,6 +867,8 @@ pub struct FormValues {
     pub start: NaiveTime,
     pub end: NaiveTime,
     pub repeat: Repeat,
+    /// The last day of the series; `None` goes on without an end.
+    pub repeat_until: Option<NaiveDate>,
     pub details: String,
     pub show_as: ShowAs,
     pub people: Vec<Invitee>,
@@ -821,6 +883,9 @@ pub fn draft_from_form<Tz: TimeZone>(
     let subject = values.subject.trim();
     if subject.is_empty() {
         return Err(gettext("Add a title."));
+    }
+    if values.repeat_until.is_some_and(|until| until < values.date) {
+        return Err(gettext("The series cannot end before its first meeting."));
     }
     let local_start = values.date.and_time(values.start);
     let end_date = if values.end <= values.start {
@@ -842,6 +907,7 @@ pub fn draft_from_form<Tz: TimeZone>(
         local_start,
         local_end,
         repeat: values.repeat,
+        repeat_until: values.repeat_until,
         details: values.details.trim().to_owned(),
         show_as: values.show_as,
         people: values.people,
@@ -1016,10 +1082,31 @@ mod tests {
     }
 
     #[test]
-    fn repeat_labels_are_chatsvcs() {
-        for repeat in Repeat::ALL {
-            assert_eq!(repeat_label(repeat), repeat.label());
-        }
+    fn a_series_takes_its_day_from_its_first_meeting() {
+        // 14 October 2026 is a Wednesday.
+        let first = date(2026, 10, 14);
+        assert_eq!(RepeatChoice::Never.starting(first), Repeat::Never);
+        let months = |months| first.checked_add_months(chrono::Months::new(months));
+        assert_eq!(RepeatChoice::Daily.until(first), months(3));
+        assert_eq!(RepeatChoice::Weekdays.until(first), months(6));
+        assert_eq!(RepeatChoice::Monthly.until(first), months(12));
+        assert_eq!(RepeatChoice::Yearly.until(first), None);
+        assert_eq!(
+            RepeatChoice::Weekly.starting(first),
+            Repeat::weekly_on([Weekday::Wed])
+        );
+        let Repeat::Weekly { days, every, .. } = RepeatChoice::Weekdays.starting(first) else {
+            panic!("weekdays are a weekly series");
+        };
+        assert_eq!((days.len(), every), (5, 1));
+        assert!(!days.contains(Weekday::Sat) && !days.contains(Weekday::Sun));
+        assert_eq!(
+            RepeatChoice::Monthly.starting(first),
+            Repeat::Monthly {
+                every: 1,
+                on: MonthDay::Date
+            }
+        );
     }
     use chrono::FixedOffset;
 
@@ -1303,6 +1390,7 @@ mod tests {
             start: NaiveTime::from_hms_opt(start.0, start.1, 0).unwrap(),
             end: NaiveTime::from_hms_opt(end.0, end.1, 0).unwrap(),
             repeat: Repeat::Never,
+            repeat_until: None,
             details: " Agenda ".to_owned(),
             show_as: ShowAs::Busy,
             people: Vec::new(),

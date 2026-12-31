@@ -391,6 +391,14 @@ fn menu_download(context: &Ctx, card: &FileCard) -> Option<Box<dyn Fn()>> {
     })
 }
 
+/// Rename… and Delete… below a menu's other entries.
+pub(super) fn add_section(button: &gtk::MenuButton, section: Option<&gio::Menu>) {
+    let menu = button.menu_model().and_downcast::<gio::Menu>();
+    if let (Some(menu), Some(section)) = (menu, section) {
+        menu.append_section(None, section);
+    }
+}
+
 /// "Open in Browser" (`open`) and "Copy Link" (`link`) for a file or link, as actions in the
 /// "item" group, with "Download" between them when given.
 fn link_menu(
@@ -1207,6 +1215,7 @@ pub(super) fn library_file_row(
     row: &adw::ActionRow,
     entry: &DriveEntry,
     listed_at: Option<SystemTime>,
+    change: Option<&gio::Menu>,
 ) {
     let card = files::library_card(entry);
     let downloadable = files::downloadable(&card);
@@ -1239,12 +1248,9 @@ pub(super) fn library_file_row(
             inner.backend.download_library(&file, at)
         })
     });
-    row.add_suffix(&link_menu(
-        row,
-        &browser_url(&card),
-        &card.open_url,
-        download,
-    ));
+    let more = link_menu(row, &browser_url(&card), &card.open_url, download);
+    add_section(&more, change);
+    row.add_suffix(&more);
 }
 
 #[cfg(test)]

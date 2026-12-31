@@ -13,7 +13,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::external_browser;
+use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::settings_rows::{ROW_INSET, caption, control_row, text_button, toggle_row};
 use crate::views::widgets::icon;
@@ -53,8 +54,7 @@ impl HelpView {
             expanded_files: Vec::new(),
             preview: None,
         };
-        view.reload_bundles();
-        let _ = cx;
+        view.reload_bundles(cx);
         view
     }
 
@@ -62,8 +62,8 @@ impl HelpView {
         self.preview.is_some()
     }
 
-    pub(crate) fn reload_bundles(&mut self) {
-        let Some(root) = support::support_bundles_dir() else {
+    pub(crate) fn reload_bundles(&mut self, cx: &App) {
+        let Some(root) = self.app.read(cx).diagnostics.support_bundles_dir() else {
             self.bundles.clear();
             self.expanded = None;
             self.expanded_files.clear();
@@ -92,9 +92,10 @@ impl HelpView {
     }
 
     fn delete_bundle(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
-        let parent = support::support_bundles_dir();
+        let log = self.app.read(cx).diagnostics.clone();
+        let parent = log.support_bundles_dir();
         if let Err(error) = support::delete_support_bundle(&directory, parent.as_deref()) {
-            app_base::diagnostics::record(format!("support delete: {error}"));
+            log.record(format!("support delete: {error}"));
             return;
         }
         if self.expanded.as_ref() == Some(&directory) {
@@ -102,7 +103,7 @@ impl HelpView {
             self.expanded_files.clear();
         }
         self.preview = None;
-        self.reload_bundles();
+        self.reload_bundles(cx);
         cx.notify();
     }
 
@@ -134,7 +135,10 @@ impl HelpView {
                 });
             }
             Err(error) => {
-                app_base::diagnostics::record(format!("support preview: {error}"));
+                self.app
+                    .read(cx)
+                    .diagnostics
+                    .record(format!("support preview: {error}"));
                 self.preview = Some(FilePreview {
                     name,
                     text: tr("settings.help.preview_error"),
@@ -194,7 +198,7 @@ impl HelpView {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
@@ -217,7 +221,7 @@ impl HelpView {
                     .w_full()
                     .min_w(px(0.))
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .line_height(px(18.))
                     .text_color(theme::text_muted())
                     .whitespace_normal()
@@ -260,7 +264,7 @@ impl HelpView {
                                 div()
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .text_size(px(14.))
+                                    .text_size(theme::text_body())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .child(entry.name.clone()),
@@ -304,7 +308,7 @@ impl HelpView {
                     }))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(label),
                     )
@@ -320,7 +324,7 @@ impl HelpView {
                     div()
                         .px(px(ROW_INSET))
                         .py(px(8.))
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(tr("settings.help.packages_empty")),
                 )
@@ -343,7 +347,7 @@ impl HelpView {
                 div()
                     .w_full()
                     .min_w(px(0.))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .whitespace_normal()
                     .child(render_blocks(&blocks, "settings-help-preview", false, cx))
@@ -353,7 +357,7 @@ impl HelpView {
                 .w_full()
                 .min_w(px(0.))
                 .font_family(cx.theme().mono_font_family.clone())
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .line_height(px(18.))
                 .text_color(theme::text_muted())
                 .whitespace_normal()
@@ -385,7 +389,7 @@ impl HelpView {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child(preview.name.clone()),
@@ -395,7 +399,7 @@ impl HelpView {
                 column.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("settings.help.preview_truncated")),
                 )
@@ -421,6 +425,7 @@ impl HelpView {
         let create_app = self.app.clone();
         let issue_app = self.app.clone();
         let logs_app = self.app.clone();
+        let notice_app = self.app.clone();
         v_flex()
             .w_full()
             .gap(px(4.))
@@ -432,7 +437,7 @@ impl HelpView {
             ))
             .child(control_row(
                 tr("settings.help.platform"),
-                format!("{} / {} / {}", info.os, info.arch, info.session),
+                info.platform(),
                 div(),
             ))
             .child(control_row(
@@ -488,14 +493,14 @@ impl HelpView {
             .child(caption(tr("settings.help.caption_paths")))
             .child(self.path_row(
                 tr("settings.help.logs_path"),
-                support::local_data_dir(),
+                self.app.read(cx).diagnostics.folder(),
                 "settings-help-copy-logs",
                 "settings-help-open-logs-root",
                 cx,
             ))
             .child(self.path_row(
                 tr("settings.help.bundles_path"),
-                support::support_bundles_dir(),
+                self.app.read(cx).diagnostics.support_bundles_dir(),
                 "settings-help-copy-bundles",
                 "settings-help-open-bundles-root",
                 cx,
@@ -504,7 +509,7 @@ impl HelpView {
             .child(caption(tr("settings.help.caption_actions")))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .pb(px(8.))
                     .px(px(ROW_INSET))
@@ -520,25 +525,26 @@ impl HelpView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     create_app.update(cx, |state, _| match state.create_support_bundle() {
                         Ok(bundle) => AppState::reveal_support_bundle(&bundle),
-                        Err(error) => {
-                            app_base::diagnostics::record(format!("support bundle: {error}"))
-                        }
+                        Err(error) => state.diagnostics.record(format!("support bundle: {error}")),
                     });
-                    this.reload_bundles();
+                    this.reload_bundles(cx);
                     cx.notify();
                 })),
             ))
             .child(control_row(
                 tr("settings.help.open_issue"),
-                tr("settings.help.open_issue_detail"),
+                tr_with(
+                    "settings.help.open_issue_detail",
+                    &[("repository", app_base::repository::REPOSITORY)],
+                ),
                 text_button("settings-help-issue", tr("settings.help.open_issue_button")).on_click(
                     cx.listener(move |this, _, _, cx| {
                         issue_app.update(cx, |state, cx| {
                             if let Err(error) = state.open_github_issue_with_bundle(cx) {
-                                app_base::diagnostics::record(format!("support issue: {error}"));
+                                state.diagnostics.record(format!("support issue: {error}"));
                             }
                         });
-                        this.reload_bundles();
+                        this.reload_bundles(cx);
                         cx.notify();
                     }),
                 ),
@@ -558,6 +564,17 @@ impl HelpView {
                 text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, cx| {
                     logs_app.update(cx, |state, cx| state.open_logs_folder(cx));
                 }),
+            ))
+            .child(control_row(
+                tr("settings.help.third_party"),
+                tr("settings.help.third_party_detail"),
+                text_button("settings-help-third-party", tr("common.open")).on_click(
+                    move |_, _, cx| {
+                        let browser = external_browser::load(&notice_app.read(cx).store);
+                        let url = app_base::version::third_party_notice_url();
+                        external_browser::open_url_for_browser(cx, &browser, &url);
+                    },
+                ),
             ))
     }
 }
