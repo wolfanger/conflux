@@ -57,6 +57,7 @@ src/ui/library.rs
 src/ui/mod.rs
 src/ui/new_chat.rs
 src/ui/out_of_office.rs
+src/ui/own_picture.rs
 src/ui/preferences.rs
 src/ui/recap.rs
 src/ui/reminders.rs

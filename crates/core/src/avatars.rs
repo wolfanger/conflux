@@ -31,6 +31,13 @@ pub const MAX_GROUP_PICTURE_BYTES: usize = 4 * 1024 * 1024;
 const GROUP_PICTURE_SIDES: [u32; 4] = [400, 320, 240, 160];
 const GROUP_PICTURE_JPEG_QUALITIES: [u8; 4] = [85, 75, 65, 50];
 const MAX_GROUP_PICTURE_JPEG_BYTES: usize = 16 * 1024;
+/// Why `prepare_profile_picture` refused a picture that is only too small.
+pub const PICTURE_TOO_SMALL: &str = "the picture is smaller than 48 pixels";
+/// Teams takes no smaller picture of a person or a team.
+const MIN_PROFILE_PICTURE_SIDE: u32 = 48;
+/// The largest size Microsoft 365 keeps of a profile picture.
+const PROFILE_PICTURE_SIDE: u32 = 648;
+const PROFILE_PICTURE_JPEG_QUALITY: u8 = 90;
 
 /// Team pictures share the avatar cache under this key; Teams serves a lettered tile for teams without one.
 pub fn team_avatar_key(team_id: &str) -> String {
@@ -74,33 +81,7 @@ pub struct GroupPicture {
 
 /// Bounded decode of the chosen file, centre-cropped to a square and scaled down until AMS takes it.
 pub fn prepare_group_picture(bytes: &[u8]) -> Result<GroupPicture> {
-    if bytes.len() > MAX_GROUP_PICTURE_BYTES {
-        return Err(Error::ChatPicture("the picture is larger than 4 MB"));
-    }
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(CHAT_PICTURE_MAX_SIDE);
-    limits.max_image_height = Some(CHAT_PICTURE_MAX_SIDE);
-    limits.max_alloc = Some(CHAT_PICTURE_MAX_ALLOC);
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| Error::ChatPicture("not a PNG or JPEG picture"))?;
-    if !matches!(
-        reader.format(),
-        Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
-    ) {
-        return Err(Error::ChatPicture("not a PNG or JPEG picture"));
-    }
-    reader.limits(limits);
-    let picture = reader
-        .decode()
-        .map_err(|_| Error::ChatPicture("the picture cannot be read"))?;
-    let side = picture.width().min(picture.height());
-    let square = picture.crop_imm(
-        (picture.width() - side) / 2,
-        (picture.height() - side) / 2,
-        side,
-        side,
-    );
+    let square = chosen_square(bytes, &[image::ImageFormat::Png, image::ImageFormat::Jpeg])?;
     // The full crop is scaled once; the smaller tries start from that, not from the original.
     let largest = square.resize_exact(
         GROUP_PICTURE_SIDES[0],
@@ -130,6 +111,62 @@ pub fn prepare_group_picture(bytes: &[u8]) -> Result<GroupPicture> {
             "the picture cannot be made small enough",
         ))?;
     Ok(GroupPicture { jpeg })
+}
+
+/// The picture for a person or a team, as uploaded: Teams also takes a GIF there, of which the
+/// first frame counts.
+pub fn prepare_profile_picture(bytes: &[u8]) -> Result<GroupPicture> {
+    let formats = [
+        image::ImageFormat::Png,
+        image::ImageFormat::Jpeg,
+        image::ImageFormat::Gif,
+    ];
+    let mut square = chosen_square(bytes, &formats)?;
+    if square.width() < MIN_PROFILE_PICTURE_SIDE {
+        return Err(Error::ChatPicture(PICTURE_TOO_SMALL));
+    }
+    if square.width() > PROFILE_PICTURE_SIDE {
+        square = square.resize_exact(
+            PROFILE_PICTURE_SIDE,
+            PROFILE_PICTURE_SIDE,
+            image::imageops::FilterType::Lanczos3,
+        );
+    }
+    let jpeg = encode_jpeg_on_white(&square.to_rgba8(), PROFILE_PICTURE_JPEG_QUALITY)
+        .ok_or(Error::ChatPicture("the picture cannot be encoded"))?;
+    Ok(GroupPicture { jpeg })
+}
+
+/// Bounded decode of the chosen file, centre-cropped to a square.
+fn chosen_square(bytes: &[u8], formats: &[image::ImageFormat]) -> Result<image::DynamicImage> {
+    if bytes.len() > MAX_GROUP_PICTURE_BYTES {
+        return Err(Error::ChatPicture("the picture is larger than 4 MB"));
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(CHAT_PICTURE_MAX_SIDE);
+    limits.max_image_height = Some(CHAT_PICTURE_MAX_SIDE);
+    limits.max_alloc = Some(CHAT_PICTURE_MAX_ALLOC);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| Error::ChatPicture("not a picture Teams takes"))?;
+    if !reader
+        .format()
+        .is_some_and(|format| formats.contains(&format))
+    {
+        return Err(Error::ChatPicture("not a picture Teams takes"));
+    }
+    reader.limits(limits);
+    let picture = reader
+        .decode()
+        .map_err(|_| Error::ChatPicture("the picture cannot be read"))?;
+    let side = picture.width().min(picture.height());
+    let square = picture.crop_imm(
+        (picture.width() - side) / 2,
+        (picture.height() - side) / 2,
+        side,
+        side,
+    );
+    Ok(square)
 }
 
 /// JPEG has no alpha: transparent parts go on white.
@@ -370,6 +407,10 @@ impl<R: Remote> SyncEngine<R> {
         let Some((bytes, content_type)) = fitted_picture(jpeg, "image/jpeg".to_owned()) else {
             return Ok(());
         };
+        self.cache_avatar(key, bytes, content_type)
+    }
+
+    fn cache_avatar(&self, key: String, bytes: Vec<u8>, content_type: String) -> Result<()> {
         self.store.upsert_avatar(&AvatarRecord {
             user_id: key.clone(),
             bytes: Some(bytes),
@@ -380,6 +421,32 @@ impl<R: Remote> SyncEngine<R> {
             user_ids: vec![key],
         });
         Ok(())
+    }
+
+    pub async fn own_picture_allowed(&self) -> Result<bool> {
+        self.remote.own_picture_allowed().await
+    }
+
+    /// Everybody in the organization sees it. `user_id` is yours.
+    pub async fn set_own_picture(&self, user_id: &str, picture: GroupPicture) -> Result<()> {
+        self.remote.set_own_picture(&picture.jpeg).await?;
+        self.cache_picture(user_id.to_owned(), picture.jpeg)
+    }
+
+    /// As Teams removes the picture of a work account: your initials become the picture.
+    pub async fn remove_own_picture(&self, user_id: &str, name: &str) -> Result<()> {
+        let initials = self.remote.initials_picture(name).await?;
+        // Checked before it is sent: an answer that is no picture must not become yours.
+        let no_picture = Error::ChatPicture("the initials are no picture");
+        let Ok(format) = image::guess_format(&initials) else {
+            return Err(no_picture);
+        };
+        let content_type = format.to_mime_type().to_owned();
+        let Some((shown, content_type)) = fitted_picture(initials.clone(), content_type) else {
+            return Err(no_picture);
+        };
+        self.remote.set_own_picture(&initials).await?;
+        self.cache_avatar(user_id.to_owned(), shown, content_type)
     }
 
     fn claim_avatar_ids(&self, wanted: Vec<String>) -> AvatarClaim<'_> {
@@ -479,6 +546,32 @@ mod tests {
             .unwrap();
         let picture = prepare_group_picture(&bytes).unwrap();
         assert!(picture.jpeg.len() <= MAX_GROUP_PICTURE_JPEG_BYTES);
+    }
+
+    #[test]
+    fn a_profile_picture_may_be_a_gif_and_keeps_its_detail() {
+        let side = |picture: &GroupPicture| {
+            let jpeg = image::load_from_memory(&picture.jpeg).unwrap();
+            assert_eq!(jpeg.width(), jpeg.height());
+            jpeg.width()
+        };
+        let gif = |width, height| {
+            let mut bytes = Vec::new();
+            image::RgbImage::new(width, height)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Gif,
+                )
+                .unwrap();
+            bytes
+        };
+        assert_eq!(
+            side(&prepare_profile_picture(&png(1200, 900)).unwrap()),
+            648
+        );
+        assert_eq!(side(&prepare_profile_picture(&gif(100, 48)).unwrap()), 48);
+        assert!(prepare_profile_picture(&gif(100, 47)).is_err());
+        assert!(prepare_profile_picture(b"not an image").is_err());
     }
 
     #[test]

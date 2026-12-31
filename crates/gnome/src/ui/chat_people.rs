@@ -10,7 +10,7 @@ use chatsvc::{TopicProblem, topic_problem};
 use gtk::{glib, pango};
 use store::{ChatRecord, MemberRecord};
 
-use super::form::{Form, choice, choose_picture, confirm, entry, toast, went_wrong};
+use super::form::{Form, PictureOf, choice, choose_picture, confirm, entry, toast, went_wrong};
 use super::new_chat::{Pick, known_people, results};
 use super::{Ctx, Target};
 use crate::backend::chats::ChatChange;
@@ -493,7 +493,7 @@ impl ChatPeople {
             return;
         };
         let this = self.clone();
-        choose_picture(&self.near(), move |_, picture| {
+        choose_picture(&self.near(), PictureOf::Chat, move |_, picture| {
             this.send(&chat.id, ChatChange::Picture(picture), |_, _| {});
         });
     }

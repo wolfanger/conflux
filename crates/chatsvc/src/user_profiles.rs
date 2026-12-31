@@ -2,10 +2,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::language_settings::with_headers;
+use crate::links::{LinkImage, decoded_image};
 use crate::messages::{encode, ensure_success};
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
+use crate::team_admin::refusal;
 
 const SKYPE_SCOPE: &str = "user_impersonation";
 const ORGID_PREFIX: &str = "8:orgid:";
@@ -13,6 +15,8 @@ const LIVE_PREFIX: &str = "8:live:";
 const PROFILE_QUERY: &str =
     "isMailAddress=false&enableGuest=true&includeIBBarredUsers=true&skypeTeamsInfo=true";
 const PROFILES_PER_REQUEST: usize = 100;
+/// The size Teams asks for when it puts the initials in the place of a picture.
+const INITIALS_SIZE: &str = "HR196x196";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserProfile {
@@ -73,6 +77,44 @@ impl<T: CsaTransport> UserProfiles<T> {
             .await?;
         ensure_success(&answer)?;
         Ok(parse_user_profiles(&answer.body))
+    }
+
+    /// Whether the organization lets you change your own picture.
+    pub async fn own_picture_allowed(&self) -> Result<bool> {
+        let url = format!("{}/profilepicturepolicy", self.users_url);
+        let answer = self.transport.send(with_headers(Request::get(url))).await?;
+        ensure_success(&answer)?;
+        answer.body["updateEnabled"].as_bool().ok_or_else(|| {
+            Error::UnexpectedAnswer("no updateEnabled in the picture policy".to_owned())
+        })
+    }
+
+    /// Teams sends the picture itself as the body, and calls it JSON.
+    pub async fn set_own_picture(&self, picture_base64: &str) -> Result<()> {
+        let mut request = Request::get(format!("{}/profilePicture", self.users_url));
+        request.method = Method::Patch;
+        request.body_base64 = Some(picture_base64.to_owned());
+        let mut request = with_headers(request);
+        request
+            .headers
+            .push(("Content-Type".to_owned(), "application/json".to_owned()));
+        let answer = self.transport.send(request).await?;
+        refusal(&answer.body, "own picture")?;
+        ensure_success(&answer)
+    }
+
+    /// The picture with your initials. A work account has no way to have no picture: Remove in
+    /// Teams sets this one.
+    pub async fn initials_picture(&self, name: &str) -> Result<LinkImage> {
+        let mut request = with_headers(Request::binary_get(format!(
+            "{}/defaultProfilePictureV2?displayName={}&size={INITIALS_SIZE}",
+            self.users_url,
+            encode(name)
+        )));
+        request.headers.retain(|(name, _)| name != "Accept");
+        let answer = self.transport.send(request).await?;
+        ensure_success(&answer)?;
+        decoded_image(&answer.body)
     }
 
     async fn post_mris(&self, url: &str, user_ids: &[String]) -> Result<Vec<UserProfile>> {

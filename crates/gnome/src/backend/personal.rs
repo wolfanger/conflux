@@ -660,6 +660,12 @@ async fn run_command(
         Command::ChangeChat { reply, .. } => {
             let _ = reply.try_send(Err(only_chats()));
         }
+        Command::MayChangePicture(reply) => {
+            let _ = reply.try_send(Err(only_chats()));
+        }
+        Command::ChangeOwnPicture { reply, .. } => {
+            let _ = reply.try_send(Err(only_chats()));
+        }
         Command::FollowThread { done, .. } => {
             let _ = done.try_send(Err(only_chats()));
         }

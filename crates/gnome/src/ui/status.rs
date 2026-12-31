@@ -221,6 +221,12 @@ impl StatusMenu {
         }
         // Rusty Teams' Switch account: asks for another email, work or personal.
         let account = gio::Menu::new();
+        if context.backend.capabilities().own_picture {
+            account.append(
+                Some(&gettext("Change Picture…")),
+                Some("status.change-picture"),
+            );
+        }
         account.append(
             Some(gettext("Switch Account…").as_str()),
             Some("app.switch-account"),
@@ -247,6 +253,14 @@ impl StatusMenu {
         group.add_action(&message_action);
         let out_of_office = gio::SimpleAction::new("out-of-office", None);
         group.add_action(&out_of_office);
+        let change_picture = gio::SimpleAction::new("change-picture", None);
+        let (picture_of, near) = (context.clone(), button.downgrade());
+        change_picture.connect_activate(move |_, _| {
+            if let Some(near) = near.upgrade() {
+                super::own_picture::open(&picture_of, near.upcast_ref());
+            }
+        });
+        group.add_action(&change_picture);
         button.insert_action_group("status", Some(&group));
 
         let this = Rc::new(StatusMenu {

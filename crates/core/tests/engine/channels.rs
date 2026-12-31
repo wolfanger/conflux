@@ -925,6 +925,32 @@ async fn a_new_team_picture_is_sent_and_shown_without_a_download() {
     );
 }
 #[tokio::test]
+async fn your_own_picture_is_sent_and_removing_it_sends_your_initials() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    let png = |side| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(side, side)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    };
+    let picture = teams_core::prepare_profile_picture(&png(300)).unwrap();
+    engine.set_own_picture("me", picture.clone()).await.unwrap();
+    assert_eq!(*fake.own_pictures.lock().unwrap(), [picture.jpeg]);
+    assert!(engine.avatar("me").is_some());
+
+    *fake.initials.lock().unwrap() = b"<html>".to_vec();
+    assert!(engine.remove_own_picture("me", "Me").await.is_err());
+    assert_eq!(fake.own_pictures.lock().unwrap().len(), 1, "nothing sent");
+
+    *fake.initials.lock().unwrap() = png(196);
+    engine.remove_own_picture("me", "Me").await.unwrap();
+    assert_eq!(fake.own_pictures.lock().unwrap().last(), Some(&png(196)));
+    let kept = engine.avatar("me").unwrap();
+    assert_eq!(kept.bytes, png(196));
+}
+#[tokio::test]
 async fn a_left_team_stays_gone_while_graph_still_lists_it() {
     let fake = Arc::new(Fake::default());
     *fake.teams.lock().unwrap() =

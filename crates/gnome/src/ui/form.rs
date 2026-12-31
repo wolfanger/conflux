@@ -247,19 +247,37 @@ pub fn toast(near: &gtk::Widget, text: &str) {
     }
 }
 
+/// Whose picture it is: Teams takes other files for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureOf {
+    Chat,
+    /// Yours or a team's.
+    Profile,
+}
+
 /// Why these bytes are no picture for Teams, or the picture as it takes it.
-fn picture_of(image: &[u8]) -> Result<GroupPicture, String> {
+fn picture_of(image: &[u8], whose: PictureOf) -> Result<GroupPicture, String> {
     let known = image.starts_with(b"\x89PNG") || image.starts_with(&[0xFF, 0xD8]);
-    if !known {
-        return Err(gettext("Choose a PNG or JPEG picture."));
-    }
-    teams_core::prepare_group_picture(image).map_err(|error| {
+    let prepared = match whose {
+        PictureOf::Chat if !known => return Err(gettext("Choose a PNG or JPEG picture.")),
+        PictureOf::Profile if !known && !image.starts_with(b"GIF8") => {
+            return Err(gettext("Choose a PNG, JPEG or GIF picture."));
+        }
+        PictureOf::Chat => teams_core::prepare_group_picture(image),
+        PictureOf::Profile => teams_core::prepare_profile_picture(image),
+    };
+    prepared.map_err(|error| {
         log::warn!("picture not usable: {error}");
-        gettext("This picture can't be used. Choose another one.")
+        match error {
+            teams_core::Error::ChatPicture(teams_core::PICTURE_TOO_SMALL) => {
+                gettext("Choose a picture of at least 48 × 48 pixels.")
+            }
+            _ => gettext("This picture can't be used. Choose another one."),
+        }
     })
 }
 
-async fn read_picture(file: gio::File) -> Result<GroupPicture, String> {
+async fn read_picture(file: gio::File, whose: PictureOf) -> Result<GroupPicture, String> {
     let unreadable = |error: glib::Error| {
         log::warn!("picture not read: {error}");
         gettext("The picture could not be opened.")
@@ -276,17 +294,37 @@ async fn read_picture(file: gio::File) -> Result<GroupPicture, String> {
         return Err(gettext("Choose a picture smaller than 4 MB."));
     }
     let (image, _) = file.load_bytes_future().await.map_err(unreadable)?;
-    gio::spawn_blocking(move || picture_of(&image))
+    gio::spawn_blocking(move || picture_of(&image, whose))
         .await
         .unwrap_or_else(|_| Err(went_wrong()))
 }
 
 /// Asks for a picture file; `then` gets it as Teams takes it, and a notice says why not.
-pub fn choose_picture(near: &gtk::Widget, then: impl Fn(&gtk::Widget, GroupPicture) + 'static) {
+pub fn choose_picture(
+    near: &gtk::Widget,
+    whose: PictureOf,
+    then: impl Fn(&gtk::Widget, GroupPicture) + 'static,
+) {
+    let beside = near.clone();
+    pick_picture(near, whose, move |picked| match picked {
+        Ok(picture) => then(&beside, picture),
+        Err(problem) => toast(&beside, &problem),
+    });
+}
+
+/// Asks for a picture file; `then` gets it as Teams takes it, or why it does not. Not called when
+/// nothing is chosen.
+pub fn pick_picture(
+    near: &gtk::Widget,
+    whose: PictureOf,
+    then: impl Fn(Result<GroupPicture, String>) + 'static,
+) {
     let filter = gtk::FileFilter::new();
     filter.set_name(Some(&gettext("Pictures")));
-    for kind in ["image/png", "image/jpeg"] {
-        filter.add_mime_type(kind);
+    filter.add_mime_type("image/png");
+    filter.add_mime_type("image/jpeg");
+    if whose == PictureOf::Profile {
+        filter.add_mime_type("image/gif");
     }
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
@@ -295,15 +333,11 @@ pub fn choose_picture(near: &gtk::Widget, then: impl Fn(&gtk::Widget, GroupPictu
         .filters(&filters)
         .build();
     let window = near.root().and_downcast::<gtk::Window>();
-    let near = near.clone();
     glib::spawn_future_local(async move {
         let Ok(file) = chooser.open_future(window.as_ref()).await else {
             return;
         };
-        match read_picture(file).await {
-            Ok(picture) => then(&near, picture),
-            Err(problem) => toast(&near, &problem),
-        }
+        then(read_picture(file, whose).await);
     });
 }
 
@@ -312,19 +346,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_png_and_jpeg_are_pictures_for_teams() {
+    fn teams_takes_other_pictures_for_a_chat_than_for_a_person() {
+        use PictureOf::{Chat, Profile};
+
         let pixels = image::RgbImage::new(30, 20);
         let mut png = Vec::new();
         pixels
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        assert!(picture_of(&png).is_ok());
+        assert!(picture_of(&png, Chat).is_ok());
         assert_eq!(
-            picture_of(b"GIF89a").unwrap_err(),
+            picture_of(&png, Profile).unwrap_err(),
+            "Choose a picture of at least 48 × 48 pixels."
+        );
+        assert_eq!(
+            picture_of(b"RIFF", Profile).unwrap_err(),
+            "Choose a PNG, JPEG or GIF picture."
+        );
+        assert_eq!(
+            picture_of(b"GIF89a", Chat).unwrap_err(),
             "Choose a PNG or JPEG picture."
         );
         assert_eq!(
-            picture_of(&png[..40]).unwrap_err(),
+            picture_of(&png[..40], Chat).unwrap_err(),
             "This picture can't be used. Choose another one."
         );
     }

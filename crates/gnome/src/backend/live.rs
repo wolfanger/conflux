@@ -1423,6 +1423,12 @@ async fn handle_commands(
             Command::ChangeChat { reply, .. } => {
                 let _ = reply.try_send(Err(not_connected()));
             }
+            Command::MayChangePicture(reply) => {
+                let _ = reply.try_send(Err(not_connected()));
+            }
+            Command::ChangeOwnPicture { reply, .. } => {
+                let _ = reply.try_send(Err(not_connected()));
+            }
             Command::NewChat { body, .. } => emit(
                 &events,
                 Event::NewChatFailed {
@@ -1473,6 +1479,22 @@ async fn handle_commands(
     }
 }
 
+async fn change_own_picture(
+    engine: &SyncEngine,
+    picture: Option<teams_core::GroupPicture>,
+) -> Result<(), String> {
+    let meta = |key| engine.store().meta(key).ok().flatten();
+    let me = meta(super::META_USER_ID).ok_or("your own id is not known yet")?;
+    let done = match picture {
+        Some(picture) => engine.set_own_picture(&me, picture).await,
+        None => {
+            let name = meta(super::META_DISPLAY_NAME).unwrap_or_default();
+            engine.remove_own_picture(&me, &name).await
+        }
+    };
+    done.map_err(|error| error.to_string())
+}
+
 fn not_connected() -> String {
     gettext("not connected to Teams yet")
 }
@@ -1484,6 +1506,20 @@ async fn run_command(
     command: Command,
 ) {
     match command {
+        Command::MayChangePicture(reply) => {
+            let answer = engine.own_picture_allowed().await;
+            if let Err(error) = &answer {
+                log::warn!("not known whether the picture may change: {error}");
+            }
+            let _ = reply.try_send(answer.map_err(|error| error.to_string()));
+        }
+        Command::ChangeOwnPicture { picture, reply } => {
+            let answer = change_own_picture(engine, picture).await;
+            if let Err(error) = &answer {
+                log::warn!("own picture not changed: {error}");
+            }
+            let _ = reply.try_send(answer);
+        }
         Command::ChangeChat {
             chat_id,
             change,

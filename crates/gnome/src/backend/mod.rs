@@ -217,6 +217,13 @@ pub enum Command {
         change: chats::ChatChange,
         reply: async_channel::Sender<Result<(), String>>,
     },
+    /// Whether your organization lets you change your picture.
+    MayChangePicture(async_channel::Sender<Result<bool, String>>),
+    /// Your own picture, or none for your initials. `reply` hears how it went.
+    ChangeOwnPicture {
+        picture: Option<teams_core::GroupPicture>,
+        reply: async_channel::Sender<Result<(), String>>,
+    },
     ShowSignIn,
     /// The offline banner's Try Again: connect now instead of at the end of the wait.
     TryAgain,

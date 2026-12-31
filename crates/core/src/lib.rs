@@ -118,8 +118,8 @@ pub use announcement::{
 };
 pub use app_bar_sync::{META_RAIL_ORDER, merge_rail_order};
 pub use avatars::{
-    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
-    prepare_group_picture, team_avatar_key,
+    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, PICTURE_TOO_SMALL, avatar_cutoff, chat_picture_key,
+    prepare_group_picture, prepare_profile_picture, team_avatar_key,
 };
 pub use bot_notes::{
     BOT_NOTES_TYPE, BotNotes, BotReaction, BotSensitivity, CITATION_LINK_PREFIX, Citation,

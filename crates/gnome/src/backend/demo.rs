@@ -641,6 +641,19 @@ async fn run(
                 }
                 let _ = saved.try_send(done);
             }
+            Command::MayChangePicture(reply) => {
+                let _ = reply.try_send(Ok(true));
+            }
+            Command::ChangeOwnPicture { picture, reply } => {
+                let done = store.upsert_avatar(&store::AvatarRecord {
+                    user_id: ME.to_owned(),
+                    bytes: picture.map(|picture| picture.jpeg),
+                    content_type: "image/jpeg".to_owned(),
+                    fetched_at: Utc::now(),
+                });
+                emit(&events, Event::AvatarsChanged);
+                let _ = reply.try_send(done.map_err(|error| error.to_string()));
+            }
             Command::ChangeChat {
                 chat_id,
                 change,
