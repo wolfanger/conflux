@@ -931,7 +931,7 @@ impl Composer {
 
     /// An unsent message waits behind the edit for its end. Whether there was room for its text.
     pub fn put_behind_edit(&self, body: &Body, files: Vec<PathBuf>) -> bool {
-        self.files.borrow_mut().extend(files);
+        self.attach(files);
         match &mut *self.mode.borrow_mut() {
             Mode::Edit { before, .. } if before.is_empty() => {
                 *before = body.clone();
@@ -1610,6 +1610,12 @@ impl Composer {
         if matches!(*self.mode.borrow(), Mode::Edit { .. }) {
             return;
         }
+        self.attach(paths);
+        self.update_send();
+        self.focus();
+    }
+
+    fn attach(&self, paths: impl IntoIterator<Item = PathBuf>) {
         {
             let mut files = self.files.borrow_mut();
             for path in paths {
@@ -1619,8 +1625,6 @@ impl Composer {
             }
         }
         self.draw_files();
-        self.update_send();
-        self.focus();
     }
 
     fn draw_files(&self) {
