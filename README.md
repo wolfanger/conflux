@@ -41,6 +41,10 @@ All screenshots show the made-up `--demo` data.
     <td align="center"><img src="crates/gnome/data/screenshots/calendar.png" alt="The calendar's work week with today's meetings and a Join button" width="420"><br>The calendar, with Join for the next meeting</td>
     <td align="center"><img src="crates/gnome/data/screenshots/channel.png" alt="A team channel with an important post and threaded replies" width="420"><br>Team channels with posts and replies</td>
   </tr>
+  <tr>
+    <td align="center"><img src="crates/gnome/data/screenshots/threads.png" alt="A channel laid out as threads, with one thread and its two replies open beside the messages" width="420"><br>Threads beside the conversation</td>
+    <td align="center"><img src="crates/gnome/data/screenshots/usage/manage-team.png" alt="Manage Team with a pending join request and the members with their roles" width="420"><br>Teams, members and channels managed in the app</td>
+  </tr>
 </table>
 
 ## Using Conflux
@@ -65,13 +69,14 @@ drafts from this computer; nothing on Teams is deleted.
 The buttons above the list switch between **Activity**, **Chat**, **Teams** and **Calendar**; the
 pencil next to the menu is **New Chat**. Beside the message box are **Format** for bold text and
 lists, **Attach** for files, and **Emoji**. Point at a message to react to it, or open its
-**More Options** (⋮) to reply, forward or copy, and to edit or delete your own.
+**More Options** (⋮) to reply, forward or copy, and to edit or delete your own. **Reply** on
+further messages puts up to five of them into one answer.
 
 With the keyboard, press Shift+Tab in the message box until a message has a frame, and Up or Down
 for the others. Menu or Shift+F10 then opens the same menu, and Tab goes on to the message's text
 and buttons.
 
-<img src="crates/gnome/data/screenshots/usage/message-actions.png" alt="A chat with the reaction bar over one of your own messages and its menu open: Reply, Forward, Copy Text, Edit and Delete" width="760">
+<img src="crates/gnome/data/screenshots/usage/message-actions.png" alt="A chat with the reaction bar over one of your own messages and its menu open: Reply, Forward, Copy Text, Edit, Delete and Remind Me" width="760">
 
 ### Teams and channels
 
@@ -81,7 +86,16 @@ opens the channel's files: **In Library** has its folders and documents, **In Me
 shared in posts. Word, Excel and PowerPoint files open in your browser; **Download** in a file's
 menu (⋮) saves a copy.
 
-<img src="crates/gnome/data/screenshots/usage/channel-files.png" alt="A channel's files with two folders and three Office documents, and one document's menu open: Open in Browser, Download and Copy Link" width="760">
+<img src="crates/gnome/data/screenshots/usage/channel-files.png" alt="A channel's files with two folders and three Office documents, and one document's menu open: Open in Browser, Download, Copy Link, Version History, Rename and Delete" width="760">
+
+Some channels and chats have threads: "2 replies" under a message opens them beside the
+conversation, and **Reply in Thread** in a message's menu starts one. The bell at the top of a
+channel's thread follows it. In a chat, **Send to** below the box also puts your reply into the chat.
+
+**Join Team…** and **Create Team…** are below the list. The menu (⋮) at the end of a team or
+channel, which a right click opens too, has what you may do with it, such as **Add Channel…**,
+**Edit Channel…** or **Leave Team…**. **Manage Team** there has the members and who asked to join,
+the channels with the deleted ones, the tags, and for owners the join code and permissions.
 
 ### Calls and meetings
 
@@ -98,7 +112,7 @@ meeting you can pick camera, microphone and speaker. The bar at the bottom of th
 these again, and **Share** for your screen or a window, **Raise Your Hand** and **React**.
 **More** (⋮), next to **Leave**, has **Turn On Live Captions**.
 
-<img src="crates/gnome/data/screenshots/usage/call-controls.png" alt="A meeting with six people and live captions; above the row of call buttons the More menu is open with Record and Transcribe, Turn Off Live Captions, Spoken Language, Show Transcript and Whiteboard" width="760">
+<img src="crates/gnome/data/screenshots/usage/call-controls.png" alt="A meeting with six people; above the row of call buttons the More menu is open with Breakout Rooms, Record and Transcribe, Live Captions, Spoken Language, Show Transcript, Whiteboard and Timer" width="760">
 
 ### Calendar
 

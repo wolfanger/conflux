@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2026-12-31 11:41+0100\n"
+"POT-Creation-Date: 2026-12-31 11:45+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -108,10 +108,14 @@ msgid "A team channel with posts and replies"
 msgstr ""
 
 #: data/io.github.wolfanger.Conflux.metainfo.xml:85
+msgid "A thread open beside its channel"
+msgstr ""
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:89
 msgid "The files library of a team channel"
 msgstr ""
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:92
+#: data/io.github.wolfanger.Conflux.metainfo.xml:96
 msgid "The first Conflux release, based on Rusty Teams 0.10.0."
 msgstr ""
 
@@ -190,7 +194,7 @@ msgstr ""
 #: src/ui/conversation.rs:311 src/ui/forward.rs:423 src/ui/library.rs:593
 #: src/ui/library.rs:655 src/ui/library.rs:856 src/ui/out_of_office.rs:234
 #: src/ui/recap.rs:557 src/ui/scheduled.rs:63 src/ui/status.rs:459
-#: src/ui/teams/dialogs.rs:93 src/ui/teams/dialogs.rs:443
+#: src/ui/teams/dialogs.rs:96 src/ui/teams/dialogs.rs:446
 #: src/ui/teams/manage.rs:424 src/ui/teams/manage.rs:1272
 msgid "Cancel"
 msgstr ""
@@ -876,7 +880,7 @@ msgstr ""
 msgid "Video"
 msgstr ""
 
-#: src/files.rs:118 src/ui/teams/dialogs.rs:485
+#: src/files.rs:118 src/ui/teams/dialogs.rs:488
 msgid "Archive"
 msgstr ""
 
@@ -1697,8 +1701,8 @@ msgstr ""
 
 #: src/ui/calendar/event.rs:105 src/ui/calendar/mod.rs:1092
 #: src/ui/calendar/mod.rs:1179 src/ui/call/join.rs:398
-#: src/ui/call/window.rs:1403 src/ui/teams/dialogs.rs:973
-#: src/ui/teams/dialogs.rs:991 src/ui/window.rs:187 src/ui/window.rs:2125
+#: src/ui/call/window.rs:1403 src/ui/teams/dialogs.rs:976
+#: src/ui/teams/dialogs.rs:994 src/ui/window.rs:187 src/ui/window.rs:2125
 #: src/ui/window.rs:2131
 msgid "Join"
 msgstr ""
@@ -1760,7 +1764,7 @@ msgstr ""
 
 #: src/ui/calendar/event.rs:379 src/ui/call/rooms.rs:816 src/ui/library.rs:656
 #: src/ui/recap.rs:415 src/ui/recap.rs:558 src/ui/rows.rs:1026
-#: src/ui/scheduled.rs:145 src/ui/teams/dialogs.rs:624
+#: src/ui/scheduled.rs:145 src/ui/teams/dialogs.rs:627
 msgid "Delete"
 msgstr ""
 
@@ -1877,8 +1881,8 @@ msgstr ""
 
 #: src/ui/calendar/new_meeting.rs:41 src/ui/calendar/new_meeting.rs:383
 #: src/ui/call/rooms.rs:904 src/ui/out_of_office.rs:238
-#: src/ui/out_of_office.rs:617 src/ui/status.rs:461 src/ui/teams/dialogs.rs:345
-#: src/ui/teams/dialogs.rs:734 src/ui/teams/manage.rs:1222
+#: src/ui/out_of_office.rs:617 src/ui/status.rs:461 src/ui/teams/dialogs.rs:348
+#: src/ui/teams/dialogs.rs:737 src/ui/teams/manage.rs:1222
 msgid "Save"
 msgstr ""
 
@@ -1941,7 +1945,7 @@ msgstr ""
 msgid "That background image could not be used"
 msgstr ""
 
-#: src/ui/call/backgrounds.rs:219 src/ui/teams/dialogs.rs:401
+#: src/ui/call/backgrounds.rs:219 src/ui/teams/dialogs.rs:404
 msgid "Pictures"
 msgstr ""
 
@@ -2242,7 +2246,7 @@ msgid "Calling…"
 msgstr ""
 
 #: src/ui/call/model.rs:25 src/ui/call/window.rs:1231
-#: src/ui/teams/dialogs.rs:980
+#: src/ui/teams/dialogs.rs:983
 msgid "Joining…"
 msgstr ""
 
@@ -3046,7 +3050,7 @@ msgid "Transfer"
 msgstr ""
 
 #: src/ui/call/window.rs:704 src/ui/call/window.rs:789
-#: src/ui/teams/dialogs.rs:557 src/ui/teams/dialogs.rs:586
+#: src/ui/teams/dialogs.rs:560 src/ui/teams/dialogs.rs:589
 msgid "Leave"
 msgstr ""
 
@@ -3860,8 +3864,8 @@ msgstr ""
 msgid "Folder Name"
 msgstr ""
 
-#: src/ui/library.rs:703 src/ui/teams/dialogs.rs:271
-#: src/ui/teams/dialogs.rs:674 src/ui/teams/manage.rs:1238
+#: src/ui/library.rs:703 src/ui/teams/dialogs.rs:274
+#: src/ui/teams/dialogs.rs:677 src/ui/teams/manage.rs:1238
 msgid "Create"
 msgstr ""
 
@@ -4712,311 +4716,311 @@ msgstr ""
 msgid "Something went wrong. Please try again."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:249 src/ui/teams/dialogs.rs:684
+#: src/ui/teams/dialogs.rs:252 src/ui/teams/dialogs.rs:687
 #: src/ui/teams/manage.rs:647
 msgid "Private"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:250
+#: src/ui/teams/dialogs.rs:253
 msgid "People need permission to join"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:253
+#: src/ui/teams/dialogs.rs:256
 msgid "Public"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:254
+#: src/ui/teams/dialogs.rs:257
 msgid "Anyone in your organization can join"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:271
+#: src/ui/teams/dialogs.rs:274
 msgid "Create a Team"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:273 src/ui/teams/dialogs.rs:347
+#: src/ui/teams/dialogs.rs:276 src/ui/teams/dialogs.rs:350
 msgid "Team name"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:274 src/ui/teams/dialogs.rs:351
-#: src/ui/teams/dialogs.rs:653
+#: src/ui/teams/dialogs.rs:277 src/ui/teams/dialogs.rs:354
+#: src/ui/teams/dialogs.rs:656
 msgid "Description"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:277
+#: src/ui/teams/dialogs.rs:280
 msgid "What kind of team will this be?"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:302
+#: src/ui/teams/dialogs.rs:305
 #, rust-format
 msgid "The {team} team has been created. It shows up in the list soon."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:309
+#: src/ui/teams/dialogs.rs:312
 msgid "You don't have permissions to create a team"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:312
+#: src/ui/teams/dialogs.rs:315
 msgid ""
 "Team couldn't be created with the name you chose. Try again with a different "
 "team name."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:315
+#: src/ui/teams/dialogs.rs:318
 msgid ""
 "The team wasn't created because you've already reached your limit on teams "
 "allowed."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:320
+#: src/ui/teams/dialogs.rs:323
 msgid "We ran into a problem creating your team. Try again."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:345
+#: src/ui/teams/dialogs.rs:348
 msgid "Edit Team"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:356
+#: src/ui/teams/dialogs.rs:359
 msgid "Privacy"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:408
+#: src/ui/teams/dialogs.rs:411
 msgid "Change Picture"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:421
+#: src/ui/teams/dialogs.rs:424
 msgid "The picture could not be opened."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:475
+#: src/ui/teams/dialogs.rs:478
 msgid "Make the SharePoint site read-only for team members"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:481
+#: src/ui/teams/dialogs.rs:484
 #, rust-format
 msgid "Want to archive the {team} team?"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:483
+#: src/ui/teams/dialogs.rs:486
 msgid ""
 "This will freeze all team activity, but you'll still be able to remove "
 "members and update roles."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:496
+#: src/ui/teams/dialogs.rs:499
 msgid "Successfully archived team"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:498
+#: src/ui/teams/dialogs.rs:501
 msgid ""
 "We couldn't archive your team because something went wrong. Please try again "
 "later"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:513
+#: src/ui/teams/dialogs.rs:516
 msgid "Successfully unarchived team"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:515
+#: src/ui/teams/dialogs.rs:518
 msgid ""
 "We couldn't unarchive your team because something went wrong. Please try "
 "again later"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:523
+#: src/ui/teams/dialogs.rs:526
 msgid "I understand that everything will be deleted"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:527
+#: src/ui/teams/dialogs.rs:530
 #, rust-format
 msgid "Delete the {team} team?"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:528
+#: src/ui/teams/dialogs.rs:531
 msgid "Its channels, conversations and files are deleted for everyone."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:529
+#: src/ui/teams/dialogs.rs:532
 msgid "Delete Team"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:555
+#: src/ui/teams/dialogs.rs:558
 #, rust-format
 msgid "Leave the {team} team?"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:566
+#: src/ui/teams/dialogs.rs:569
 #, rust-format
 msgid ""
 "You're the last owner of the {team} team. There has to be at least one other "
 "owner for you to leave the team."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:570
+#: src/ui/teams/dialogs.rs:573
 msgid "Leaving the team failed"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:581
+#: src/ui/teams/dialogs.rs:584
 msgid "Leave Channel?"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:583
+#: src/ui/teams/dialogs.rs:586
 #, rust-format
 msgid "Are you sure you want to leave the channel \"{channel}\"?"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:595
+#: src/ui/teams/dialogs.rs:598
 #, rust-format
 msgid ""
 "You're the last owner of the {channel} channel. There has to be at least one "
 "other owner for you to leave the channel."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:599
+#: src/ui/teams/dialogs.rs:602
 msgid "Something went wrong when you tried to leave."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:611
+#: src/ui/teams/dialogs.rs:614
 #, rust-format
 msgid ""
 "Are you sure you want to delete the {channel} channel? All files and "
 "conversations will be deleted."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:616
+#: src/ui/teams/dialogs.rs:619
 #, rust-format
 msgid ""
 "Are you sure you want to delete the {channel} channel? All conversations "
 "will be deleted."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:622
+#: src/ui/teams/dialogs.rs:625
 msgid "Delete Channel?"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:633
+#: src/ui/teams/dialogs.rs:636
 #, rust-format
 msgid "{name} has been deleted"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:635
+#: src/ui/teams/dialogs.rs:638
 #, rust-format
 msgid "We couldn't delete the {name} channel. Try deleting it again."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:650
+#: src/ui/teams/dialogs.rs:653
 msgid "Channel name"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:666
+#: src/ui/teams/dialogs.rs:669
 msgid "The description is too long."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:674
+#: src/ui/teams/dialogs.rs:677
 msgid "Create a Channel"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:677
+#: src/ui/teams/dialogs.rs:680
 msgid "Channel Type"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:680 src/ui/teams/manage.rs:649
+#: src/ui/teams/dialogs.rs:683 src/ui/teams/manage.rs:649
 msgid "Standard"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:681
+#: src/ui/teams/dialogs.rs:684
 msgid "Everyone on the team has access"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:685
+#: src/ui/teams/dialogs.rs:688
 msgid "Specific teammates have access"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:713
+#: src/ui/teams/dialogs.rs:716
 msgid "We couldn't create the channel."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:734
+#: src/ui/teams/dialogs.rs:737
 msgid "Edit Channel"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:737
+#: src/ui/teams/dialogs.rs:740
 msgid "Channel Layout"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:739
+#: src/ui/teams/dialogs.rs:742
 msgid "This changes the layout for everyone in this channel."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:743
+#: src/ui/teams/dialogs.rs:746
 msgid "Posts"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:744
+#: src/ui/teams/dialogs.rs:747
 msgid "Start a post with a subject. Replies appear below it."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:747
+#: src/ui/teams/dialogs.rs:750
 msgid "Threads"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:748
+#: src/ui/teams/dialogs.rs:751
 msgid "Chat at the bottom. Open replies in a side panel."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:819
+#: src/ui/teams/dialogs.rs:822
 msgid ""
 "Teams couldn't confirm the layout change. Refresh the channel before trying "
 "again."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:838
+#: src/ui/teams/dialogs.rs:841
 msgid "Search teams"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:846
+#: src/ui/teams/dialogs.rs:849
 msgid "Join a Team with a Code"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:849
+#: src/ui/teams/dialogs.rs:852
 msgid "Enter code"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:865
+#: src/ui/teams/dialogs.rs:868
 msgid "Teams for You"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:877
+#: src/ui/teams/dialogs.rs:880
 msgid "Join a Team"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:904
+#: src/ui/teams/dialogs.rs:907
 msgid ""
 "Couldn't join this team with that code. Double-check the code or try another "
 "one."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:919
+#: src/ui/teams/dialogs.rs:922
 msgid "Loading teams…"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:938
+#: src/ui/teams/dialogs.rs:941
 msgid "Couldn't load the teams. Try again later."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:946 src/ui/teams/manage.rs:300
+#: src/ui/teams/dialogs.rs:949 src/ui/teams/manage.rs:300
 #: src/ui/teams/manage.rs:499
 msgid "We didn't find any matches."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:948
+#: src/ui/teams/dialogs.rs:951
 msgid "There are no public teams to suggest right now."
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:987
+#: src/ui/teams/dialogs.rs:990
 msgid "Joined"
 msgstr ""
 
-#: src/ui/teams/dialogs.rs:996
+#: src/ui/teams/dialogs.rs:999
 msgid "Something didn't work. Please try joining the team later."
 msgstr ""
 

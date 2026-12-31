@@ -338,8 +338,7 @@ quit Conflux to change between them.
   Unmute
 - Breakout rooms, for participants: when the organizer opens your room you move there, and back
   when it closes; Return to Main Meeting in the More menu goes back earlier. You join muted, as in
-  every meeting. Creating and managing rooms is not here (main menu › Simulate Breakout Room in
-  `--demo`)
+  every meeting (main menu › Simulate Breakout Room in `--demo`)
 - Hold and transfer in 1:1 calls, from the call's More menu: Hold and Resume, and Transfer... to
   someone from your 1:1 chats, either Transfer now or Consult first (the call waits on hold while
   you talk to them, then Transfer or Resume)
