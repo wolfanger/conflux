@@ -15,7 +15,7 @@ use super::{Channel, ask, ask_then, failed};
 use crate::backend::teams::{TeamAnswer, TeamRequest};
 use crate::i18n::{gettext, tr};
 use crate::ui::Ctx;
-use crate::ui::form::{Form, choice, choose_picture, confirm, entry, toast, went_wrong};
+use crate::ui::form::{Form, PictureOf, choice, choose_picture, confirm, entry, toast, went_wrong};
 
 const FORBIDDEN_CHARACTERS: &[char] = &[
     '~', '#', '%', '&', '*', '{', '}', '+', '/', '\\', ':', '<', '>', '?', '|', '\'', '"', ',',
@@ -237,7 +237,7 @@ pub fn edit_team(context: &Ctx, near: &gtk::Widget, team: &SidebarTeam) {
 
 pub fn change_picture(context: &Ctx, near: &gtk::Widget, team_id: &str) {
     let (context, team_id) = (context.clone(), team_id.to_owned());
-    choose_picture(near, move |near, picture| {
+    choose_picture(near, PictureOf::Profile, move |near, picture| {
         let request = TeamRequest::Picture {
             team_id: team_id.clone(),
             picture,

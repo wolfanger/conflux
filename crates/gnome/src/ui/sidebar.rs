@@ -101,7 +101,10 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
         unread: chat.unread,
         muted: chat.muted,
         meeting: chat.kind.eq_ignore_ascii_case("meeting"),
-        avatar_user: if one_on_one {
+        avatar_user: if teams_core::is_notes_chat(&chat.id) {
+            // The chat with yourself has nobody else.
+            me.map(str::to_owned)
+        } else if one_on_one {
             other.and_then(|member| member.user_id.clone())
         } else {
             // A group's own picture is kept among those of people.
@@ -882,8 +885,11 @@ impl Sidebar {
             avatar.set_icon_name(Some("x-office-calendar-symbolic"));
             avatar
         } else {
-            self.context
-                .avatar(item.avatar_user.as_deref(), &item.title, 40)
+            // Your own chat is titled "Name (You)"; the initials are those of the name.
+            let me = self.context.backend.my_name();
+            let name = me.filter(|_| teams_core::is_notes_chat(&item.id));
+            let name = name.as_deref().unwrap_or(&item.title);
+            self.context.avatar(item.avatar_user.as_deref(), name, 40)
         };
         let avatar: gtk::Widget = match &item.presence_user {
             Some(user_id) => {
@@ -1457,7 +1463,21 @@ fn snippet_markup(snippet: &str) -> String {
 
 #[cfg(test)]
 mod mark_all_tests {
-    use super::{ChatItem, spoken_signs, to_mark_read};
+    use super::{ChatItem, chat_item, spoken_signs, to_mark_read};
+
+    #[test]
+    fn the_chat_with_yourself_shows_your_picture() {
+        let mut chat = store::ChatRecord {
+            id: teams_core::NOTES_CHAT_ID.to_owned(),
+            kind: "oneOnOne".to_owned(),
+            title: "Sam Sample (You)".to_owned(),
+            ..store::ChatRecord::default()
+        };
+        let shown = |chat: &store::ChatRecord| chat_item(chat, Some("me")).avatar_user;
+        assert_eq!(shown(&chat).as_deref(), Some("me"));
+        chat.id = "19:other@unq.gbl.spaces".to_owned();
+        assert_eq!(shown(&chat), None);
+    }
 
     #[test]
     fn screen_readers_hear_the_signs_of_a_chat() {

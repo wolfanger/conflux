@@ -88,6 +88,9 @@ pub(crate) type ScheduledCall = (String, String, serde_json::Value, DateTime<Utc
 pub(crate) type SentPicture = (String, Vec<u8>);
 #[derive(Default)]
 pub(crate) struct Fake {
+    /// The pictures set as the own one, and the answer to a request for the initials.
+    pub(crate) own_pictures: Mutex<Vec<Vec<u8>>>,
+    pub(crate) initials: Mutex<Vec<u8>>,
     pub(crate) chats: Mutex<Vec<Chat>>,
     pub(crate) fetchable_chats: Mutex<Vec<Chat>>,
     pub(crate) single_chat_calls: Mutex<usize>,
@@ -343,6 +346,15 @@ pub(crate) fn drive_folder(id: &str, drive_id: &str, name: &str) -> graph::Drive
 }
 
 impl Remote for Handle {
+    async fn set_own_picture(&self, picture: &[u8]) -> Result<()> {
+        self.own_pictures.lock().unwrap().push(picture.to_vec());
+        Ok(())
+    }
+
+    async fn initials_picture(&self, _name: &str) -> Result<Vec<u8>> {
+        Ok(self.initials.lock().unwrap().clone())
+    }
+
     async fn list_children(&self, folder: &graph::DriveFolder) -> Result<Vec<graph::DriveEntry>> {
         Ok(vec![drive_folder("own", &folder.drive_id, "Homework")])
     }

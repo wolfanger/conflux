@@ -19,7 +19,7 @@ use chatsvc::presence::{
 use chatsvc::recap::RecordingFile;
 use chatsvc::{
     ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
-    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers,
+    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers, UserProfiles,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -567,6 +567,40 @@ async fn a_team_picture_is_sent_as_teams_does() {
     let sent = recorder.only();
     check("change the picture of a team", &sent);
     assert_eq!(sent.body_base64.as_deref(), Some("anBlZw=="));
+}
+
+#[tokio::test]
+async fn your_own_picture_is_changed_as_teams_does() {
+    let recorder = Recorder::default();
+    UserProfiles::with_transport(&recorder, "emea")
+        .set_own_picture("anBlZw==")
+        .await
+        .unwrap();
+    let sent = recorder.only();
+    check("change your own picture", &sent);
+    assert_eq!(sent.body_base64.as_deref(), Some("anBlZw=="));
+
+    for allowed in [true, false] {
+        let recorder = Recorder::answering(json!({"updateEnabled": allowed}));
+        let answer = UserProfiles::with_transport(&recorder, "emea")
+            .own_picture_allowed()
+            .await;
+        assert_eq!(answer.unwrap(), allowed);
+        check("ask whether you may change your picture", &recorder.only());
+    }
+    let recorder = Recorder::answering(json!({}));
+    let answer = UserProfiles::with_transport(&recorder, "emea")
+        .own_picture_allowed()
+        .await;
+    assert!(answer.is_err(), "an unknown answer is no permission");
+
+    let recorder = Recorder::answering(json!({"base64": "anBlZw==", "contentType": "image/png"}));
+    let picture = UserProfiles::with_transport(&recorder, "emea")
+        .initials_picture("Sam Sample")
+        .await
+        .unwrap();
+    assert_eq!(picture.bytes, b"jpeg");
+    check("fetch the picture with your initials", &recorder.only());
 }
 
 #[tokio::test]

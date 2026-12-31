@@ -918,6 +918,18 @@ pub trait Remote {
         Err(Error::Unsupported("recording policy"))
     }
 
+    async fn own_picture_allowed(&self) -> Result<bool> {
+        Err(Error::Unsupported("own picture"))
+    }
+
+    async fn set_own_picture(&self, _picture: &[u8]) -> Result<()> {
+        Err(Error::Unsupported("own picture"))
+    }
+
+    async fn initials_picture(&self, _name: &str) -> Result<Vec<u8>> {
+        Err(Error::Unsupported("own picture"))
+    }
+
     async fn set_priority_contact(&self, _user_id: &str, _priority: bool) -> Result<()> {
         Err(Error::Unsupported("priority contacts"))
     }
@@ -2423,6 +2435,26 @@ impl Remote for Graph {
         Ok(LanguageSettingsClient::new(self.session())
             .read_recording_policy()
             .await?)
+    }
+
+    async fn own_picture_allowed(&self) -> Result<bool> {
+        Ok(chatsvc::UserProfiles::new(self.session())
+            .own_picture_allowed()
+            .await?)
+    }
+
+    async fn set_own_picture(&self, picture: &[u8]) -> Result<()> {
+        let picture = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, picture);
+        Ok(chatsvc::UserProfiles::new(self.session())
+            .set_own_picture(&picture)
+            .await?)
+    }
+
+    async fn initials_picture(&self, name: &str) -> Result<Vec<u8>> {
+        Ok(chatsvc::UserProfiles::new(self.session())
+            .initials_picture(name)
+            .await?
+            .bytes)
     }
 
     async fn priority_contacts(&self) -> Result<Vec<String>> {

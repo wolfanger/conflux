@@ -322,6 +322,27 @@
       "path": "beta/teams/group/profilepicture?threadId=19:team@thread.tacv2",
       "body": null
     },
+    "change your own picture": {
+      "source": "web worker inner~4 `updateProfileAvatar` (`beta/users/profilePicture`, the picture itself as the body), from the work branch of the picture dialog (`updateTfwProfileAvatar`)",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/users/profilePicture",
+      "body": null
+    },
+    "ask whether you may change your picture": {
+      "source": "web worker inner~4 `getProfilePicturePolicy`, answers `updateEnabled`",
+      "service": "middle tier",
+      "method": "GET",
+      "path": "beta/users/profilepicturepolicy",
+      "body": null
+    },
+    "fetch the picture with your initials": {
+      "source": "web client `defaultProfilePictureV2`; Remove in the picture dialog of a work account sets this picture",
+      "service": "middle tier",
+      "method": "GET",
+      "path": "beta/users/defaultProfilePictureV2?displayName=Sam Sample&size=HR196x196",
+      "body": null
+    },
     "archive a team": {
       "source": "web worker inner~2 `archiveTeam`, inner~4 `groups/${group}/archive`",
       "service": "provisioning",
