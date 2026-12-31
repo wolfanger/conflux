@@ -9,6 +9,7 @@ pub mod model;
 pub mod push_to_talk;
 mod recording;
 mod ring;
+mod rooms;
 mod second;
 mod share_stage;
 mod share_view;

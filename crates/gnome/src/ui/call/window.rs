@@ -24,6 +24,7 @@ use super::health::{self, HealthView};
 use super::model::{self, CallModel, Changed, Consult, ConsultTransfer, Tile};
 use super::push_to_talk::{self, PushToTalk};
 use super::recording::{self, Blocked, RecordAction, RecordMenu};
+use super::rooms::Rooms;
 use super::share_stage::{ShareStage, ZoomStep};
 use super::share_view;
 use super::timer::{self, TimerView};
@@ -210,6 +211,8 @@ struct MoreMenu {
     timer: bool,
     /// Return to Main Meeting, in a breakout room.
     room: bool,
+    /// Breakout Rooms, for the organizer.
+    breakout_rooms: bool,
     /// Merge Calls shows; true while Teams merges them.
     merge: Option<bool>,
 }
@@ -385,6 +388,8 @@ pub struct CallWindow {
     consult: RefCell<Option<Consult>>,
     /// The call on hold beside this one.
     held: RefCell<Option<HeldCall>>,
+    /// The meeting's breakout rooms, for its organizer.
+    rooms: Rc<Rooms>,
     meter: LevelMeter,
     actions: gio::SimpleActionGroup,
     end_page: adw::StatusPage,
@@ -1011,7 +1016,7 @@ impl CallWindow {
             updates,
             video,
         } = handle;
-        let this = Rc::new(CallWindow {
+        let this = Rc::new_cyclic(|weak| CallWindow {
             window,
             context,
             calls,
@@ -1067,6 +1072,7 @@ impl CallWindow {
             chat_title,
             consult: RefCell::default(),
             held: RefCell::default(),
+            rooms: Rooms::new(weak.clone()),
             meter,
             actions: gio::SimpleActionGroup::new(),
             end_page,
@@ -1830,6 +1836,14 @@ impl CallWindow {
             });
             self.actions.add_action(&action);
         }
+        let breakout_rooms = gio::SimpleAction::new("breakout-rooms", None);
+        let weak = Rc::downgrade(self);
+        breakout_rooms.connect_activate(move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.rooms.open();
+            }
+        });
+        self.actions.add_action(&breakout_rooms);
         let merge = gio::SimpleAction::new("merge", None);
         let weak = Rc::downgrade(self);
         merge.connect_activate(move |_, _| {
@@ -2023,6 +2037,17 @@ impl CallWindow {
 
     /// True once the call ended.
     fn apply(self: &Rc<Self>, update: CallUpdate) -> bool {
+        let update = match update {
+            CallUpdate::BreakoutRooms(result) => {
+                self.rooms.settle(result);
+                return false;
+            }
+            CallUpdate::OpenBreakoutRooms(threads) => {
+                self.rooms.set_open(threads);
+                return false;
+            }
+            update => update,
+        };
         let changed = self.model.borrow_mut().apply(update);
         let both = matches!(
             changed,
@@ -2128,8 +2153,11 @@ impl CallWindow {
             }
         }
         // What the open call offers for the one on hold depends on both.
-        if both && let Some(calls) = self.calls.upgrade() {
-            calls.refresh_held();
+        if both {
+            self.rooms.refresh();
+            if let Some(calls) = self.calls.upgrade() {
+                calls.refresh_held();
+            }
         }
         false
     }
@@ -2964,6 +2992,7 @@ impl CallWindow {
                 .main_meeting
                 .as_ref()
                 .is_some_and(|main| main.meeting.is_some()),
+            breakout_rooms: model.can_manage_rooms(),
             merge: self
                 .held
                 .borrow()
@@ -3004,6 +3033,12 @@ impl CallWindow {
                 section.append(Some(gettext("Transfer…").as_str()), Some("call.transfer"));
             }
             CallKind::Meeting => {
+                if shown.breakout_rooms {
+                    section.append(
+                        Some(&gettext("Breakout Rooms")),
+                        Some("call.breakout-rooms"),
+                    );
+                }
                 if shown.room {
                     section.append(
                         Some(&gettext("Return to Main Meeting")),

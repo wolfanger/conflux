@@ -333,6 +333,9 @@ quit Conflux to change between them.
 - A second call: answering one puts the call you are in on hold. The bar at the top names it, with
   Resume (the calls change places) and Leave; when the open call ends, the other one comes back, on
   hold until you resume it. A third call keeps ringing until one of the two is over
+- Breakout Rooms in the More menu, for the organizer of a meeting: create up to 50 rooms and
+  spread people over them (evenly or by hand), open and close them, add, rename and delete rooms,
+  send an announcement to the open ones, and the rooms' settings with a time limit
 - Merge Calls in the More menu brings the person on hold into the open 1:1 or group call. For two
   1:1 calls Teams makes a group chat with everybody first
 - Other people's presence: a dot on 1:1 chats in the list (not muted ones), live, with the
@@ -410,7 +413,7 @@ quit Conflux to change between them.
   (the account menu is your picture and name), no files to attach or download (they open in
   the browser) and no @mentions; Preferences has no Devices page
 
-Not yet: managing breakout rooms, Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
+Not yet: Google and CalDAV calendars, the account's other Outlook and group calendars (Rusty
 Teams' calendar picker), Flatpak; from Rusty Teams' calls,
 caption size and position. Per `GUARDRAILS.md` there are no buttons for these until they work.
 Starting a call or joining a meeting while in another call is not possible here; Rusty Teams 0.13.0

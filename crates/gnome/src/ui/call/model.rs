@@ -917,6 +917,20 @@ impl CallModel {
         allowed && self.info.kind == CallKind::Meeting && self.can_react()
     }
 
+    /// Breakout rooms are the organizer's, and set up in the main meeting, as in Rusty Teams.
+    pub fn can_manage_rooms(&self) -> bool {
+        self.can_manage() && self.is_live() && self.main_meeting.is_none()
+    }
+
+    /// People who can be sent to a breakout room, by MRI and name: those in the meeting, but not
+    /// bots, phones or you.
+    pub fn assignable(&self) -> Vec<(String, String)> {
+        let present = self.tiles().into_iter().filter(|tile| {
+            tile.caption.is_none() && !tile.mri.starts_with("28:") && !tile.mri.starts_with("4:")
+        });
+        present.map(|tile| (tile.mri, tile.name)).collect()
+    }
+
     /// Organizers and co-organizers mute everyone and remove people from a meeting, as in Rusty
     /// Teams (`can_manage` in `app-call-model`): presenters admit but do not moderate. Not
     /// while you wait in the lobby yourself.
