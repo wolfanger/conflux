@@ -194,6 +194,9 @@ quit Conflux to change between them.
   people on, as in Rusty Teams; a click on someone opens your chat with them. A group chat can be
   named and get a PNG or JPEG picture, which the chat list shows. In a 1:1 chat Add People opens
   New Chat with both of you and the people picked. Not in personal accounts
+- Change Picture in the menu behind your picture: a PNG, JPEG or GIF of up to 4 MB, cut to a square,
+  if your organization allows it. Remove Picture puts your initials there, as Teams does. Not in
+  personal accounts
 - Live updates over the Teams realtime socket, read state synced to Teams. As in Rusty Teams,
   a live start that fails waits longer each time (up to 5 minutes, with jitter, from the start
   again after the computer wakes, the network comes back or a sign-in finishes); while live

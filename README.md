@@ -52,7 +52,7 @@ All screenshots show the made-up `--demo` data.
 A short tour for your first day. The pictures show the `--demo` data, so you can try all of this
 without an account. With a personal Microsoft account (the free Teams), Conflux has chats only:
 no **Activity**, **Teams** or **Calendar**, no **New Chat**, no changing of a chat's people or
-name, no files to attach, no calls and no status.
+name or of your picture, no files to attach, no calls and no status.
 
 ### Signing in
 
@@ -138,9 +138,10 @@ invite nobody); the Teams link is added for you.
 Click your picture at the top left to choose what others see, from **Available** to **Appear
 offline**. **Duration** limits your choice to a time, and **Reset Status** undoes it.
 **Set Status Message…** adds a short text, and **Schedule Out of Office…** turns on automatic
-replies, for a set period if you like.
+replies, for a set period if you like. **Change Picture…** changes your picture for everyone in your
+organization, if it allows that.
 
-<img src="crates/gnome/data/screenshots/usage/account-menu.png" alt="The account menu with the organizations, the six status choices, Duration, Reset Status, Set Status Message, Schedule Out of Office and Switch Account" width="280">
+<img src="crates/gnome/data/screenshots/usage/account-menu.png" alt="The account menu with the organizations, the six status choices, Duration, Reset Status, Set Status Message, Schedule Out of Office, Change Picture and Switch Account" width="280">
 
 ### Preferences and running in the background
 
