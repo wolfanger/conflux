@@ -30,7 +30,7 @@ gettext-rs = { version = "0.9", features = ["gettext-system"] }
 graph.workspace = true
 gst = { package = "gstreamer", version = "0.25" }
 # Camera backgrounds: the demo paints its pictures as Rusty Teams' demo does.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 # The tray icon (StatusNotifierItem over D-Bus), as Rusty Teams' on Linux (crates/app-base).
 ksni = "0.3"
 # The decimal separator of the locale (format.rs); GLib has no call for it.

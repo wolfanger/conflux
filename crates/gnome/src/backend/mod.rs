@@ -653,6 +653,34 @@ impl Backend {
         receiver
     }
 
+    /// GIFs for the message box; an empty query finds what is popular now.
+    pub async fn search_gifs(
+        &self,
+        query: &str,
+    ) -> Result<Vec<teams_core::Gif>, crate::gifs::GifError> {
+        use crate::gifs::GifError;
+        if self.demo {
+            return Ok(crate::gifs::demo(query));
+        }
+        let engine = self.live_engine().map_err(|_| GifError::Failed)?;
+        let locale = gtk::glib::language_names().first().cloned();
+        let language = crate::gifs::language(locale.as_deref().unwrap_or_default());
+        let query = query.to_owned();
+        let found = crate::runtime::run(async move {
+            engine
+                .search_gifs(&query, &language)
+                .await
+                .map_err(|error| match error {
+                    teams_core::Error::GifsDisabled => GifError::Disabled,
+                    error => {
+                        log::warn!("GIFs not loaded: {}", live::logged_reason(&error));
+                        GifError::Failed
+                    }
+                })
+        });
+        found.await.unwrap_or(Err(GifError::Failed))
+    }
+
     /// The file of a picture in a message, downloaded once and then kept.
     pub async fn image_file(&self, image: &teams_core::ImageRef) -> Option<std::path::PathBuf> {
         if let Some(personal) = &self.personal {

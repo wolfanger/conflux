@@ -65,8 +65,8 @@ All screenshots show the made-up `--demo` data.
 A short tour for your first day. The pictures show the `--demo` data, so you can try all of this
 without an account. With a personal Microsoft account (the free Teams), Conflux has chats only:
 no **Activity**, **Teams** or **Calendar**, no **New Chat**, no changing of a chat's people or
-name or of your picture, no pinned chats, no saved or pinned messages, no files to attach or
-pictures to paste, no calls and no status.
+name or of your picture, no pinned chats, no saved or pinned messages, no files to attach,
+pictures to paste or GIFs to send, no calls and no status.
 
 ### Signing in
 
@@ -87,7 +87,8 @@ lists, **Attach** for files, and **Emoji**. Point at a message to react to it, o
 further messages puts up to five of them into one answer.
 
 To send a screenshot or a copied picture, paste it into the message box with Ctrl+V. Files copied
-in GNOME Files are attached the same way.
+in GNOME Files are attached the same way. **GIF** beside the message box searches for a moving
+picture to send.
 
 **Save This Message** in a message's menu keeps it for you alone; **Saved Messages** in the main
 menu (☰) lists them. **Pin for Everyone** shows a message in a bar above the conversation, for

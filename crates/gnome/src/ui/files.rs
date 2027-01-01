@@ -784,6 +784,19 @@ fn open_picture(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
     });
 }
 
+/// The file of a picture in a message or of a GIF's preview.
+pub(super) async fn picture_file(context: &Ctx, image: &ImageRef) -> Option<PathBuf> {
+    if context.backend.demo {
+        // A GIF is the same file in the search and in a message, where its id is another.
+        match crate::gifs::demo_path(&image.url) {
+            Some(path) => Some(path),
+            None => demo_picture(&image.id),
+        }
+    } else {
+        context.backend.image_file(image).await
+    }
+}
+
 /// A picture in a message; a click opens it in the image viewer.
 pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
     let (width, height) = shown_size(image);
@@ -828,17 +841,14 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
     let (context, image) = (context.clone(), image.clone());
     let weak = button.downgrade();
     glib::spawn_future_local(async move {
-        let file = if context.backend.demo {
-            demo_picture(&image.id)
-        } else {
-            context.backend.image_file(&image).await
-        };
+        let file = picture_file(&context, &image).await;
         let Some(button) = weak.upgrade() else {
             return;
         };
         match file {
             Some(file) => {
                 picture.set_filename(Some(&file));
+                super::animation::play(&picture, file.clone(), width);
                 stack.set_visible_child_name("picture");
                 button.set_sensitive(true);
                 button.set_tooltip_text(Some(&gettext(OPEN_IN_VIEWER)));

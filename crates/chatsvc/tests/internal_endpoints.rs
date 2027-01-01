@@ -42,6 +42,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("ui/call-model/src/demo.rs", "demo data"),
     ("ui/state/src/demo.rs", "demo data"),
     ("ui/demo/src/demo_", "demo data"),
+    ("gnome/src/gifs.rs", "demo data"),
+    ("gnome/src/backend/demo.rs", "demo data"),
+    ("gnome/src/backend/calendar.rs", "demo join link"),
+    ("gnome/src/files.rs", "SharePoint host check"),
     ("app/src/layout_guard.rs", "layout test fixture"),
     ("graph/src/tabs.rs", "channel tab web links"),
     (

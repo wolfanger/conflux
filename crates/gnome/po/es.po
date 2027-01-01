@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 16:01+0100\n"
+"POT-Creation-Date: 2027-01-01 16:57+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Spanish\n"
@@ -306,9 +306,9 @@ msgstr "Microsoft no indica qué tipo de cuenta es {email}."
 #: src/ui/calendar/new_meeting.rs:54 src/ui/calendar/propose_time.rs:23
 #: src/ui/call/join.rs:397 src/ui/call/join.rs:632 src/ui/call/rooms.rs:798
 #: src/ui/call/rooms.rs:816 src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155
-#: src/ui/call/window.rs:2667 src/ui/call/window.rs:3272 src/ui/composer.rs:405
-#: src/ui/composer.rs:1414 src/ui/conversation.rs:338
-#: src/ui/conversation.rs:1822 src/ui/form.rs:53 src/ui/form.rs:223
+#: src/ui/call/window.rs:2667 src/ui/call/window.rs:3272 src/ui/composer.rs:421
+#: src/ui/composer.rs:1433 src/ui/conversation.rs:339
+#: src/ui/conversation.rs:1823 src/ui/form.rs:53 src/ui/form.rs:223
 #: src/ui/forward.rs:423 src/ui/library.rs:593 src/ui/library.rs:655
 #: src/ui/library.rs:856 src/ui/out_of_office.rs:234 src/ui/recap.rs:557
 #: src/ui/scheduled.rs:63 src/ui/status.rs:473 src/ui/teams/manage.rs:428
@@ -636,7 +636,7 @@ msgstr "No se pudo eliminar el mensaje"
 msgid "Could not restore the message"
 msgstr "No se pudo restaurar el mensaje"
 
-#: src/backend/live.rs:2196
+#: src/backend/live.rs:2201
 msgid "the upload has no id"
 msgstr "la subida no tiene identificador"
 
@@ -649,45 +649,45 @@ msgstr "No se pudo confirmar el cambio."
 msgid "Mark all as read failed"
 msgstr "No se pudo marcar todo como leído"
 
-#: src/backend/mod.rs:872
+#: src/backend/mod.rs:900
 msgid "Could not pin the chat"
 msgstr "No se pudo fijar el chat"
 
-#: src/backend/mod.rs:874
+#: src/backend/mod.rs:902
 msgid "Could not unpin the chat"
 msgstr "No se pudo dejar de fijar el chat"
 
-#: src/backend/mod.rs:879 src/backend/personal.rs:55 src/ui/call/model.rs:125
+#: src/backend/mod.rs:907 src/backend/personal.rs:55 src/ui/call/model.rs:125
 msgid "Could not send the reaction"
 msgstr "No se pudo enviar la reacción"
 
-#: src/backend/mod.rs:939 src/system_lines.rs:76 src/system_lines.rs:123
+#: src/backend/mod.rs:967 src/system_lines.rs:76 src/system_lines.rs:123
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:44
 #: src/ui/call/model.rs:765 src/ui/call/model.rs:1017 src/ui/call/rooms.rs:670
 #: src/ui/call/window.rs:3661
 msgid "Someone"
 msgstr "Alguien"
 
-#: src/backend/mod.rs:944
+#: src/backend/mod.rs:972
 msgid "Sent a message"
 msgstr "Ha enviado un mensaje"
 
-#: src/backend/mod.rs:964
+#: src/backend/mod.rs:992
 #, rust-format
 msgid "{sender}: {text}"
 msgstr "{sender}: {text}"
 
-#: src/backend/mod.rs:991
+#: src/backend/mod.rs:1019
 #, rust-format
 msgid "{sender} mentioned you in {team} > {channel}"
 msgstr "{sender} le ha mencionado en {team} > {channel}"
 
-#: src/backend/mod.rs:998
+#: src/backend/mod.rs:1026
 #, rust-format
 msgid "{sender} replied in {team} > {channel}"
 msgstr "{sender} respondió en {team} > {channel}"
 
-#: src/backend/mod.rs:1005
+#: src/backend/mod.rs:1033
 #, rust-format
 msgid "{sender} posted in {team} > {channel}"
 msgstr "{sender} publicó en {team} > {channel}"
@@ -1789,7 +1789,7 @@ msgstr "{seconds} s"
 msgid "{status} · {until}"
 msgstr "{status} · {until}"
 
-#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2405
+#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2406
 msgid "Open"
 msgstr "Abrir"
 
@@ -2167,7 +2167,7 @@ msgid "Send Update"
 msgstr "Enviar actualización"
 
 #: src/ui/calendar/new_meeting.rs:339 src/ui/calendar/propose_time.rs:25
-#: src/ui/call/rooms.rs:774 src/ui/composer.rs:256 src/ui/shortcuts.rs:40
+#: src/ui/call/rooms.rs:774 src/ui/composer.rs:262 src/ui/shortcuts.rs:40
 msgid "Send"
 msgstr "Enviar"
 
@@ -3753,143 +3753,147 @@ msgstr "Nombre o correo electrónico"
 msgid "We didn't find any matches."
 msgstr "No se encontraron coincidencias."
 
-#: src/ui/chat_people.rs:775 src/ui/composer.rs:1792 src/ui/forward.rs:780
+#: src/ui/chat_people.rs:775 src/ui/composer.rs:1817 src/ui/forward.rs:780
 #: src/ui/new_chat.rs:485 src/ui/teams/manage.rs:367
 #: src/ui/teams/manage.rs:1222
 #, rust-format
 msgid "Remove {name}"
 msgstr "Quitar {name}"
 
-#: src/ui/composer.rs:106
+#: src/ui/composer.rs:109
 msgid "Not in this chat"
 msgstr "No está en este chat"
 
-#: src/ui/composer.rs:107
+#: src/ui/composer.rs:110
 #, rust-format
 msgid "Not in this chat · {about}"
 msgstr "No está en este chat · {about}"
 
-#: src/ui/composer.rs:110
+#: src/ui/composer.rs:113
 msgid "Channel"
 msgstr "Canal"
 
-#: src/ui/composer.rs:111
+#: src/ui/composer.rs:114
 msgid "Team"
 msgstr "Equipo"
 
-#: src/ui/composer.rs:116
+#: src/ui/composer.rs:119
 #, rust-format
 msgid "Tag · {count} person"
 msgid_plural "Tag · {count} people"
 msgstr[0] "Etiqueta · {count} persona"
 msgstr[1] "Etiqueta · {count} personas"
 
-#: src/ui/composer.rs:121
+#: src/ui/composer.rs:124
 msgid "Tag"
 msgstr "Etiqueta"
 
-#: src/ui/composer.rs:122
+#: src/ui/composer.rs:125
 msgid "Everyone in this chat"
 msgstr "Todos en este chat"
 
-#: src/ui/composer.rs:220
+#: src/ui/composer.rs:226
 msgid "Message"
 msgstr "Mensaje"
 
-#: src/ui/composer.rs:223 src/ui/conversation.rs:952 src/ui/new_chat.rs:94
+#: src/ui/composer.rs:229 src/ui/conversation.rs:953 src/ui/new_chat.rs:94
 msgid "Type a message"
 msgstr "Escribir mensaje"
 
-#: src/ui/composer.rs:250 src/ui/composer.rs:1836
+#: src/ui/composer.rs:256 src/ui/composer.rs:1861
 msgid "Attach"
 msgstr "Adjuntar"
 
-#: src/ui/composer.rs:264
+#: src/ui/composer.rs:270
 msgid "Emoji"
 msgstr "Emoji"
 
-#: src/ui/composer.rs:272
+#: src/ui/composer.rs:279
+msgid "Add a GIF"
+msgstr "Añadir un GIF"
+
+#: src/ui/composer.rs:287
 msgid "Format (Ctrl+Shift+X)"
 msgstr "Formato (Ctrl+Mayús+X)"
 
-#: src/ui/composer.rs:287
+#: src/ui/composer.rs:302
 msgid "Bold (Ctrl+B)"
 msgstr "Negrita (Ctrl+B)"
 
-#: src/ui/composer.rs:292
+#: src/ui/composer.rs:307
 msgid "Italic (Ctrl+I)"
 msgstr "Cursiva (Ctrl+I)"
 
-#: src/ui/composer.rs:297
+#: src/ui/composer.rs:312
 msgid "Underline (Ctrl+U)"
 msgstr "Subrayado (Ctrl+U)"
 
-#: src/ui/composer.rs:302
+#: src/ui/composer.rs:317
 msgid "Strikethrough"
 msgstr "Tachado"
 
-#: src/ui/composer.rs:315 src/ui/composer.rs:318
+#: src/ui/composer.rs:330 src/ui/composer.rs:333
 msgid "Code"
 msgstr "Código"
 
-#: src/ui/composer.rs:340
+#: src/ui/composer.rs:355
 msgid "Bulleted List"
 msgstr "Lista con viñetas"
 
-#: src/ui/composer.rs:345
+#: src/ui/composer.rs:360
 msgid "Numbered List"
 msgstr "Lista numerada"
 
-#: src/ui/composer.rs:347
+#: src/ui/composer.rs:362
 msgid "Quote"
 msgstr "Cita"
 
-#: src/ui/composer.rs:348 src/ui/composer.rs:1411
+#: src/ui/composer.rs:363 src/ui/composer.rs:1430
 msgid "Insert Link"
 msgstr "Insertar enlace"
 
-#: src/ui/composer.rs:363
+#: src/ui/composer.rs:379
 msgid "Record a Voice Message"
 msgstr "Grabar un mensaje de voz"
 
-#: src/ui/composer.rs:373
+#: src/ui/composer.rs:389
 msgid "Schedule Send"
 msgstr "Programar envío"
 
-#: src/ui/composer.rs:867 src/ui/composer.rs:1080
+#: src/ui/composer.rs:885 src/ui/composer.rs:1099
 #, rust-format
 msgid "Replying to {author}"
 msgstr "Respondiendo a {author}"
 
-#: src/ui/composer.rs:1089
+#: src/ui/composer.rs:1108
 msgid "Remove Quote"
 msgstr "Quitar cita"
 
-#: src/ui/composer.rs:1121
+#: src/ui/composer.rs:1140
 msgid "Editing message"
 msgstr "Editando mensaje"
 
-#: src/ui/composer.rs:1401
+#: src/ui/composer.rs:1420
 msgid "Text to display"
 msgstr "Texto para mostrar"
 
-#: src/ui/composer.rs:1404
+#: src/ui/composer.rs:1423
 msgid "Address"
 msgstr "Dirección"
 
-#: src/ui/composer.rs:1415
+#: src/ui/composer.rs:1434
 msgid "Insert"
 msgstr "Insertar"
 
-#: src/ui/composer.rs:1478
+#: src/ui/composer.rs:1497
 msgid "Ctrl+Enter saves, Escape cancels"
 msgstr "Ctrl+Intro guarda, Escape cancela"
 
-#: src/ui/composer.rs:1480
+#: src/ui/composer.rs:1499
 msgid "Enter saves, Escape cancels"
 msgstr "Intro guarda, Escape cancela"
 
-#: src/ui/composer.rs:1718
+#: src/ui/composer.rs:1737
 msgid "Could not paste the picture"
 msgstr "No se pudo pegar la imagen"
 
@@ -3921,145 +3925,145 @@ msgstr "Solo los moderadores del canal pueden publicar en este canal."
 msgid "This time has already passed."
 msgstr "Esta hora ya ha pasado."
 
-#: src/ui/conversation.rs:950 src/ui/rows.rs:1075 src/ui/rows.rs:1833
+#: src/ui/conversation.rs:951 src/ui/rows.rs:1075 src/ui/rows.rs:1833
 msgid "Reply"
 msgstr "Responder"
 
-#: src/ui/conversation.rs:951
+#: src/ui/conversation.rs:952
 msgid "Start a post"
 msgstr "Iniciar una publicación"
 
-#: src/ui/conversation.rs:1362
+#: src/ui/conversation.rs:1363
 #, rust-format
 msgid "Uploading “{file}”…"
 msgstr "Subiendo «{file}»…"
 
-#: src/ui/conversation.rs:1554 src/ui/conversation.rs:2341
+#: src/ui/conversation.rs:1555 src/ui/conversation.rs:2342
 #: src/ui/forward.rs:271 src/ui/rows.rs:446 src/ui/saved.rs:161
 #: src/ui/sidebar.rs:973 src/ui/teams/manage.rs:1214
 msgid "Unknown"
 msgstr "Desconocido"
 
-#: src/ui/conversation.rs:1594 src/ui/rows.rs:1021
+#: src/ui/conversation.rs:1595 src/ui/rows.rs:1021
 msgid "Remind Me"
 msgstr "Recordarme"
 
-#: src/ui/conversation.rs:1595
+#: src/ui/conversation.rs:1596
 msgid "Teams reminds you of the message at this time."
 msgstr "Teams le recuerda el mensaje a esta hora."
 
-#: src/ui/conversation.rs:1596
+#: src/ui/conversation.rs:1597
 msgid "Set Reminder"
 msgstr "Establecer recordatorio"
 
-#: src/ui/conversation.rs:1618
+#: src/ui/conversation.rs:1619
 #, rust-format
 msgid "Reminder: {time}"
 msgstr "Recordatorio: {time}"
 
-#: src/ui/conversation.rs:1623 src/ui/conversation.rs:1646
+#: src/ui/conversation.rs:1624 src/ui/conversation.rs:1647
 #: src/ui/reminders.rs:173
 msgid "Couldn't change the reminder."
 msgstr "No se pudo cambiar el recordatorio."
 
-#: src/ui/conversation.rs:1710
+#: src/ui/conversation.rs:1711
 msgid "Pinned message"
 msgstr "Mensaje fijado"
 
-#: src/ui/conversation.rs:1800
+#: src/ui/conversation.rs:1801
 #, rust-format
 msgid "{count} messages are pinned, the most a chat can have. Unpin one first."
 msgstr ""
 "Hay {count} mensajes fijados, el máximo de un chat. Deje de fijar uno "
 "primero."
 
-#: src/ui/conversation.rs:1810
+#: src/ui/conversation.rs:1811
 msgid "Pin in Channel?"
 msgstr "¿Fijar en el canal?"
 
-#: src/ui/conversation.rs:1811
+#: src/ui/conversation.rs:1812
 msgid "The message will be pinned for everyone who views the channel."
 msgstr "El mensaje se fijará para todos los que vean el canal."
 
-#: src/ui/conversation.rs:1812
+#: src/ui/conversation.rs:1813
 msgid "Pin"
 msgstr "Fijar"
 
-#: src/ui/conversation.rs:1816
+#: src/ui/conversation.rs:1817
 msgid "Unpin This Message?"
 msgstr "¿Dejar de fijar este mensaje?"
 
-#: src/ui/conversation.rs:1817
+#: src/ui/conversation.rs:1818
 msgid "The message will be unpinned for everyone who views the channel."
 msgstr "El mensaje dejará de estar fijado para todos los que vean el canal."
 
-#: src/ui/conversation.rs:1818 src/ui/pin_bar.rs:99 src/ui/rows.rs:1099
+#: src/ui/conversation.rs:1819 src/ui/pin_bar.rs:99 src/ui/rows.rs:1099
 msgid "Unpin"
 msgstr "Dejar de fijar"
 
-#: src/ui/conversation.rs:1837
+#: src/ui/conversation.rs:1838
 msgid "Could not pin the message"
 msgstr "No se pudo fijar el mensaje"
 
-#: src/ui/conversation.rs:1838
+#: src/ui/conversation.rs:1839
 msgid "Could not unpin the message"
 msgstr "No se pudo dejar de fijar el mensaje"
 
-#: src/ui/conversation.rs:1839
+#: src/ui/conversation.rs:1840
 msgid "Could not pin the post"
 msgstr "No se pudo fijar la publicación"
 
-#: src/ui/conversation.rs:1840
+#: src/ui/conversation.rs:1841
 msgid "Could not unpin the post"
 msgstr "No se pudo dejar de fijar la publicación"
 
-#: src/ui/conversation.rs:1843
+#: src/ui/conversation.rs:1844
 msgid "Post pinned"
 msgstr "Publicación fijada"
 
-#: src/ui/conversation.rs:1844
+#: src/ui/conversation.rs:1845
 msgid "Post unpinned"
 msgstr "La publicación ya no está fijada"
 
-#: src/ui/conversation.rs:1865
+#: src/ui/conversation.rs:1866
 msgid "Schedule Message"
 msgstr "Programar mensaje"
 
-#: src/ui/conversation.rs:1866
+#: src/ui/conversation.rs:1867
 msgid "Teams sends it at this time, also when Conflux is closed."
 msgstr "Teams lo envía a esta hora, aunque Conflux esté cerrado."
 
-#: src/ui/conversation.rs:1867
+#: src/ui/conversation.rs:1868
 msgid "Schedule"
 msgstr "Programar"
 
-#: src/ui/conversation.rs:1934
+#: src/ui/conversation.rs:1935
 #, rust-format
 msgid "Scheduled for {time}"
 msgstr "Programado para: {time}"
 
-#: src/ui/conversation.rs:1940
+#: src/ui/conversation.rs:1941
 #, rust-format
 msgid "Couldn't schedule: {error}"
 msgstr "No se pudo programar: {error}"
 
-#: src/ui/conversation.rs:1967
+#: src/ui/conversation.rs:1968
 msgid "Could Not Load Scheduled Messages"
 msgstr "No se pudieron cargar los mensajes programados"
 
-#: src/ui/conversation.rs:1985
+#: src/ui/conversation.rs:1986
 msgid "The time has passed. Check if it was sent."
 msgstr "La hora ya ha pasado. Compruebe si se envió."
 
-#: src/ui/conversation.rs:1989
+#: src/ui/conversation.rs:1990
 msgid "Couldn't change the scheduled message."
 msgstr "No se pudo cambiar el mensaje programado."
 
-#: src/ui/conversation.rs:2307
+#: src/ui/conversation.rs:2308
 msgid "Teams has no reaction for that emoji"
 msgstr "Teams no tiene ninguna reacción para ese emoji"
 
-#: src/ui/conversation.rs:2360
+#: src/ui/conversation.rs:2361
 #, rust-format
 msgid "Up to {count} quoted replies can be added at a time."
 msgstr "Se pueden añadir hasta {count} respuestas citadas a la vez."
@@ -4143,48 +4147,48 @@ msgstr "Copiar enlace"
 msgid "More Options"
 msgstr "Más opciones"
 
-#: src/ui/files.rs:856
+#: src/ui/files.rs:866
 msgid "No files or links shared here yet."
 msgstr "Aún no se han compartido archivos ni enlaces aquí."
 
-#: src/ui/files.rs:864
+#: src/ui/files.rs:874
 msgid "Search files and links"
 msgstr "Buscar archivos y enlaces"
 
-#: src/ui/files.rs:868
+#: src/ui/files.rs:878
 msgid "No Results Found"
 msgstr "No se encontraron resultados"
 
-#: src/ui/files.rs:872
+#: src/ui/files.rs:882
 msgid "Try a different search"
 msgstr "Pruebe con otra búsqueda"
 
-#: src/ui/files.rs:888 src/ui/sidebar.rs:676
+#: src/ui/files.rs:898 src/ui/sidebar.rs:676
 msgid "Search (Ctrl+F)"
 msgstr "Buscar (Ctrl+F)"
 
-#: src/ui/files.rs:890 src/ui/shortcuts.rs:12
+#: src/ui/files.rs:900 src/ui/shortcuts.rs:12
 msgid "Search"
 msgstr "Buscar"
 
-#: src/ui/files.rs:1006 src/ui/library.rs:923
+#: src/ui/files.rs:1016 src/ui/library.rs:923
 #, rust-format
 msgid "Shared in {name}"
 msgstr "Compartido en {name}"
 
-#: src/ui/files.rs:1037
+#: src/ui/files.rs:1047
 msgid "All"
 msgstr "Todo"
 
-#: src/ui/files.rs:1038 src/ui/recap.rs:168
+#: src/ui/files.rs:1048 src/ui/recap.rs:168
 msgid "Files"
 msgstr "Archivos"
 
-#: src/ui/files.rs:1039
+#: src/ui/files.rs:1049
 msgid "Links"
 msgstr "Enlaces"
 
-#: src/ui/files.rs:1137
+#: src/ui/files.rs:1147
 #, rust-format
 msgid "{author} in “{post}”"
 msgstr "{author} en «{post}»"
@@ -4336,6 +4340,35 @@ msgstr "Mensaje que se va a reenviar"
 msgid "cancelled"
 msgstr "operación cancelada"
 
+#: src/ui/gif_picker.rs:39 src/ui/gif_picker.rs:42
+msgid "Search GIFs"
+msgstr "Buscar GIF"
+
+#: src/ui/gif_picker.rs:163
+msgid "GIFs Are Turned Off"
+msgstr "Los GIF están desactivados"
+
+#: src/ui/gif_picker.rs:164
+msgid "Could Not Load GIFs"
+msgstr "No se pudieron cargar los GIF"
+
+#: src/ui/gif_picker.rs:165
+msgid "No GIFs Found"
+msgstr "No se encontraron GIF"
+
+#: src/ui/gif_picker.rs:168
+msgid "Your organization does not allow them"
+msgstr "Su organización no los permite"
+
+#: src/ui/gif_picker.rs:169
+msgid "Try again later"
+msgstr "Inténtelo de nuevo más tarde"
+
+#: src/ui/gif_picker.rs:171
+#, rust-format
+msgid "Nothing matches “{query}”"
+msgstr "Nada coincide con «{query}»"
+
 #: src/ui/library.rs:28
 msgid "Search this folder"
 msgstr "Buscar en esta carpeta"
@@ -4467,7 +4500,7 @@ msgstr "En la biblioteca"
 msgid "In Messages"
 msgstr "En los mensajes"
 
-#: src/ui/mod.rs:104
+#: src/ui/mod.rs:106
 msgid "Main Menu"
 msgstr "Menú principal"
 
