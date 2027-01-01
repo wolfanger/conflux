@@ -2,19 +2,20 @@
 //! `crates/app-base/src/downloads.rs`): a file card downloads into the Downloads folder, shows
 //! its progress, then "Show in folder"; its menu has "Open in Browser" and "Copy Link". An Office
 //! document opens in Office for the web instead (`files::browser_url`), with "Download" in its
-//! menu. Pictures show in the message and open in the image viewer. Files of a channel's library
+//! menu. Pictures show in the message and open in the image viewer; videos and the clips sent in
+//! Teams play in `player.rs`. Files of a channel's library
 //! download the same way (`library_file_row`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use teams_core::{DriveEntry, FileCard, ImageRef};
 
-use super::Ctx;
+use super::{Ctx, player};
 use crate::backend::DownloadEvent;
 use crate::files;
 use crate::format::{Clock, list_time};
@@ -46,14 +47,15 @@ struct Watch {
     /// What the label says before any download.
     idle: String,
     tip: glib::WeakRef<gtk::Widget>,
-    /// A click opens the file in the browser or the image viewer rather than downloading it
-    /// (`activate`): what the click does.
+    /// A click opens the file in the browser, the image viewer or the video player rather than
+    /// only downloading it (`activate`): what the click does.
     opens: Option<&'static str>,
 }
 
 /// What a click does, in English: `Watch::show` translates it.
 const OPEN_IN_BROWSER: &str = gettext_noop("Open in Browser");
 const OPEN_IN_VIEWER: &str = gettext_noop("Open in Image Viewer");
+const PLAY: &str = gettext_noop("Play Video");
 
 impl Watch {
     fn show(&self, state: Option<&State>) {
@@ -82,6 +84,10 @@ impl Watch {
                     "Open in Image Viewer (saved to {path})",
                     path = path.display(),
                 ),
+            ),
+            (Some(State::Saved(path)), Some(PLAY)) => (
+                gettext("Saved"),
+                tr!("Play Video (saved to {path})", path = path.display()),
             ),
             (Some(State::Saved(path)), _) => (
                 gettext("Show in folder"),
@@ -135,6 +141,16 @@ impl Downloads {
         self.states.borrow().get(url).cloned()
     }
 
+    /// A card of the file that is on the page now.
+    fn card_in_view(&self, url: &str) -> Option<gtk::Widget> {
+        self.watches
+            .borrow()
+            .iter()
+            .filter(|watch| watch.url == url)
+            .filter_map(|watch| watch.tip.upgrade())
+            .find(|card| card.is_mapped())
+    }
+
     /// `card` is the file whose download `label` shows.
     fn watch(
         &self,
@@ -150,6 +166,8 @@ impl Downloads {
             tip: tip.upcast_ref::<gtk::Widget>().downgrade(),
             opens: if files::opens_in_viewer(card) {
                 Some(OPEN_IN_VIEWER)
+            } else if files::plays_here(card) {
+                Some(PLAY)
             } else {
                 office_url(card).map(|_| OPEN_IN_BROWSER)
             },
@@ -198,7 +216,7 @@ fn toast_near(widget: &gtk::Widget, text: &str) {
     }
 }
 
-fn show_in_folder(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
+pub(super) fn show_in_folder(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
     let window = widget.root().and_downcast::<gtk::Window>();
     let file = gio::File::for_path(path);
     gtk::FileLauncher::new(Some(&file)).open_containing_folder(
@@ -206,13 +224,23 @@ fn show_in_folder(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
         gio::Cancellable::NONE,
         |result| {
             if let Err(error) = result {
-                log::warn!("folder not opened: {error}");
+                log::warn!("folder not opened: {}", player::reason(&error));
             }
         },
     );
 }
 
 fn start_download(context: &Ctx, url: &str, events: async_channel::Receiver<DownloadEvent>) {
+    download_then(context, url, events, |_| {});
+}
+
+/// Downloads, and hands the saved file to `done`.
+fn download_then(
+    context: &Ctx,
+    url: &str,
+    events: async_channel::Receiver<DownloadEvent>,
+    done: impl FnOnce(&std::path::Path) + 'static,
+) {
     let url = url.to_owned();
     context.downloads.set(&url, State::Saving(0));
     let context = context.clone();
@@ -223,7 +251,8 @@ fn start_download(context: &Ctx, url: &str, events: async_channel::Receiver<Down
                     context.downloads.set(&url, State::Saving(percent))
                 }
                 DownloadEvent::Done(Ok(path)) => {
-                    context.downloads.set(&url, State::Saved(path));
+                    context.downloads.set(&url, State::Saved(path.clone()));
+                    done(&path);
                     return;
                 }
                 DownloadEvent::Done(Err(reason)) => {
@@ -258,7 +287,7 @@ fn browser_url(card: &FileCard) -> String {
 /// A click on a file: download it (`download` starts it), or show it in its folder once it is
 /// there. Loop components open in the browser, and so do Office documents with an Office for the
 /// web link, also while one downloads from the menu: Teams opens those in its own Office viewer,
-/// which Conflux does not have.
+/// which Conflux does not have. A picture opens in the image viewer, a video plays.
 /// `download` fetches the file into the folder it is given.
 fn activate(
     context: &Ctx,
@@ -282,7 +311,7 @@ fn activate(
         };
         if context.backend.demo {
             if let Some(path) = demo_picture(&card.name) {
-                open_picture(widget, &path);
+                open_outside(widget, &path);
             }
         } else if let Some(path) = saved {
             show_in_folder(widget, &path);
@@ -294,6 +323,10 @@ fn activate(
                 download(context.backend.picture_directory()),
             );
         }
+        return;
+    }
+    if files::plays_here(card) {
+        play_file(context, widget, card, download);
         return;
     }
     let office = office_url(card);
@@ -332,7 +365,7 @@ fn view_picture(
             return;
         };
         match outcome {
-            Ok(path) if files::is_raster_picture(&path) => open_picture(&widget, &path),
+            Ok(path) if files::is_raster_picture(&path) => open_outside(&widget, &path),
             Ok(path) => {
                 log::warn!("not a picture by its bytes: kept as a download");
                 let moved = move_to_downloads(&context, &path);
@@ -348,6 +381,145 @@ fn view_picture(
                 log::warn!("picture not fetched: {reason}");
                 toast_near(&widget, &gettext("The picture could not be opened"));
             }
+        }
+    });
+}
+
+/// Plays a video file: it is saved to Downloads first, as other files are, with its progress on
+/// the card.
+fn play_file(
+    context: &Ctx,
+    widget: &impl IsA<gtk::Widget>,
+    card: &FileCard,
+    download: impl FnOnce(PathBuf) -> async_channel::Receiver<DownloadEvent>,
+) {
+    match context.downloads.state(&card.open_url) {
+        Some(State::Saved(path)) if path.exists() && files::is_video(&path) => {
+            play_saved(widget, path, &card.name);
+        }
+        Some(State::Saved(path)) if path.exists() => show_in_folder(widget, &path),
+        Some(State::Saving(_)) => {}
+        _ => {
+            let window = widget.root().and_downcast::<gtk::Window>();
+            let window = window.map(|window| window.downgrade());
+            let (downloads, url) = (context.clone(), card.open_url.clone());
+            let (name, clicked) = (card.name.clone(), Instant::now());
+            download_then(
+                context,
+                &card.open_url,
+                download(context.backend.downloads_directory()),
+                move |path| {
+                    // The card may be another one than was clicked: its message is drawn again
+                    // when it changes, as one just sent does. A quick download plays in any
+                    // case; after a long one, when you have gone elsewhere, another click does.
+                    let window = window.and_then(|window| window.upgrade());
+                    let window = window.filter(|_| clicked.elapsed() < STILL_WAITING);
+                    let card = downloads.downloads.card_in_view(&url);
+                    let Some(widget) = card.or(window.and_upcast()) else {
+                        log::info!("video saved, not played: its message is out of view");
+                        return;
+                    };
+                    if files::is_video(path) {
+                        play_saved(&widget, path.to_owned(), &name);
+                    } else {
+                        log::warn!("not a video by its bytes: kept as a download");
+                        let name = path.file_name().unwrap_or_default().to_string_lossy();
+                        toast_near(&widget, &tr!("{name} was saved to Downloads", name = name));
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// So soon after the click, a video plays wherever you are in Conflux.
+const STILL_WAITING: Duration = Duration::from_secs(15);
+
+fn play_saved(widget: &impl IsA<gtk::Widget>, path: PathBuf, name: &str) {
+    player::open(widget, path, name, player::Source::Saved);
+}
+
+/// Clips sent in Teams that are being fetched, by address, with the buttons that wait for them:
+/// a list drawn again meanwhile has a new one.
+#[derive(Default)]
+pub struct Clips {
+    waiting: RefCell<HashMap<String, Vec<ClipButton>>>,
+}
+
+struct ClipButton {
+    button: glib::WeakRef<gtk::Button>,
+    /// The play sign, or a spinner.
+    sign: glib::WeakRef<gtk::Stack>,
+}
+
+impl ClipButton {
+    fn show(&self, waiting: bool) {
+        if let (Some(button), Some(sign)) = (self.button.upgrade(), self.sign.upgrade()) {
+            button.set_sensitive(!waiting);
+            sign.set_visible_child_name(if waiting { "loading" } else { "play" });
+        }
+    }
+}
+
+impl Clips {
+    /// Whether the clip is being fetched: the button then waits for it too.
+    fn join(&self, url: &str, button: &gtk::Button, sign: &gtk::Stack) -> bool {
+        let mut waiting = self.waiting.borrow_mut();
+        let Some(buttons) = waiting.get_mut(url) else {
+            return false;
+        };
+        let joined = ClipButton {
+            button: button.downgrade(),
+            sign: sign.downgrade(),
+        };
+        joined.show(true);
+        buttons.push(joined);
+        true
+    }
+}
+
+/// Plays a clip sent in Teams, kept with the message pictures.
+fn play_clip(context: &Ctx, button: &gtk::Button, sign: &gtk::Stack, url: &str) {
+    if context.clips.join(url, button, sign) {
+        return;
+    }
+    context
+        .clips
+        .waiting
+        .borrow_mut()
+        .insert(url.to_owned(), Vec::new());
+    context.clips.join(url, button, sign);
+    let clip = ImageRef {
+        id: url.to_owned(),
+        url: url.to_owned(),
+        width: None,
+        height: None,
+        alt: None,
+    };
+    let context = context.clone();
+    glib::spawn_future_local(async move {
+        let file = picture_file(&context, &clip).await;
+        let waiting = context.clips.waiting.borrow_mut().remove(&clip.url);
+        let waiting = waiting.unwrap_or_default();
+        for button in &waiting {
+            button.show(false);
+        }
+        // None: you have gone elsewhere meanwhile, and another click plays it.
+        let Some(button) = waiting
+            .iter()
+            .filter_map(|waiting| waiting.button.upgrade())
+            .find(|button| button.is_mapped())
+        else {
+            return;
+        };
+        match file {
+            Some(path) if files::is_video(&path) => {
+                player::open(&button, path, &gettext("Video"), player::Source::Clip);
+            }
+            _ => toast_near(
+                button.upcast_ref(),
+                &gettext("The video could not be opened"),
+            ),
         }
     });
 }
@@ -382,9 +554,10 @@ fn download_item(
 }
 
 /// Download in the menu of a message's file when a click opens it in the browser or the image
-/// viewer instead.
+/// viewer, or plays it, instead.
 fn menu_download(context: &Ctx, card: &FileCard) -> Option<Box<dyn Fn()>> {
-    let elsewhere = office_url(card).is_some() || files::opens_in_viewer(card);
+    let elsewhere =
+        office_url(card).is_some() || files::opens_in_viewer(card) || files::plays_here(card);
     (downloads(context, card) && elsewhere).then(|| {
         let (backend, file) = (context.backend.clone(), card.clone());
         download_item(context, &card.open_url, move || backend.download(&file))
@@ -774,12 +947,13 @@ fn arrow(
     cr.stroke()
 }
 
-fn open_picture(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
+/// Opens a file in the app the desktop has for it.
+pub(super) fn open_outside(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
     let window = widget.root().and_downcast::<gtk::Window>();
     let file = gio::File::for_path(path);
     gtk::FileLauncher::new(Some(&file)).launch(window.as_ref(), gio::Cancellable::NONE, |result| {
         if let Err(error) = result {
-            log::warn!("picture not opened: {error}");
+            log::warn!("file not opened: {}", player::reason(&error));
         }
     });
 }
@@ -787,6 +961,9 @@ fn open_picture(widget: &impl IsA<gtk::Widget>, path: &std::path::Path) {
 /// The file of a picture in a message or of a GIF's preview.
 pub(super) async fn picture_file(context: &Ctx, image: &ImageRef) -> Option<PathBuf> {
     if context.backend.demo {
+        if image.url == crate::demo_video::CLIP {
+            return demo_clip().await;
+        }
         // A GIF is the same file in the search and in a message, where its id is another.
         match crate::gifs::demo_path(&image.url) {
             Some(path) => Some(path),
@@ -797,7 +974,26 @@ pub(super) async fn picture_file(context: &Ctx, image: &ImageRef) -> Option<Path
     }
 }
 
-/// A picture in a message; a click opens it in the image viewer.
+async fn demo_clip() -> Option<PathBuf> {
+    let path = files::demo_picture_path("clip")?.with_extension("webm");
+    if !path.exists() {
+        let made = path.clone();
+        let written = gio::spawn_blocking(move || {
+            // Under its name only when it is whole.
+            let part = made.with_extension("part");
+            crate::demo_video::write(&part)?;
+            std::fs::rename(&part, &made).map_err(|error| error.to_string())
+        });
+        if let Err(error) = written.await.ok()? {
+            log::warn!("{error}");
+            return None;
+        }
+    }
+    Some(path)
+}
+
+/// A picture in a message; a click opens it in the image viewer. The picture of a clip sent in
+/// Teams has a play sign, and a click plays the clip.
 pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
     let (width, height) = shown_size(image);
     let picture = gtk::Picture::builder()
@@ -820,8 +1016,23 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
         stack.update_property(&[gtk::accessible::Property::Label(alt)]);
         stack.set_tooltip_text(Some(alt));
     }
+    let clip = image.video_url();
+    let shown = gtk::Overlay::builder().child(&stack).build();
+    let sign = gtk::Stack::new();
+    if clip.is_some() {
+        let play = gtk::Image::builder()
+            .icon_name("media-playback-start-symbolic")
+            .pixel_size(24)
+            .build();
+        sign.add_named(&play, Some("play"));
+        sign.add_named(&adw::Spinner::new(), Some("loading"));
+        sign.set_halign(gtk::Align::Center);
+        sign.set_valign(gtk::Align::Center);
+        sign.add_css_class("clip-play");
+        shown.add_overlay(&sign);
+    }
     // The size is kept while the picture loads; in a narrow window it shrinks in proportion.
-    let frame = adw::Bin::builder().child(&stack).build();
+    let frame = adw::Bin::builder().child(&shown).build();
     frame.set_layout_manager(Some(PictureLayout::new(width, height)));
     let button = gtk::Button::builder()
         .child(&frame)
@@ -832,11 +1043,24 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
     let path: std::rc::Rc<RefCell<Option<PathBuf>>> = std::rc::Rc::default();
     {
         let path = path.clone();
+        let (context, clip, sign) = (context.clone(), clip.clone(), sign.clone());
         button.connect_clicked(move |button| {
-            if let Some(path) = path.borrow().as_ref() {
-                open_picture(button, path);
+            if let Some(clip) = &clip {
+                play_clip(&context, button, &sign, clip);
+            } else if let Some(path) = path.borrow().as_ref() {
+                open_outside(button, path);
             }
         });
+    }
+    if let Some(clip) = &clip {
+        // It can be played without its picture too.
+        button.set_sensitive(true);
+        context.clips.join(clip, &button, &sign);
+        if let Some(alt) = image.alt.as_deref().filter(|alt| !alt.is_empty()) {
+            button.update_property(&[gtk::accessible::Property::Description(alt)]);
+        }
+        button.set_tooltip_text(Some(&gettext(PLAY)));
+        button.update_property(&[gtk::accessible::Property::Label(&gettext(PLAY))]);
     }
     let (context, image) = (context.clone(), image.clone());
     let weak = button.downgrade();
@@ -850,10 +1074,13 @@ pub fn image_widget(context: &Ctx, image: &ImageRef) -> gtk::Widget {
                 picture.set_filename(Some(&file));
                 super::animation::play(&picture, file.clone(), width);
                 stack.set_visible_child_name("picture");
-                button.set_sensitive(true);
-                button.set_tooltip_text(Some(&gettext(OPEN_IN_VIEWER)));
+                if clip.is_none() {
+                    button.set_sensitive(true);
+                    button.set_tooltip_text(Some(&gettext(OPEN_IN_VIEWER)));
+                }
                 *path.borrow_mut() = Some(file);
             }
+            None if clip.is_some() => spinner.set_visible(false),
             None => button.set_visible(false),
         }
     });

@@ -1509,6 +1509,19 @@ fn seed_chats(store: &Store, context: TeamsContext) {
             at(5, 10, 31),
             "<p>Notes are in the meeting tab.</p>",
         ),
+        with_files(
+            message(
+                "demo-chat-sync",
+                MEI,
+                at(5, 10, 40),
+                &format!(
+                    "<p>This is how the new start page moves:</p><p><video src=\"{}\" \
+                     width=\"640\" height=\"360\" itemtype=\"http://schema.skype.com/AMSVideo\"></video></p>",
+                    crate::demo_video::CLIP
+                ),
+            ),
+            &[("Start-page.webm", 250_000)],
+        ),
         message(
             "demo-chat-lunch",
             TOMAS,

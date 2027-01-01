@@ -209,6 +209,12 @@ quit Conflux to change between them.
   before you type. The GIF you pick waits above the box and goes out as Teams sends it: the message
   points at it on GIPHY, nothing is uploaded. The pictures come from GIPHY's own servers. If your organization turned GIFs off, it says so. Work
   accounts only, in chats and channels that exist already.
+- Video files (MP4, MOV, WebM, MKV, AVI, M4V) play in Conflux's own player, here, in the Shared dialog
+  and in a channel's library: a click saves the file to Downloads, then plays it; the next click plays
+  the saved one. Clips sent in Teams show their picture with a play sign and play the same way; the
+  player's Save As… keeps one. Space plays and pauses, Left and Right skip 5 seconds, M mutes, F or F11
+  fills the screen. A kind of video this computer cannot play can be opened in another app. Meeting
+  recordings still open in the browser. With a personal account only the clips play here.
 - GIFs and animated WebP pictures move in messages. They stand still out of sight, in a window you do
   not see, and with GNOME's animations turned off (Settings › Accessibility).
 - Attach (or drop files on the conversation): files go up with the message, into your OneDrive

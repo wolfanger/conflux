@@ -17,6 +17,7 @@ mod out_of_office;
 mod own_picture;
 mod paste;
 mod pin_bar;
+mod player;
 mod preferences;
 mod recap;
 mod reminders;
@@ -82,6 +83,7 @@ pub struct Context {
     waiting: RefCell<Vec<(String, glib::WeakRef<adw::Avatar>)>>,
     /// Downloads of shared files, by link.
     pub downloads: files::Downloads,
+    clips: files::Clips,
     /// Saves of Teams' Read receipts setting, one at a time across Preferences windows.
     read_receipts: preferences::ReadReceipts,
     /// Chats marked as unread here: they stay so while open, until you open them again or write.
@@ -119,6 +121,7 @@ impl Context {
             pending: RefCell::default(),
             waiting: RefCell::default(),
             downloads: files::Downloads::default(),
+            clips: files::Clips::default(),
             read_receipts: preferences::ReadReceipts::default(),
             kept_unread: RefCell::default(),
             guest_org,

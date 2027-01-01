@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 16:57+0100\n"
+"POT-Creation-Date: 2027-01-01 17:47+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: French\n"
@@ -397,6 +397,7 @@ msgid "Leave the call to switch accounts"
 msgstr "Quittez l’appel pour changer de compte"
 
 #: src/application.rs:524 src/ui/call/health.rs:57 src/ui/call/rooms.rs:637
+#: src/ui/player.rs:430
 msgid "Close"
 msgstr "Fermer"
 
@@ -1089,7 +1090,7 @@ msgstr "Document PDF"
 msgid "Image"
 msgstr "Image"
 
-#: src/files.rs:117 src/ui/preferences.rs:621
+#: src/files.rs:117 src/ui/files.rs:496 src/ui/preferences.rs:621
 msgid "Video"
 msgstr "Vidéo"
 
@@ -1105,42 +1106,42 @@ msgstr "Composant Loop"
 msgid "File"
 msgstr "Fichier"
 
-#: src/files.rs:463 src/status.rs:340 src/status.rs:381
+#: src/files.rs:556 src/status.rs:340 src/status.rs:381
 msgid "This week"
 msgstr "Cette semaine"
 
-#: src/files.rs:465
+#: src/files.rs:558
 msgid "Earlier"
 msgstr "Plus ancien"
 
-#: src/files.rs:497
+#: src/files.rs:590
 msgid "Enter a name"
 msgstr "Saisissez un nom"
 
-#: src/files.rs:500
+#: src/files.rs:593
 msgid "A name can't contain \" * : < > ? / \\ |"
 msgstr "Un nom ne peut pas contenir \" * : < > ? / \\ |"
 
-#: src/files.rs:503
+#: src/files.rs:596
 msgid "A name can't start or end with a space"
 msgstr "Un nom ne peut ni commencer ni se terminer par un espace"
 
-#: src/files.rs:506
+#: src/files.rs:599
 msgid "A name can't end with a period"
 msgstr "Un nom ne peut pas se terminer par un point"
 
-#: src/files.rs:523
+#: src/files.rs:616
 msgid "SharePoint doesn't allow this name"
 msgstr "SharePoint n’autorise pas ce nom"
 
-#: src/files.rs:530
+#: src/files.rs:623
 #, rust-format
 msgid "{count} item"
 msgid_plural "{count} items"
 msgstr[0] "{count} élément"
 msgstr[1] "{count} éléments"
 
-#: src/files.rs:557
+#: src/files.rs:650
 #, rust-format
 msgid "{time} by {name}"
 msgstr "{time} par {name}"
@@ -3368,7 +3369,7 @@ msgstr "Adoucir l’image"
 msgid "Microphone level"
 msgstr "Niveau du microphone"
 
-#: src/ui/call/window.rs:515 src/ui/files.rs:55 src/ui/files.rs:441
+#: src/ui/call/window.rs:515 src/ui/files.rs:56 src/ui/files.rs:593
 #: src/ui/library.rs:219 src/ui/library.rs:906
 msgid "Open in Browser"
 msgstr "Ouvrir dans le navigateur"
@@ -4097,127 +4098,140 @@ msgstr "Teams n’a pas de réaction pour cet émoji"
 msgid "Up to {count} quoted replies can be added at a time."
 msgstr "Vous pouvez ajouter jusqu'à {count} réponses citées à la fois."
 
-#: src/ui/files.rs:32
+#: src/ui/files.rs:33
 msgid "This link can't be opened"
 msgstr "Impossible d’ouvrir ce lien"
 
-#: src/ui/files.rs:56
+#: src/ui/files.rs:57
 msgid "Open in Image Viewer"
 msgstr "Ouvrir dans le visionneur d’images"
 
-#: src/ui/files.rs:65 src/ui/files.rs:448 src/ui/recap.rs:409
+#: src/ui/files.rs:58
+msgid "Play Video"
+msgstr "Lire la vidéo"
+
+#: src/ui/files.rs:67 src/ui/files.rs:600 src/ui/recap.rs:409
 msgid "Download"
 msgstr "Télécharger"
 
-#: src/ui/files.rs:67 src/ui/files.rs:75
+#: src/ui/files.rs:69 src/ui/files.rs:77
 #, rust-format
 msgid "Saving {percent} %"
 msgstr "Enregistrement {percent} %"
 
-#: src/ui/files.rs:69
+#: src/ui/files.rs:71
 #, rust-format
 msgid "{opens} (saving {percent} %)"
 msgstr "{opens} (enregistrement {percent} %)"
 
-#: src/ui/files.rs:76 src/ui/out_of_office.rs:593
+#: src/ui/files.rs:78 src/ui/out_of_office.rs:593
 msgid "Saving"
 msgstr "Enregistrement"
 
-#: src/ui/files.rs:80
+#: src/ui/files.rs:82 src/ui/files.rs:89
 msgid "Saved"
 msgstr "Enregistré"
 
-#: src/ui/files.rs:82
+#: src/ui/files.rs:84
 #, rust-format
 msgid "Open in Image Viewer (saved to {path})"
 msgstr "Ouvrir dans le visionneur d’images (enregistré dans {path})"
 
-#: src/ui/files.rs:87
+#: src/ui/files.rs:90
+#, rust-format
+msgid "Play Video (saved to {path})"
+msgstr "Lire la vidéo (enregistrée dans {path})"
+
+#: src/ui/files.rs:93 src/ui/player.rs:378
 msgid "Show in folder"
 msgstr "Afficher dans le dossier"
 
-#: src/ui/files.rs:88
+#: src/ui/files.rs:94
 #, rust-format
 msgid "Show in folder: {path}"
 msgstr "Afficher dans le dossier : {path}"
 
-#: src/ui/files.rs:91 src/ui/files.rs:99
+#: src/ui/files.rs:97 src/ui/files.rs:105
 msgid "Save failed"
 msgstr "Échec de l’enregistrement"
 
-#: src/ui/files.rs:93
+#: src/ui/files.rs:99
 #, rust-format
 msgid "{opens} (save failed: {reason})"
 msgstr "{opens} (échec de l’enregistrement : {reason})"
 
-#: src/ui/files.rs:100
+#: src/ui/files.rs:106
 #, rust-format
 msgid "Save failed: {reason}. Click to retry"
 msgstr "Échec de l’enregistrement : {reason}. Cliquez pour réessayer"
 
-#: src/ui/files.rs:238 src/ui/files.rs:328
+#: src/ui/files.rs:257 src/ui/files.rs:351
 msgid "the download stopped"
 msgstr "le téléchargement s’est arrêté"
 
-#: src/ui/files.rs:341
+#: src/ui/files.rs:364 src/ui/files.rs:409
 #, rust-format
 msgid "{name} was saved to Downloads"
 msgstr "{name} a été enregistré dans Téléchargements"
 
-#: src/ui/files.rs:349
+#: src/ui/files.rs:372
 msgid "The picture could not be opened"
 msgstr "Impossible d’ouvrir l’image"
 
-#: src/ui/files.rs:450 src/ui/library.rs:909
+#: src/ui/files.rs:500
+msgid "The video could not be opened"
+msgstr "La vidéo n'a pas pu être ouverte"
+
+#: src/ui/files.rs:602 src/ui/library.rs:909
 msgid "Copy Link"
 msgstr "Copier le lien"
 
-#: src/ui/files.rs:453 src/ui/library.rs:912 src/ui/rows.rs:1138
+#: src/ui/files.rs:605 src/ui/library.rs:912 src/ui/rows.rs:1138
 msgid "More Options"
 msgstr "Plus d’options"
 
-#: src/ui/files.rs:866
+#: src/ui/files.rs:1072
 msgid "No files or links shared here yet."
 msgstr "Aucun fichier ni lien partagé ici pour l’instant."
 
-#: src/ui/files.rs:874
+#: src/ui/files.rs:1080
 msgid "Search files and links"
 msgstr "Rechercher des fichiers et des liens"
 
-#: src/ui/files.rs:878
+#: src/ui/files.rs:1084
 msgid "No Results Found"
 msgstr "Aucun résultat trouvé"
 
-#: src/ui/files.rs:882
+#: src/ui/files.rs:1088
 msgid "Try a different search"
 msgstr "Essayez une autre recherche"
 
-#: src/ui/files.rs:898 src/ui/sidebar.rs:676
+#: src/ui/files.rs:1104 src/ui/sidebar.rs:676
 msgid "Search (Ctrl+F)"
 msgstr "Rechercher (Ctrl+F)"
 
-#: src/ui/files.rs:900 src/ui/shortcuts.rs:12
+#: src/ui/files.rs:1106 src/ui/shortcuts.rs:12
 msgid "Search"
 msgstr "Rechercher"
 
-#: src/ui/files.rs:1016 src/ui/library.rs:923
+#: src/ui/files.rs:1222 src/ui/library.rs:923
 #, rust-format
 msgid "Shared in {name}"
 msgstr "Partagé dans {name}"
 
-#: src/ui/files.rs:1047
+#: src/ui/files.rs:1253
 msgid "All"
 msgstr "Tout"
 
-#: src/ui/files.rs:1048 src/ui/recap.rs:168
+#: src/ui/files.rs:1254 src/ui/recap.rs:168
 msgid "Files"
 msgstr "Fichiers"
 
-#: src/ui/files.rs:1049
+#: src/ui/files.rs:1255
 msgid "Links"
 msgstr "Liens"
 
-#: src/ui/files.rs:1147
+#: src/ui/files.rs:1353
 #, rust-format
 msgid "{author} in “{post}”"
 msgstr "{author} dans « {post} »"
@@ -4529,7 +4543,7 @@ msgstr "Dans la bibliothèque"
 msgid "In Messages"
 msgstr "Dans les messages"
 
-#: src/ui/mod.rs:106
+#: src/ui/mod.rs:108
 msgid "Main Menu"
 msgstr "Menu principal"
 
@@ -4691,6 +4705,38 @@ msgstr "Message épinglé, {name} : {text}"
 #, rust-format
 msgid "{position} of {total}"
 msgstr "{position} sur {total}"
+
+#: src/ui/player.rs:129 src/ui/player.rs:166
+msgid "Full Screen (F11)"
+msgstr "Plein écran (F11)"
+
+#: src/ui/player.rs:167
+msgid "Leave Full Screen (F11)"
+msgstr "Quitter le plein écran (F11)"
+
+#: src/ui/player.rs:169
+msgid "Playing a video"
+msgstr "Lecture d'une vidéo"
+
+#: src/ui/player.rs:359
+msgid "Open in Another App"
+msgstr "Ouvrir dans une autre application"
+
+#: src/ui/player.rs:367
+msgid "Could Not Play the Video"
+msgstr "Impossible de lire la vidéo"
+
+#: src/ui/player.rs:368
+msgid "This computer may not support this kind of video"
+msgstr "Cet ordinateur ne prend peut-être pas en charge ce type de vidéo"
+
+#: src/ui/player.rs:389
+msgid "Save As…"
+msgstr "Enregistrer sous…"
+
+#: src/ui/player.rs:427
+msgid "Could Not Save the Video"
+msgstr "Impossible d'enregistrer la vidéo"
 
 #: src/ui/preferences.rs:20
 msgid "Off while music mode is on"

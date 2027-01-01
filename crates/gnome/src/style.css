@@ -523,6 +523,15 @@ button.reaction.mine {
 }
 .person-chip button { min-width: 22px; min-height: 22px; padding: 0; }
 
+/* A clip sent in Teams: the play sign on its picture. The player's window is dark around a video. */
+.clip-play {
+  padding: 12px;
+  border-radius: 999px;
+  color: white;
+  background-color: rgb(0 0 0 / 60%);
+}
+.video-player { background-color: black; }
+
 /* The Recap's recording card: dark like a video, the play sign in a light circle. */
 .recap-card {
   background-color: #121212;
