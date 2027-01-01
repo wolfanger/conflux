@@ -153,6 +153,39 @@ fn fill(
         });
         actions.append(&open);
     }
+    if loaded && calendar::can_edit(event) {
+        let edit = gtk::Button::builder()
+            .label(gettext("Edit"))
+            .css_classes(["pill"])
+            .build();
+        let (ui_weak, event_copy, dialog_copy) =
+            (Rc::downgrade(ui), event.clone(), dialog.downgrade());
+        edit.connect_clicked(move |button| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            button.set_sensitive(false);
+            let (button, event, dialog) = (button.clone(), event_copy.clone(), dialog_copy.clone());
+            glib::spawn_future_local(async move {
+                let edit = ui.context.backend.event_for_edit(&event).await;
+                button.set_sensitive(true);
+                // Closed while it was read: no longer wanted.
+                let Some(dialog) = dialog.upgrade().filter(|dialog| dialog.is_mapped()) else {
+                    return;
+                };
+                match edit {
+                    Ok(edit) => {
+                        dialog.close();
+                        super::new_meeting::edit(&ui, edit);
+                    }
+                    Err(error) => {
+                        ui.notice(&error);
+                    }
+                }
+            });
+        });
+        actions.append(&edit);
+    }
     if actions.first_child().is_some() {
         heading.append(&actions);
     }

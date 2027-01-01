@@ -10,7 +10,7 @@ use crate::format::{self, Clock};
 use crate::i18n::{gettext, pgettext, tr, trn};
 use std::collections::{HashMap, HashSet};
 
-use chatsvc::{CalendarEvent, MonthDay, Repeat, ResponseType, ShowAs};
+use chatsvc::{CalendarEvent, CalendarSource, MonthDay, Repeat, ResponseType, ShowAs};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike,
     Utc, Weekday,
@@ -556,12 +556,19 @@ pub fn forward_choices(event: &CalendarEvent) -> Vec<(String, bool)> {
     }
 }
 
-/// Rusty Teams' `forward_target`: the event id to forward, and the iCal UID that finds an
-/// occurrence again when Outlook no longer knows its id. A series goes by its master.
+/// The calendar id that finds the event when Graph does not know its own id. None for one of a
+/// series: the series can share it, and what is meant for one meeting would reach all of them.
+pub fn own_uid(event: &CalendarEvent) -> Option<String> {
+    let alone = !event.series && event.series_master_id.is_none();
+    event.ical_uid.clone().filter(|_| alone)
+}
+
+/// Rusty Teams' `forward_target`: the event id to forward, and the iCal UID that finds a single
+/// meeting when Outlook does not know its id. A series goes by its master.
 pub fn forward_target(event: &CalendarEvent, series: bool) -> (String, Option<String>) {
     match event.series_master_id.as_ref().filter(|_| series) {
         Some(master) => (master.clone(), None),
-        None => (event.object_id.clone(), event.ical_uid.clone()),
+        None => (event.object_id.clone(), own_uid(event)),
     }
 }
 
@@ -914,6 +921,142 @@ pub fn draft_from_form<Tz: TimeZone>(
     })
 }
 
+/// Whether you can change a meeting: one you organize that is not called off. One that also sits
+/// in a Google or CalDAV calendar stays as it is, only the Outlook copy would change (Rusty Teams'
+/// `can_edit`).
+pub fn can_edit(event: &CalendarEvent) -> bool {
+    event.source == CalendarSource::Outlook
+        && !event
+            .sources
+            .iter()
+            .any(|source| matches!(source, CalendarSource::Google | CalendarSource::CalDav))
+        && event.response == ResponseType::Organizer
+        && !event.cancelled
+}
+
+/// A meeting of yours open in the form, as Rusty Teams' `meeting_edit.rs`. Of a series only this
+/// one changes.
+#[derive(Debug, Clone)]
+pub struct MeetingEdit {
+    pub event: CalendarEvent,
+    /// Your own text, without the join information: that stays in the invitation.
+    pub details: String,
+    /// Everyone invited with an address. The others, and the rooms, stay as they are.
+    pub people: Vec<Invitee>,
+}
+
+impl MeetingEdit {
+    /// `event` with its details, read for this edit.
+    pub fn new(event: CalendarEvent) -> Self {
+        let details = event.body_html.as_deref().map(chatsvc::split_event_body);
+        let people = event
+            .attendees
+            .iter()
+            .filter(|attendee| attendee.address.is_some() && !event.is_organizer(attendee))
+            .map(|attendee| Invitee {
+                user_id: None,
+                name: attendee.name.clone(),
+                mail: attendee.address.clone(),
+            })
+            .collect();
+        Self {
+            details: details.map(|(own, _)| own).unwrap_or_default(),
+            people,
+            event,
+        }
+    }
+
+    /// Someone else gets the change.
+    pub fn has_guests(&self) -> bool {
+        let mut attendees = self.event.attendees.iter();
+        attendees.any(|attendee| !self.event.is_organizer(attendee))
+    }
+
+    pub fn is_optional(&self, address: &str) -> bool {
+        self.event.attendees.iter().any(|attendee| {
+            !attendee.required
+                && attendee
+                    .address
+                    .as_deref()
+                    .is_some_and(|known| known.eq_ignore_ascii_case(address))
+        })
+    }
+
+    /// The form has one day, a time on it and an end within a day after that. Other events keep
+    /// their times: whole days, longer ones, and those that end when they start.
+    pub fn has_times<Tz: TimeZone>(&self, zone: &Tz) -> bool {
+        let local = |at: DateTime<Utc>| at.with_timezone(zone).naive_local();
+        let length = local(self.event.end) - local(self.event.start);
+        !self.event.all_day && length > Duration::zero() && length <= Duration::days(1)
+    }
+
+    /// The meeting as it was, to send only what changes. Without the form's checks: one without
+    /// a title is there too.
+    pub fn original<Tz: TimeZone>(&self, zone: &Tz) -> MeetingDraft {
+        let local = |at: DateTime<Utc>| at.with_timezone(zone).naive_local();
+        MeetingDraft {
+            subject: self.event.subject.clone(),
+            start: self.event.start,
+            end: self.event.end,
+            local_start: local(self.event.start),
+            local_end: local(self.event.end),
+            repeat: Repeat::Never,
+            repeat_until: None,
+            details: self.details.clone(),
+            show_as: self.event.show_as,
+            people: self.people.clone(),
+        }
+    }
+
+    /// The meeting as the form has it now.
+    pub fn edited<Tz: TimeZone>(
+        &self,
+        mut values: FormValues,
+        zone: &Tz,
+    ) -> Result<MeetingDraft, String> {
+        let original = self.original(zone);
+        values.repeat = Repeat::Never;
+        values.repeat_until = None;
+        // Spaces around the title are no change of it.
+        let kept_title = values.subject.trim() == original.subject.trim();
+        let subject = |draft: &MeetingDraft| match kept_title {
+            true => original.subject.clone(),
+            false => draft.subject.clone(),
+        };
+        let untouched = values.date == original.local_start.date()
+            && values.start == original.local_start.time()
+            && values.end == original.local_end.time();
+        if untouched || !self.has_times(zone) {
+            // The check of the title, with times that pass.
+            let noon = NaiveTime::from_hms_opt(12, 0, 0).unwrap_or_default();
+            (values.start, values.end) = (noon, noon + Duration::hours(1));
+            let draft = draft_from_form(values, zone)?;
+            return Ok(MeetingDraft {
+                subject: subject(&draft),
+                start: original.start,
+                end: original.end,
+                local_start: original.local_start,
+                local_end: original.local_end,
+                ..draft
+            });
+        }
+        let mut draft = draft_from_form(values, zone)?;
+        draft.subject = subject(&draft);
+        // Times you did not touch stay to the moment: in the hour that comes twice when the
+        // clocks go back, the form means the first.
+        if draft.local_start == original.local_start {
+            draft.start = original.start;
+        }
+        if draft.local_end == original.local_end {
+            draft.end = original.end;
+        }
+        if draft.end <= draft.start {
+            return Err(gettext("The end must be after the start."));
+        }
+        Ok(draft)
+    }
+}
+
 /// The times of the New meeting lists: every half hour of the day.
 pub fn time_choices() -> Vec<NaiveTime> {
     (0..MINUTES_PER_DAY / TIME_STEP_MINUTES)
@@ -922,6 +1065,22 @@ pub fn time_choices() -> Vec<NaiveTime> {
             NaiveTime::from_hms_opt((minutes / 60) as u32, (minutes % 60) as u32, 0)
         })
         .collect()
+}
+
+/// The ends of the End list, counted from the start: every half hour for a day, and the length a
+/// meeting has when that is none of them.
+pub fn end_choices(start: NaiveTime, end: NaiveTime) -> Vec<NaiveTime> {
+    let length = match end - start {
+        length if length <= Duration::zero() => length + Duration::days(1),
+        length => length,
+    };
+    let mut lengths: Vec<Duration> = (1..=MINUTES_PER_DAY / TIME_STEP_MINUTES)
+        .map(|step| Duration::minutes(step * TIME_STEP_MINUTES))
+        .collect();
+    if let Err(place) = lengths.binary_search(&length) {
+        lengths.insert(place, length);
+    }
+    lengths.into_iter().map(|length| start + length).collect()
 }
 
 /// "10:30 (30 min)", "11:00 (1 h)", "11:30 (1.5 h)": the End list says how long it gets.
@@ -1373,6 +1532,124 @@ mod tests {
         );
     }
 
+    fn own(start: DateTime<Utc>, minutes: i64) -> MeetingEdit {
+        MeetingEdit::new(CalendarEvent {
+            subject: "Planning".into(),
+            start,
+            end: start + Duration::minutes(minutes),
+            response: ResponseType::Organizer,
+            ..Default::default()
+        })
+    }
+
+    fn form_of(edit: &MeetingEdit, zone: &impl TimeZone) -> FormValues {
+        let original = edit.original(zone);
+        FormValues {
+            subject: original.subject,
+            date: original.local_start.date(),
+            start: original.local_start.time(),
+            end: original.local_end.time(),
+            repeat: Repeat::Never,
+            repeat_until: None,
+            details: original.details,
+            show_as: original.show_as,
+            people: original.people,
+        }
+    }
+
+    #[test]
+    fn only_your_own_outlook_meetings_can_be_edited() {
+        let mine = own(Utc::now(), 30).event;
+        assert!(can_edit(&mine));
+        let changed = |change: fn(&mut CalendarEvent)| {
+            let mut event = mine.clone();
+            change(&mut event);
+            can_edit(&event)
+        };
+        assert!(!changed(|event| event.cancelled = true));
+        assert!(!changed(|event| event.response = ResponseType::Accepted));
+        assert!(!changed(|event| event.source = CalendarSource::Google));
+        assert!(!changed(
+            |event| event.sources = vec![CalendarSource::CalDav]
+        ));
+    }
+
+    #[test]
+    fn an_untouched_time_stays_to_the_moment() {
+        // 02:15 comes twice that night in Rome; this meeting is in the second.
+        let rome = chatsvc::ical::resolve_tzid("Europe/Rome").unwrap();
+        let start = Utc.with_ymd_and_hms(2026, 10, 25, 1, 15, 20).unwrap();
+        let edit = own(start, 40);
+        let mut form = form_of(&edit, &rome);
+        form.subject = "Plan".into();
+        let draft = edit.edited(form, &rome).unwrap();
+        assert_eq!((draft.start, draft.end), (edit.event.start, edit.event.end));
+    }
+
+    #[test]
+    fn another_title_never_moves_a_meeting() {
+        let rome = chatsvc::ical::resolve_tzid("Europe/Rome").unwrap();
+        let at = |month, day, hour, minute| {
+            Utc.with_ymd_and_hms(2027, month, day, hour, minute, 0)
+                .unwrap()
+        };
+        for (start, minutes) in [
+            // Ends when it starts.
+            (at(6, 1, 8, 0), 0),
+            // 02:45 to 02:15, the clocks go back in between.
+            (at(10, 31, 0, 45), 30),
+            // 24 hours that are 25 on the clock, and 23.
+            (at(3, 27, 9, 0), 1440),
+            (at(10, 30, 8, 0), 1440),
+            // Over midnight.
+            (at(6, 1, 21, 30), 60),
+        ] {
+            let edit = own(start, minutes);
+            let mut form = form_of(&edit, &rome);
+            form.subject = "Plan".into();
+            let draft = edit.edited(form, &rome).unwrap();
+            assert_eq!((draft.start, draft.end), (edit.event.start, edit.event.end));
+        }
+    }
+
+    #[test]
+    fn spaces_around_a_title_are_no_change() {
+        let mut edit = own(Utc.with_ymd_and_hms(2026, 12, 14, 9, 0, 0).unwrap(), 30);
+        edit.event.subject = " Planning ".into();
+        let draft = edit.edited(form_of(&edit, &Utc), &Utc).unwrap();
+        assert_eq!(draft.subject, " Planning ");
+    }
+
+    #[test]
+    fn whole_days_keep_their_days() {
+        let mut edit = own(
+            Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap(),
+            2 * 1440,
+        );
+        assert!(!edit.has_times(&Utc));
+        edit.event.all_day = true;
+        let mut form = form_of(&edit, &Utc);
+        form.subject = "Fair".into();
+        let draft = edit.edited(form.clone(), &Utc).unwrap();
+        assert_eq!((draft.start, draft.end), (edit.event.start, edit.event.end));
+        assert_eq!(draft.subject, "Fair");
+        form.subject = " ".into();
+        assert!(edit.edited(form, &Utc).is_err());
+    }
+
+    #[test]
+    fn the_end_list_has_the_length_a_meeting_has() {
+        let time = |hour, minute| NaiveTime::from_hms_opt(hour, minute, 0).unwrap();
+        assert_eq!(end_choices(time(9, 0), time(9, 30)).len(), 48);
+        let choices = end_choices(time(9, 10), time(9, 55));
+        assert_eq!(choices[..3], [time(9, 40), time(9, 55), time(10, 10)]);
+        // A whole day later.
+        assert_eq!(
+            end_choices(time(9, 0), time(9, 0)).last(),
+            Some(&time(9, 0))
+        );
+    }
+
     #[test]
     fn a_new_meeting_starts_at_the_next_half_hour() {
         let (start, end) = default_window(at(2026, 12, 15, 9, 10), &Utc);
@@ -1550,7 +1827,7 @@ mod tests {
         );
         assert_eq!(
             forward_target(&meeting, false),
-            ("occurrence".to_owned(), Some("uid".to_owned()))
+            ("occurrence".to_owned(), None)
         );
         assert_eq!(forward_target(&meeting, true), ("master".to_owned(), None));
     }

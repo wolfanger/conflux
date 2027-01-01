@@ -1,6 +1,7 @@
 //! New meeting, with the fields of Rusty Teams' `new_meeting_dialog.rs` (texts from its
 //! `meeting.*` locale keys): title, people, date, start and end, repeat, show as and details.
 //! Every meeting gets a Teams link. People come from your 1:1 chats, or type an email address.
+//! Edit Meeting is the same form with the meeting in it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -11,9 +12,9 @@ use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc
 use gtk::glib;
 
 use super::CalendarUi;
-use crate::calendar::{self, FormValues, Invitee, RepeatChoice};
+use crate::calendar::{self, FormValues, Invitee, MeetingEdit, RepeatChoice};
 use crate::format::{self, Clock};
-use crate::i18n::gettext;
+use crate::i18n::{gettext, tr};
 
 const SHOW_AS: [ShowAs; 5] = ShowAs::ALL;
 
@@ -27,12 +28,32 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         ),
         None => calendar::default_window(Utc::now(), &Local),
     };
-    let times = calendar::time_choices();
+    open(ui, start, end, None);
+}
+
+/// Changes a meeting of yours.
+pub fn edit(ui: &Rc<CalendarUi>, edit: MeetingEdit) {
+    let was = edit.original(&Local);
+    open(ui, was.local_start, was.local_end, Some(edit));
+}
+
+fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Option<MeetingEdit>) {
+    let editing = edit.is_some();
+    let has_times = edit.as_ref().is_none_or(|edit| edit.has_times(&Local));
+    let mut times = calendar::time_choices();
+    // A meeting can start at any minute.
+    if let Err(place) = times.binary_search(&start.time()) {
+        times.insert(place, start.time());
+    }
     let position =
         |time: NaiveTime| times.iter().position(|choice| *choice == time).unwrap_or(0) as u32;
 
     let dialog = adw::Dialog::builder()
-        .title(gettext("New Meeting"))
+        .title(if editing {
+            gettext("Edit Meeting")
+        } else {
+            gettext("New Meeting")
+        })
         .content_width(480)
         .content_height(640)
         .build();
@@ -58,11 +79,20 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     view.set_content(Some(&page));
     dialog.set_child(Some(&view));
 
-    let main = adw::PreferencesGroup::builder()
-        .description(gettext("Teams meeting link is added"))
-        .build();
+    let about = match &edit {
+        None => gettext("Teams meeting link is added"),
+        Some(_) if !has_times => {
+            gettext("The times of this event can only be changed in Teams or Outlook")
+        }
+        Some(edit) if edit.event.series => {
+            gettext("Only this meeting changes, the others of its series stay")
+        }
+        Some(_) => String::new(),
+    };
+    let main = adw::PreferencesGroup::builder().description(about).build();
     let title = adw::EntryRow::builder()
         .title(gettext("Add a Title"))
+        .text(edit.as_ref().map_or("", |edit| edit.event.subject.as_str()))
         .build();
     main.add(&title);
     page.add(&main);
@@ -76,7 +106,11 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .show_apply_button(true)
         .build();
     people_group.add(&people_entry);
-    let invited: Rc<RefCell<Vec<Invitee>>> = Rc::default();
+    let invited: Rc<RefCell<Vec<Invitee>>> = Rc::new(RefCell::new(
+        edit.as_ref()
+            .map(|edit| edit.people.clone())
+            .unwrap_or_default(),
+    ));
     let invited_list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .css_classes(["boxed-list"])
@@ -140,6 +174,8 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
     let repeat_row = adw::ComboRow::builder()
         .title(gettext("Repeat"))
         .model(&gtk::StringList::new(&repeat_labels))
+        // An edit leaves the series as it is.
+        .visible(!editing)
         .build();
     when.add(&repeat_row);
     // The last day of the series: Teams' proposal until you pick another or none.
@@ -235,6 +271,9 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             propose();
         });
     }
+    let shown_as = edit
+        .as_ref()
+        .map_or(ShowAs::Busy, |edit| edit.event.show_as);
     let show_as_labels: Vec<String> = SHOW_AS
         .iter()
         .map(|show_as| calendar::show_as_label(*show_as))
@@ -246,15 +285,28 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .selected(
             SHOW_AS
                 .iter()
-                .position(|show_as| *show_as == ShowAs::Busy)
+                .position(|show_as| *show_as == shown_as)
                 .unwrap_or(0) as u32,
         )
         .build();
     when.add(&show_as_row);
+    for row in [
+        date_row.upcast_ref::<gtk::Widget>(),
+        start_row.upcast_ref(),
+        end_row.upcast_ref(),
+    ] {
+        row.set_visible(has_times);
+    }
     page.add(&when);
 
     let details_group = adw::PreferencesGroup::builder()
         .title(gettext("Details"))
+        .description(match &edit {
+            Some(edit) if !edit.details.is_empty() => {
+                gettext("If you change them, they are sent as plain text")
+            }
+            _ => String::new(),
+        })
         .build();
     let details = gtk::TextView::builder()
         .wrap_mode(gtk::WrapMode::WordChar)
@@ -265,22 +317,19 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         .height_request(100)
         .css_classes(["card"])
         .build();
+    if let Some(edit) = &edit {
+        details.buffer().set_text(&edit.details);
+    }
     details_group.add(&details);
     page.add(&details_group);
 
     // The End list counts from the start: "10:30 (30 min)"; a new start keeps the length.
     let end_times: Rc<RefCell<Vec<NaiveTime>>> = Rc::default();
     let fill_end = {
-        let (times, end_times, end_model, end_row) = (
-            times.clone(),
-            end_times.clone(),
-            end_model.clone(),
-            end_row.clone(),
-        );
+        let (end_times, end_model, end_row) =
+            (end_times.clone(), end_model.clone(), end_row.clone());
         move |start: NaiveTime, end: NaiveTime| {
-            let after: Vec<NaiveTime> = (1..=times.len())
-                .map(|step| start + Duration::minutes(step as i64 * calendar::TIME_STEP_MINUTES))
-                .collect();
+            let after = calendar::end_choices(start, end);
             let labels: Vec<String> = after
                 .iter()
                 .map(|time| calendar::end_choice_label(start, *time, clock))
@@ -343,13 +392,17 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         let (invited, invited_list, send, title) = (
             invited.clone(),
             invited_list.clone(),
-            send.clone(),
-            title.clone(),
+            send.downgrade(),
+            title.downgrade(),
         );
         // Weak: the rows' remove buttons must not keep the dialog alive.
         let redraw: Rc<RefCell<Option<WeakRedraw>>> = Rc::default();
         let redraw_for_rows = redraw.clone();
+        let had_guests = edit.as_ref().is_some_and(MeetingEdit::has_guests);
         let draw: Rc<dyn Fn()> = Rc::new(move || {
+            let (Some(send), Some(title)) = (send.upgrade(), title.upgrade()) else {
+                return;
+            };
             while let Some(child) = invited_list.first_child() {
                 invited_list.remove(&child);
             }
@@ -379,11 +432,16 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             }
             invited_list.set_visible(!invited.borrow().is_empty());
             // Teams sends an invitation when there are people, else it saves the event.
-            send.set_label(&if invited.borrow().is_empty() {
-                gettext("Save")
-            } else {
-                gettext("Send")
-            });
+            // Someone taken off is told as well.
+            send.set_label(
+                &if had_guests || (editing && !invited.borrow().is_empty()) {
+                    gettext("Send Update")
+                } else if invited.borrow().is_empty() {
+                    gettext("Save")
+                } else {
+                    gettext("Send")
+                },
+            );
             send.set_sensitive(!title.text().trim().is_empty());
         });
         *redraw.borrow_mut() = Some(Rc::downgrade(&draw));
@@ -393,13 +451,21 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         let (invited, redraw_people, people_entry, suggestions) = (
             invited.clone(),
             redraw_people.clone(),
-            people_entry.clone(),
-            suggestions.clone(),
+            people_entry.downgrade(),
+            suggestions.downgrade(),
         );
         Rc::new(move |person: Invitee| {
+            let (Some(people_entry), Some(suggestions)) =
+                (people_entry.upgrade(), suggestions.upgrade())
+            else {
+                return;
+            };
             let known = invited.borrow().iter().any(|other| {
                 (other.user_id.is_some() && other.user_id == person.user_id)
-                    || (other.mail.is_some() && other.mail == person.mail)
+                    || other.mail.as_deref().is_some_and(|known| {
+                        let mail = person.mail.as_deref();
+                        mail.is_some_and(|mail| mail.eq_ignore_ascii_case(known))
+                    })
             });
             if !known {
                 invited.borrow_mut().push(person);
@@ -444,17 +510,17 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         people_entry.connect_apply(move |entry| {
             let text = entry.text().trim().to_owned();
             if is_address(&text) {
-                add_person(Invitee {
-                    user_id: None,
-                    name: text.clone(),
-                    mail: Some(text),
-                });
+                add_person(by_address(text));
             }
         });
     }
     {
         let redraw_people = redraw_people.clone();
         title.connect_changed(move |_| redraw_people());
+    }
+
+    if editing {
+        redraw_people();
     }
 
     cancel.connect_clicked({
@@ -466,12 +532,21 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
         }
     });
     let ui_weak = Rc::downgrade(ui);
-    let (shown_dialog, focus_title) = (dialog.clone(), title.clone());
+    let (shown_dialog, focus_title, focus_cancel) = (dialog.clone(), title.clone(), cancel.clone());
     let dialog = dialog.downgrade();
     send.connect_clicked(move |send| {
         let Some(ui) = ui_weak.upgrade() else {
             return;
         };
+        // A name or an address typed and not added yet.
+        let typed = people_entry.text().trim().to_owned();
+        if is_address(&typed) {
+            add_person(by_address(typed));
+        } else if !typed.is_empty() {
+            error.set_title(&tr!("No email address found for {name}.", name = typed));
+            error.set_revealed(true);
+            return;
+        }
         let (Some(start), Some(end)) = (
             times.get(start_row.selected() as usize).copied(),
             end_times.borrow().get(end_row.selected() as usize).copied(),
@@ -494,7 +569,11 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             show_as: SHOW_AS[show_as_row.selected() as usize % SHOW_AS.len()],
             people: invited.borrow().clone(),
         };
-        let draft = match calendar::draft_from_form(values, &Local) {
+        let draft = match &edit {
+            Some(edit) => edit.edited(values, &Local),
+            None => calendar::draft_from_form(values, &Local),
+        };
+        let draft = match draft {
             Ok(draft) => draft,
             Err(problem) => {
                 error.set_title(&problem);
@@ -503,27 +582,50 @@ pub fn show(ui: &Rc<CalendarUi>, at: Option<NaiveDateTime>) {
             }
         };
         error.set_revealed(false);
-        send.set_sensitive(false);
-        let (dialog, error, send) = (dialog.clone(), error.clone(), send.clone());
+        // Nothing changes while it is saved, and it cannot go out twice.
+        let form = [
+            page.upcast_ref::<gtk::Widget>(),
+            cancel.upcast_ref(),
+            send.upcast_ref(),
+        ];
+        let form = form.map(|part| part.clone());
+        form.iter().for_each(|part| part.set_sensitive(false));
+        let (dialog, error) = (dialog.clone(), error.clone());
+        let edit = edit.clone();
         glib::spawn_future_local(async move {
-            match ui.context.backend.create_meeting(draft).await {
-                Ok(_) => {
+            let backend = &ui.context.backend;
+            let saved = match &edit {
+                Some(edit) => backend.update_meeting(edit, draft).await,
+                None => backend.create_meeting(draft).await.map(|_| ()),
+            };
+            match saved {
+                Ok(()) => {
                     if let Some(dialog) = dialog.upgrade() {
                         dialog.close();
                     }
                     ui.changed();
                 }
                 Err(problem) => {
-                    log::warn!("meeting not created: {problem}");
+                    log::warn!("meeting not saved");
+                    if !dialog.upgrade().is_some_and(|dialog| dialog.is_mapped()) {
+                        // Closed with Escape while it was saved.
+                        ui.notice(&tr!("Meeting not saved: {error}", error = problem));
+                        return;
+                    }
                     error.set_title(&problem);
                     error.set_revealed(true);
-                    send.set_sensitive(true);
+                    form.iter().for_each(|part| part.set_sensitive(true));
                 }
             }
         });
     });
+    if editing {
+        // Not the title: the focus selects it, and the first key would replace it.
+        shown_dialog.set_focus(Some(&focus_cancel));
+    } else {
+        shown_dialog.set_focus(Some(&focus_title));
+    }
     shown_dialog.present(Some(&ui.content));
-    focus_title.grab_focus();
 }
 
 pub(crate) fn select(picker: &gtk::Calendar, date: NaiveDate) {
@@ -536,6 +638,14 @@ pub(crate) fn select(picker: &gtk::Calendar, date: NaiveDate) {
         0.0,
     ) {
         picker.select_day(&day);
+    }
+}
+
+fn by_address(address: String) -> Invitee {
+    Invitee {
+        user_id: None,
+        name: address.clone(),
+        mail: Some(address),
     }
 }
 
