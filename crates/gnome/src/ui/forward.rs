@@ -836,6 +836,7 @@ impl Dialog {
         // Escape and Cancel still close the dialog, as in Rusty Teams; the answer then comes in
         // the conversation. Nothing here forwards again: `sending` holds until the answer.
         let (done, reply) = async_channel::bounded(1);
+        self.context.stop_keeping_unread(&place.target.id);
         self.context.backend.send(Command::Forward {
             source_conversation_id: self.source.conversation_id.clone(),
             target_conversation_id: place.target.id.clone(),

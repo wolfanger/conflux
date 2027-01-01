@@ -9,13 +9,14 @@ use gtk::{gio, glib};
 
 use super::calendar::CalendarUi;
 use super::call::CallUi;
-use super::chat_people::{ChatPeople, Doors};
+use super::chat_people::{ChatPeople, Doors, short};
 use super::conversation::Conversation;
 use super::new_chat::NewChat;
 use super::sidebar::Sidebar;
 use super::status::StatusMenu;
 use super::thread::ThreadPane;
 use super::{Context, Ctx, Target, thread_key};
+use crate::backend::chat_list::ListChange;
 use crate::backend::{Backend, Command, Connection, Event, Incoming, history};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
@@ -506,22 +507,8 @@ impl Window {
             }),
             next: Box::new(move |id| nexts.upgrade()?.sidebar.chat_after(id)),
             left: Box::new(move |id, next| {
-                let Some(window) = left.upgrade() else {
-                    return;
-                };
-                let open = window.conversation.target();
-                if open.is_none_or(|open| open.id != id) {
-                    return;
-                }
-                let shown = window.content_stack.visible_child_name();
-                window.close_gone(id);
-                // Narrow, you are back at the list. New Chat stays in front.
-                if let Some(next) = next
-                    && shown.as_deref() == Some("conversation")
-                    && !window.split.is_collapsed()
-                    && window.sidebar.shows_chats()
-                {
-                    window.open_id(next);
+                if let Some(window) = left.upgrade() {
+                    window.chat_left_list(id, next);
                 }
             }),
         });
@@ -577,6 +564,12 @@ impl Window {
         self.sidebar.connect_open(move |target, activated| {
             if let Some(window) = weak.upgrade() {
                 window.open(target, activated);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.sidebar.connect_hidden(move |chat, next| {
+            if let Some(window) = weak.upgrade() {
+                window.chat_hidden(chat, next);
             }
         });
         let weak = Rc::downgrade(self);
@@ -746,6 +739,7 @@ impl Window {
                     self.conversation.reload();
                 }
             }
+            Event::UnreadMarkGone(id) => self.context.stop_keeping_unread(&id),
             Event::ActivityChanged => self.activity.reload(),
             Event::AvatarsChanged => {
                 self.context.avatars_changed();
@@ -1195,6 +1189,45 @@ impl Window {
         }
     }
 
+    /// You left or hid a chat. If it was open, `next` takes its place.
+    fn chat_left_list(&self, id: &str, next: Option<&str>) {
+        let open = self.conversation.target();
+        if open.is_none_or(|open| open.id != id) {
+            return;
+        }
+        let shown = self.content_stack.visible_child_name();
+        self.close_gone(id);
+        // Narrow, you are back at the list. New Chat stays in front.
+        if let Some(next) = next
+            && shown.as_deref() == Some("conversation")
+            && !self.split.is_collapsed()
+            && self.sidebar.shows_chats()
+        {
+            self.open_id(next);
+        }
+    }
+
+    /// Hiding a chat can be undone for as long as the notice shows.
+    fn chat_hidden(&self, chat: store::ChatRecord, next: Option<&str>) {
+        self.chat_left_list(&chat.id, next);
+        let title = short(&self.sidebar.title_of(&chat));
+        let toast = adw::Toast::builder()
+            .title(tr!("\"{title}\" hidden", title = title))
+            .use_markup(false)
+            .button_label(gettext("Undo"))
+            .build();
+        let context = self.context.clone();
+        toast.connect_button_clicked(move |_| {
+            context.backend.send(Command::ListChat {
+                chat_id: chat.id.clone(),
+                change: ListChange::Shown(Box::new(chat.clone())),
+                // A failure shows its own notice.
+                done: async_channel::bounded(1).0,
+            });
+        });
+        self.toasts.add_toast(toast);
+    }
+
     /// The open conversation is no longer yours.
     fn close_gone(&self, id: &str) {
         self.thread.channel_gone(id);
@@ -1263,8 +1296,11 @@ impl Window {
         if let Some(page) = self.split.content() {
             page.set_title(&target.title);
         }
+        self.context.stop_keeping_unread(&target.id);
         let from_new_chat = self.content_stack.visible_child_name().as_deref() == Some("new-chat");
         if self.conversation.target().as_ref() == Some(&target) && !from_new_chat {
+            // Marked as unread while it was open: clicked again, it is read.
+            self.mark_read_if_seen();
             return;
         }
         let elsewhere = |(id, _): &(String, _)| *id != target.id;
@@ -1615,6 +1651,9 @@ impl Window {
         let Some((chat_ids, channels)) = self.sidebar.to_mark_read() else {
             return;
         };
+        for id in &chat_ids {
+            self.context.stop_keeping_unread(id);
+        }
         self.marking_all.set(true);
         self.sidebar.set_marking_all(true);
         action.set_enabled(false);
@@ -2146,7 +2185,11 @@ impl Window {
         let Some(target) = self.conversation.target() else {
             return;
         };
-        if self.seeing(&target.id) && self.conversation.at_bottom() && self.unread(&target.id) {
+        if self.seeing(&target.id)
+            && self.conversation.at_bottom()
+            && self.unread(&target.id)
+            && !self.context.keeps_unread(&target.id)
+        {
             self.context.backend.send(Command::MarkRead(target.id));
         }
     }

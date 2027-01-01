@@ -101,7 +101,7 @@ fn name_problem(topic: &str) -> Option<String> {
     })
 }
 
-fn short(title: &str) -> String {
+pub(super) fn short(title: &str) -> String {
     if title.chars().count() <= SHOWN_TITLE {
         return title.to_owned();
     }

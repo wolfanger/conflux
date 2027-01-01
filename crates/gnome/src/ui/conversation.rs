@@ -1811,6 +1811,7 @@ impl Conversation {
                     if conversation.open_id().as_deref() == Some(chat) {
                         conversation.stick.set(true);
                     }
+                    conversation.context.stop_keeping_unread(chat);
                     conversation.context.backend.send(Command::SendVoice {
                         conversation_id: chat.to_owned(),
                         clip,
@@ -1850,6 +1851,7 @@ impl Conversation {
         self.stick.set(true);
         // A one-thread view replies to its post, whatever Reply was clicked in it.
         let thread_root = target.thread_root.or(outgoing.thread_root);
+        self.context.stop_keeping_unread(&target.id);
         let command = match (target.channel, thread_root) {
             (true, None) => Command::Post {
                 channel_id: target.id,

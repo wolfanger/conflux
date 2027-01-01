@@ -77,6 +77,8 @@ pub struct Context {
     pub downloads: files::Downloads,
     /// Saves of Teams' Read receipts setting, one at a time across Preferences windows.
     read_receipts: preferences::ReadReceipts,
+    /// Chats marked as unread here: they stay so while open, until you open them again or write.
+    kept_unread: RefCell<HashSet<String>>,
     /// The open organization is one where you are a guest: your mailbox, and so your automatic
     /// replies, belong to the home organization.
     pub guest_org: bool,
@@ -108,12 +110,26 @@ impl Context {
             pending: RefCell::default(),
             downloads: files::Downloads::default(),
             read_receipts: preferences::ReadReceipts::default(),
+            kept_unread: RefCell::default(),
             guest_org,
         })
     }
 
     pub fn me(&self) -> Option<String> {
         self.backend.me()
+    }
+
+    fn keep_unread(&self, chat_id: &str) {
+        self.kept_unread.borrow_mut().insert(chat_id.to_owned());
+    }
+
+    fn stop_keeping_unread(&self, chat_id: &str) {
+        self.kept_unread.borrow_mut().remove(chat_id);
+    }
+
+    /// Seeing the chat does not mark it as read.
+    fn keeps_unread(&self, chat_id: &str) -> bool {
+        self.kept_unread.borrow().contains(chat_id)
     }
 
     /// Forget cached pictures after the backend stored new ones.

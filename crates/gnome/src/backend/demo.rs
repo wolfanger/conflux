@@ -678,6 +678,20 @@ async fn run(
                     emit(&events, Event::Failed(super::pin_failed(pinned)));
                 }
             },
+            Command::ListChat {
+                chat_id,
+                change,
+                done,
+            } => match super::chat_list::demo(&store, &chat_id, &change) {
+                Ok(()) => {
+                    emit(&events, Event::SidebarChanged);
+                    let _ = done.try_send(());
+                }
+                Err(error) => {
+                    log::warn!("demo chat list not changed: {error}");
+                    emit(&events, Event::Failed(change.failed()));
+                }
+            },
             Command::Team { request, reply } => {
                 let redraws = request.redraws();
                 let (answer, changed) = teams.answer(&store, request);

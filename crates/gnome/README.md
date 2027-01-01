@@ -76,6 +76,9 @@ quit Conflux to change between them.
   Teams' other apps show the same chats in the same order; a pin made there arrives with the next
   read of the folders (up to ten minutes while live updates work). As in Teams, pinning a chat
   takes it out of a section of your own. Pinned channels and your own sections are not shown here
+- Also in a chat's menu, as in Rusty Teams: Mark as Read or Unread (the open chat stays unread until
+  you click it again or write), Mute or Unmute Chat, and Hide Chat with Undo. A hidden chat comes
+  back when somebody writes there. They are saved to the Teams account, and nobody else sees them
 - Activity, as Teams' feed: mentions, replies, reactions, missed calls and more, new ones in
   bold with a count on the tab; opening one shows the message and marks it read; Mark All as Read
 - Search (Ctrl+F): chats and channels by name, and the messages holding every word typed

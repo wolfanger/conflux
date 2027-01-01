@@ -1128,6 +1128,10 @@ impl CallWindow {
                 this.chat_split.set_show_sidebar(true);
                 this.set_transcript_state(false);
                 this.show_chat();
+                // Opened by you: read, also when it was marked as unread.
+                if let Some(id) = this.panel_chat() {
+                    this.context.stop_keeping_unread(&id);
+                }
                 this.mark_chat_read();
             } else if this.panel_stack.visible_child_name().as_deref() == Some("chat") {
                 this.chat_split.set_show_sidebar(false);
@@ -2358,7 +2362,8 @@ impl CallWindow {
             .ok()
             .flatten()
             .is_some_and(|chat| chat.unread);
-        if self.showing_chat(&id) && at_bottom && unread {
+        let kept = self.context.keeps_unread(&id);
+        if self.showing_chat(&id) && at_bottom && unread && !kept {
             self.context.backend.send(Command::MarkRead(id));
         }
     }
