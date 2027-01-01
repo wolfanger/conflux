@@ -24,6 +24,7 @@ use super::{
     incoming_for, reaction_failed, teams_reaction,
 };
 use crate::account::TeamsContext;
+use crate::attachment::{Attachment, with_pictures};
 use crate::i18n::{gettext, gettext_noop, tr};
 use crate::orgs::{Org, Orgs};
 
@@ -1721,7 +1722,7 @@ async fn run_command(
             )
             .await;
             if let Err(error) = sent {
-                log::warn!("message not sent: {error}");
+                log::warn!("message not sent: {}", error.cause);
                 emit(
                     events,
                     Event::SendFailed {
@@ -1733,7 +1734,7 @@ async fn run_command(
                         },
                         body,
                         files,
-                        error: shorten(&error.to_string()),
+                        error: error.shown(),
                     },
                 );
             }
@@ -1745,7 +1746,7 @@ async fn run_command(
         } => {
             let posted = send(engine, events, &channel_id, &body, Placement::Post, &files).await;
             if let Err(error) = posted {
-                log::warn!("post not sent: {error}");
+                log::warn!("post not sent: {}", error.cause);
                 emit(
                     events,
                     Event::SendFailed {
@@ -1753,7 +1754,7 @@ async fn run_command(
                         conversation_id: channel_id,
                         body,
                         files,
-                        error: shorten(&error),
+                        error: error.shown(),
                     },
                 );
             }
@@ -2074,6 +2075,21 @@ impl<'a> Placement<'a> {
     }
 }
 
+/// Why a message did not go out. The name of the file it failed at is for the user, not the log.
+struct NotSent {
+    file: Option<String>,
+    cause: String,
+}
+
+impl NotSent {
+    fn shown(&self) -> String {
+        match &self.file {
+            Some(file) => shorten(&format!("{file}: {}", self.cause)),
+            None => shorten(&self.cause),
+        }
+    }
+}
+
 /// Sends a message with its files uploaded first. When it fails after an upload, the uploads
 /// are removed again, so nothing stays shared with the chat or the channel that was not sent.
 async fn send(
@@ -2082,8 +2098,8 @@ async fn send(
     conversation_id: &str,
     body: &Body,
     placement: Placement<'_>,
-    files: &[std::path::PathBuf],
-) -> Result<(), String> {
+    files: &[Attachment],
+) -> Result<(), NotSent> {
     let mut uploads = Vec::new();
     let sent = send_uploading(
         engine,
@@ -2111,9 +2127,9 @@ async fn send_uploading(
     conversation_id: &str,
     body: &Body,
     placement: Placement<'_>,
-    files: &[std::path::PathBuf],
+    files: &[Attachment],
     uploads: &mut Vec<teams_core::UploadedFile>,
-) -> Result<(), String> {
+) -> Result<(), NotSent> {
     let share_in_main = match placement {
         Placement::Message { share_in_main, .. } | Placement::Quote { share_in_main, .. } => {
             share_in_main
@@ -2124,15 +2140,37 @@ async fn send_uploading(
         share_in_main,
         ..teams_core::MessageExtras::default()
     };
-    for path in files {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_owned());
-        let failed = |error: &dyn std::fmt::Display| format!("{name}: {error}");
-        let bytes = tokio::fs::read(path)
-            .await
-            .map_err(|error| failed(&error))?;
+    let channel = matches!(engine.store().channel(conversation_id), Ok(Some(_)));
+    let mut used = 0;
+    for file in files {
+        let name = file.name();
+        let failed = |error: &dyn std::fmt::Display| NotSent {
+            file: Some(name.clone()),
+            cause: error.to_string(),
+        };
+        let bytes = match file {
+            Attachment::File(path) => Arc::new(
+                tokio::fs::read(path)
+                    .await
+                    .map_err(|error| failed(&error))?,
+            ),
+            Attachment::Picture(picture) => {
+                let (shown, before) = (picture.clone(), used);
+                let (image, after) = tokio::task::spawn_blocking(move || {
+                    let mut used = before;
+                    (shown.inline(channel, &mut used), used)
+                })
+                .await
+                .map_err(|error| failed(&error))?;
+                used = after;
+                if let Some(image) = image {
+                    extras.images.push(image);
+                    continue;
+                }
+                // Too large to be part of the message.
+                picture.bytes.clone()
+            }
+        };
         let uploaded = engine
             .upload_attachment_file(conversation_id, &name, &bytes, {
                 let (events, conversation_id, file) =
@@ -2167,6 +2205,7 @@ async fn send_uploading(
     } else {
         body.html.clone()
     };
+    let html = with_pictures(&html, extras.images.len());
     let mentions = &body.mentions;
     let sent = match placement {
         Placement::Quote {
@@ -2196,7 +2235,10 @@ async fn send_uploading(
                 .await
         }
     };
-    sent.map(|_| ()).map_err(|error| error.to_string())
+    sent.map(|_| ()).map_err(|error| NotSent {
+        file: None,
+        cause: error.to_string(),
+    })
 }
 
 #[cfg(test)]

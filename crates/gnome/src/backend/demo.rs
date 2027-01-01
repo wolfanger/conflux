@@ -24,6 +24,7 @@ use super::{
     incoming_for, reaction_failed,
 };
 use crate::account::TeamsContext;
+use crate::attachment::Attachment;
 use crate::i18n::gettext;
 use crate::orgs::{Org, Orgs};
 
@@ -871,28 +872,45 @@ pub const DIRECTORY: [(&str, &str, &str); 6] = [
 ];
 
 /// The demo uploads nothing: the message carries the files' names and sizes.
-fn attach(record: MessageRecord, files: &[std::path::PathBuf]) -> MessageRecord {
+fn attach(mut record: MessageRecord, files: &[Attachment]) -> MessageRecord {
     if files.is_empty() {
         return record;
     }
+    show_pictures(&mut record, files);
     let shared: Vec<(String, u64)> = files
         .iter()
-        .map(|path| {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            (
-                name,
-                std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0),
-            )
-        })
+        .filter(|file| matches!(file, Attachment::File(_)))
+        .map(|file| (file.name(), file.size().unwrap_or(0)))
         .collect();
+    if shared.is_empty() {
+        return record;
+    }
     let named: Vec<(&str, u64)> = shared
         .iter()
         .map(|(name, size)| (name.as_str(), *size))
         .collect();
     with_files(record, &named)
+}
+
+/// Pasted pictures below the text, kept where the demo's pictures are.
+fn show_pictures(record: &mut MessageRecord, files: &[Attachment]) {
+    use gtk::prelude::TextureExt;
+    let pictures = files.iter().filter_map(|file| match file {
+        Attachment::Picture(picture) => Some(picture),
+        Attachment::File(_) => None,
+    });
+    for (index, picture) in pictures.enumerate() {
+        let (width, height) = (picture.texture.width(), picture.texture.height());
+        record.body_html.push_str(&format!(
+            "<p><img src=\"https://example.com/images/{}-{index}.png\" width=\"{width}\" \
+             height=\"{height}\" alt=\"image\"></p>",
+            record.message_id
+        ));
+        let image = teams_core::images(record).pop();
+        if let Some(path) = image.and_then(|image| crate::files::demo_picture_path(&image.id)) {
+            let _ = std::fs::write(path, picture.bytes.as_slice());
+        }
+    }
 }
 
 fn find(store: &Store, conversation_id: &str, message_id: &str) -> Option<MessageRecord> {
@@ -928,12 +946,12 @@ fn change(
 }
 
 /// Files take a moment to upload in the demo too, so the progress can be seen.
-async fn upload(events: &EventSender, conversation_id: &str, files: &[std::path::PathBuf]) {
-    for path in files {
-        let file = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+async fn upload(events: &EventSender, conversation_id: &str, files: &[Attachment]) {
+    for file in files {
+        if matches!(file, Attachment::Picture(_)) {
+            continue;
+        }
+        let file = file.name();
         for percent in (0..=100).step_by(5) {
             emit(
                 events,

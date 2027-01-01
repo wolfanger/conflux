@@ -105,7 +105,7 @@ struct Ring {
     window: Option<RingWindow>,
 }
 
-type Leftover = Box<dyn Fn(&str, &Body, Vec<std::path::PathBuf>)>;
+type Leftover = Box<dyn Fn(&str, &Body, Vec<crate::attachment::Attachment>)>;
 type VoiceLeftover = Box<dyn Fn(&Rc<super::voice::Recorder>)>;
 
 /// Live meeting lookups, one at a time. A channel change while one runs may come after the
@@ -398,12 +398,20 @@ impl CallUi {
         }
     }
 
-    pub fn set_leftover(&self, keep: impl Fn(&str, &Body, Vec<std::path::PathBuf>) + 'static) {
+    pub fn set_leftover(
+        &self,
+        keep: impl Fn(&str, &Body, Vec<crate::attachment::Attachment>) + 'static,
+    ) {
         *self.leftover.borrow_mut() = Some(Box::new(keep));
     }
 
     /// Text and files left in an ended call's chat panel, for the main window's chat.
-    pub fn keep_unsent(&self, conversation_id: &str, body: &Body, files: Vec<std::path::PathBuf>) {
+    pub fn keep_unsent(
+        &self,
+        conversation_id: &str,
+        body: &Body,
+        files: Vec<crate::attachment::Attachment>,
+    ) {
         if let Some(keep) = self.leftover.borrow().as_ref() {
             keep(conversation_id, body, files);
         }
@@ -444,7 +452,7 @@ impl CallUi {
         &self,
         conversation_id: &str,
         body: &Body,
-        files: Vec<std::path::PathBuf>,
+        files: Vec<crate::attachment::Attachment>,
         error: &str,
     ) -> bool {
         let current = self.current.borrow().clone();

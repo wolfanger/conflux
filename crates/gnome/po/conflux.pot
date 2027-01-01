@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 13:40+0100\n"
+"POT-Creation-Date: 2027-01-01 13:59+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -233,8 +233,8 @@ msgstr ""
 #: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
 #: src/ui/call/join.rs:632 src/ui/call/rooms.rs:798 src/ui/call/rooms.rs:816
 #: src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155 src/ui/call/window.rs:2667
-#: src/ui/call/window.rs:3272 src/ui/composer.rs:394 src/ui/composer.rs:1368
-#: src/ui/conversation.rs:338 src/ui/conversation.rs:1792 src/ui/form.rs:53
+#: src/ui/call/window.rs:3272 src/ui/composer.rs:405 src/ui/composer.rs:1413
+#: src/ui/conversation.rs:338 src/ui/conversation.rs:1799 src/ui/form.rs:53
 #: src/ui/form.rs:223 src/ui/forward.rs:423 src/ui/library.rs:593
 #: src/ui/library.rs:655 src/ui/library.rs:856 src/ui/out_of_office.rs:234
 #: src/ui/recap.rs:557 src/ui/scheduled.rs:63 src/ui/status.rs:473
@@ -410,7 +410,7 @@ msgstr ""
 msgid "Could not start the meeting"
 msgstr ""
 
-#: src/backend/calendar.rs:33 src/backend/mod.rs:646 src/calls/meeting.rs:38
+#: src/backend/calendar.rs:33 src/backend/mod.rs:647 src/calls/meeting.rs:38
 msgid "Not connected to Teams yet"
 msgstr ""
 
@@ -447,7 +447,7 @@ msgstr ""
 msgid "Could not show the chat again"
 msgstr ""
 
-#: src/backend/demo.rs:660
+#: src/backend/demo.rs:661
 msgid "the message is gone"
 msgstr ""
 
@@ -487,41 +487,41 @@ msgstr ""
 msgid "You do not have permission to change this item."
 msgstr ""
 
-#: src/backend/live.rs:1498 src/backend/live.rs:1520
+#: src/backend/live.rs:1499 src/backend/live.rs:1521
 #: src/backend/personal.rs:337 src/backend/personal.rs:348
 #, rust-format
 msgid "Not done: {reason}"
 msgstr ""
 
-#: src/backend/live.rs:1559 src/backend/personal.rs:39
+#: src/backend/live.rs:1560 src/backend/personal.rs:39
 msgid "not connected to Teams yet"
 msgstr ""
 
-#: src/backend/live.rs:1824 src/backend/personal.rs:623
+#: src/backend/live.rs:1825 src/backend/personal.rs:623
 msgid "Status failed"
 msgstr ""
 
-#: src/backend/live.rs:1833 src/backend/personal.rs:627
+#: src/backend/live.rs:1834 src/backend/personal.rs:627
 msgid "Status message failed"
 msgstr ""
 
-#: src/backend/live.rs:2018 src/backend/personal.rs:59
+#: src/backend/live.rs:2019 src/backend/personal.rs:59
 msgid "Could not edit the message"
 msgstr ""
 
-#: src/backend/live.rs:2022
+#: src/backend/live.rs:2023
 msgid "Could not save the setting"
 msgstr ""
 
-#: src/backend/live.rs:2033 src/backend/personal.rs:63
+#: src/backend/live.rs:2034 src/backend/personal.rs:63
 msgid "Could not delete the message"
 msgstr ""
 
-#: src/backend/live.rs:2037 src/backend/personal.rs:67
+#: src/backend/live.rs:2038 src/backend/personal.rs:67
 msgid "Could not restore the message"
 msgstr ""
 
-#: src/backend/live.rs:2158
+#: src/backend/live.rs:2178
 msgid "the upload has no id"
 msgstr ""
 
@@ -530,39 +530,39 @@ msgstr ""
 msgid "The change could not be confirmed."
 msgstr ""
 
-#: src/backend/mod.rs:429
+#: src/backend/mod.rs:430
 msgid "Mark all as read failed"
 msgstr ""
 
-#: src/backend/mod.rs:869
+#: src/backend/mod.rs:870
 msgid "Could not pin the chat"
 msgstr ""
 
-#: src/backend/mod.rs:871
+#: src/backend/mod.rs:872
 msgid "Could not unpin the chat"
 msgstr ""
 
-#: src/backend/mod.rs:876 src/backend/personal.rs:55 src/ui/call/model.rs:125
+#: src/backend/mod.rs:877 src/backend/personal.rs:55 src/ui/call/model.rs:125
 msgid "Could not send the reaction"
 msgstr ""
 
-#: src/backend/mod.rs:929 src/system_lines.rs:76 src/system_lines.rs:123
+#: src/backend/mod.rs:930 src/system_lines.rs:76 src/system_lines.rs:123
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:44
 #: src/ui/call/model.rs:765 src/ui/call/model.rs:1017 src/ui/call/rooms.rs:670
 #: src/ui/call/window.rs:3661
 msgid "Someone"
 msgstr ""
 
-#: src/backend/mod.rs:934
+#: src/backend/mod.rs:935
 msgid "Sent a message"
 msgstr ""
 
-#: src/backend/mod.rs:954
+#: src/backend/mod.rs:955
 #, rust-format
 msgid "{sender}: {text}"
 msgstr ""
 
-#: src/backend/mod.rs:978
+#: src/backend/mod.rs:979
 #, rust-format
 msgid "{sender} mentioned you in {team} > {channel}"
 msgstr ""
@@ -1644,7 +1644,7 @@ msgstr ""
 msgid "{status} · {until}"
 msgstr ""
 
-#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2375
+#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2382
 msgid "Open"
 msgstr ""
 
@@ -1803,7 +1803,7 @@ msgstr ""
 msgid "Accept"
 msgstr ""
 
-#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:1081 src/ui/call/ring.rs:87
+#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:1089 src/ui/call/ring.rs:87
 msgid "Decline"
 msgstr ""
 
@@ -2006,7 +2006,7 @@ msgid "Show as"
 msgstr ""
 
 #: src/ui/calendar/new_meeting.rs:385 src/ui/call/rooms.rs:774
-#: src/ui/composer.rs:245 src/ui/shortcuts.rs:40
+#: src/ui/composer.rs:256 src/ui/shortcuts.rs:40
 msgid "Send"
 msgstr ""
 
@@ -2286,36 +2286,36 @@ msgstr ""
 msgid "A call is in progress"
 msgstr ""
 
-#: src/ui/call/mod.rs:764
+#: src/ui/call/mod.rs:772
 #, rust-format
 msgid "Moving you to {room}"
 msgstr ""
 
-#: src/ui/call/mod.rs:765
+#: src/ui/call/mod.rs:773
 msgid "Moving you back to the main meeting"
 msgstr ""
 
-#: src/ui/call/mod.rs:808 src/ui/call/mod.rs:820 src/ui/call/mod.rs:828
+#: src/ui/call/mod.rs:816 src/ui/call/mod.rs:828 src/ui/call/mod.rs:836
 #, rust-format
 msgid "{name} hung up"
 msgstr ""
 
-#: src/ui/call/mod.rs:830
+#: src/ui/call/mod.rs:838
 #, rust-format
 msgid "{name} ended"
 msgstr ""
 
-#: src/ui/call/mod.rs:896
+#: src/ui/call/mod.rs:904
 #, rust-format
 msgid "Transferring to {name}…"
 msgstr ""
 
-#: src/ui/call/mod.rs:1011
+#: src/ui/call/mod.rs:1019
 #, rust-format
 msgid "Call transferred to {name}"
 msgstr ""
 
-#: src/ui/call/mod.rs:1557
+#: src/ui/call/mod.rs:1565
 msgid "Couldn't merge calls. Try again."
 msgstr ""
 
@@ -3497,140 +3497,144 @@ msgstr ""
 msgid "We didn't find any matches."
 msgstr ""
 
-#: src/ui/chat_people.rs:775 src/ui/composer.rs:1670 src/ui/forward.rs:780
+#: src/ui/chat_people.rs:775 src/ui/composer.rs:1783 src/ui/forward.rs:780
 #: src/ui/new_chat.rs:485 src/ui/teams/manage.rs:367
 #: src/ui/teams/manage.rs:1222
 #, rust-format
 msgid "Remove {name}"
 msgstr ""
 
-#: src/ui/composer.rs:104
+#: src/ui/composer.rs:106
 msgid "Not in this chat"
 msgstr ""
 
-#: src/ui/composer.rs:105
+#: src/ui/composer.rs:107
 #, rust-format
 msgid "Not in this chat · {about}"
 msgstr ""
 
-#: src/ui/composer.rs:108
+#: src/ui/composer.rs:110
 msgid "Channel"
 msgstr ""
 
-#: src/ui/composer.rs:109
+#: src/ui/composer.rs:111
 msgid "Team"
 msgstr ""
 
-#: src/ui/composer.rs:114
+#: src/ui/composer.rs:116
 #, rust-format
 msgid "Tag · {count} person"
 msgid_plural "Tag · {count} people"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/ui/composer.rs:119
+#: src/ui/composer.rs:121
 msgid "Tag"
 msgstr ""
 
-#: src/ui/composer.rs:120
+#: src/ui/composer.rs:122
 msgid "Everyone in this chat"
 msgstr ""
 
-#: src/ui/composer.rs:209
+#: src/ui/composer.rs:220
 msgid "Message"
 msgstr ""
 
-#: src/ui/composer.rs:212 src/ui/conversation.rs:922 src/ui/new_chat.rs:94
+#: src/ui/composer.rs:223 src/ui/conversation.rs:929 src/ui/new_chat.rs:94
 msgid "Type a message"
 msgstr ""
 
-#: src/ui/composer.rs:239 src/ui/composer.rs:1714
+#: src/ui/composer.rs:250 src/ui/composer.rs:1827
 msgid "Attach"
 msgstr ""
 
-#: src/ui/composer.rs:253
+#: src/ui/composer.rs:264
 msgid "Emoji"
 msgstr ""
 
-#: src/ui/composer.rs:261
+#: src/ui/composer.rs:272
 msgid "Format (Ctrl+Shift+X)"
 msgstr ""
 
-#: src/ui/composer.rs:276
+#: src/ui/composer.rs:287
 msgid "Bold (Ctrl+B)"
 msgstr ""
 
-#: src/ui/composer.rs:281
+#: src/ui/composer.rs:292
 msgid "Italic (Ctrl+I)"
 msgstr ""
 
-#: src/ui/composer.rs:286
+#: src/ui/composer.rs:297
 msgid "Underline (Ctrl+U)"
 msgstr ""
 
-#: src/ui/composer.rs:291
+#: src/ui/composer.rs:302
 msgid "Strikethrough"
 msgstr ""
 
-#: src/ui/composer.rs:304 src/ui/composer.rs:307
+#: src/ui/composer.rs:315 src/ui/composer.rs:318
 msgid "Code"
 msgstr ""
 
-#: src/ui/composer.rs:329
+#: src/ui/composer.rs:340
 msgid "Bulleted List"
 msgstr ""
 
-#: src/ui/composer.rs:334
+#: src/ui/composer.rs:345
 msgid "Numbered List"
 msgstr ""
 
-#: src/ui/composer.rs:336
+#: src/ui/composer.rs:347
 msgid "Quote"
 msgstr ""
 
-#: src/ui/composer.rs:337 src/ui/composer.rs:1365
+#: src/ui/composer.rs:348 src/ui/composer.rs:1410
 msgid "Insert Link"
 msgstr ""
 
-#: src/ui/composer.rs:352
+#: src/ui/composer.rs:363
 msgid "Record a Voice Message"
 msgstr ""
 
-#: src/ui/composer.rs:362
+#: src/ui/composer.rs:373
 msgid "Schedule Send"
 msgstr ""
 
-#: src/ui/composer.rs:824 src/ui/composer.rs:1034
+#: src/ui/composer.rs:867 src/ui/composer.rs:1079
 #, rust-format
 msgid "Replying to {author}"
 msgstr ""
 
-#: src/ui/composer.rs:1043
+#: src/ui/composer.rs:1088
 msgid "Remove Quote"
 msgstr ""
 
-#: src/ui/composer.rs:1075
+#: src/ui/composer.rs:1120
 msgid "Editing message"
 msgstr ""
 
-#: src/ui/composer.rs:1355
+#: src/ui/composer.rs:1400
 msgid "Text to display"
 msgstr ""
 
-#: src/ui/composer.rs:1358
+#: src/ui/composer.rs:1403
 msgid "Address"
 msgstr ""
 
-#: src/ui/composer.rs:1369
+#: src/ui/composer.rs:1414
 msgid "Insert"
 msgstr ""
 
-#: src/ui/composer.rs:1432
+#: src/ui/composer.rs:1477
 msgid "Ctrl+Enter saves, Escape cancels"
 msgstr ""
 
-#: src/ui/composer.rs:1434
+#: src/ui/composer.rs:1479
 msgid "Enter saves, Escape cancels"
+msgstr ""
+
+#: src/ui/composer.rs:1709
+msgid "Could not paste the picture"
 msgstr ""
 
 #: src/ui/conversation.rs:140
@@ -3661,143 +3665,143 @@ msgstr ""
 msgid "This time has already passed."
 msgstr ""
 
-#: src/ui/conversation.rs:920 src/ui/rows.rs:1075 src/ui/rows.rs:1833
+#: src/ui/conversation.rs:927 src/ui/rows.rs:1075 src/ui/rows.rs:1833
 msgid "Reply"
 msgstr ""
 
-#: src/ui/conversation.rs:921
+#: src/ui/conversation.rs:928
 msgid "Start a post"
 msgstr ""
 
-#: src/ui/conversation.rs:1332
+#: src/ui/conversation.rs:1339
 #, rust-format
 msgid "Uploading “{file}”…"
 msgstr ""
 
-#: src/ui/conversation.rs:1524 src/ui/conversation.rs:2311
+#: src/ui/conversation.rs:1531 src/ui/conversation.rs:2318
 #: src/ui/forward.rs:271 src/ui/rows.rs:446 src/ui/saved.rs:161
 #: src/ui/sidebar.rs:971 src/ui/teams/manage.rs:1214
 msgid "Unknown"
 msgstr ""
 
-#: src/ui/conversation.rs:1564 src/ui/rows.rs:1021
+#: src/ui/conversation.rs:1571 src/ui/rows.rs:1021
 msgid "Remind Me"
 msgstr ""
 
-#: src/ui/conversation.rs:1565
+#: src/ui/conversation.rs:1572
 msgid "Teams reminds you of the message at this time."
 msgstr ""
 
-#: src/ui/conversation.rs:1566
+#: src/ui/conversation.rs:1573
 msgid "Set Reminder"
 msgstr ""
 
-#: src/ui/conversation.rs:1588
+#: src/ui/conversation.rs:1595
 #, rust-format
 msgid "Reminder: {time}"
 msgstr ""
 
-#: src/ui/conversation.rs:1593 src/ui/conversation.rs:1616
+#: src/ui/conversation.rs:1600 src/ui/conversation.rs:1623
 #: src/ui/reminders.rs:173
 msgid "Couldn't change the reminder."
 msgstr ""
 
-#: src/ui/conversation.rs:1680
+#: src/ui/conversation.rs:1687
 msgid "Pinned message"
 msgstr ""
 
-#: src/ui/conversation.rs:1770
+#: src/ui/conversation.rs:1777
 #, rust-format
 msgid "{count} messages are pinned, the most a chat can have. Unpin one first."
 msgstr ""
 
-#: src/ui/conversation.rs:1780
+#: src/ui/conversation.rs:1787
 msgid "Pin in Channel?"
 msgstr ""
 
-#: src/ui/conversation.rs:1781
+#: src/ui/conversation.rs:1788
 msgid "The message will be pinned for everyone who views the channel."
 msgstr ""
 
-#: src/ui/conversation.rs:1782
+#: src/ui/conversation.rs:1789
 msgid "Pin"
 msgstr ""
 
-#: src/ui/conversation.rs:1786
+#: src/ui/conversation.rs:1793
 msgid "Unpin This Message?"
 msgstr ""
 
-#: src/ui/conversation.rs:1787
+#: src/ui/conversation.rs:1794
 msgid "The message will be unpinned for everyone who views the channel."
 msgstr ""
 
-#: src/ui/conversation.rs:1788 src/ui/pin_bar.rs:99 src/ui/rows.rs:1099
+#: src/ui/conversation.rs:1795 src/ui/pin_bar.rs:99 src/ui/rows.rs:1099
 msgid "Unpin"
 msgstr ""
 
-#: src/ui/conversation.rs:1807
+#: src/ui/conversation.rs:1814
 msgid "Could not pin the message"
 msgstr ""
 
-#: src/ui/conversation.rs:1808
+#: src/ui/conversation.rs:1815
 msgid "Could not unpin the message"
 msgstr ""
 
-#: src/ui/conversation.rs:1809
+#: src/ui/conversation.rs:1816
 msgid "Could not pin the post"
 msgstr ""
 
-#: src/ui/conversation.rs:1810
+#: src/ui/conversation.rs:1817
 msgid "Could not unpin the post"
 msgstr ""
 
-#: src/ui/conversation.rs:1813
+#: src/ui/conversation.rs:1820
 msgid "Post pinned"
 msgstr ""
 
-#: src/ui/conversation.rs:1814
+#: src/ui/conversation.rs:1821
 msgid "Post unpinned"
 msgstr ""
 
-#: src/ui/conversation.rs:1835
+#: src/ui/conversation.rs:1842
 msgid "Schedule Message"
 msgstr ""
 
-#: src/ui/conversation.rs:1836
+#: src/ui/conversation.rs:1843
 msgid "Teams sends it at this time, also when Conflux is closed."
 msgstr ""
 
-#: src/ui/conversation.rs:1837
+#: src/ui/conversation.rs:1844
 msgid "Schedule"
 msgstr ""
 
-#: src/ui/conversation.rs:1904
+#: src/ui/conversation.rs:1911
 #, rust-format
 msgid "Scheduled for {time}"
 msgstr ""
 
-#: src/ui/conversation.rs:1910
+#: src/ui/conversation.rs:1917
 #, rust-format
 msgid "Couldn't schedule: {error}"
 msgstr ""
 
-#: src/ui/conversation.rs:1937
+#: src/ui/conversation.rs:1944
 msgid "Could Not Load Scheduled Messages"
 msgstr ""
 
-#: src/ui/conversation.rs:1955
+#: src/ui/conversation.rs:1962
 msgid "The time has passed. Check if it was sent."
 msgstr ""
 
-#: src/ui/conversation.rs:1959
+#: src/ui/conversation.rs:1966
 msgid "Couldn't change the scheduled message."
 msgstr ""
 
-#: src/ui/conversation.rs:2277
+#: src/ui/conversation.rs:2284
 msgid "Teams has no reaction for that emoji"
 msgstr ""
 
-#: src/ui/conversation.rs:2330
+#: src/ui/conversation.rs:2337
 #, rust-format
 msgid "Up to {count} quoted replies can be added at a time."
 msgstr ""
@@ -3881,48 +3885,48 @@ msgstr ""
 msgid "More Options"
 msgstr ""
 
-#: src/ui/files.rs:858
+#: src/ui/files.rs:856
 msgid "No files or links shared here yet."
 msgstr ""
 
-#: src/ui/files.rs:866
+#: src/ui/files.rs:864
 msgid "Search files and links"
 msgstr ""
 
-#: src/ui/files.rs:870
+#: src/ui/files.rs:868
 msgid "No Results Found"
 msgstr ""
 
-#: src/ui/files.rs:874
+#: src/ui/files.rs:872
 msgid "Try a different search"
 msgstr ""
 
-#: src/ui/files.rs:890 src/ui/sidebar.rs:674
+#: src/ui/files.rs:888 src/ui/sidebar.rs:674
 msgid "Search (Ctrl+F)"
 msgstr ""
 
-#: src/ui/files.rs:892 src/ui/shortcuts.rs:12
+#: src/ui/files.rs:890 src/ui/shortcuts.rs:12
 msgid "Search"
 msgstr ""
 
-#: src/ui/files.rs:1008 src/ui/library.rs:923
+#: src/ui/files.rs:1006 src/ui/library.rs:923
 #, rust-format
 msgid "Shared in {name}"
 msgstr ""
 
-#: src/ui/files.rs:1039
+#: src/ui/files.rs:1037
 msgid "All"
 msgstr ""
 
-#: src/ui/files.rs:1040 src/ui/recap.rs:168
+#: src/ui/files.rs:1038 src/ui/recap.rs:168
 msgid "Files"
 msgstr ""
 
-#: src/ui/files.rs:1041
+#: src/ui/files.rs:1039
 msgid "Links"
 msgstr ""
 
-#: src/ui/files.rs:1139
+#: src/ui/files.rs:1137
 #, rust-format
 msgid "{author} in “{post}”"
 msgstr ""
@@ -4203,7 +4207,7 @@ msgstr ""
 msgid "In Messages"
 msgstr ""
 
-#: src/ui/mod.rs:99
+#: src/ui/mod.rs:100
 msgid "Main Menu"
 msgstr ""
 

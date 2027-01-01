@@ -4,6 +4,7 @@
 
 mod account;
 mod application;
+mod attachment;
 mod backend;
 mod badge;
 mod calendar;

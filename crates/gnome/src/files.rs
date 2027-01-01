@@ -612,6 +612,13 @@ pub fn library_card(entry: &DriveEntry) -> FileCard {
     }
 }
 
+/// Where the demo keeps the picture with this id, in the temp folder.
+pub fn demo_picture_path(id: &str) -> Option<std::path::PathBuf> {
+    let directory = std::env::temp_dir().join(format!("{}-demo-images", crate::paths::scope()));
+    std::fs::create_dir_all(&directory).ok()?;
+    Some(directory.join(format!("whiteboard-{}.png", safe_file_name(id))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

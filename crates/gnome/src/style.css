@@ -511,6 +511,8 @@ button.reaction.mine {
   background-color: color-mix(in srgb, currentColor 5%, transparent);
 }
 .attachment-chip { padding: 6px 6px 6px 12px; }
+.attachment-chip.with-picture { padding-left: 6px; }
+.attachment-thumbnail { border-radius: 6px; }
 .new-chat-to { padding: 4px 6px 4px 12px; }
 .new-chat-to entry { min-height: 34px; }
 .person-chip {
