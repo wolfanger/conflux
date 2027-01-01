@@ -964,6 +964,9 @@ pub(super) async fn picture_file(context: &Ctx, image: &ImageRef) -> Option<Path
         if image.url == crate::demo_video::CLIP {
             return demo_clip().await;
         }
+        if let Some(path) = crate::gifs::demo_sticker(&image.url) {
+            return Some(path);
+        }
         // A GIF is the same file in the search and in a message, where its id is another.
         match crate::gifs::demo_path(&image.url) {
             Some(path) => Some(path),

@@ -523,6 +523,10 @@ button.reaction.mine {
 }
 .person-chip button { min-width: 22px; min-height: 22px; padding: 0; }
 
+/* The stickers beside the GIFs. */
+.sticker-grid { background: none; }
+.sticker-grid > child { padding: 3px; border-radius: 9px; }
+
 /* A clip sent in Teams: the play sign on its picture. The player's window is dark around a video. */
 .clip-play {
   padding: 12px;

@@ -57,6 +57,7 @@ src/ui/files.rs
 src/ui/first_start.rs
 src/ui/form.rs
 src/ui/forward.rs
+src/ui/fun_picker.rs
 src/ui/gif_picker.rs
 src/ui/library.rs
 src/ui/mod.rs
@@ -74,6 +75,8 @@ src/ui/scheduled.rs
 src/ui/shortcuts.rs
 src/ui/sidebar.rs
 src/ui/status.rs
+src/ui/sticker_editor.rs
+src/ui/sticker_picker.rs
 src/ui/teams/dialogs.rs
 src/ui/teams/manage.rs
 src/ui/teams/mod.rs

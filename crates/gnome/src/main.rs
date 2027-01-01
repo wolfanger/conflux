@@ -25,6 +25,9 @@ mod reminders;
 mod runtime;
 mod settings;
 mod status;
+/// The catalogue of Rusty Teams, the same file: the stickers Teams has.
+#[path = "../../ui/state/src/stickers.rs"]
+mod stickers;
 mod switch_account;
 mod system_lines;
 mod tray;

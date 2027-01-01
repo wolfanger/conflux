@@ -1,5 +1,5 @@
-//! The GIF button's popover: what is popular now, and a search, as the GIF tab of Rusty Teams'
-//! `fun_picker.rs`.
+//! The GIFs of the GIF button's popover: what is popular now, and a search, as the GIF tab of
+//! Rusty Teams' `fun_picker.rs`.
 
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
@@ -8,7 +8,8 @@ use adw::prelude::*;
 use gtk::glib;
 use teams_core::Gif;
 
-use super::{Ctx, animation};
+use super::Ctx;
+use super::fun_picker::{close_by_escape, load};
 use crate::gifs::{self, GifError};
 use crate::i18n::{gettext, tr};
 
@@ -22,7 +23,8 @@ type Picked = Box<dyn Fn(Gif)>;
 
 pub struct GifPicker {
     context: Ctx,
-    pub popover: gtk::Popover,
+    pub widget: gtk::Box,
+    open: Cell<bool>,
     entry: gtk::SearchEntry,
     stack: gtk::Stack,
     status: adw::StatusPage,
@@ -70,23 +72,23 @@ impl GifPicker {
         stack.add_named(&spinner, Some("loading"));
         stack.add_named(&scroller, Some("gifs"));
         stack.add_named(&status, Some("status"));
-        let content = gtk::Box::builder()
+        let widget = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
             .build();
-        content.append(&entry);
-        content.append(&stack);
-        content.append(
+        widget.append(&entry);
+        widget.append(&stack);
+        widget.append(
             &gtk::Label::builder()
                 // GIPHY's own words, the same in every language.
                 .label("Powered by GIPHY")
                 .css_classes(["caption", "dimmed"])
                 .build(),
         );
-        let popover = gtk::Popover::builder().child(&content).build();
         let picker = Rc::new(Self {
             context: context.clone(),
-            popover,
+            widget,
+            open: Cell::default(),
             entry,
             stack,
             status,
@@ -96,37 +98,30 @@ impl GifPicker {
             picked: Box::new(picked),
         });
         let weak = Rc::downgrade(&picker);
-        picker.popover.connect_show(move |_| {
-            if let Some(picker) = weak.upgrade() {
-                if picker.entry.text().is_empty() {
-                    picker.search();
-                } else {
-                    // Starts over, and searches by that.
-                    picker.entry.set_text("");
-                }
-                picker.entry.grab_focus();
-            }
-        });
-        let weak = Rc::downgrade(&picker);
-        picker.popover.connect_closed(move |_| {
-            if let Some(picker) = weak.upgrade() {
-                picker.serial.set(picker.serial.get() + 1);
-                picker.clear();
-            }
-        });
-        let weak = Rc::downgrade(&picker);
         picker.entry.connect_search_changed(move |_| {
-            if let Some(picker) = weak.upgrade().filter(|picker| picker.popover.is_visible()) {
+            if let Some(picker) = weak.upgrade().filter(|picker| picker.open.get()) {
                 picker.search();
             }
         });
-        let popover = picker.popover.downgrade();
-        picker.entry.connect_stop_search(move |_| {
-            if let Some(popover) = popover.upgrade() {
-                popover.popdown();
-            }
-        });
+        close_by_escape(&picker.entry);
         picker
+    }
+
+    pub fn start(self: &Rc<Self>) {
+        self.open.set(true);
+        if self.entry.text().is_empty() {
+            self.search();
+        } else {
+            // Starts over, and searches by that.
+            self.entry.set_text("");
+        }
+        self.entry.grab_focus();
+    }
+
+    pub fn stop(&self) {
+        self.open.set(false);
+        self.serial.set(self.serial.get() + 1);
+        self.clear();
     }
 
     fn clear(&self) {
@@ -190,19 +185,6 @@ impl GifPicker {
         self.stack.set_visible_child_name("gifs");
     }
 
-    /// Shows the GIF's preview in the picture once it is there. `width`: how wide at most.
-    pub fn load(&self, gif: &Gif, picture: &gtk::Picture, width: i32) {
-        let (context, image) = (self.context.clone(), gifs::preview(gif));
-        let weak = picture.downgrade();
-        glib::spawn_future_local(async move {
-            let file = super::files::picture_file(&context, &image).await;
-            if let (Some(picture), Some(file)) = (weak.upgrade(), file) {
-                picture.set_filename(Some(&file));
-                animation::play(&picture, file, width);
-            }
-        });
-    }
-
     fn tile(self: &Rc<Self>, gif: Gif, height: i32) -> gtk::Button {
         let title = match gif.title.trim() {
             "" => "GIF",
@@ -234,11 +216,10 @@ impl GifPicker {
             .build();
         button.set_tooltip_text(Some(title));
         button.update_property(&[gtk::accessible::Property::Label(title)]);
-        self.load(&gif, &picture, COLUMN_WIDTH);
+        load(&self.context, gifs::preview(&gif), &picture, COLUMN_WIDTH);
         let weak: Weak<Self> = Rc::downgrade(self);
         button.connect_clicked(move |_| {
             if let Some(picker) = weak.upgrade() {
-                picker.popover.popdown();
                 (picker.picked)(gif.clone());
             }
         });
