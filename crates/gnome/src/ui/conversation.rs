@@ -273,6 +273,7 @@ impl Conversation {
             .build();
         let composer = Composer::new();
         composer.install_actions();
+        composer.offer_gifs(&context);
         let typing_label = gtk::Label::builder()
             .xalign(0.0)
             .margin_start(12)

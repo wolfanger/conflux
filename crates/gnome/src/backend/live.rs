@@ -2142,6 +2142,7 @@ async fn send_uploading(
     };
     let channel = matches!(engine.store().channel(conversation_id), Ok(Some(_)));
     let mut used = 0;
+    let mut gifs = String::new();
     for file in files {
         let name = file.name();
         let failed = |error: &dyn std::fmt::Display| NotSent {
@@ -2154,6 +2155,10 @@ async fn send_uploading(
                     .await
                     .map_err(|error| failed(&error))?,
             ),
+            Attachment::Gif(gif) => {
+                gifs.push_str(&crate::gifs::html(gif));
+                continue;
+            }
             Attachment::Picture(picture) => {
                 let (shown, before) = (picture.clone(), used);
                 let (image, after) = tokio::task::spawn_blocking(move || {
@@ -2205,7 +2210,7 @@ async fn send_uploading(
     } else {
         body.html.clone()
     };
-    let html = with_pictures(&html, extras.images.len());
+    let html = with_pictures(&(html + &gifs), extras.images.len());
     let mentions = &body.mentions;
     let sent = match placement {
         Placement::Quote {

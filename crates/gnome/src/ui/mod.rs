@@ -1,4 +1,5 @@
 pub mod activity;
+mod animation;
 pub mod calendar;
 pub mod call;
 mod chat_people;
@@ -9,6 +10,7 @@ pub mod files;
 pub mod first_start;
 pub mod form;
 mod forward;
+mod gif_picker;
 mod library;
 pub mod new_chat;
 mod out_of_office;

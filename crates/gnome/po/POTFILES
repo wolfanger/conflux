@@ -57,6 +57,7 @@ src/ui/files.rs
 src/ui/first_start.rs
 src/ui/form.rs
 src/ui/forward.rs
+src/ui/gif_picker.rs
 src/ui/library.rs
 src/ui/mod.rs
 src/ui/new_chat.rs

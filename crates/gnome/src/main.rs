@@ -11,6 +11,7 @@ mod calendar;
 mod calls;
 mod files;
 mod format;
+mod gifs;
 mod i18n;
 mod markup;
 mod migrate;

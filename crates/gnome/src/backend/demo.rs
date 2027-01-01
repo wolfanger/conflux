@@ -895,9 +895,14 @@ fn attach(mut record: MessageRecord, files: &[Attachment]) -> MessageRecord {
 /// Pasted pictures below the text, kept where the demo's pictures are.
 fn show_pictures(record: &mut MessageRecord, files: &[Attachment]) {
     use gtk::prelude::TextureExt;
+    for file in files {
+        if let Attachment::Gif(gif) = file {
+            record.body_html.push_str(&crate::gifs::html(gif));
+        }
+    }
     let pictures = files.iter().filter_map(|file| match file {
         Attachment::Picture(picture) => Some(picture),
-        Attachment::File(_) => None,
+        Attachment::File(_) | Attachment::Gif(_) => None,
     });
     for (index, picture) in pictures.enumerate() {
         let (width, height) = (picture.texture.width(), picture.texture.height());
@@ -948,7 +953,7 @@ fn change(
 /// Files take a moment to upload in the demo too, so the progress can be seen.
 async fn upload(events: &EventSender, conversation_id: &str, files: &[Attachment]) {
     for file in files {
-        if matches!(file, Attachment::Picture(_)) {
+        if matches!(file, Attachment::Picture(_) | Attachment::Gif(_)) {
             continue;
         }
         let file = file.name();

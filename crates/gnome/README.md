@@ -205,6 +205,12 @@ quit Conflux to change between them.
   message box: it goes out as part of the message, as in Teams, and is not saved on this computer.
   One too large for that (20 MB in a chat, 1 MB in a channel) goes as a file. Other copied files
   are attached. Work accounts only; an edit takes no pictures.
+- GIF next to the message box searches GIPHY through Teams' own search, and shows what is popular
+  before you type. The GIF you pick waits above the box and goes out as Teams sends it: the message
+  points at it on GIPHY, nothing is uploaded. The pictures come from GIPHY's own servers. If your organization turned GIFs off, it says so. Work
+  accounts only, in chats and channels that exist already.
+- GIFs and animated WebP pictures move in messages. They stand still out of sight, in a window you do
+  not see, and with GNOME's animations turned off (Settings › Accessibility).
 - Attach (or drop files on the conversation): files go up with the message, into your OneDrive
   for chats and the channel's folder for channels, as Teams does; a bar above the box shows
   each file's upload

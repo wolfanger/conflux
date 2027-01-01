@@ -513,6 +513,7 @@ button.reaction.mine {
 .attachment-chip { padding: 6px 6px 6px 12px; }
 .attachment-chip.with-picture { padding-left: 6px; }
 .attachment-thumbnail { border-radius: 6px; }
+.gif-button > button { font-size: 0.8em; font-weight: 800; padding: 0; }
 .new-chat-to { padding: 4px 6px 4px 12px; }
 .new-chat-to entry { min-height: 34px; }
 .person-chip {
