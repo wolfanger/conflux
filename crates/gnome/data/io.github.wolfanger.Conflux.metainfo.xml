@@ -91,6 +91,23 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.4.0" date="2027-01-01">
+      <url type="details">https://github.com/wolfanger/conflux/releases/tag/v0.4.0</url>
+      <description>
+        <p>Based on Rusty Teams 0.13.0. New in this release:</p>
+        <ul>
+          <li>GIFs, stickers and memes with your own text can be sent, and received GIFs move</li>
+          <li>Videos in chats and channels play in Conflux</li>
+          <li>A new time can be proposed for a meeting you are invited to</li>
+          <li>Each channel can notify about every post, show posts in Activity only, or stay silent</li>
+        </ul>
+        <p>Fixed in this release:</p>
+        <ul>
+          <li>Desktop notifications follow the channel notifications set in Teams</li>
+          <li>Pictures that load late replace the initials in an open call</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2027-01-01">
       <url type="details">https://github.com/wolfanger/conflux/releases/tag/v0.3.0</url>
       <description>

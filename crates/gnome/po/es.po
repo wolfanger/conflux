@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 18:11+0100\n"
+"POT-Creation-Date: 2027-01-01 18:42+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Spanish\n"
@@ -134,11 +134,54 @@ msgid "The files library of a team channel"
 msgstr "La biblioteca de archivos de un canal de equipo"
 
 #: data/io.github.wolfanger.Conflux.metainfo.xml:97
-#: data/io.github.wolfanger.Conflux.metainfo.xml:115
+#: data/io.github.wolfanger.Conflux.metainfo.xml:114
+#: data/io.github.wolfanger.Conflux.metainfo.xml:132
 msgid "Based on Rusty Teams 0.13.0. New in this release:"
 msgstr "Basada en Rusty Teams 0.13.0. Novedades de esta versión:"
 
 #: data/io.github.wolfanger.Conflux.metainfo.xml:99
+msgid ""
+"GIFs, stickers and memes with your own text can be sent, and received GIFs "
+"move"
+msgstr ""
+"Se pueden enviar GIF, stickers y memes con su propio texto, y los GIF "
+"recibidos se mueven"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:100
+msgid "Videos in chats and channels play in Conflux"
+msgstr "Los vídeos de los chats y canales se reproducen en Conflux"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:101
+msgid "A new time can be proposed for a meeting you are invited to"
+msgstr ""
+"Se puede proponer una nueva hora para una reunión a la que le han invitado"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:102
+msgid ""
+"Each channel can notify about every post, show posts in Activity only, or "
+"stay silent"
+msgstr ""
+"Cada canal puede notificar todas las publicaciones, mostrarlas solo en "
+"Actividad o permanecer en silencio"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:104
+#: data/io.github.wolfanger.Conflux.metainfo.xml:121
+msgid "Fixed in this release:"
+msgstr "Corregido en esta versión:"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:106
+msgid "Desktop notifications follow the channel notifications set in Teams"
+msgstr ""
+"Las notificaciones de escritorio siguen las notificaciones de canal "
+"configuradas en Teams"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:107
+msgid "Pictures that load late replace the initials in an open call"
+msgstr ""
+"Las imágenes que tardan en cargarse sustituyen a las iniciales en una "
+"llamada abierta"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:116
 msgid ""
 "Chats can be pinned to the top of the list, muted, hidden and marked as "
 "unread"
@@ -146,29 +189,25 @@ msgstr ""
 "Los chats se pueden fijar al principio de la lista, silenciar, ocultar y "
 "marcar como no leídos"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:100
+#: data/io.github.wolfanger.Conflux.metainfo.xml:117
 msgid "Messages can be saved for yourself and pinned for everyone"
 msgstr "Los mensajes se pueden guardar para uno mismo y fijar para todos"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:101
+#: data/io.github.wolfanger.Conflux.metainfo.xml:118
 msgid "Pictures and copied files can be pasted into the message box"
 msgstr "Se pueden pegar imágenes y archivos copiados en el cuadro de mensaje"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:102
+#: data/io.github.wolfanger.Conflux.metainfo.xml:119
 msgid "The meetings you organize can be edited"
 msgstr "Las reuniones que organiza se pueden editar"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:104
-msgid "Fixed in this release:"
-msgstr "Corregido en esta versión:"
-
-#: data/io.github.wolfanger.Conflux.metainfo.xml:106
+#: data/io.github.wolfanger.Conflux.metainfo.xml:123
 msgid ""
 "Changes to teams and channels reach Teams, and the lists follow its order"
 msgstr ""
 "Los cambios en equipos y canales llegan a Teams, y las listas siguen su orden"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:107
+#: data/io.github.wolfanger.Conflux.metainfo.xml:124
 msgid ""
 "Cancelling, answering or forwarding one meeting of a series cannot reach the "
 "whole series"
@@ -176,22 +215,22 @@ msgstr ""
 "Cancelar, responder o reenviar una reunión de una serie no puede afectar a "
 "toda la serie"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:108
+#: data/io.github.wolfanger.Conflux.metainfo.xml:125
 msgid "A meeting cannot be sent twice while it is being saved"
 msgstr "Una reunión no se puede enviar dos veces mientras se guarda"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:117
+#: data/io.github.wolfanger.Conflux.metainfo.xml:134
 msgid "Conflux speaks French, German, Italian and Spanish"
 msgstr "Conflux habla alemán, español, francés e italiano"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:118
+#: data/io.github.wolfanger.Conflux.metainfo.xml:135
 msgid ""
 "Teams can be created and joined, and teams and channels managed, in the app"
 msgstr ""
 "Desde la aplicación se pueden crear equipos, unirse a ellos y administrar "
 "equipos y canales"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:119
+#: data/io.github.wolfanger.Conflux.metainfo.xml:136
 msgid ""
 "Threads open beside their conversation, and a reply can quote several "
 "messages"
@@ -199,7 +238,7 @@ msgstr ""
 "Los hilos se abren junto a su conversación y una respuesta puede citar "
 "varios mensajes"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:120
+#: data/io.github.wolfanger.Conflux.metainfo.xml:137
 msgid ""
 "The people, name and picture of a chat can be changed, and so can your own "
 "picture"
@@ -207,7 +246,7 @@ msgstr ""
 "Se pueden cambiar las personas, el nombre y la imagen de un chat, y también "
 "su propia imagen"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:121
+#: data/io.github.wolfanger.Conflux.metainfo.xml:138
 msgid ""
 "Answering a second call holds the first, two calls can be merged, and "
 "organizers manage breakout rooms"
@@ -216,16 +255,16 @@ msgstr ""
 "combinar dos llamadas, y los organizadores administran las salas para sesión "
 "de subgrupo"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:122
+#: data/io.github.wolfanger.Conflux.metainfo.xml:139
 msgid "Voice messages, scheduled messages, message reminders and forwarding"
 msgstr ""
 "Mensajes de voz, mensajes programados, recordatorios de mensajes y reenvío"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:123
+#: data/io.github.wolfanger.Conflux.metainfo.xml:140
 msgid "Automatic replies while you are out of office"
 msgstr "Respuestas automáticas mientras está fuera de la oficina"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:129
+#: data/io.github.wolfanger.Conflux.metainfo.xml:146
 msgid "The first Conflux release, based on Rusty Teams 0.10.0."
 msgstr "La primera versión de Conflux, basada en Rusty Teams 0.10.0."
 
@@ -311,7 +350,7 @@ msgstr "Microsoft no indica qué tipo de cuenta es {email}."
 #: src/ui/conversation.rs:1823 src/ui/form.rs:53 src/ui/form.rs:223
 #: src/ui/forward.rs:423 src/ui/library.rs:593 src/ui/library.rs:655
 #: src/ui/library.rs:856 src/ui/out_of_office.rs:234 src/ui/recap.rs:557
-#: src/ui/scheduled.rs:63 src/ui/status.rs:473 src/ui/sticker_editor.rs:200
+#: src/ui/scheduled.rs:63 src/ui/status.rs:473 src/ui/sticker_editor.rs:214
 #: src/ui/teams/manage.rs:428 src/ui/teams/manage.rs:1344
 msgid "Cancel"
 msgstr "Cancelar"
@@ -3720,7 +3759,7 @@ msgstr "Poner nombre al chat de grupo"
 msgid "Group name"
 msgstr "Nombre del grupo"
 
-#: src/ui/chat_people.rs:548 src/ui/sticker_editor.rs:204
+#: src/ui/chat_people.rs:548 src/ui/sticker_editor.rs:218
 #: src/ui/teams/manage.rs:531 src/ui/teams/manage.rs:1323
 msgid "Add"
 msgstr "Agregar"
@@ -4358,7 +4397,7 @@ msgstr "operación cancelada"
 msgid "GIFs"
 msgstr "GIF"
 
-#: src/ui/fun_picker.rs:45 src/ui/sticker_picker.rs:84
+#: src/ui/fun_picker.rs:45 src/ui/sticker_picker.rs:86
 msgid "Stickers"
 msgstr "Stickers"
 
@@ -4386,7 +4425,7 @@ msgstr "Su organización no los permite"
 msgid "Try again later"
 msgstr "Inténtelo de nuevo más tarde"
 
-#: src/ui/gif_picker.rs:166 src/ui/sticker_picker.rs:168
+#: src/ui/gif_picker.rs:166 src/ui/sticker_picker.rs:188
 #, rust-format
 msgid "Nothing matches “{query}”"
 msgstr "Nada coincide con «{query}»"
@@ -5491,35 +5530,35 @@ msgid_plural "{count} unread"
 msgstr[0] "{count} sin leer"
 msgstr[1] "{count} sin leer"
 
-#: src/ui/sticker_editor.rs:183
+#: src/ui/sticker_editor.rs:197
 msgid "Could not load the sticker"
 msgstr "No se pudo cargar el sticker"
 
-#: src/ui/sticker_editor.rs:190
+#: src/ui/sticker_editor.rs:204
 msgid "Caption"
 msgstr "Texto"
 
-#: src/ui/sticker_editor.rs:195 src/ui/sticker_editor.rs:320
+#: src/ui/sticker_editor.rs:209 src/ui/sticker_editor.rs:334
 msgid "Top Caption"
 msgstr "Texto superior"
 
-#: src/ui/sticker_editor.rs:196 src/ui/sticker_editor.rs:320
+#: src/ui/sticker_editor.rs:210 src/ui/sticker_editor.rs:334
 msgid "Bottom Caption"
 msgstr "Texto inferior"
 
-#: src/ui/sticker_picker.rs:51 src/ui/sticker_picker.rs:56
+#: src/ui/sticker_picker.rs:53 src/ui/sticker_picker.rs:58
 msgid "Search Stickers"
 msgstr "Buscar stickers"
 
-#: src/ui/sticker_picker.rs:60
+#: src/ui/sticker_picker.rs:62
 msgid "Popular"
 msgstr "Populares"
 
-#: src/ui/sticker_picker.rs:69 src/ui/sticker_picker.rs:70
+#: src/ui/sticker_picker.rs:71 src/ui/sticker_picker.rs:72
 msgid "Category"
 msgstr "Categoría"
 
-#: src/ui/sticker_picker.rs:90
+#: src/ui/sticker_picker.rs:92
 msgid "No Stickers Found"
 msgstr "No se encontraron stickers"
 
