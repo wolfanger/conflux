@@ -75,7 +75,8 @@ quit Conflux to change between them.
   bold with a count on the tab; opening one shows the message and marks it read; Mark All as Read
 - Search (Ctrl+F): chats and channels by name, and the messages holding every word typed
   (in the cache, best match first; `from:name` for a sender). A found message opens marked
-- Teams and channels, collapsible, unread channels in bold
+- Teams and channels, collapsible, unread channels in bold. Teams and channels you hid in Teams are
+  not listed; show them again in Teams itself
 - Messages: day separators, sender grouping, own messages on the right, rich text (bold, italics,
   links, lists, code, quotes, tables as text), reactions, edited and importance labels
 - Forwarded messages, as in Rusty Teams: "Forwarded" over the forwarder's comment, and the original
