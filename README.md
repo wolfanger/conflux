@@ -29,11 +29,11 @@ Ready-made packages:
 
 - **Arch Linux** (AUR): `conflux-teams` builds from source, `conflux-teams-bin` installs the
   ready-made program.
-- **Ubuntu 26.10**: download the `.deb` from the
+- **Ubuntu 26.04 LTS and 26.10**: download the `.deb` from the
   [latest release](https://github.com/wolfanger/conflux/releases/latest), then run
   `sudo apt install ./conflux-teams_*.deb`.
 - **Other distributions**: the `.tar.zst` there holds the program for GTK 4.18, libadwaita 1.7 and
-  glibc 2.44 or newer. Voice messages and videos need GStreamer's base and good plugins and its libav
+  glibc 2.43 or newer. Voice messages and videos need GStreamer's base and good plugins and its libav
   plugin (`gst-plugins-base`, `gst-plugins-good`, `gst-libav`).
 
 The ready-made ones have no hardware video for NVIDIA cards in calls; those use the processor.

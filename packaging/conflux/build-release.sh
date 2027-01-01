@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds the files of a Conflux release from the last commit, in a clean Ubuntu 26.10 container:
+# Builds the files of a Conflux release from the last commit, in a clean Ubuntu 26.04 container:
 #
 #   dist/conflux/conflux-<version>-linux-x86_64.tar.zst             bin/ and share/, for any distribution
-#   dist/conflux/conflux-teams_<version>_ubuntu26.10_amd64.deb      Ubuntu 26.10
+#   dist/conflux/conflux-teams_<version>_ubuntu26.04_amd64.deb      Ubuntu 26.04 LTS and newer
 #   dist/conflux/SHA256SUMS
 #
 #   packaging/conflux/build-release.sh          build them

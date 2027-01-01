@@ -690,7 +690,7 @@ version is `version` in `Cargo.toml`. The rest follows it:
    `cargo update -p conflux --offline` for `Cargo.lock`.
 2. Run `po/update-pot.sh` and translate the new texts ([Translating](#translating)).
 3. Commit, then run `packaging/conflux/build-release.sh`. It stops when the version is not the same
-   everywhere, and builds the program and the `.deb` for Ubuntu 26.10 into `dist/conflux/` in a
+   everywhere, and builds the program and the `.deb` for Ubuntu 26.04 and newer into `dist/conflux/` in a
    container (needs docker).
 4. Tag that commit `v<version>`, push both, and attach the files in `dist/conflux/` to the GitHub
    release.

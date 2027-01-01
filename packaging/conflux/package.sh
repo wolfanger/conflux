@@ -38,7 +38,7 @@ mkdir -p "$doc"
   printf '\nThe licenses of the third-party code in the program are in THIRD_PARTY_LICENSES.gz.\n'
 } > "$doc/copyright"
 gzip -9n < "$tree/share/licenses/conflux-teams/THIRD_PARTY_LICENSES" > "$doc/THIRD_PARTY_LICENSES.gz"
-printf 'conflux-teams (%s) stonking; urgency=medium\n\n  * https://github.com/wolfanger/conflux/releases/tag/v%s\n\n -- wolfanger <28010311+wolfanger@users.noreply.github.com>  %s\n' \
+printf 'conflux-teams (%s) resolute; urgency=medium\n\n  * https://github.com/wolfanger/conflux/releases/tag/v%s\n\n -- wolfanger <28010311+wolfanger@users.noreply.github.com>  %s\n' \
   "$VERSION" "$VERSION" "$(date -R -u -d "@$SOURCE_DATE_EPOCH")" | gzip -9n > "$doc/changelog.gz"
 
 # dpkg-shlibdeps reads the linked libraries from the program; it wants a source package around it.
@@ -65,4 +65,4 @@ Description: unofficial Microsoft Teams client for GNOME
  endorsed by, or sponsored by Microsoft.
 CONTROL
 find "$deb" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
-dpkg-deb --root-owner-group -Zxz --build "$deb" "/dist/conflux-teams_${VERSION}_ubuntu26.10_amd64.deb"
+dpkg-deb --root-owner-group -Zxz --build "$deb" "/dist/conflux-teams_${VERSION}_ubuntu26.04_amd64.deb"
