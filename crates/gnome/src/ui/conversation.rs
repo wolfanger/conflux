@@ -7,7 +7,6 @@ use std::rc::Rc;
 use store::MessageRecord;
 
 use adw::prelude::*;
-use std::path::PathBuf;
 use std::time::Instant;
 
 use gtk::{gdk, gio, glib};
@@ -20,6 +19,7 @@ use super::{Ctx, Target, splice_diff};
 
 use calling::voice_recording::VoiceRecording;
 
+use crate::attachment::Attachment;
 use crate::backend::{Body, Change, Command, Drafts, ReplyTo, history, marks};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
@@ -63,7 +63,7 @@ pub struct Conversation {
     /// When your typing signal last went out, for the 20-second interval.
     typing_sent: Cell<Option<Instant>>,
     /// Files of a message that failed in a conversation not open then.
-    unsent_files: RefCell<HashMap<String, Vec<PathBuf>>>,
+    unsent_files: RefCell<HashMap<String, Vec<Attachment>>>,
     /// "Uploading “report.pdf”…" and its bar, above the composer while a message's files upload.
     upload: adw::Clamp,
     upload_label: gtk::Label,
@@ -436,7 +436,8 @@ impl Conversation {
             glib::Propagation::Proceed
         });
         conversation.widget.add_controller(keys);
-        // A personal account sends no files yet (Rusty Teams' personal send refuses them).
+        // A personal account sends no files or pictures yet (Rusty Teams' personal send refuses
+        // them).
         if conversation.context.backend.capabilities().files {
             conversation.accept_dropped_files();
         } else {
@@ -543,6 +544,12 @@ impl Conversation {
         conversation.composer.connect_typing(move || {
             if let Some(conversation) = weak.upgrade() {
                 conversation.typed();
+            }
+        });
+        let weak = Rc::downgrade(&conversation);
+        conversation.composer.connect_notice(move |text| {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.toast(text);
             }
         });
         let weak = Rc::downgrade(&conversation);
@@ -825,6 +832,9 @@ impl Conversation {
             }
             !of_it
         });
+        self.unsent_files
+            .borrow_mut()
+            .retain(|key, _| key != conversation_id && !key.starts_with(&threads));
     }
 
     /// The open conversation got another name or other people.
@@ -839,33 +849,49 @@ impl Conversation {
         self.target.borrow().clone()
     }
 
-    /// The unsent drafts, the open conversation's box included, kept across a switch of
+    /// The unsent drafts with their files, the open conversation's box included, kept across a switch of
     /// organization.
     pub fn drafts(&self) -> Drafts {
         let mut drafts = self.drafts.borrow().clone();
         let mut replies = self.unsent_replies.borrow().clone();
+        let mut files = self.unsent_files.borrow().clone();
         if let Some(target) = self.target.borrow().as_ref() {
             let draft = self.composer.draft_body();
             if !draft.is_empty() {
                 drafts.insert(target.key(), draft);
                 replies.insert(target.key(), self.answers());
             }
+            let attached = self.composer.attached();
+            if !attached.is_empty() {
+                files.insert(target.key(), attached);
+            }
+        }
+        for key in files.keys() {
+            drafts.entry(key.clone()).or_default();
         }
         drafts
             .into_iter()
             .map(|(key, body)| {
                 let reply = replies.remove(&key).unwrap_or_default();
-                (key, (body, reply))
+                let files = files.remove(&key).unwrap_or_default();
+                (key, (body, reply, files))
             })
             .collect()
     }
 
     pub fn set_drafts(&self, drafts: Drafts) {
         let (mut bodies, mut replies) = (HashMap::new(), HashMap::new());
-        for (key, (body, reply)) in drafts {
-            replies.insert(key.clone(), reply);
-            bodies.insert(key, body);
+        let mut attached = HashMap::new();
+        for (key, (body, reply, files)) in drafts {
+            if !files.is_empty() {
+                attached.insert(key.clone(), files);
+            }
+            if !body.is_empty() {
+                replies.insert(key.clone(), reply);
+                bodies.insert(key, body);
+            }
         }
+        *self.unsent_files.borrow_mut() = attached;
         *self.drafts.borrow_mut() = bodies;
         *self.unsent_replies.borrow_mut() = replies;
     }
@@ -900,6 +926,10 @@ impl Conversation {
                 drafts.insert(previous.key(), draft);
                 replies.insert(previous.key(), answers);
             }
+            let files = self.composer.attached();
+            if !files.is_empty() {
+                self.unsent_files.borrow_mut().insert(previous.key(), files);
+            }
         }
         self.composer.reset();
         // Where a reply goes is chosen for one thread, not for the next.
@@ -913,7 +943,7 @@ impl Conversation {
         self.composer.set_body(&draft.unwrap_or_default());
         let unsent = self.unsent_files.borrow_mut().remove(&target.key());
         if let Some(files) = unsent {
-            self.composer.add_files(files);
+            self.composer.restore_files(files);
         }
         self.composer
             .set_placeholder(&match (target.channel, &target.thread_root) {
@@ -1453,7 +1483,7 @@ impl Conversation {
     /// Its files are attached again, at once or when the conversation opens.
     /// `conversation`: the key of its target. Whether the text is there again: what was typed
     /// since stays.
-    pub fn restore_unsent(&self, conversation: &str, body: &Body, files: Vec<PathBuf>) -> bool {
+    pub fn restore_unsent(&self, conversation: &str, body: &Body, files: Vec<Attachment>) -> bool {
         let open = self
             .target
             .borrow()

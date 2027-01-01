@@ -201,6 +201,10 @@ quit Conflux to change between them.
   Meeting chats only say Sent. Read when a chat opens and live after Teams' read receipt events.
   Preferences › General › Read Receipts is Teams' own setting, saved to the account (one save
   at a time; a save Teams refuses puts the switch back, with a toast); while it is off none show
+- Paste a picture (a screenshot, Copy Image in a browser, a picture file copied in Files) into the
+  message box: it goes out as part of the message, as in Teams, and is not saved on this computer.
+  One too large for that (20 MB in a chat, 1 MB in a channel) goes as a file. Other copied files
+  are attached. Work accounts only; an edit takes no pictures.
 - Attach (or drop files on the conversation): files go up with the message, into your OneDrive
   for chats and the channel's folder for channels, as Teams does; a bar above the box shows
   each file's upload

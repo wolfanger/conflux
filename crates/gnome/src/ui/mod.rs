@@ -13,6 +13,7 @@ mod library;
 pub mod new_chat;
 mod out_of_office;
 mod own_picture;
+mod paste;
 mod pin_bar;
 mod preferences;
 mod recap;

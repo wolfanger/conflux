@@ -2325,7 +2325,7 @@ impl CallWindow {
         &self,
         conversation_id: &str,
         body: &crate::backend::Body,
-        files: Vec<std::path::PathBuf>,
+        files: Vec<crate::attachment::Attachment>,
         error: &str,
     ) -> bool {
         if self.panel_chat().as_deref() != Some(conversation_id) {

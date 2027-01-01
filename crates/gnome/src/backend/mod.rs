@@ -32,6 +32,7 @@ pub use recap::RecapFile;
 pub use scheduled::{Change, Scheduled};
 mod renewal_wait;
 
+use crate::attachment::Attachment;
 use crate::i18n::{gettext, tr};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -128,7 +129,7 @@ pub enum Command {
         share_in_main: bool,
         /// Files to upload and attach (chat files go to your OneDrive, channel files to the
         /// channel's folder, as Teams does).
-        files: Vec<std::path::PathBuf>,
+        files: Vec<Attachment>,
     },
     /// Something about a team or its channels. `reply` hears the answer, or why there is none.
     Team {
@@ -192,7 +193,7 @@ pub enum Command {
     Post {
         channel_id: String,
         body: Body,
-        files: Vec<std::path::PathBuf>,
+        files: Vec<Attachment>,
     },
     MarkRead(String),
     /// The chat list's Mark All as Read, as Rusty Teams' `mark_list_read` (#1411): these chats,
@@ -309,7 +310,7 @@ pub enum Event {
         reply: ReplyTo,
         body: Body,
         /// The files it carried, to attach again.
-        files: Vec<std::path::PathBuf>,
+        files: Vec<Attachment>,
         error: String,
     },
     /// Your Teams status, as Teams reports it.
@@ -375,7 +376,7 @@ pub struct ReplyTo {
 }
 
 /// Unsent texts by conversation or thread, and what each answers.
-pub type Drafts = std::collections::HashMap<String, (Body, ReplyTo)>;
+pub type Drafts = std::collections::HashMap<String, (Body, ReplyTo, Vec<Attachment>)>;
 
 /// A person found for New chat.
 #[derive(Debug, Clone, PartialEq, Eq)]

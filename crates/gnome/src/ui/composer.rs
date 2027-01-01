@@ -4,18 +4,19 @@
 //!
 //! Above the box: the message you reply to (with Escape to cancel), or "Editing message" while
 //! you change one of yours, and the files you attach. Files come from Attach, or are dropped on
-//! the conversation.
+//! the conversation. Pictures and copied files can be pasted too.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use teams_core::MentionInput;
 
+use super::paste::{self, Pasted};
 use super::rich_text::{self, BULLET, Format};
+use crate::attachment::Attachment;
 use crate::backend::Body;
 use crate::i18n::{gettext, tr, trn};
 
@@ -29,7 +30,7 @@ pub struct Outgoing {
     pub quotes: Vec<String>,
     /// Your message that this text replaces.
     pub edit: Option<String>,
-    pub files: Vec<PathBuf>,
+    pub files: Vec<Attachment>,
 }
 
 /// As many as Teams takes (Rusty Teams' `MAX_REPLIES`).
@@ -74,6 +75,7 @@ enum Mode {
 
 /// Returns whether it took the message: only then is the box cleared.
 type SendHandler = Box<dyn Fn(Outgoing) -> bool>;
+type NoticeHandler = Box<dyn Fn(&str)>;
 type TypingHandler = Box<dyn Fn()>;
 /// Finds people for "@query" and hands them to the callback (at once, or after a search).
 type MentionSource = Box<dyn Fn(String, Box<dyn Fn(Vec<MentionChoice>)>)>;
@@ -157,7 +159,16 @@ pub struct Composer {
     pub recorder: Rc<super::voice::Recorder>,
     send_button: gtk::Button,
     mode: RefCell<Mode>,
-    files: RefCell<Vec<PathBuf>>,
+    files: RefCell<Vec<Attachment>>,
+    /// Files and pictures can go from here.
+    attachable: Cell<bool>,
+    /// Pictures being read from the clipboard: Send waits for them.
+    pasting: Cell<u32>,
+    /// Another conversation took the box: what is still being read was not meant for it.
+    paste_serial: Cell<u32>,
+    /// The next paste is the text view's own.
+    paste_text: Cell<bool>,
+    on_notice: RefCell<Option<NoticeHandler>>,
     /// Text set by the program, not typed: no typing signal.
     quiet: Cell<bool>,
     on_send: RefCell<Option<SendHandler>>,
@@ -480,6 +491,11 @@ impl Composer {
             mode: RefCell::new(Mode::New),
             files: RefCell::default(),
             quiet: Cell::new(false),
+            attachable: Cell::new(true),
+            pasting: Cell::default(),
+            paste_serial: Cell::default(),
+            paste_text: Cell::default(),
+            on_notice: RefCell::default(),
             on_send: RefCell::default(),
             on_typing: RefCell::default(),
             on_edit_ended: RefCell::default(),
@@ -614,6 +630,25 @@ impl Composer {
                 composer.cancel();
             }
         });
+        let weak = Rc::downgrade(&composer);
+        composer.view.connect_paste_clipboard(move |view| {
+            if let Some(composer) = weak.upgrade()
+                && composer.paste()
+            {
+                view.stop_signal_emission_by_name("paste-clipboard");
+            }
+        });
+        let menu = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let weak = Rc::downgrade(&composer);
+        menu.connect_pressed(move |_, _, _, _| {
+            if let Some(composer) = weak.upgrade() {
+                composer.offer_paste();
+            }
+        });
+        composer.view.add_controller(menu);
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&composer);
@@ -649,6 +684,9 @@ impl Composer {
             }
             let control = state.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+            if key == gdk::Key::Menu || (shift && key == gdk::Key::F10) {
+                composer.offer_paste();
+            }
             let format = match key.to_lower() {
                 gdk::Key::b if control && !shift => Some(Format::Bold),
                 gdk::Key::i if control && !shift => Some(Format::Italic),
@@ -713,6 +751,11 @@ impl Composer {
         *self.on_typing.borrow_mut() = Some(Box::new(handler));
     }
 
+    /// Called with what to tell about a paste that failed.
+    pub fn connect_notice(&self, handler: impl Fn(&str) + 'static) {
+        *self.on_notice.borrow_mut() = Some(Box::new(handler));
+    }
+
     /// Called once an edit is over and the box has again what was in it before.
     pub fn connect_edit_ended(&self, handler: impl Fn() + 'static) {
         *self.on_edit_ended.borrow_mut() = Some(Box::new(handler));
@@ -740,7 +783,7 @@ impl Composer {
             Mode::Edit { .. } => has_text,
             _ => has_text || !self.files.borrow().is_empty(),
         };
-        let busy = self.busy.get();
+        let busy = self.busy.get() || self.pasting.get() > 0;
         self.send_button.set_sensitive(ready && !busy);
         self.schedule_button.set_sensitive(!busy);
         // Only new text: a reply's quote and files are not taken along.
@@ -920,6 +963,9 @@ impl Composer {
 
     /// Back to a new message: no reply, no edit, no files. For another conversation.
     pub fn reset(&self) {
+        self.paste_serial
+            .set(self.paste_serial.get().wrapping_add(1));
+        self.pasting.set(0);
         self.hide_mentions();
         if let Mode::Edit { before, .. } = self.mode.replace(Mode::New) {
             self.set_body(&before);
@@ -930,7 +976,7 @@ impl Composer {
     }
 
     /// An unsent message waits behind the edit for its end. Whether there was room for its text.
-    pub fn put_behind_edit(&self, body: &Body, files: Vec<PathBuf>) -> bool {
+    pub fn put_behind_edit(&self, body: &Body, files: Vec<Attachment>) -> bool {
         self.attach(files);
         match &mut *self.mode.borrow_mut() {
             Mode::Edit { before, .. } if before.is_empty() => {
@@ -1602,25 +1648,94 @@ impl Composer {
     }
 
     /// The files attached and not sent yet.
-    pub fn attached(&self) -> Vec<PathBuf> {
+    pub fn attached(&self) -> Vec<Attachment> {
         self.files.borrow().clone()
     }
 
-    pub fn add_files(&self, paths: impl IntoIterator<Item = PathBuf>) {
+    pub fn add_files(&self, files: impl IntoIterator<Item = impl Into<Attachment>>) {
         if matches!(*self.mode.borrow(), Mode::Edit { .. }) {
             return;
         }
-        self.attach(paths);
+        self.attach(files);
         self.update_send();
         self.focus();
     }
 
-    fn attach(&self, paths: impl IntoIterator<Item = PathBuf>) {
+    /// Attaches again what was attached to this conversation's next message.
+    pub fn restore_files(&self, files: Vec<Attachment>) {
+        self.attach(files);
+        self.update_send();
+    }
+
+    /// Whether the clipboard holds what this box takes besides text.
+    fn can_paste_more(&self) -> bool {
+        self.attachable.get()
+            && !self.is_editing()
+            && paste::holds_more_than_text(&self.view.clipboard())
+    }
+
+    /// The text view's menu opens: it offers Paste for text only, so it is switched on after.
+    fn offer_paste(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(composer) = weak.upgrade()
+                && composer.can_paste_more()
+            {
+                composer.view.action_set_enabled("clipboard.paste", true);
+            }
+        });
+    }
+
+    /// Pastes pictures and files. False when the text view pastes its text itself.
+    fn paste(self: &Rc<Self>) -> bool {
+        if self.paste_text.get() || !self.can_paste_more() {
+            return false;
+        }
+        let clipboard = self.view.clipboard();
+        self.pasting.set(self.pasting.get() + 1);
+        self.update_send();
+        let serial = self.paste_serial.get();
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let pasted = paste::read(&clipboard).await;
+            let Some(composer) = weak.upgrade() else {
+                return;
+            };
+            if composer.paste_serial.get() == serial {
+                composer.pasting.set(composer.pasting.get() - 1);
+                match pasted {
+                    // During an edit begun meanwhile they wait for the next message.
+                    Pasted::Attachments(attachments) => composer.attach(attachments),
+                    // It was not meant for the message being edited.
+                    Pasted::Text if composer.is_editing() => {}
+                    Pasted::Text => {
+                        composer.paste_text.set(true);
+                        composer.view.emit_paste_clipboard();
+                        composer.paste_text.set(false);
+                    }
+                    Pasted::Unreadable => {
+                        if let Some(notice) = composer.on_notice.borrow().as_ref() {
+                            notice(&gettext("Could not paste the picture"));
+                        }
+                    }
+                }
+            }
+            composer.update_send();
+        });
+        true
+    }
+
+    fn attach(&self, attachments: impl IntoIterator<Item = impl Into<Attachment>>) {
         {
             let mut files = self.files.borrow_mut();
-            for path in paths {
-                if path.is_file() && !files.contains(&path) {
-                    files.push(path);
+            for attachment in attachments {
+                let attachment = attachment.into();
+                let usable = match &attachment {
+                    Attachment::File(path) => path.is_file(),
+                    Attachment::Picture(_) => true,
+                };
+                if usable && !files.contains(&attachment) {
+                    files.push(attachment);
                 }
             }
         }
@@ -1632,21 +1747,28 @@ impl Composer {
             self.files_box.remove(&child);
         }
         let files = self.files.borrow().clone();
-        for (index, path) in files.iter().enumerate() {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let size = std::fs::metadata(path)
-                .map(|meta| glib::format_size(meta.len()).to_string())
+        for (index, attachment) in files.iter().enumerate() {
+            let name = attachment.name();
+            let size = attachment
+                .size()
+                .map(|size| glib::format_size(size).to_string())
                 .unwrap_or_default();
             let chip = gtk::Box::builder()
                 .spacing(6)
                 .css_classes(["card", "attachment-chip"])
                 .build();
-            chip.append(&gtk::Image::from_gicon(&file_icon(path)));
+            match attachment {
+                Attachment::File(path) => {
+                    chip.append(&gtk::Image::from_gicon(&file_icon(path)));
+                }
+                Attachment::Picture(picture) => {
+                    chip.add_css_class("with-picture");
+                    chip.append(&thumbnail(&picture.texture));
+                }
+            }
             let text = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
+                .valign(gtk::Align::Center)
                 .build();
             text.append(
                 &gtk::Label::builder()
@@ -1765,8 +1887,37 @@ impl Composer {
 
     /// Hides Attach where files cannot go yet (a chat that does not exist).
     pub fn allow_files(&self, allowed: bool) {
+        self.attachable.set(allowed);
         self.attach_button.set_visible(allowed);
     }
+}
+
+/// How high a pasted picture is shown above the box, and how wide at most.
+const THUMBNAIL: (i32, i32) = (56, 120);
+
+fn thumbnail(texture: &gdk::Texture) -> gtk::Overlay {
+    let (height, widest) = THUMBNAIL;
+    let ratio = f64::from(texture.width()) / f64::from(texture.height().max(1));
+    let width = (f64::from(height) * ratio).round() as i32;
+    let picture = gtk::Picture::builder()
+        .paintable(texture)
+        .content_fit(gtk::ContentFit::Cover)
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .build();
+    // Over a box of the wanted size: a picture alone asks for its full size.
+    let place = gtk::Box::builder()
+        .width_request(width.clamp(height / 2, widest))
+        .height_request(height)
+        .build();
+    let thumbnail = gtk::Overlay::builder()
+        .child(&place)
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Center)
+        .overflow(gtk::Overflow::Hidden)
+        .css_classes(["attachment-thumbnail"])
+        .build();
+    thumbnail.add_overlay(&picture);
+    thumbnail
 }
 
 fn file_icon(path: &std::path::Path) -> gio::Icon {

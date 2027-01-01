@@ -613,9 +613,7 @@ fn scaled_height((width, height): (i32, i32), available: i32) -> i32 {
 
 /// The demo's pictures: a made-up whiteboard, drawn once into the temp folder.
 fn demo_picture(id: &str) -> Option<PathBuf> {
-    let directory = std::env::temp_dir().join(format!("{}-demo-images", crate::paths::scope()));
-    std::fs::create_dir_all(&directory).ok()?;
-    let path = directory.join(format!("whiteboard-{}.png", files::safe_file_name(id)));
+    let path = files::demo_picture_path(id)?;
     if path.exists() {
         return Some(path);
     }
