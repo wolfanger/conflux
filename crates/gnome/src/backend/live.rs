@@ -1481,7 +1481,10 @@ async fn handle_commands(
                     error: not_connected(),
                 },
             ),
-            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => emit(
+            Command::React { .. }
+            | Command::Edit { .. }
+            | Command::Delete { .. }
+            | Command::PinChat { .. } => emit(
                 &events,
                 Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
             ),
@@ -1582,6 +1585,19 @@ async fn run_command(
             emit(events, Event::SidebarChanged);
             let _ = reply.try_send(answer.map_err(|error| error.to_string()));
         }
+        Command::PinChat {
+            chat_id,
+            pinned,
+            done,
+        } => match super::pins::change(engine, &chat_id, pinned).await {
+            Ok(()) => {
+                let _ = done.try_send(());
+            }
+            Err(error) => {
+                log::warn!("pinned chats not changed: {}", logged_reason(&error));
+                emit(events, Event::Failed(super::pin_failed(pinned)));
+            }
+        },
         Command::Team { request, reply } => {
             let redraws = request.redraws();
             let (answer, changed) = super::teams::ask(engine, request).await;

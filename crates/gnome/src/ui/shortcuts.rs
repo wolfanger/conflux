@@ -12,6 +12,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
             (gettext_noop("Search"), "<Control>f"),
             (gettext_noop("New Chat"), "<Control>n"),
             (gettext_noop("Mark All as Read"), "<Shift>Escape"),
+            (gettext_noop("Chat Menu"), "Menu <Shift>F10"),
             (gettext_noop("Preferences"), "<Control>comma"),
             (gettext_noop("Keyboard Shortcuts"), "<Control>question"),
             (gettext_noop("Close Window"), "<Control>w"),
@@ -85,6 +86,7 @@ const GROUPS: &[(&str, &[(&str, &str)])] = &[
 /// What a personal account does not have here: these keys do nothing there, so they are left out.
 const WORK_ONLY: &[&str] = &[
     "New Chat",
+    "Chat Menu",
     "Audio Call",
     "Video Call or Meet Now",
     "Shared Files and Links",
@@ -144,7 +146,13 @@ mod tests {
     fn a_personal_account_lists_no_call_keys() {
         let work = interface(false);
         let personal = interface(true);
-        for name in ["Audio Call", "New Chat", "Mute or Unmute", ">Conversation<"] {
+        for name in [
+            "Audio Call",
+            "New Chat",
+            "Chat Menu",
+            "Mute or Unmute",
+            ">Conversation<",
+        ] {
             assert!(work.contains(name), "{name}");
             assert!(!personal.contains(name), "{name}");
         }
