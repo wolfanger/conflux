@@ -4,6 +4,7 @@ src/backend/chat_list.rs
 src/backend/demo.rs
 src/backend/library.rs
 src/backend/live.rs
+src/backend/marks.rs
 src/backend/mod.rs
 src/backend/out_of_office.rs
 src/backend/personal.rs
@@ -59,10 +60,12 @@ src/ui/mod.rs
 src/ui/new_chat.rs
 src/ui/out_of_office.rs
 src/ui/own_picture.rs
+src/ui/pin_bar.rs
 src/ui/preferences.rs
 src/ui/recap.rs
 src/ui/reminders.rs
 src/ui/rows.rs
+src/ui/saved.rs
 src/ui/scheduled.rs
 src/ui/shortcuts.rs
 src/ui/sidebar.rs

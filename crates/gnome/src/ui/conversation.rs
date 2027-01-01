@@ -14,12 +14,13 @@ use gtk::{gdk, gio, glib};
 
 use super::composer::{Composer, MAX_QUOTES, MentionChoice, Outgoing, Quote};
 use super::forward;
+use super::pin_bar::{PinBar, Pinned};
 use super::rows::{self, FocusAfter, MessageItem, Row};
 use super::{Ctx, Target, splice_diff};
 
 use calling::voice_recording::VoiceRecording;
 
-use crate::backend::{Body, Change, Command, Drafts, ReplyTo, history};
+use crate::backend::{Body, Change, Command, Drafts, ReplyTo, history, marks};
 use crate::format::Clock;
 use crate::i18n::{gettext, tr};
 use crate::settings::ChannelPostOrder;
@@ -82,6 +83,10 @@ pub struct Conversation {
     select_count: gtk::Label,
     select_next: gtk::Button,
     focus: FocusTrail,
+    /// What is pinned in the open conversation.
+    pin_bar: Rc<PinBar>,
+    /// The messages being saved or pinned right now, by the action.
+    marking: RefCell<HashSet<(&'static str, String)>>,
     /// Shows one thread beside its conversation.
     pane: bool,
     /// Opens a thread beside this conversation, at one of its messages. Without it, threads show
@@ -308,6 +313,8 @@ impl Conversation {
             .tightening_threshold(600)
             .child(&typing_label)
             .build();
+        let pin_bar = PinBar::new();
+        widget.append(&pin_bar.widget);
         widget.append(&scroller);
         widget.append(&typing_clamp);
         widget.append(&upload);
@@ -389,6 +396,8 @@ impl Conversation {
             select_count,
             select_next,
             focus: FocusTrail::default(),
+            pin_bar,
+            marking: RefCell::default(),
             locked,
             pane,
             open_thread: RefCell::default(),
@@ -470,6 +479,17 @@ impl Conversation {
         let weak = Rc::downgrade(&conversation);
         adjustment.connect_upper_notify(move |adjustment| {
             if let Some(conversation) = weak.upgrade() {
+                conversation.settle(adjustment);
+            }
+        });
+        // The view got smaller or larger: the bar with the pinned messages came or went, the
+        // message box grew, the window changed.
+        let weak = Rc::downgrade(&conversation);
+        adjustment.connect_page_size_notify(move |adjustment| {
+            if let Some(conversation) = weak.upgrade()
+                && conversation.stick.get()
+                && conversation.anchor.get().is_none()
+            {
                 conversation.settle(adjustment);
             }
         });
@@ -727,7 +747,7 @@ impl Conversation {
         } else {
             parts.to_vec()
         };
-        let mut previous: Option<&gtk::Widget> = None;
+        let mut previous: Option<&gtk::Widget> = Some(self.pin_bar.widget.upcast_ref());
         for part in order {
             self.widget.reorder_child_after(part, previous);
             previous = Some(part);
@@ -929,12 +949,20 @@ impl Conversation {
         *self.target.borrow_mut() = Some(target.clone());
         self.show_lock(&target);
         self.place_composer();
+        // Not the pins of the conversation before, should this one not be readable.
+        self.pin_bar.show(Vec::new());
+        if self.newest_on_top() {
+            // The place in the conversation before would count as scrolled away from the top.
+            self.scroller.vadjustment().set_value(0.0);
+            self.stick.set(true);
+        }
         self.reload();
         let unsent = self.unsent_replies.borrow_mut().remove(&target.key());
         if let Some(reply) = unsent {
             self.answer_again(&reply);
         }
         self.read_scheduled();
+        self.read_pins();
         self.context.backend.send(match target.thread_root {
             Some(root_id) => Command::OpenThread {
                 channel_id: target.id,
@@ -1042,6 +1070,7 @@ impl Conversation {
         rows::name_forwards(&mut rows, |user_ids| {
             store.display_names(user_ids).unwrap_or_default()
         });
+        self.show_marks(&target, &records, &mut rows);
         // Checked messages deleted or gone meanwhile would not be forwarded: out of the count,
         // before their rows are made again.
         let pruned = self.selection.borrow_mut().as_mut().map(|selection| {
@@ -1589,6 +1618,206 @@ impl Conversation {
         });
     }
 
+    /// Your notes have nobody to pin for.
+    fn has_pins(&self, target: &Target) -> bool {
+        self.context.backend.capabilities().marks
+            && !target.id.starts_with(crate::calls::NOTES_PREFIX)
+    }
+
+    /// Reads from Teams what is pinned here now.
+    pub fn read_pins(&self) {
+        let target = self.target.borrow().clone();
+        let Some(target) = target.filter(|target| !self.pane && self.has_pins(target)) else {
+            return;
+        };
+        let context = self.context.clone();
+        glib::spawn_future_local(async move {
+            if let Err(reason) = context.backend.sync_pins(&target.id).await {
+                log::info!("pinned messages not read: {reason}");
+            }
+        });
+    }
+
+    /// The marks on the messages, and the bar with the pinned ones.
+    fn show_marks(&self, target: &Target, records: &[MessageRecord], rows: &mut [Row]) {
+        let backend = &self.context.backend;
+        if !backend.capabilities().marks {
+            return;
+        }
+        let saved = backend.saved_messages().unwrap_or_default();
+        let saved: HashSet<&str> = saved
+            .iter()
+            .filter(|one| one.conversation_id == target.id)
+            .map(|one| one.message_id.as_str())
+            .collect();
+        let pins = if self.has_pins(target) {
+            backend.pinned_messages(&target.id)
+        } else {
+            Vec::new()
+        };
+        // Teams pins a channel's posts, not the replies.
+        let replies: HashSet<&str> = records
+            .iter()
+            .filter(|record| target.channel && rows::thread_of(record).is_some())
+            .map(|record| record.message_id.as_str())
+            .collect();
+        rows::add_marks(rows, |id| {
+            let pinnable = self.has_pins(target) && !replies.contains(id);
+            let pinned = pins.iter().any(|pin| pin.message_id == id);
+            (saved.contains(id), pinnable.then_some(pinned))
+        });
+        // The bar stands over a whole conversation, not over one thread of it.
+        if self.pane || target.thread_root.is_some() {
+            return;
+        }
+        let pinned = pins.into_iter().map(|pin| {
+            let record = backend.pinned_message(&target.id, &pin.message_id);
+            Pinned {
+                author: record.as_ref().and_then(|one| one.sender_name.clone()),
+                text: record
+                    .map(|record| rows::excerpt(&record))
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| gettext("Pinned message")),
+                message_id: pin.message_id,
+            }
+        });
+        let focused = self.pin_bar.widget.focus_child().is_some();
+        self.pin_bar.show(pinned.collect());
+        if focused && !self.pin_bar.widget.is_visible() {
+            self.composer.focus();
+        }
+    }
+
+    fn show_pinned(self: &Rc<Self>, message_id: &str) {
+        if self.reveal(message_id) {
+            return;
+        }
+        // Not loaded here: the main window fetches it, also for a call's chat.
+        if let Some(id) = self.open_id() {
+            let message = (id.as_str(), message_id).to_variant();
+            let _ = self
+                .widget
+                .activate_action("app.open-pinned", Some(&message));
+        }
+    }
+
+    /// Runs one change of a message's mark at a time; `failed` is the notice when it did not work.
+    fn mark(
+        self: &Rc<Self>,
+        kind: &'static str,
+        message_id: String,
+        change: impl Future<Output = Result<(), String>> + 'static,
+        failed: String,
+        done: Option<String>,
+    ) {
+        let key = (kind, message_id);
+        if !self.marking.borrow_mut().insert(key.clone()) {
+            return;
+        }
+        self.pin_bar.set_busy(self.pinning());
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let outcome = change.await;
+            let Some(conversation) = weak.upgrade() else {
+                return;
+            };
+            conversation.marking.borrow_mut().remove(&key);
+            // The bar shows what is pinned now before Unpin works again.
+            conversation.reload();
+            conversation.pin_bar.set_busy(conversation.pinning());
+            match outcome {
+                Ok(()) => {
+                    if let Some(done) = done {
+                        conversation.toast(&done);
+                    }
+                }
+                Err(reason) => {
+                    log::warn!("message not marked ({kind}): {reason}");
+                    conversation.toast(&failed);
+                }
+            }
+        });
+    }
+
+    fn pinning(&self) -> bool {
+        let marking = self.marking.borrow();
+        marking.iter().any(|(kind, _)| *kind == "pinned")
+    }
+
+    fn save(self: &Rc<Self>, message_id: String, saved: bool) {
+        let Some((target, record)) = self.record(&message_id) else {
+            return;
+        };
+        let backend = self.context.backend.clone();
+        let known = backend.saved_message(&target.id, &message_id);
+        let entry = known.unwrap_or_else(|| {
+            marks::entry(&record, target.channel, rows::excerpt(&record), Utc::now())
+        });
+        let change = async move { backend.set_saved(entry, saved).await };
+        let failed = super::saved::not_changed(saved);
+        self.mark("saved", message_id, change, failed, None);
+    }
+
+    /// In a channel it asks first, as Teams does.
+    fn pin(self: &Rc<Self>, message_id: String, pinned: bool) {
+        let Some(target) = self.target.borrow().clone() else {
+            return;
+        };
+        if !target.channel {
+            let pins = self.context.backend.pinned_messages(&target.id);
+            if pinned && pins.len() >= marks::MAX_PINNED {
+                self.toast(&tr!(
+                    "{count} messages are pinned, the most a chat can have. Unpin one first.",
+                    count = marks::MAX_PINNED
+                ));
+                return;
+            }
+            self.set_pinned(target, message_id, pinned);
+            return;
+        }
+        let (title, text, action) = if pinned {
+            (
+                gettext("Pin in Channel?"),
+                gettext("The message will be pinned for everyone who views the channel."),
+                gettext("Pin"),
+            )
+        } else {
+            (
+                gettext("Unpin This Message?"),
+                gettext("The message will be unpinned for everyone who views the channel."),
+                gettext("Unpin"),
+            )
+        };
+        let alert = adw::AlertDialog::new(Some(&title), Some(&text));
+        alert.add_responses(&[("cancel", &gettext("Cancel")), ("go", &action)]);
+        alert.set_response_appearance("go", adw::ResponseAppearance::Suggested);
+        alert.set_default_response(Some("go"));
+        alert.set_close_response("cancel");
+        let weak = Rc::downgrade(self);
+        alert.connect_response(Some("go"), move |_, _| {
+            if let Some(conversation) = weak.upgrade() {
+                conversation.set_pinned(target.clone(), message_id.clone(), pinned);
+            }
+        });
+        alert.present(Some(&self.widget));
+    }
+
+    fn set_pinned(self: &Rc<Self>, target: Target, message_id: String, pinned: bool) {
+        let failed = match (target.channel, pinned) {
+            (false, true) => gettext("Could not pin the message"),
+            (false, false) => gettext("Could not unpin the message"),
+            (true, true) => gettext("Could not pin the post"),
+            (true, false) => gettext("Could not unpin the post"),
+        };
+        let done = target.channel.then(|| match pinned {
+            true => gettext("Post pinned"),
+            false => gettext("Post unpinned"),
+        });
+        let (backend, id) = (self.context.backend.clone(), message_id.clone());
+        let change = async move { backend.set_pinned(&target.id, &id, pinned).await };
+        self.mark("pinned", message_id, change, failed, done);
+    }
+
     fn connect_schedule(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.composer.connect_schedule(move || {
@@ -1971,6 +2200,31 @@ impl Conversation {
                 this.widget
                     .clipboard()
                     .set_text(&teams_core::copy_text(&record));
+            }
+        });
+        add("save", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.save(id, true);
+            }
+        });
+        add("unsave", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.save(id, false);
+            }
+        });
+        add("pin", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.pin(id, true);
+            }
+        });
+        add("unpin", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.pin(id, false);
+            }
+        });
+        add("show-pinned", id, |this, parameter| {
+            if let Some(id) = parameter.get::<String>() {
+                this.show_pinned(&id);
             }
         });
         add("edit", id, |this, parameter| {

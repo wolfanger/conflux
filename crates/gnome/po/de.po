@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 11:09+0100\n"
+"POT-Creation-Date: 2027-01-01 13:40+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: German\n"
@@ -201,45 +201,49 @@ msgstr "_Alle als gelesen markieren"
 msgid "_Reminders"
 msgstr "_Erinnerungen"
 
-#: src/application.rs:178
+#: src/application.rs:175
+msgid "_Saved Messages"
+msgstr "_Gespeicherte Nachrichten"
+
+#: src/application.rs:184
 msgid "Simulate Incoming Call"
 msgstr "Eingehenden Anruf simulieren"
 
-#: src/application.rs:182
+#: src/application.rs:188
 msgid "Simulate Breakout Room"
 msgstr "Gruppenraum simulieren"
 
-#: src/application.rs:185
+#: src/application.rs:191
 msgid "Demo"
 msgstr "Demo"
 
-#: src/application.rs:190
+#: src/application.rs:196
 msgid "_Join With a Meeting ID…"
 msgstr "Per Besprechungs-ID _teilnehmen …"
 
-#: src/application.rs:197
+#: src/application.rs:203
 msgid "_Preferences"
 msgstr "_Einstellungen"
 
-#: src/application.rs:201
+#: src/application.rs:207
 msgid "_Keyboard Shortcuts"
 msgstr "Tasten_kürzel"
 
-#: src/application.rs:205
+#: src/application.rs:211
 #, rust-format
 msgid "_About {app}"
 msgstr "_Info zu {app}"
 
-#: src/application.rs:317
+#: src/application.rs:323
 #, rust-format
 msgid "{email} is already open"
 msgstr "{email} ist bereits geöffnet"
 
-#: src/application.rs:334
+#: src/application.rs:340
 msgid "Could Not Check the Email"
 msgstr "E-Mail-Adresse konnte nicht geprüft werden"
 
-#: src/application.rs:336
+#: src/application.rs:342
 msgid ""
 "Microsoft did not answer. Check the internet connection and try again. "
 "Nothing was changed."
@@ -247,40 +251,40 @@ msgstr ""
 "Microsoft hat nicht geantwortet. Prüfen Sie die Internetverbindung und "
 "versuchen Sie es erneut. Es wurde nichts geändert."
 
-#: src/application.rs:352
+#: src/application.rs:358
 msgid "Work or Personal Account?"
 msgstr "Geschäftskonto oder persönliches Konto?"
 
-#: src/application.rs:354
+#: src/application.rs:360
 #, rust-format
 msgid "Microsoft does not say what kind of account {email} is."
 msgstr ""
 "Microsoft teilt nicht mit, um welche Art von Konto es sich bei {email} "
 "handelt."
 
-#: src/application.rs:359 src/application.rs:405 src/application.rs:464
-#: src/application.rs:929 src/ui/calendar/forward.rs:45
+#: src/application.rs:365 src/application.rs:411 src/application.rs:470
+#: src/application.rs:935 src/ui/calendar/forward.rs:45
 #: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
 #: src/ui/call/join.rs:632 src/ui/call/rooms.rs:798 src/ui/call/rooms.rs:816
-#: src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155 src/ui/call/window.rs:2643
-#: src/ui/call/window.rs:3248 src/ui/composer.rs:394 src/ui/composer.rs:1368
-#: src/ui/conversation.rs:331 src/ui/form.rs:53 src/ui/form.rs:223
-#: src/ui/forward.rs:423 src/ui/library.rs:593 src/ui/library.rs:655
-#: src/ui/library.rs:856 src/ui/out_of_office.rs:234 src/ui/recap.rs:557
-#: src/ui/scheduled.rs:63 src/ui/status.rs:473 src/ui/teams/manage.rs:428
-#: src/ui/teams/manage.rs:1344
+#: src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155 src/ui/call/window.rs:2667
+#: src/ui/call/window.rs:3272 src/ui/composer.rs:394 src/ui/composer.rs:1368
+#: src/ui/conversation.rs:338 src/ui/conversation.rs:1792 src/ui/form.rs:53
+#: src/ui/form.rs:223 src/ui/forward.rs:423 src/ui/library.rs:593
+#: src/ui/library.rs:655 src/ui/library.rs:856 src/ui/out_of_office.rs:234
+#: src/ui/recap.rs:557 src/ui/scheduled.rs:63 src/ui/status.rs:473
+#: src/ui/teams/manage.rs:428 src/ui/teams/manage.rs:1344
 msgid "Cancel"
 msgstr "Abbrechen"
 
-#: src/application.rs:360
+#: src/application.rs:366
 msgid "Personal Account"
 msgstr "Persönliches Konto"
 
-#: src/application.rs:361
+#: src/application.rs:367
 msgid "Work or School Account"
 msgstr "Geschäfts-, Schul- oder Unikonto"
 
-#: src/application.rs:386
+#: src/application.rs:392
 msgid ""
 "This deletes this computer's copy of its chats, its sign-in and unsent "
 "drafts. Nothing on Teams is deleted: the chats load again when you sign in "
@@ -294,7 +298,7 @@ msgstr ""
 "Benachrichtigungen des Kontos bleiben möglicherweise in der "
 "Benachrichtigungsliste, bis Sie sie entfernen."
 
-#: src/application.rs:390
+#: src/application.rs:396
 #, rust-format
 msgid ""
 "{old} is signed in on this computer. To sign in as {new}, {app} has to "
@@ -304,7 +308,7 @@ msgstr ""
 "können, muss {app} zuerst {old} entfernen. Falls es sich um dasselbe Konto "
 "handelt, wählen Sie »Abbrechen«."
 
-#: src/application.rs:396
+#: src/application.rs:402
 #, rust-format
 msgid ""
 "{app} cannot tell whose account is on this computer. If it is not {new}, it "
@@ -313,23 +317,23 @@ msgstr ""
 "{app} kann nicht feststellen, wessen Konto sich auf diesem Rechner befindet. "
 "Falls es nicht {new} ist, muss es zuerst entfernt werden."
 
-#: src/application.rs:402
+#: src/application.rs:408
 msgid "Remove the Other Account?"
 msgstr "Das andere Konto entfernen?"
 
-#: src/application.rs:407
+#: src/application.rs:413
 msgid "Keep Data"
 msgstr "Daten behalten"
 
-#: src/application.rs:409
+#: src/application.rs:415
 msgid "Remove and Sign In"
 msgstr "Entfernen und anmelden"
 
-#: src/application.rs:457
+#: src/application.rs:463
 msgid "Discard Unsent Drafts?"
 msgstr "Nicht gesendete Entwürfe verwerfen?"
 
-#: src/application.rs:459
+#: src/application.rs:465
 #, rust-format
 msgid ""
 "{app} restarts to open the other account. Messages you wrote but did not "
@@ -338,60 +342,60 @@ msgstr ""
 "{app} wird neu gestartet, um das andere Konto zu öffnen. Geschriebene, aber "
 "nicht gesendete Nachrichten gehen verloren."
 
-#: src/application.rs:465
+#: src/application.rs:471
 msgid "Discard and Switch"
 msgstr "Verwerfen und wechseln"
 
-#: src/application.rs:490 src/application.rs:500
+#: src/application.rs:496 src/application.rs:506
 msgid "Could Not Switch Accounts"
 msgstr "Konto konnte nicht gewechselt werden"
 
-#: src/application.rs:513
+#: src/application.rs:519
 msgid "Leave the call to switch accounts"
 msgstr "Verlassen Sie den Anruf, um das Konto zu wechseln"
 
-#: src/application.rs:518 src/ui/call/health.rs:57 src/ui/call/rooms.rs:637
+#: src/application.rs:524 src/ui/call/health.rs:57 src/ui/call/rooms.rs:637
 msgid "Close"
 msgstr "Schließen"
 
-#: src/application.rs:713
+#: src/application.rs:719
 #, rust-format
 msgid "Something went wrong: {file} not saved"
 msgstr "Etwas ist schiefgelaufen: {file} wurde nicht gespeichert"
 
-#: src/application.rs:719
+#: src/application.rs:725
 #, rust-format
 msgid "Switching to {name}…"
 msgstr "Wechsel zu {name} …"
 
-#: src/application.rs:728
+#: src/application.rs:734
 msgid "no backend"
 msgstr "kein Backend"
 
-#: src/application.rs:740
+#: src/application.rs:746
 #, rust-format
 msgid "Could not switch: {error}"
 msgstr "Wechsel nicht möglich: {error}"
 
-#: src/application.rs:814
+#: src/application.rs:820
 msgid "Switching to your personal account…"
 msgstr "Wechsel zu Ihrem persönlichen Konto …"
 
-#: src/application.rs:876
+#: src/application.rs:882
 msgid "Leave the call to switch organizations"
 msgstr "Verlassen Sie den Anruf, um die Organisation zu wechseln"
 
-#: src/application.rs:879
+#: src/application.rs:885
 msgid "Answer or decline the call to switch organizations"
 msgstr ""
 "Nehmen Sie den Anruf an oder lehnen Sie ihn ab, um die Organisation zu "
 "wechseln"
 
-#: src/application.rs:890
+#: src/application.rs:896
 msgid "Could Not Start"
 msgstr "Start nicht möglich"
 
-#: src/application.rs:893
+#: src/application.rs:899
 #, rust-format
 msgid ""
 "The message cache could not be opened.\n"
@@ -402,24 +406,24 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/application.rs:925
+#: src/application.rs:931
 #, rust-format
 msgid "Quit {app}?"
 msgstr "{app} beenden?"
 
-#: src/application.rs:926
+#: src/application.rs:932
 msgid "You are still in a call. Quitting hangs up."
 msgstr "Sie sind noch in einem Anruf. Beim Beenden wird aufgelegt."
 
-#: src/application.rs:930
+#: src/application.rs:936
 msgid "Hang Up and Quit"
 msgstr "Auflegen und beenden"
 
-#: src/application.rs:1222
+#: src/application.rs:1260
 msgid "© 2026 wolfanger and Conflux contributors"
 msgstr "© 2026 wolfanger und Mitwirkende von Conflux"
 
-#: src/application.rs:1224
+#: src/application.rs:1262
 msgid ""
 "An unofficial Microsoft Teams client.\n"
 "\n"
@@ -434,15 +438,15 @@ msgstr ""
 "gefördert. Microsoft Teams ist eine Marke der Microsoft-Unternehmensgruppe."
 
 #. Translators: your name (and email), one translator per line; the About dialog lists them.
-#: src/application.rs:1229
+#: src/application.rs:1267
 msgid "translator-credits"
 msgstr ""
 
-#: src/application.rs:1234
+#: src/application.rs:1272
 msgid "Based on"
 msgstr "Basiert auf"
 
-#: src/application.rs:1238
+#: src/application.rs:1276
 #, rust-format
 msgid "{project} by Daniel Däschle and contributors"
 msgstr "{project} von Daniel Däschle und Mitwirkenden"
@@ -463,7 +467,7 @@ msgstr "Besprechung konnte nicht gelöscht werden"
 msgid "Could not start the meeting"
 msgstr "Besprechung konnte nicht gestartet werden"
 
-#: src/backend/calendar.rs:33 src/backend/mod.rs:637 src/calls/meeting.rs:38
+#: src/backend/calendar.rs:33 src/backend/mod.rs:646 src/calls/meeting.rs:38
 msgid "Not connected to Teams yet"
 msgstr "Noch nicht mit Teams verbunden"
 
@@ -500,7 +504,7 @@ msgstr "Der Chat konnte nicht ausgeblendet werden"
 msgid "Could not show the chat again"
 msgstr "Der Chat konnte nicht wieder eingeblendet werden"
 
-#: src/backend/demo.rs:616
+#: src/backend/demo.rs:660
 msgid "the message is gone"
 msgstr "die Nachricht ist nicht mehr vorhanden"
 
@@ -551,77 +555,82 @@ msgstr ""
 msgid "You do not have permission to change this item."
 msgstr "Sie sind nicht berechtigt, dieses Element zu ändern."
 
-#: src/backend/live.rs:1490 src/backend/live.rs:1512
+#: src/backend/live.rs:1498 src/backend/live.rs:1520
 #: src/backend/personal.rs:337 src/backend/personal.rs:348
 #, rust-format
 msgid "Not done: {reason}"
 msgstr "Nicht ausgeführt: {reason}"
 
-#: src/backend/live.rs:1551 src/backend/personal.rs:39
+#: src/backend/live.rs:1559 src/backend/personal.rs:39
 msgid "not connected to Teams yet"
 msgstr "noch nicht mit Teams verbunden"
 
-#: src/backend/live.rs:1814 src/backend/personal.rs:623
+#: src/backend/live.rs:1824 src/backend/personal.rs:623
 msgid "Status failed"
 msgstr "Status konnte nicht festgelegt werden"
 
-#: src/backend/live.rs:1823 src/backend/personal.rs:627
+#: src/backend/live.rs:1833 src/backend/personal.rs:627
 msgid "Status message failed"
 msgstr "Statusnachricht konnte nicht festgelegt werden"
 
-#: src/backend/live.rs:2008 src/backend/personal.rs:59
+#: src/backend/live.rs:2018 src/backend/personal.rs:59
 msgid "Could not edit the message"
 msgstr "Nachricht konnte nicht bearbeitet werden"
 
-#: src/backend/live.rs:2012
+#: src/backend/live.rs:2022
 msgid "Could not save the setting"
 msgstr "Einstellung konnte nicht gespeichert werden"
 
-#: src/backend/live.rs:2023 src/backend/personal.rs:63
+#: src/backend/live.rs:2033 src/backend/personal.rs:63
 msgid "Could not delete the message"
 msgstr "Nachricht konnte nicht gelöscht werden"
 
-#: src/backend/live.rs:2027 src/backend/personal.rs:67
+#: src/backend/live.rs:2037 src/backend/personal.rs:67
 msgid "Could not restore the message"
 msgstr "Nachricht konnte nicht wiederhergestellt werden"
 
-#: src/backend/live.rs:2148
+#: src/backend/live.rs:2158
 msgid "the upload has no id"
 msgstr "die hochgeladene Datei hat keine Kennung"
 
-#: src/backend/mod.rs:420
+#: src/backend/marks.rs:175 src/backend/reminders.rs:109
+#: src/backend/reminders.rs:125 src/backend/scheduled.rs:42
+msgid "The change could not be confirmed."
+msgstr "Die Änderung konnte nicht bestätigt werden."
+
+#: src/backend/mod.rs:429
 msgid "Mark all as read failed"
 msgstr "Markieren als gelesen fehlgeschlagen"
 
-#: src/backend/mod.rs:860
+#: src/backend/mod.rs:869
 msgid "Could not pin the chat"
 msgstr "Der Chat konnte nicht angeheftet werden"
 
-#: src/backend/mod.rs:862
+#: src/backend/mod.rs:871
 msgid "Could not unpin the chat"
 msgstr "Der Chat konnte nicht gelöst werden"
 
-#: src/backend/mod.rs:867 src/backend/personal.rs:55 src/ui/call/model.rs:125
+#: src/backend/mod.rs:876 src/backend/personal.rs:55 src/ui/call/model.rs:125
 msgid "Could not send the reaction"
 msgstr "Reaktion konnte nicht gesendet werden"
 
-#: src/backend/mod.rs:920 src/system_lines.rs:76 src/system_lines.rs:123
+#: src/backend/mod.rs:929 src/system_lines.rs:76 src/system_lines.rs:123
 #: src/typing.rs:97 src/ui/activity.rs:67 src/ui/call/captions.rs:44
 #: src/ui/call/model.rs:765 src/ui/call/model.rs:1017 src/ui/call/rooms.rs:670
-#: src/ui/call/window.rs:3637
+#: src/ui/call/window.rs:3661
 msgid "Someone"
 msgstr "Jemand"
 
-#: src/backend/mod.rs:925
+#: src/backend/mod.rs:934
 msgid "Sent a message"
 msgstr "Hat eine Nachricht gesendet"
 
-#: src/backend/mod.rs:945
+#: src/backend/mod.rs:954
 #, rust-format
 msgid "{sender}: {text}"
 msgstr "{sender}: {text}"
 
-#: src/backend/mod.rs:969
+#: src/backend/mod.rs:978
 #, rust-format
 msgid "{sender} mentioned you in {team} > {channel}"
 msgstr "{sender} hat Sie in {team} > {channel} erwähnt"
@@ -661,11 +670,6 @@ msgstr "Die Anfrage wurde nicht abgeschlossen"
 #: src/backend/recap.rs:146
 msgid "Another download is saving this file"
 msgstr "Diese Datei wird bereits durch einen anderen Download gespeichert"
-
-#: src/backend/reminders.rs:109 src/backend/reminders.rs:125
-#: src/backend/scheduled.rs:42
-msgid "The change could not be confirmed."
-msgstr "Die Änderung konnte nicht bestätigt werden."
 
 #: src/calendar.rs:36
 msgid "(No title)"
@@ -907,7 +911,7 @@ msgstr "Unscharf"
 msgid "Pick a JPG or PNG picture"
 msgstr "Wählen Sie ein JPG- oder PNG-Bild"
 
-#: src/calls/effects.rs:255 src/ui/rows.rs:667
+#: src/calls/effects.rs:255 src/ui/rows.rs:692
 msgid "Picture"
 msgstr "Bild"
 
@@ -1738,7 +1742,7 @@ msgstr "{seconds} s"
 msgid "{status} · {until}"
 msgstr "{status} · {until}"
 
-#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2120
+#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2375
 msgid "Open"
 msgstr "Öffnen"
 
@@ -1870,9 +1874,9 @@ msgstr "{when} · Serie"
 
 #: src/ui/calendar/event.rs:105 src/ui/calendar/mod.rs:1092
 #: src/ui/calendar/mod.rs:1179 src/ui/call/join.rs:398
-#: src/ui/call/window.rs:1403 src/ui/teams/dialogs.rs:769
-#: src/ui/teams/dialogs.rs:787 src/ui/window.rs:191 src/ui/window.rs:2258
-#: src/ui/window.rs:2264
+#: src/ui/call/window.rs:1407 src/ui/teams/dialogs.rs:769
+#: src/ui/teams/dialogs.rs:787 src/ui/window.rs:191 src/ui/window.rs:2343
+#: src/ui/window.rs:2349
 msgid "Join"
 msgstr "Teilnehmen"
 
@@ -1893,11 +1897,11 @@ msgid "RSVP"
 msgstr "Ihre Antwort"
 
 #: src/ui/calendar/event.rs:170 src/ui/call/ring.rs:26
-#: src/ui/call/window.rs:3534 src/ui/teams/manage.rs:605
+#: src/ui/call/window.rs:3558 src/ui/teams/manage.rs:605
 msgid "Accept"
 msgstr "Annehmen"
 
-#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:1054 src/ui/call/ring.rs:87
+#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:1081 src/ui/call/ring.rs:87
 msgid "Decline"
 msgstr "Ablehnen"
 
@@ -1932,7 +1936,7 @@ msgid "Cancel Meeting"
 msgstr "Besprechung absagen"
 
 #: src/ui/calendar/event.rs:379 src/ui/call/rooms.rs:816 src/ui/library.rs:656
-#: src/ui/recap.rs:415 src/ui/recap.rs:558 src/ui/rows.rs:1026
+#: src/ui/recap.rs:415 src/ui/recap.rs:558 src/ui/rows.rs:1108
 #: src/ui/scheduled.rs:145 src/ui/teams/dialogs.rs:420
 msgid "Delete"
 msgstr "Löschen"
@@ -1992,7 +1996,7 @@ msgid "Forward To"
 msgstr "Weiterleiten an"
 
 #: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:365
-#: src/ui/call/window.rs:2644 src/ui/chat_people.rs:457
+#: src/ui/call/window.rs:2668 src/ui/chat_people.rs:457
 #: src/ui/teams/manage.rs:383 src/ui/teams/manage.rs:993
 #: src/ui/teams/manage.rs:1095
 msgid "Remove"
@@ -2019,7 +2023,7 @@ msgstr "Weiter"
 msgid "New Meeting"
 msgstr "Neue Besprechung"
 
-#: src/ui/calendar/mod.rs:214 src/ui/window.rs:203 src/ui/window.rs:2237
+#: src/ui/calendar/mod.rs:214 src/ui/window.rs:203 src/ui/window.rs:2322
 msgid "Meet Now"
 msgstr "Jetzt besprechen"
 
@@ -2105,7 +2109,7 @@ msgid "Send"
 msgstr "Senden"
 
 #: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:549
-#: src/ui/call/window.rs:3821 src/ui/preferences.rs:392
+#: src/ui/call/window.rs:3845 src/ui/preferences.rs:392
 msgid "Background"
 msgstr "Hintergrund"
 
@@ -2302,17 +2306,17 @@ msgstr "Besprechungs-ID"
 msgid "Passcode (if the invitation has one)"
 msgstr "Passcode (falls vorhanden)"
 
-#: src/ui/call/join.rs:565 src/ui/call/window.rs:743 src/ui/call/window.rs:3807
+#: src/ui/call/join.rs:565 src/ui/call/window.rs:743 src/ui/call/window.rs:3831
 #: src/ui/preferences.rs:611
 msgid "Camera"
 msgstr "Kamera"
 
-#: src/ui/call/join.rs:574 src/ui/call/window.rs:774 src/ui/call/window.rs:3776
+#: src/ui/call/join.rs:574 src/ui/call/window.rs:774 src/ui/call/window.rs:3800
 #: src/ui/preferences.rs:530
 msgid "Microphone"
 msgstr "Mikrofon"
 
-#: src/ui/call/join.rs:580 src/ui/call/window.rs:780 src/ui/call/window.rs:3790
+#: src/ui/call/join.rs:580 src/ui/call/window.rs:780 src/ui/call/window.rs:3814
 #: src/ui/preferences.rs:526
 msgid "Speaker"
 msgstr "Lautsprecher"
@@ -2329,11 +2333,11 @@ msgstr "Kamera ausschalten"
 msgid "Turn Camera On"
 msgstr "Kamera einschalten"
 
-#: src/ui/call/join.rs:713 src/ui/call/window.rs:2924
+#: src/ui/call/join.rs:713 src/ui/call/window.rs:2948
 msgid "Mute"
 msgstr "Stummschalten"
 
-#: src/ui/call/join.rs:715 src/ui/call/window.rs:1345
+#: src/ui/call/join.rs:715 src/ui/call/window.rs:1349
 msgid "Unmute"
 msgstr "Stummschaltung aufheben"
 
@@ -2374,7 +2378,7 @@ msgstr "Die Übertragung ist fehlgeschlagen"
 msgid "The consultation ended"
 msgstr "Die Rücksprache ist beendet"
 
-#: src/ui/call/mod.rs:274 src/ui/window.rs:1133 src/ui/window.rs:1137
+#: src/ui/call/mod.rs:274 src/ui/window.rs:1218 src/ui/window.rs:1222
 msgid "Sign In"
 msgstr "Anmelden"
 
@@ -2382,36 +2386,36 @@ msgstr "Anmelden"
 msgid "A call is in progress"
 msgstr "Es läuft bereits ein Anruf"
 
-#: src/ui/call/mod.rs:737
+#: src/ui/call/mod.rs:764
 #, rust-format
 msgid "Moving you to {room}"
 msgstr "Sie werden zu {room} verschoben"
 
-#: src/ui/call/mod.rs:738
+#: src/ui/call/mod.rs:765
 msgid "Moving you back to the main meeting"
 msgstr "Sie werden zur Hauptbesprechung zurückgeleitet"
 
-#: src/ui/call/mod.rs:781 src/ui/call/mod.rs:793 src/ui/call/mod.rs:801
+#: src/ui/call/mod.rs:808 src/ui/call/mod.rs:820 src/ui/call/mod.rs:828
 #, rust-format
 msgid "{name} hung up"
 msgstr "{name} hat aufgelegt"
 
-#: src/ui/call/mod.rs:803
+#: src/ui/call/mod.rs:830
 #, rust-format
 msgid "{name} ended"
 msgstr "{name} ist beendet"
 
-#: src/ui/call/mod.rs:869
+#: src/ui/call/mod.rs:896
 #, rust-format
 msgid "Transferring to {name}…"
 msgstr "Übertragung an {name} …"
 
-#: src/ui/call/mod.rs:984
+#: src/ui/call/mod.rs:1011
 #, rust-format
 msgid "Call transferred to {name}"
 msgstr "Anruf an {name} übertragen"
 
-#: src/ui/call/mod.rs:1530
+#: src/ui/call/mod.rs:1557
 msgid "Couldn't merge calls. Try again."
 msgstr ""
 "Die Anrufe konnten nicht zusammengeführt werden. Versuchen Sie es erneut."
@@ -2420,7 +2424,7 @@ msgstr ""
 msgid "Calling…"
 msgstr "Anruf wird aufgebaut …"
 
-#: src/ui/call/model.rs:25 src/ui/call/window.rs:1231
+#: src/ui/call/model.rs:25 src/ui/call/window.rs:1235
 #: src/ui/teams/dialogs.rs:776
 msgid "Joining…"
 msgstr "Beitritt läuft …"
@@ -2429,7 +2433,7 @@ msgstr "Beitritt läuft …"
 msgid "Ringing"
 msgstr "Es klingelt"
 
-#: src/ui/call/model.rs:33 src/ui/window.rs:1122
+#: src/ui/call/model.rs:33 src/ui/window.rs:1207
 msgid "Connecting…"
 msgstr "Verbindung wird hergestellt …"
 
@@ -2781,7 +2785,7 @@ msgstr "Aufzeichnung läuft"
 msgid "Transcribing"
 msgstr "Transkription läuft"
 
-#: src/ui/call/model.rs:1123 src/ui/call/window.rs:3592
+#: src/ui/call/model.rs:1123 src/ui/call/window.rs:3616
 #, rust-format
 msgid "{name} is on hold"
 msgstr "Anruf mit {name} wird gehalten"
@@ -3009,7 +3013,7 @@ msgstr "Räume entfernen…"
 msgid "More"
 msgstr "Mehr"
 
-#: src/ui/call/rooms.rs:365 src/ui/call/rooms.rs:371 src/ui/call/window.rs:3152
+#: src/ui/call/rooms.rs:365 src/ui/call/rooms.rs:371 src/ui/call/window.rs:3176
 msgid "Breakout Rooms"
 msgstr "Gruppenräume"
 
@@ -3031,7 +3035,7 @@ msgstr "Wir erstellen Ihre Gruppenräume…"
 
 #: src/ui/call/rooms.rs:512 src/ui/library.rs:164 src/ui/out_of_office.rs:324
 #: src/ui/recap.rs:350 src/ui/teams/manage.rs:1031 src/ui/voice.rs:232
-#: src/ui/window.rs:1144 src/ui/window.rs:1151
+#: src/ui/window.rs:1229 src/ui/window.rs:1236
 msgid "Try Again"
 msgstr "Erneut versuchen"
 
@@ -3177,7 +3181,7 @@ msgid "Meeting Timer"
 msgstr "Besprechungstimer"
 
 #: src/ui/call/timer.rs:120 src/ui/call/window.rs:657 src/ui/call/window.rs:700
-#: src/ui/call/window.rs:3134
+#: src/ui/call/window.rs:3158
 msgid "Resume"
 msgstr "Fortsetzen"
 
@@ -3295,15 +3299,15 @@ msgstr "Freigabe beenden (Strg+Umschalt+E)"
 msgid "Leave (Ctrl+Shift+H)"
 msgstr "Verlassen (Strg+Umschalt+H)"
 
-#: src/ui/call/window.rs:817 src/ui/call/window.rs:2552
+#: src/ui/call/window.rs:817 src/ui/call/window.rs:2576
 msgid "Raise Your Hand (Ctrl+Shift+K)"
 msgstr "Hand heben (Strg+Umschalt+K)"
 
-#: src/ui/call/window.rs:826 src/ui/call/window.rs:2551
+#: src/ui/call/window.rs:826 src/ui/call/window.rs:2575
 msgid "Raise Your Hand"
 msgstr "Hand heben"
 
-#: src/ui/call/window.rs:844 src/ui/rows.rs:912
+#: src/ui/call/window.rs:844 src/ui/rows.rs:982
 msgid "React"
 msgstr "Reagieren"
 
@@ -3328,187 +3332,187 @@ msgstr "Zum Neuesten springen"
 msgid "Back"
 msgstr "Zurück"
 
-#: src/ui/call/window.rs:1401
+#: src/ui/call/window.rs:1405
 #, rust-format
 msgid "{name} is open"
 msgstr "{name} ist geöffnet"
 
-#: src/ui/call/window.rs:2336 src/ui/window.rs:856
+#: src/ui/call/window.rs:2340 src/ui/window.rs:870
 #, rust-format
 msgid "Message not sent: {error}"
 msgstr "Nachricht nicht gesendet: {error}"
 
-#: src/ui/call/window.rs:2489
+#: src/ui/call/window.rs:2513
 #, rust-format
 msgid "{name} is waiting in the lobby"
 msgstr "{name} ist im Wartebereich"
 
-#: src/ui/call/window.rs:2508 src/ui/teams/manage.rs:603
+#: src/ui/call/window.rs:2532 src/ui/teams/manage.rs:603
 msgid "Deny"
 msgstr "Ablehnen"
 
-#: src/ui/call/window.rs:2514
+#: src/ui/call/window.rs:2538
 msgid "Admit"
 msgstr "Zulassen"
 
-#: src/ui/call/window.rs:2525
+#: src/ui/call/window.rs:2549
 #, rust-format
 msgid "Waiting in the lobby ({count})"
 msgstr "Im Wartebereich ({count})"
 
-#: src/ui/call/window.rs:2546
+#: src/ui/call/window.rs:2570
 msgid "Lower Your Hand"
 msgstr "Hand senken"
 
-#: src/ui/call/window.rs:2547
+#: src/ui/call/window.rs:2571
 msgid "Lower Your Hand (Ctrl+Shift+K)"
 msgstr "Hand senken (Strg+Umschalt+K)"
 
-#: src/ui/call/window.rs:2638
+#: src/ui/call/window.rs:2662
 #, rust-format
 msgid "Remove {name} From the Meeting?"
 msgstr "{name} aus der Besprechung entfernen?"
 
-#: src/ui/call/window.rs:2640
+#: src/ui/call/window.rs:2664
 msgid "They leave the call and can only come back if they join again."
 msgstr ""
 "Die Person verlässt den Anruf und kann nur zurückkehren, indem sie erneut "
 "teilnimmt."
 
-#: src/ui/call/window.rs:2844
+#: src/ui/call/window.rs:2868
 msgctxt "microphone"
 msgid "Muted"
 msgstr "Stummgeschaltet"
 
-#: src/ui/call/window.rs:2849
+#: src/ui/call/window.rs:2873
 msgid "Sharing"
 msgstr "Gibt Inhalte frei"
 
-#: src/ui/call/window.rs:2874
+#: src/ui/call/window.rs:2898
 msgid "Options"
 msgstr "Optionen"
 
-#: src/ui/call/window.rs:2929
+#: src/ui/call/window.rs:2953
 msgid "Remove From Meeting…"
 msgstr "Aus Besprechung entfernen …"
 
-#: src/ui/call/window.rs:3023
+#: src/ui/call/window.rs:3047
 msgid "Turn Camera Off (Ctrl+Shift+O)"
 msgstr "Kamera ausschalten (Strg+Umschalt+O)"
 
-#: src/ui/call/window.rs:3028
+#: src/ui/call/window.rs:3052
 msgid "Turn Camera On (Ctrl+Shift+O)"
 msgstr "Kamera einschalten (Strg+Umschalt+O)"
 
-#: src/ui/call/window.rs:3136
+#: src/ui/call/window.rs:3160
 msgid "Hold"
 msgstr "Anruf halten"
 
-#: src/ui/call/window.rs:3141
+#: src/ui/call/window.rs:3165
 msgid "Transfer…"
 msgstr "Übertragen …"
 
-#: src/ui/call/window.rs:3146
+#: src/ui/call/window.rs:3170
 #, rust-format
 msgid "Join {name}"
 msgstr "{name} beitreten"
 
-#: src/ui/call/window.rs:3158
+#: src/ui/call/window.rs:3182
 msgid "Return to Main Meeting"
 msgstr "Zur Hauptbesprechung zurückkehren"
 
-#: src/ui/call/window.rs:3178
+#: src/ui/call/window.rs:3202
 msgid "Spoken Language"
 msgstr "Gesprochene Sprache"
 
-#: src/ui/call/window.rs:3180
+#: src/ui/call/window.rs:3204
 msgid "Show Transcript"
 msgstr "Transkript anzeigen"
 
-#: src/ui/call/window.rs:3185
+#: src/ui/call/window.rs:3209
 msgid "Whiteboard"
 msgstr "Whiteboard"
 
-#: src/ui/call/window.rs:3188
+#: src/ui/call/window.rs:3212
 msgid "Timer…"
 msgstr "Timer…"
 
-#: src/ui/call/window.rs:3196
+#: src/ui/call/window.rs:3220
 msgid "Merging Calls…"
 msgstr "Anrufe werden zusammengeführt…"
 
-#: src/ui/call/window.rs:3198
+#: src/ui/call/window.rs:3222
 msgid "Merge Calls"
 msgstr "Anrufe zusammenführen"
 
-#: src/ui/call/window.rs:3249
+#: src/ui/call/window.rs:3273
 msgid "Stop"
 msgstr "Beenden"
 
-#: src/ui/call/window.rs:3529
+#: src/ui/call/window.rs:3553
 msgid "This Meeting Is Being Recorded"
 msgstr "Diese Besprechung wird aufgezeichnet"
 
-#: src/ui/call/window.rs:3531
+#: src/ui/call/window.rs:3555
 msgid "Your microphone and camera stay off until you accept."
 msgstr "Ihr Mikrofon und Ihre Kamera bleiben aus, bis Sie zustimmen."
 
-#: src/ui/call/window.rs:3598
+#: src/ui/call/window.rs:3622
 #, rust-format
 msgid "Resume {name}"
 msgstr "Mit {name} fortsetzen"
 
-#: src/ui/call/window.rs:3622
+#: src/ui/call/window.rs:3646
 #, rust-format
 msgid "You are sharing: {source}"
 msgstr "Sie geben frei: {source}"
 
-#: src/ui/call/window.rs:3639
+#: src/ui/call/window.rs:3663
 #, rust-format
 msgid "{name} is sharing"
 msgstr "{name} gibt Inhalte frei"
 
-#: src/ui/call/window.rs:3680
+#: src/ui/call/window.rs:3704
 msgid "Mute (Ctrl+Shift+M)"
 msgstr "Stummschalten (Strg+Umschalt+M)"
 
-#: src/ui/call/window.rs:3687
+#: src/ui/call/window.rs:3711
 msgid "Unmute (Ctrl+Shift+M)"
 msgstr "Stummschaltung aufheben (Strg+Umschalt+M)"
 
-#: src/ui/call/window.rs:3764 src/ui/preferences.rs:557
+#: src/ui/call/window.rs:3788 src/ui/preferences.rs:557
 msgid "Noise Suppression"
 msgstr "Rauschunterdrückung"
 
-#: src/ui/call/window.rs:3768 src/ui/preferences.rs:562
+#: src/ui/call/window.rs:3792 src/ui/preferences.rs:562
 msgid "Automatically Adjust Mic Sensitivity"
 msgstr "Mikrofonempfindlichkeit automatisch anpassen"
 
-#: src/ui/call/window.rs:3772 src/ui/preferences.rs:566
+#: src/ui/call/window.rs:3796 src/ui/preferences.rs:566
 msgid "Music Mode"
 msgstr "Musikmodus"
 
-#: src/ui/call/window.rs:3813
+#: src/ui/call/window.rs:3837
 msgid "Effects"
 msgstr "Effekte"
 
-#: src/ui/call/window.rs:3818
+#: src/ui/call/window.rs:3842
 msgid "Choose Background…"
 msgstr "Hintergrund auswählen …"
 
-#: src/ui/call/window.rs:3828
+#: src/ui/call/window.rs:3852
 msgid "Share Entire Screen"
 msgstr "Gesamten Bildschirm freigeben"
 
-#: src/ui/call/window.rs:3832
+#: src/ui/call/window.rs:3856
 msgid "Share a Window…"
 msgstr "Fenster freigeben …"
 
-#: src/ui/call/window.rs:3838
+#: src/ui/call/window.rs:3862
 msgid "No windows found"
 msgstr "Keine Fenster gefunden"
 
-#: src/ui/call/window.rs:3853
+#: src/ui/call/window.rs:3877
 msgid "Share content"
 msgstr "Inhalte freigeben"
 
@@ -3693,7 +3697,7 @@ msgstr "Alle in diesem Chat"
 msgid "Message"
 msgstr "Nachricht"
 
-#: src/ui/composer.rs:212 src/ui/conversation.rs:902 src/ui/new_chat.rs:94
+#: src/ui/composer.rs:212 src/ui/conversation.rs:922 src/ui/new_chat.rs:94
 msgid "Type a message"
 msgstr "Nachricht eingeben"
 
@@ -3786,120 +3790,179 @@ msgstr "Strg+Eingabe speichert, Esc bricht ab"
 msgid "Enter saves, Escape cancels"
 msgstr "Eingabe speichert, Esc bricht ab"
 
-#: src/ui/conversation.rs:135
+#: src/ui/conversation.rs:140
 msgid "This team was archived, so you can't post any more messages."
 msgstr ""
 "Dieses Team wurde archiviert, daher können Sie keine Nachrichten mehr "
 "veröffentlichen."
 
-#: src/ui/conversation.rs:138
+#: src/ui/conversation.rs:143
 msgid "This channel was archived, so you can't post any more messages."
 msgstr ""
 "Dieser Kanal wurde archiviert, daher können Sie keine weiteren Nachrichten "
 "mehr veröffentlichen."
 
-#: src/ui/conversation.rs:140
+#: src/ui/conversation.rs:145
 msgid "You've been muted, so you can't reply."
 msgstr "Sie wurden stummgeschaltet, daher können Sie nicht antworten."
 
-#: src/ui/conversation.rs:141
+#: src/ui/conversation.rs:146
 msgid "You've been muted, so you can't start a conversation."
 msgstr ""
 "Sie wurden stummgeschaltet, daher können Sie keine Unterhaltung starten."
 
-#: src/ui/conversation.rs:142
+#: src/ui/conversation.rs:147
 msgid "Only channel moderators can reply."
 msgstr "Nur Kanalmoderator können antworten."
 
-#: src/ui/conversation.rs:143
+#: src/ui/conversation.rs:148
 msgid "Only channel moderators can post in this channel."
 msgstr "In diesem Kanal können nur Kanalmoderatoren veröffentlichen."
 
-#: src/ui/conversation.rs:148
+#: src/ui/conversation.rs:153
 msgid "This time has already passed."
 msgstr "Dieser Zeitpunkt ist bereits vergangen."
 
-#: src/ui/conversation.rs:900 src/ui/rows.rs:1005 src/ui/rows.rs:1740
+#: src/ui/conversation.rs:920 src/ui/rows.rs:1075 src/ui/rows.rs:1833
 msgid "Reply"
 msgstr "Antworten"
 
-#: src/ui/conversation.rs:901
+#: src/ui/conversation.rs:921
 msgid "Start a post"
 msgstr "Beitrag verfassen"
 
-#: src/ui/conversation.rs:1303
+#: src/ui/conversation.rs:1332
 #, rust-format
 msgid "Uploading “{file}”…"
 msgstr "»{file}« wird hochgeladen …"
 
-#: src/ui/conversation.rs:1495 src/ui/conversation.rs:2056
-#: src/ui/forward.rs:271 src/ui/rows.rs:423 src/ui/sidebar.rs:971
-#: src/ui/teams/manage.rs:1214
+#: src/ui/conversation.rs:1524 src/ui/conversation.rs:2311
+#: src/ui/forward.rs:271 src/ui/rows.rs:446 src/ui/saved.rs:161
+#: src/ui/sidebar.rs:971 src/ui/teams/manage.rs:1214
 msgid "Unknown"
 msgstr "Unbekannt"
 
-#: src/ui/conversation.rs:1535 src/ui/rows.rs:951
+#: src/ui/conversation.rs:1564 src/ui/rows.rs:1021
 msgid "Remind Me"
 msgstr "Erinnere mich"
 
-#: src/ui/conversation.rs:1536
+#: src/ui/conversation.rs:1565
 msgid "Teams reminds you of the message at this time."
 msgstr "Teams erinnert Sie zu diesem Zeitpunkt an die Nachricht."
 
-#: src/ui/conversation.rs:1537
+#: src/ui/conversation.rs:1566
 msgid "Set Reminder"
 msgstr "Erinnerung festlegen"
 
-#: src/ui/conversation.rs:1559
+#: src/ui/conversation.rs:1588
 #, rust-format
 msgid "Reminder: {time}"
 msgstr "Erinnerung: {time}"
 
-#: src/ui/conversation.rs:1564 src/ui/conversation.rs:1587
+#: src/ui/conversation.rs:1593 src/ui/conversation.rs:1616
 #: src/ui/reminders.rs:173
 msgid "Couldn't change the reminder."
 msgstr "Die Erinnerung konnte nicht geändert werden."
 
-#: src/ui/conversation.rs:1606
+#: src/ui/conversation.rs:1680
+msgid "Pinned message"
+msgstr "Angeheftete Nachricht"
+
+#: src/ui/conversation.rs:1770
+#, rust-format
+msgid "{count} messages are pinned, the most a chat can have. Unpin one first."
+msgstr ""
+"{count} Nachrichten sind angeheftet, mehr sind in einem Chat nicht möglich. "
+"Lösen Sie zuerst eine."
+
+#: src/ui/conversation.rs:1780
+msgid "Pin in Channel?"
+msgstr "Im Kanal anheften?"
+
+#: src/ui/conversation.rs:1781
+msgid "The message will be pinned for everyone who views the channel."
+msgstr "Die Nachricht wird für alle angeheftet, die den Kanal ansehen."
+
+#: src/ui/conversation.rs:1782
+msgid "Pin"
+msgstr "Anheften"
+
+#: src/ui/conversation.rs:1786
+msgid "Unpin This Message?"
+msgstr "Diese Nachricht lösen?"
+
+#: src/ui/conversation.rs:1787
+msgid "The message will be unpinned for everyone who views the channel."
+msgstr "Die Nachricht wird für alle gelöst, die den Kanal ansehen."
+
+#: src/ui/conversation.rs:1788 src/ui/pin_bar.rs:99 src/ui/rows.rs:1099
+msgid "Unpin"
+msgstr "Lösen"
+
+#: src/ui/conversation.rs:1807
+msgid "Could not pin the message"
+msgstr "Die Nachricht konnte nicht angeheftet werden"
+
+#: src/ui/conversation.rs:1808
+msgid "Could not unpin the message"
+msgstr "Die Nachricht konnte nicht gelöst werden"
+
+#: src/ui/conversation.rs:1809
+msgid "Could not pin the post"
+msgstr "Der Beitrag konnte nicht angeheftet werden"
+
+#: src/ui/conversation.rs:1810
+msgid "Could not unpin the post"
+msgstr "Der Beitrag konnte nicht gelöst werden"
+
+#: src/ui/conversation.rs:1813
+msgid "Post pinned"
+msgstr "Beitrag angeheftet"
+
+#: src/ui/conversation.rs:1814
+msgid "Post unpinned"
+msgstr "Beitrag gelöst"
+
+#: src/ui/conversation.rs:1835
 msgid "Schedule Message"
 msgstr "Nachricht planen"
 
-#: src/ui/conversation.rs:1607
+#: src/ui/conversation.rs:1836
 msgid "Teams sends it at this time, also when Conflux is closed."
 msgstr ""
 "Teams sendet sie zu diesem Zeitpunkt, auch wenn Conflux geschlossen ist."
 
-#: src/ui/conversation.rs:1608
+#: src/ui/conversation.rs:1837
 msgid "Schedule"
 msgstr "Planen"
 
-#: src/ui/conversation.rs:1675
+#: src/ui/conversation.rs:1904
 #, rust-format
 msgid "Scheduled for {time}"
 msgstr "Geplant für {time}"
 
-#: src/ui/conversation.rs:1681
+#: src/ui/conversation.rs:1910
 #, rust-format
 msgid "Couldn't schedule: {error}"
 msgstr "Planen nicht möglich: {error}"
 
-#: src/ui/conversation.rs:1708
+#: src/ui/conversation.rs:1937
 msgid "Could Not Load Scheduled Messages"
 msgstr "Geplante Nachrichten konnten nicht geladen werden"
 
-#: src/ui/conversation.rs:1726
+#: src/ui/conversation.rs:1955
 msgid "The time has passed. Check if it was sent."
 msgstr "Der Zeitpunkt ist vorbei. Prüfen Sie, ob sie gesendet wurde."
 
-#: src/ui/conversation.rs:1730
+#: src/ui/conversation.rs:1959
 msgid "Couldn't change the scheduled message."
 msgstr "Die geplante Nachricht konnte nicht geändert werden."
 
-#: src/ui/conversation.rs:2022
+#: src/ui/conversation.rs:2277
 msgid "Teams has no reaction for that emoji"
 msgstr "In Teams gibt es keine Reaktion für dieses Emoji"
 
-#: src/ui/conversation.rs:2075
+#: src/ui/conversation.rs:2330
 #, rust-format
 msgid "Up to {count} quoted replies can be added at a time."
 msgstr ""
@@ -3980,7 +4043,7 @@ msgstr "Das Bild konnte nicht geöffnet werden"
 msgid "Copy Link"
 msgstr "Link kopieren"
 
-#: src/ui/files.rs:453 src/ui/library.rs:912 src/ui/rows.rs:1056
+#: src/ui/files.rs:453 src/ui/library.rs:912 src/ui/rows.rs:1138
 msgid "More Options"
 msgstr "Weitere Optionen"
 
@@ -4177,7 +4240,7 @@ msgstr "Weiterzuleitende Nachrichten"
 msgid "Message to forward"
 msgstr "Weiterzuleitende Nachricht"
 
-#: src/ui/forward.rs:851
+#: src/ui/forward.rs:852
 msgid "cancelled"
 msgstr "abgebrochen"
 
@@ -4312,7 +4375,7 @@ msgstr "In der Bibliothek"
 msgid "In Messages"
 msgstr "In Nachrichten"
 
-#: src/ui/mod.rs:97
+#: src/ui/mod.rs:99
 msgid "Main Menu"
 msgstr "Hauptmenü"
 
@@ -4449,6 +4512,32 @@ msgstr "Bild entfernen"
 msgid "Everyone in your organization sees your picture."
 msgstr "Alle in Ihrer Organisation sehen Ihr Bild."
 
+#: src/ui/pin_bar.rs:80
+msgid "Show Message"
+msgstr "Nachricht anzeigen"
+
+#: src/ui/pin_bar.rs:95
+msgid "Previous Pinned Message"
+msgstr "Vorherige angeheftete Nachricht"
+
+#: src/ui/pin_bar.rs:96
+msgid "Next Pinned Message"
+msgstr "Nächste angeheftete Nachricht"
+
+#: src/ui/pin_bar.rs:100
+msgid "Unpin for Everyone"
+msgstr "Für alle lösen"
+
+#: src/ui/pin_bar.rs:221
+#, rust-format
+msgid "Pinned message, {name}: {text}"
+msgstr "Angeheftete Nachricht, {name}: {text}"
+
+#: src/ui/pin_bar.rs:232
+#, rust-format
+msgid "{position} of {total}"
+msgstr "{position} von {total}"
+
 #: src/ui/preferences.rs:20
 msgid "Off while music mode is on"
 msgstr "Aus, solange der Musikmodus eingeschaltet ist"
@@ -4550,7 +4639,7 @@ msgstr "Automatische Antworten, und Teams zeigt Sie als »Nicht im Büro« an"
 msgid "Out of Office"
 msgstr "Abwesenheit"
 
-#: src/ui/preferences.rs:318 src/ui/window.rs:297 src/ui/window.rs:956
+#: src/ui/preferences.rs:318 src/ui/window.rs:297 src/ui/window.rs:970
 msgid "Show Sign-In Window"
 msgstr "Anmeldefenster anzeigen"
 
@@ -4704,7 +4793,7 @@ msgstr "Anstehend"
 msgid "Completed"
 msgstr "Abgeschlossen"
 
-#: src/ui/reminders.rs:118
+#: src/ui/reminders.rs:118 src/ui/saved.rs:158
 #, rust-format
 msgid "{name}: {text}"
 msgstr "{name}: {text}"
@@ -4713,140 +4802,195 @@ msgstr "{name}: {text}"
 msgid "Complete"
 msgstr "Abschließen"
 
-#: src/ui/reminders.rs:139 src/ui/rows.rs:946
+#: src/ui/reminders.rs:139 src/ui/rows.rs:1016
 msgid "Remove Reminder"
 msgstr "Erinnerung entfernen"
 
-#: src/ui/rows.rs:68
+#: src/ui/rows.rs:71
 msgid "Loading forwarded message"
 msgstr "Weitergeleitete Nachricht wird geladen"
 
-#: src/ui/rows.rs:73
+#: src/ui/rows.rs:76
 msgid "Original message not available"
 msgstr "Ursprüngliche Nachricht nicht verfügbar"
 
-#: src/ui/rows.rs:171
+#: src/ui/rows.rs:174
 msgctxt "message receipt"
 msgid "Sent"
 msgstr "Gesendet"
 
-#: src/ui/rows.rs:179
+#: src/ui/rows.rs:182
 msgid "Seen by everyone"
 msgstr "Von allen gesehen"
 
-#: src/ui/rows.rs:182
+#: src/ui/rows.rs:185
 #, rust-format
 msgid "Seen by {names}"
 msgstr "Gesehen von {names}"
 
-#: src/ui/rows.rs:185
+#: src/ui/rows.rs:188
 msgid "Seen"
 msgstr "Gesehen"
 
-#: src/ui/rows.rs:224
+#: src/ui/rows.rs:247
 msgctxt "reaction"
 msgid "Like"
 msgstr "Gefällt mir"
 
-#: src/ui/rows.rs:225
+#: src/ui/rows.rs:248
 msgctxt "reaction"
 msgid "Heart"
 msgstr "Herz"
 
-#: src/ui/rows.rs:226
+#: src/ui/rows.rs:249
 msgctxt "reaction"
 msgid "Applause"
 msgstr "Applaus"
 
-#: src/ui/rows.rs:227
+#: src/ui/rows.rs:250
 msgctxt "reaction"
 msgid "Laugh"
 msgstr "Lachen"
 
-#: src/ui/rows.rs:228
+#: src/ui/rows.rs:251
 msgctxt "reaction"
 msgid "Surprised"
 msgstr "Überraschung"
 
-#: src/ui/rows.rs:410
+#: src/ui/rows.rs:433
 msgid "[Attachment]"
 msgstr "[Anhang]"
 
-#: src/ui/rows.rs:553
+#: src/ui/rows.rs:578
 msgid "New"
 msgstr "Neu"
 
-#: src/ui/rows.rs:559
+#: src/ui/rows.rs:584
 #, rust-format
 msgid "{count} reply"
 msgid_plural "{count} replies"
 msgstr[0] "{count} Antwort"
 msgstr[1] "{count} Antworten"
 
-#: src/ui/rows.rs:571
+#: src/ui/rows.rs:596
 msgid "Open Thread"
 msgstr "Thread öffnen"
 
-#: src/ui/rows.rs:663
+#: src/ui/rows.rs:688
 msgid "Voice message"
 msgstr "Sprachnachricht"
 
-#: src/ui/rows.rs:671 src/ui/rows.rs:787 src/ui/sidebar.rs:80
+#: src/ui/rows.rs:696 src/ui/rows.rs:857 src/ui/sidebar.rs:80
 msgid "This message has been deleted."
 msgstr "Diese Nachricht wurde gelöscht."
 
-#: src/ui/rows.rs:679 src/ui/sidebar.rs:1068
+#: src/ui/rows.rs:714 src/ui/sidebar.rs:1068
 #, rust-format
 msgid "{name}, {time}: {text}"
 msgstr "{name}, {time}: {text}"
 
-#: src/ui/rows.rs:893
+#: src/ui/rows.rs:729
+msgctxt "message"
+msgid "Pinned"
+msgstr "Angeheftet"
+
+#: src/ui/rows.rs:732
+msgctxt "message"
+msgid "Saved"
+msgstr "Gespeichert"
+
+#: src/ui/rows.rs:963
 msgid "Forwarded"
 msgstr "Weitergeleitet"
 
-#: src/ui/rows.rs:910
+#: src/ui/rows.rs:980
 msgid "Remove your reaction"
 msgstr "Ihre Reaktion entfernen"
 
-#: src/ui/rows.rs:943
+#: src/ui/rows.rs:1013
 msgid "Custom…"
 msgstr "Benutzerdefiniert…"
 
-#: src/ui/rows.rs:945
+#: src/ui/rows.rs:1015
 msgid "Edit Reminder"
 msgstr "Erinnerung bearbeiten"
 
-#: src/ui/rows.rs:1007
+#: src/ui/rows.rs:1077
 msgid "Reply in Thread"
 msgstr "Im Thread antworten"
 
-#: src/ui/rows.rs:1021
+#: src/ui/rows.rs:1091
 msgid "Copy Text"
 msgstr "Text kopieren"
 
-#: src/ui/rows.rs:1024
+#: src/ui/rows.rs:1094
+msgid "Unsave This Message"
+msgstr "Diese Nachricht nicht mehr speichern"
+
+#: src/ui/rows.rs:1096
+msgid "Save This Message"
+msgstr "Diese Nachricht speichern"
+
+#: src/ui/rows.rs:1100
+msgid "Pin for Everyone"
+msgstr "Für alle anheften"
+
+#: src/ui/rows.rs:1106
 msgid "Edit"
 msgstr "Bearbeiten"
 
-#: src/ui/rows.rs:1036
+#: src/ui/rows.rs:1118
 msgid "More Reactions"
 msgstr "Weitere Reaktionen"
 
-#: src/ui/rows.rs:1347 src/ui/window.rs:1216
+#: src/ui/rows.rs:1429 src/ui/window.rs:1301
 msgid "Undo"
 msgstr "Rückgängig"
 
-#: src/ui/rows.rs:1377
+#: src/ui/rows.rs:1459
 msgid "Edited"
 msgstr "Bearbeitet"
 
-#: src/ui/rows.rs:1383
+#: src/ui/rows.rs:1465
 msgid "URGENT!"
 msgstr "DRINGEND!"
 
-#: src/ui/rows.rs:1385
+#: src/ui/rows.rs:1467
 msgid "IMPORTANT!"
 msgstr "WICHTIG!"
+
+#: src/ui/saved.rs:41
+msgid "Saved Messages"
+msgstr "Gespeicherte Nachrichten"
+
+#: src/ui/saved.rs:107
+msgid "No Saved Messages"
+msgstr "Keine gespeicherten Nachrichten"
+
+#: src/ui/saved.rs:108
+msgid "Use Save This Message in the menu of a message."
+msgstr "Verwenden Sie „Diese Nachricht speichern“ im Menü einer Nachricht."
+
+#: src/ui/saved.rs:166
+#, rust-format
+msgid "{place}, {time}"
+msgstr "{place}, {time}"
+
+#: src/ui/saved.rs:181
+msgid "Unsave"
+msgstr "Nicht mehr speichern"
+
+#: src/ui/saved.rs:214
+msgid "Could Not Update Saved Messages"
+msgstr "Gespeicherte Nachrichten konnten nicht aktualisiert werden"
+
+#: src/ui/saved.rs:220
+msgid "Could not save the message"
+msgstr "Die Nachricht konnte nicht gespeichert werden"
+
+#: src/ui/saved.rs:222
+msgid "Could not unsave the message"
+msgstr "Die Nachricht konnte nicht aus den gespeicherten entfernt werden"
 
 #: src/ui/scheduled.rs:49
 msgid "Time"
@@ -4871,7 +5015,7 @@ msgstr "Jetzt senden"
 msgid "Couldn't send at the scheduled time."
 msgstr "Senden zum geplanten Zeitpunkt nicht möglich."
 
-#: src/ui/shortcuts.rs:13 src/ui/window.rs:1681
+#: src/ui/shortcuts.rs:13 src/ui/window.rs:1766
 msgid "New Chat"
 msgstr "Neuer Chat"
 
@@ -4891,7 +5035,7 @@ msgstr "Fenster schließen"
 msgid "Conversation"
 msgstr "Unterhaltung"
 
-#: src/ui/shortcuts.rs:25 src/ui/window.rs:2224
+#: src/ui/shortcuts.rs:25 src/ui/window.rs:2309
 msgid "Audio Call"
 msgstr "Audioanruf"
 
@@ -6065,7 +6209,7 @@ msgstr "Wählen Sie einen Chat aus der Liste"
 msgid "Welcome to {app}"
 msgstr "Willkommen bei {app}"
 
-#: src/ui/window.rs:311 src/ui/window.rs:895
+#: src/ui/window.rs:311 src/ui/window.rs:909
 msgid "Connecting to Microsoft Teams…"
 msgstr "Verbindung zu Microsoft Teams wird hergestellt …"
 
@@ -6073,16 +6217,16 @@ msgstr "Verbindung zu Microsoft Teams wird hergestellt …"
 msgid "_Quit"
 msgstr "_Beenden"
 
-#: src/ui/window.rs:813
+#: src/ui/window.rs:827
 #, rust-format
 msgid "Chat not created: {error}"
 msgstr "Chat nicht erstellt: {error}"
 
-#: src/ui/window.rs:896
+#: src/ui/window.rs:910
 msgid "Loading your chats…"
 msgstr "Ihre Chats werden geladen …"
 
-#: src/ui/window.rs:900
+#: src/ui/window.rs:914
 msgid ""
 "Sign in with your personal Microsoft account in the browser window that "
 "opened."
@@ -6090,14 +6234,14 @@ msgstr ""
 "Melden Sie sich in dem geöffneten Browserfenster mit Ihrem persönlichen "
 "Microsoft-Konto an."
 
-#: src/ui/window.rs:904
+#: src/ui/window.rs:918
 msgid ""
 "Sign in with your work or school account in the browser window that opened."
 msgstr ""
 "Melden Sie sich in dem geöffneten Browserfenster mit Ihrem Geschäfts-, "
 "Schul- oder Unikonto an."
 
-#: src/ui/window.rs:912
+#: src/ui/window.rs:926
 #, rust-format
 msgid ""
 "{app} signs in to Teams through a browser that runs in the background. "
@@ -6112,7 +6256,7 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:921
+#: src/ui/window.rs:935
 #, rust-format
 msgid ""
 "The browser window for the Teams sign-in did not open.\n"
@@ -6123,7 +6267,7 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:931
+#: src/ui/window.rs:945
 msgid ""
 "Work Teams does not take this personal Microsoft account. Sign in with a "
 "work or school account, or choose Switch Account in the account menu to use "
@@ -6134,7 +6278,7 @@ msgstr ""
 "wählen Sie im Kontomenü »Konto wechseln«, um es als persönliches Konto zu "
 "verwenden."
 
-#: src/ui/window.rs:938
+#: src/ui/window.rs:952
 #, rust-format
 msgid ""
 "Could not reach Microsoft Teams. Trying again…\n"
@@ -6145,54 +6289,54 @@ msgstr ""
 "\n"
 "{detail}"
 
-#: src/ui/window.rs:1094
+#: src/ui/window.rs:1124
 #, rust-format
 msgid "Reminder: {name}"
 msgstr "Erinnerung: {name}"
 
-#: src/ui/window.rs:1132
+#: src/ui/window.rs:1188 src/ui/window.rs:1474
+msgid "Conversation not found"
+msgstr "Unterhaltung nicht gefunden"
+
+#: src/ui/window.rs:1217
 msgid "Sign in to Teams to keep receiving messages"
 msgstr "Melden Sie sich bei Teams an, um weiterhin Nachrichten zu erhalten"
 
-#: src/ui/window.rs:1136
+#: src/ui/window.rs:1221
 msgid "Work Teams does not take personal Microsoft accounts"
 msgstr ""
 "Teams für Arbeit und Schule akzeptiert keine persönlichen Microsoft-Konten"
 
-#: src/ui/window.rs:1141
+#: src/ui/window.rs:1226
 msgid "Offline. Showing saved messages"
 msgstr "Offline. Gespeicherte Nachrichten werden angezeigt"
 
-#: src/ui/window.rs:1147
+#: src/ui/window.rs:1232
 msgid "No browser for the Teams sign-in was found"
 msgstr "Es wurde kein Browser für die Anmeldung bei Teams gefunden"
 
-#: src/ui/window.rs:1150
+#: src/ui/window.rs:1235
 msgid "The sign-in window did not open"
 msgstr "Das Anmeldefenster wurde nicht geöffnet"
 
-#: src/ui/window.rs:1214
+#: src/ui/window.rs:1299
 #, rust-format
 msgid "\"{title}\" hidden"
 msgstr "„{title}“ ausgeblendet"
 
-#: src/ui/window.rs:1389
-msgid "Conversation not found"
-msgstr "Unterhaltung nicht gefunden"
-
-#: src/ui/window.rs:2222
+#: src/ui/window.rs:2307
 msgid "Ring Everyone in This Group"
 msgstr "Alle in dieser Gruppe anrufen"
 
-#: src/ui/window.rs:2223
+#: src/ui/window.rs:2308
 msgid "Join the Running Call"
 msgstr "Am laufenden Anruf teilnehmen"
 
-#: src/ui/window.rs:2245
+#: src/ui/window.rs:2330
 msgid "Meet in This Chat Without Ringing Anyone (Alt+Shift+V)"
 msgstr "In diesem Chat besprechen, ohne jemanden anzurufen (Alt+Umschalt+V)"
 
-#: src/ui/window.rs:2247
+#: src/ui/window.rs:2332
 msgid "Video Call (Alt+Shift+V)"
 msgstr "Videoanruf (Alt+Umschalt+V)"
 

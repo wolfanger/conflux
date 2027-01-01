@@ -238,6 +238,7 @@ fn run_home(store: Arc<Store>, events: EventSender, home: bool) -> Backend {
     let (commands, receiver) = mpsc::unbounded_channel();
     tasks.spawn(run(store.clone(), receiver, events.clone(), home));
     Backend {
+        marks: marks(&store),
         store,
         commands,
         demo: true,
@@ -250,6 +251,49 @@ fn run_home(store: Arc<Store>, events: EventSender, home: bool) -> Backend {
         events,
         tasks,
     }
+}
+
+/// What is pinned in the release chat and the General channel, and two saved messages.
+fn marks(store: &Store) -> super::marks::SharedMarks {
+    let find = |conversation_id: &str, words: &str| {
+        let messages = store.messages(conversation_id, None, RECEIPT_WINDOW);
+        let messages = messages.unwrap_or_default();
+        messages
+            .into_iter()
+            .find(|message| message.body_html.contains(words))
+    };
+    let general = "19:demo-platform-general@thread.tacv2";
+    let mut pins: std::collections::HashMap<String, Vec<teams_core::PinnedMessage>> =
+        std::collections::HashMap::new();
+    for (conversation_id, words) in [
+        (SURPRISE_CHAT, "moved the release"),
+        (SURPRISE_CHAT, "Kickoff notes"),
+        (general, "new runners"),
+    ] {
+        if let Some(message) = find(conversation_id, words) {
+            let pinned = teams_core::PinnedMessage {
+                message_id: message.message_id,
+                pinned_at: Some(message.created_at),
+                parent_id: None,
+            };
+            pins.entry(conversation_id.to_owned())
+                .or_default()
+                .push(pinned);
+        }
+    }
+    let saved = [
+        (SURPRISE_CHAT, "git cliff", false),
+        (general, "both architectures", true),
+    ]
+    .into_iter()
+    .filter_map(|(conversation_id, words, channel)| {
+        let message = find(conversation_id, words)?;
+        let text = teams_core::readable_text(&message);
+        let at = message.created_at;
+        Some(super::marks::entry(&message, channel, text, at))
+    })
+    .collect();
+    super::marks::Marks::demo(saved, pins)
 }
 
 /// How long the demo takes to save automatic replies.

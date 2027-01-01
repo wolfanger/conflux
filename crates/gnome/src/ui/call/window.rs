@@ -2464,6 +2464,26 @@ impl CallWindow {
         self.mark_chat_read();
     }
 
+    pub fn shows_chat(&self, conversation_id: &str) -> bool {
+        self.chat
+            .borrow()
+            .as_ref()
+            .and_then(|chat| chat.target())
+            .is_some_and(|target| target.id == conversation_id)
+    }
+
+    pub fn read_pins(&self) {
+        if let Some(chat) = self.chat.borrow().as_ref() {
+            chat.read_pins();
+        }
+    }
+
+    pub fn marks_changed(&self) {
+        if let Some(chat) = self.chat.borrow().as_ref() {
+            chat.reload();
+        }
+    }
+
     pub fn redraw_chat(&self) {
         if let Some(chat) = self.chat.borrow().as_ref() {
             chat.redraw();

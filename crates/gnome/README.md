@@ -165,6 +165,15 @@ quit Conflux to change between them.
 - Remind Me in a message's menu (work accounts): Now, Later Today, Tomorrow, Next Week or a time of
   your own. A notification opens the message when it is due. Reminders in the main menu lists
   them, with Complete and Remove. They are kept in the Teams account
+- Saved messages (work accounts): Save This Message in a message's menu puts a small bookmark on
+  it. Saved Messages in the main menu lists them, newest first; a click opens the message, fetched
+  when it is not loaded. They are Teams' own, so its other apps show the same, and only you see
+  them
+- Pinned messages (work accounts): Pin for Everyone in a message's menu. A bar above the messages
+  shows what is pinned, one at a time, with Unpin; a click on it opens the message. Everyone in the
+  chat can pin and sees it, up to 10 in a chat. In a channel only posts can be pinned, not
+  replies, and Conflux asks first, as Teams does. Teams lists a channel's pinned posts in its
+  details, which Conflux does not have, so they are in the same bar here
 - @mentions: typing "@" lists the chat's members (and Everyone in a group chat); in a channel
   also the channel, its team and the team's tags; then people from the directory, each with a
   line saying what it is (job title or email, Channel, Team, Tag); arrows, Enter or Tab pick,

@@ -494,6 +494,33 @@ impl CallUi {
         });
     }
 
+    /// Whether a call's Chat panel shows this conversation.
+    pub fn shows_chat(&self, conversation_id: &str) -> bool {
+        [&self.current, &self.held].into_iter().any(|call| {
+            let call = call.borrow();
+            call.as_ref()
+                .is_some_and(|call| call.shows_chat(conversation_id))
+        })
+    }
+
+    /// Something was pinned in a Chat panel's conversation.
+    pub fn read_pins(&self) {
+        for call in [&self.current, &self.held] {
+            if let Some(call) = call.borrow().as_ref() {
+                call.read_pins();
+            }
+        }
+    }
+
+    /// Messages were saved or pinned, or no longer are.
+    pub fn marks_changed(&self) {
+        for call in [&self.current, &self.held] {
+            if let Some(call) = call.borrow().as_ref() {
+                call.marks_changed();
+            }
+        }
+    }
+
     pub fn redraw_chat(&self) {
         if let Some(call) = self.current.borrow().as_ref() {
             call.redraw_chat();

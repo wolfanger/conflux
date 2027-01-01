@@ -170,6 +170,12 @@ fn menu(demo: bool, context: TeamsContext) -> gio::Menu {
     if context.capabilities().later {
         list.append(Some(gettext("_Reminders").as_str()), Some("app.reminders"));
     }
+    if context.capabilities().marks {
+        list.append(
+            Some(gettext("_Saved Messages").as_str()),
+            Some("app.saved-messages"),
+        );
+    }
     menu.append_section(None, &list);
     let calls = context.capabilities().calls;
     if demo && calls {
@@ -1026,6 +1032,36 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
             })
             .build()
     };
+    let open_pinned = {
+        let state = state.clone();
+        gio::ActionEntry::builder("open-pinned")
+            .parameter_type(Some(
+                glib::VariantTy::new("(ss)").expect("valid variant type"),
+            ))
+            .activate(move |_: &adw::Application, _, parameter| {
+                let Some((chat, message)) =
+                    parameter.and_then(|value| value.get::<(String, String)>())
+                else {
+                    return;
+                };
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.window.present();
+                    // In a channel only posts are pinned: it is its own root.
+                    window.show_marked(&chat, &message, &message);
+                }
+            })
+            .build()
+    };
+    let saved_messages = {
+        let state = state.clone();
+        gio::ActionEntry::builder("saved-messages")
+            .activate(move |_: &adw::Application, _, _| {
+                if let Some(window) = state.window.borrow().as_ref() {
+                    window.show_saved();
+                }
+            })
+            .build()
+    };
     // Meeting reminders: Join, and a click on the notification shows the calendar.
     let join_meeting = {
         let state = state.clone();
@@ -1088,6 +1124,8 @@ fn add_actions(app: &adw::Application, state: &Rc<State>) {
         open,
         open_message,
         reminders,
+        saved_messages,
+        open_pinned,
         join_meeting,
         show_calendar,
         switch,

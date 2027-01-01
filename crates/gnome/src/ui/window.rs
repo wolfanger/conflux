@@ -739,6 +739,19 @@ impl Window {
                     self.conversation.reload();
                 }
             }
+            Event::MarksChanged => {
+                self.conversation.reload();
+                self.thread.conversation.reload();
+                self.calls.marks_changed();
+            }
+            Event::PinsChanged(id) => {
+                let target = self.conversation.target();
+                if target.is_some_and(|target| target.id == id) {
+                    self.conversation.read_pins();
+                } else if self.calls.shows_chat(&id) {
+                    self.calls.read_pins();
+                }
+            }
             Event::UnreadMarkGone(id) => self.context.stop_keeping_unread(&id),
             Event::ActivityChanged => self.activity.reload(),
             Event::AvatarsChanged => {
@@ -1060,6 +1073,9 @@ impl Window {
         if came_online {
             self.calendar.refresh();
             self.sync_reminders();
+            self.sync_saved();
+            self.conversation.read_pins();
+            self.calls.read_pins();
             // Asks again for an older page that failed.
             self.conversation.reload();
         }
@@ -1077,6 +1093,19 @@ impl Window {
         glib::spawn_future_local(async move {
             if let Err(reason) = context.backend.sync_reminders().await {
                 log::warn!("reminders not listed: {reason}");
+            }
+        });
+    }
+
+    /// The saved messages, for their marks.
+    fn sync_saved(&self) {
+        if !self.context.backend.capabilities().marks {
+            return;
+        }
+        let context = self.context.clone();
+        glib::spawn_future_local(async move {
+            if let Err(reason) = context.backend.sync_saved().await {
+                log::warn!("saved messages not listed: {reason}");
             }
         });
     }
@@ -1114,6 +1143,61 @@ impl Window {
                 window.show_message(chat, Some(message));
             }
         });
+    }
+
+    pub fn show_saved(self: &Rc<Self>) {
+        let (weak, here) = (Rc::downgrade(self), Rc::downgrade(self));
+        super::saved::show(
+            &self.context,
+            &self.window,
+            move |message| here.upgrade()?.place_of(message),
+            move |message| {
+                if let Some(window) = weak.upgrade() {
+                    let id = &message.conversation_id;
+                    window.show_marked(id, &message.message_id, &message.root_id);
+                }
+            },
+        );
+    }
+
+    /// The chat or channel of a saved message.
+    fn place_of(&self, message: &teams_core::SavedMessage) -> Option<String> {
+        let store = &self.context.backend.store;
+        let id = &message.conversation_id;
+        if let Some((title, _)) = self.sidebar.chat_titles(id) {
+            return Some(title);
+        }
+        let Some(channel) = store.channel(id).ok().flatten() else {
+            let topic = message.topic.as_deref().map(str::trim);
+            return topic.filter(|topic| !topic.is_empty()).map(str::to_owned);
+        };
+        let team = store.team(&channel.team_id).ok().flatten();
+        Some(match team {
+            Some(team) => format!("{} › {}", team.name, channel.name),
+            None => channel.name,
+        })
+    }
+
+    /// Opens a saved or pinned message, fetched when the cache lacks it. `root_id`: the post it is
+    /// under, in a channel.
+    pub fn show_marked(self: &Rc<Self>, conversation_id: &str, message_id: &str, root_id: &str) {
+        self.pending_link.replace(None);
+        self.open_id(conversation_id);
+        let target = self.conversation.target();
+        let Some(target) = target.filter(|target| target.id == conversation_id) else {
+            self.toast(&gettext("Conversation not found"));
+            return;
+        };
+        if self.conversation.reveal(message_id) {
+            return;
+        }
+        let root = root_id.to_owned();
+        let (fallback, fetch) = if target.channel {
+            (Some(root.clone()), LinkFetch::Post { root_id: root })
+        } else {
+            (None, LinkFetch::Older)
+        };
+        self.wait_for_message(conversation_id, message_id, fallback, fetch);
     }
 
     fn update_banner(&self) {
