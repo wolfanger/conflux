@@ -1,7 +1,8 @@
-//! A chat's place in your list: read or unread, muted, hidden. Only you see these changes.
+//! A chat's place in your list: read or unread, muted, hidden; and what a channel tells you about.
+//! Only you see these changes.
 
 use chrono::{Duration, Utc};
-use store::{ChatRecord, Store};
+use store::{ChannelNotifications, ChatRecord, Store};
 use teams_core::SyncEngine as Engine;
 
 use crate::i18n::gettext;
@@ -29,6 +30,36 @@ impl ListChange {
             ListChange::Hidden => gettext("Could not hide the chat"),
             ListChange::Shown(_) => gettext("Could not show the chat again"),
         }
+    }
+}
+
+impl super::Backend {
+    /// What Teams, and with it this app, tells you about a channel's posts.
+    pub async fn set_channel_notifications(
+        &self,
+        channel_id: &str,
+        notifications: ChannelNotifications,
+    ) -> Result<(), String> {
+        if self.demo {
+            return self
+                .store
+                .set_channel_notifications(channel_id, notifications)
+                .map_err(|error| error.to_string());
+        }
+        let engine = self.live_engine()?;
+        let id = channel_id.to_owned();
+        crate::runtime::run(async move {
+            engine
+                .set_channel_notifications(&id, notifications)
+                .await
+                .map_err(|error| {
+                    let reason = super::live::logged_reason(&error);
+                    log::warn!("channel notifications not saved: {reason}");
+                    error.to_string()
+                })
+        })
+        .await
+        .unwrap_or_else(|| Err(gettext("Could not change the notifications")))
     }
 }
 

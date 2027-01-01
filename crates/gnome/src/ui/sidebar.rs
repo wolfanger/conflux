@@ -10,7 +10,7 @@ use gtk::{gdk, gio, glib, graphene, pango};
 use store::{ChatRecord, FolderRecord, Sidebar as SidebarData};
 use teams_core::FolderSort;
 
-use super::teams::{self, ChannelRights, TeamMenu, Teams};
+use super::teams::{self, ChannelRights, TeamMenu, Teams, notifications};
 use super::{Ctx, Target, splice_diff};
 use crate::backend::chat_list::ListChange;
 use crate::backend::{Command, pins};
@@ -39,6 +39,7 @@ struct ChatItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ChannelItem {
     menu: ChannelRights,
+    notifications: store::ChannelNotifications,
     id: String,
     name: String,
     unread: bool,
@@ -257,6 +258,7 @@ fn team_items(data: &SidebarData, general: impl Fn(&str) -> Option<String>) -> V
                     .filter(|channel| !team.hidden_channel_ids.contains(&channel.id))
                     .map(|channel| ChannelItem {
                         menu: teams::rights_in(team, channel, general.as_deref()),
+                        notifications: team.channel_notifications(&channel.id),
                         id: channel.id.clone(),
                         name: channel.name.clone(),
                         unread: channel.unread,
@@ -1685,6 +1687,7 @@ impl Sidebar {
                 let (row, content) = channel_row(channel);
                 let menu = Teams::channel_model(channel.menu, &channel.id);
                 Teams::add_menu(&row, &content, &menu, true);
+                notifications::install(&self.context, &row, &channel.id);
                 self.team_list.append(&row);
                 if selected.as_deref() == Some(channel.id.as_str()) {
                     selected_row = Some(row);

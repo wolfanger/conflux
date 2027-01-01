@@ -265,7 +265,10 @@ impl Places {
                     shown.chain(&team.hidden_channel_ids)
                 });
                 let conversations = chats.chain(channels);
-                ids.extend(conversations.map(|id| crate::ui::window::notification_id(id)));
+                ids.extend(conversations.flat_map(|id| {
+                    use crate::ui::window::{mention_notification_id, notification_id};
+                    [notification_id(id), mention_notification_id(id)]
+                }));
             }
             let events = store.cached_calendar_events(now - days, now + days);
             ids.extend(events.unwrap_or_default().iter().filter_map(|payload| {
@@ -1488,7 +1491,7 @@ mod tests {
         }
         assert_eq!(
             home.places.notification_ids(TeamsContext::Personal),
-            ["conversation-personal"]
+            ["conversation-personal", "mention-personal"]
         );
     }
 

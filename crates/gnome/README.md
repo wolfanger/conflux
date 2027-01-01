@@ -233,7 +233,9 @@ quit Conflux to change between them.
   comes back and the banner offers Try Again. A finished sign-in ends the token waits of every
   session (also the calls') and live updates and a sync start again at once
 - Desktop notifications for chats and channel @mentions; clicking one opens the conversation,
-  also one the lists do not show yet
+  also one the lists do not show yet. Channel Notifications in a channel's menu is Teams' own
+  setting, as in Rusty Teams: Banner and Activity (every post notifies, here too), Activity Only
+  or Off, with or without thread replies. A hidden channel only notifies for a mention of you
 - The unread count on the dock icon (Ubuntu Dock, Dash to Dock, Plank, KDE's task manager), over
   the Unity LauncherEntry D-Bus signal, with Rusty Teams' rule: new activity plus chats with
   new messages (muted ones left out). Not in `--demo`
@@ -430,6 +432,9 @@ quit Conflux to change between them.
   chat does, with "Add a note (optional)", and Outlook sends them the invitation (in the demo
   nothing is sent; the Weekly sync is one of a series); New meeting (title, people from your chats or an email address, date, start, end,
   repeat with its last day (Teams' proposal until you pick one), show as, details; always with a Teams link), also by clicking free time in the grid;
+  Propose New Time for the meetings of others that take proposals, as in Rusty Teams: your answer
+  (Tentative or Decline) goes to the organizer with another time and a message. Not for whole days
+  or meetings over midnight.
   Edit for the meetings you organize, as in Rusty Teams: title, people, date and times, show as
   and details in the same form. Only what you changed goes to Teams, which tells everyone invited;
   the join link, booked rooms and who is optional stay. Of a series only that one meeting changes.

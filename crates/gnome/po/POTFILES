@@ -33,6 +33,8 @@ src/ui/calendar/event.rs
 src/ui/calendar/forward.rs
 src/ui/calendar/mod.rs
 src/ui/calendar/new_meeting.rs
+src/ui/calendar/propose_time.rs
+src/ui/calendar/when.rs
 src/ui/call/backgrounds.rs
 src/ui/call/captions.rs
 src/ui/call/health.rs
@@ -73,6 +75,7 @@ src/ui/status.rs
 src/ui/teams/dialogs.rs
 src/ui/teams/manage.rs
 src/ui/teams/mod.rs
+src/ui/teams/notifications.rs
 src/ui/thread.rs
 src/ui/voice.rs
 src/ui/window.rs

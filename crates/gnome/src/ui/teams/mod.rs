@@ -3,6 +3,7 @@
 
 mod dialogs;
 mod manage;
+pub(super) mod notifications;
 
 use std::rc::Rc;
 
@@ -287,6 +288,8 @@ impl Teams {
 
     pub fn channel_model(rights: ChannelRights, id: &str) -> gio::Menu {
         let menu = gio::Menu::new();
+        menu.append_section(None, &notifications::model());
+        let rest = gio::Menu::new();
         for (offered, label, action) in [
             (rights.edit, gettext("Edit Channel…"), "team.channel-edit"),
             (
@@ -301,14 +304,17 @@ impl Teams {
             ),
         ] {
             if offered {
-                menu.append_item(&entry(&label, action, id));
+                rest.append_item(&entry(&label, action, id));
             }
+        }
+        if rest.n_items() > 0 {
+            menu.append_section(None, &rest);
         }
         menu
     }
 
-    /// The menu at the end of a row, also by a right click on it. A channel you can do nothing
-    /// with has none.
+    /// The menu at the end of a row, also by a right click on it. A team you can do nothing with has
+    /// none.
     pub fn add_menu(row: &gtk::ListBoxRow, content: &gtk::Box, model: &gio::Menu, channel: bool) {
         if model.n_items() == 0 {
             return;
