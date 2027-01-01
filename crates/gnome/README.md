@@ -5,7 +5,7 @@ The GTK 4 + libadwaita app. It reuses the Teams backend crates of this workspace
 Rusty Teams.
 The Rusty Teams GPUI app in `crates/app` is left as it is, so upstream changes merge cleanly.
 
-<img src="data/screenshots/chat.png" alt="A group chat in Conflux with a file, reactions and the formatting bar open" width="900">
+<img src="data/screenshots/chat.png" alt="A group chat in Conflux with a pinned message, a picture, reactions and the formatting bar open" width="900">
 
 <img src="data/screenshots/call.png" alt="A demo meeting with live captions, a raised hand and a reaction" width="440"> <img src="data/screenshots/files.png" alt="The files library of a demo team channel" width="440">
 

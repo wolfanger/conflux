@@ -8,7 +8,7 @@
 
 *Many voices. One workspace.*
 
-<img src="crates/gnome/data/screenshots/chat.png" alt="A group chat in Conflux with a file, reactions and the formatting bar open" width="900">
+<img src="crates/gnome/data/screenshots/chat.png" alt="A group chat in Conflux with a pinned message, a picture, reactions and the formatting bar open" width="900">
 
 </div>
 
@@ -89,7 +89,10 @@ further messages puts up to five of them into one answer.
 
 To send a screenshot or a copied picture, paste it into the message box with Ctrl+V. Files copied
 in GNOME Files are attached the same way. **GIF** beside the message box has moving pictures
-and Teams' stickers to send; memes take your own text. Click a video file or a clip in a message to play it in Conflux.
+and Teams' stickers to send; memes take your own text. Click a video file or a clip in a message to play it in
+Conflux.
+
+<img src="crates/gnome/data/screenshots/usage/stickers.png" alt="The Stickers tab beside GIFs with a search, the category Designers and its stickers, which are plain smiling faces in the demo" width="760">
 
 **Save This Message** in a message's menu keeps it for you alone; **Saved Messages** in the main
 menu (☰) lists them. **Pin for Everyone** shows a message in a bar above the conversation, for
