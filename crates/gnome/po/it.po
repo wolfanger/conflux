@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 13:59+0100\n"
+"POT-Creation-Date: 2027-01-01 14:27+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Italian\n"
@@ -257,11 +257,11 @@ msgstr "Microsoft non indica di che tipo è l'account {email}."
 
 #: src/application.rs:365 src/application.rs:411 src/application.rs:470
 #: src/application.rs:935 src/ui/calendar/forward.rs:45
-#: src/ui/calendar/new_meeting.rs:39 src/ui/call/join.rs:397
+#: src/ui/calendar/new_meeting.rs:60 src/ui/call/join.rs:397
 #: src/ui/call/join.rs:632 src/ui/call/rooms.rs:798 src/ui/call/rooms.rs:816
 #: src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155 src/ui/call/window.rs:2667
-#: src/ui/call/window.rs:3272 src/ui/composer.rs:405 src/ui/composer.rs:1413
-#: src/ui/conversation.rs:338 src/ui/conversation.rs:1799 src/ui/form.rs:53
+#: src/ui/call/window.rs:3272 src/ui/composer.rs:405 src/ui/composer.rs:1414
+#: src/ui/conversation.rs:338 src/ui/conversation.rs:1822 src/ui/form.rs:53
 #: src/ui/form.rs:223 src/ui/forward.rs:423 src/ui/library.rs:593
 #: src/ui/library.rs:655 src/ui/library.rs:856 src/ui/out_of_office.rs:234
 #: src/ui/recap.rs:557 src/ui/scheduled.rs:63 src/ui/status.rs:473
@@ -445,27 +445,36 @@ msgstr "{project} di Daniel Däschle e collaboratori"
 msgid "We couldn't load your calendar."
 msgstr "Impossibile caricare il calendario."
 
-#: src/backend/calendar.rs:21
+#: src/backend/calendar.rs:40
+msgid ""
+"This meeting was changed elsewhere, or not all of it could be read. Open it "
+"again, or change its details and people in Outlook."
+msgstr ""
+"Questa riunione è stata modificata altrove o non è stato possibile leggerla "
+"per intero. Riaprila, oppure modifica dettagli e persone in Outlook."
+
+#: src/backend/calendar.rs:46
 msgid "Could not send your response"
 msgstr "Impossibile inviare la risposta"
 
-#: src/backend/calendar.rs:25
+#: src/backend/calendar.rs:50
 msgid "Could not delete the meeting"
 msgstr "Impossibile eliminare la riunione"
 
-#: src/backend/calendar.rs:29 src/calls/meeting.rs:42
+#: src/backend/calendar.rs:54 src/calls/meeting.rs:42
 msgid "Could not start the meeting"
 msgstr "Impossibile avviare la riunione"
 
-#: src/backend/calendar.rs:33 src/backend/mod.rs:647 src/calls/meeting.rs:38
+#: src/backend/calendar.rs:58 src/backend/mod.rs:647 src/calls/meeting.rs:38
 msgid "Not connected to Teams yet"
 msgstr "Non ancora connesso a Teams"
 
-#: src/backend/calendar.rs:193 src/backend/calendar.rs:220
+#: src/backend/calendar.rs:211 src/backend/calendar.rs:280
+#: src/backend/calendar.rs:307
 msgid "The request was cancelled."
 msgstr "La richiesta è stata annullata."
 
-#: src/backend/calendar.rs:662
+#: src/backend/calendar.rs:803 src/ui/calendar/new_meeting.rs:546
 #, rust-format
 msgid "No email address found for {name}."
 msgstr "Nessun indirizzo email trovato per {name}."
@@ -576,7 +585,7 @@ msgstr "Impossibile eliminare il messaggio"
 msgid "Could not restore the message"
 msgstr "Impossibile ripristinare il messaggio"
 
-#: src/backend/live.rs:2178
+#: src/backend/live.rs:2196
 msgid "the upload has no id"
 msgstr "il file caricato non ha un ID"
 
@@ -715,7 +724,7 @@ msgstr "Inoltra riunione"
 msgid "Forward series"
 msgstr "Inoltra serie"
 
-#: src/calendar.rs:529 src/ui/calendar/event.rs:402
+#: src/calendar.rs:529 src/ui/calendar/event.rs:435
 msgid "Add a note (optional)"
 msgstr "Aggiungi una nota (facoltativa)"
 
@@ -736,133 +745,133 @@ msgid "Forward"
 msgstr "Inoltra"
 
 #. Translators: {subject} is the cancelled meeting's subject.
-#: src/calendar.rs:576
+#: src/calendar.rs:583
 #, rust-format
 msgid "Canceled: {subject}"
 msgstr "Annullato: {subject}"
 
-#: src/calendar.rs:633 src/calendar.rs:635
+#: src/calendar.rs:640 src/calendar.rs:642
 #, rust-format
 msgid "{date} · All day"
 msgstr "{date} · Tutto il giorno"
 
-#: src/calendar.rs:656 src/recap.rs:39 src/ui/calendar/event.rs:233
+#: src/calendar.rs:663 src/recap.rs:39 src/ui/calendar/event.rs:266
 msgid "Organizer"
 msgstr "Organizzatore"
 
-#: src/calendar.rs:657
+#: src/calendar.rs:664
 msgid "Accepted"
 msgstr "Accettato"
 
-#: src/calendar.rs:658 src/ui/calendar/event.rs:173
+#: src/calendar.rs:665 src/ui/calendar/event.rs:206
 msgctxt "answer to an invitation"
 msgid "Tentative"
 msgstr "Provvisorio"
 
-#: src/calendar.rs:659
+#: src/calendar.rs:666
 msgid "Declined"
 msgstr "Rifiutato"
 
-#: src/calendar.rs:660
+#: src/calendar.rs:667
 msgid "Didn't respond"
 msgstr "Nessuna risposta"
 
-#: src/calendar.rs:688
+#: src/calendar.rs:695
 msgid "Does not repeat"
 msgstr "Non si ripete"
 
-#: src/calendar.rs:689
+#: src/calendar.rs:696
 msgid "Weekdays"
 msgstr "Ogni giorno lavorativo"
 
-#: src/calendar.rs:690
+#: src/calendar.rs:697
 msgid "Daily"
 msgstr "Ogni giorno"
 
-#: src/calendar.rs:691
+#: src/calendar.rs:698
 msgid "Weekly"
 msgstr "Ogni settimana"
 
-#: src/calendar.rs:692
+#: src/calendar.rs:699
 msgid "Monthly"
 msgstr "Ogni mese"
 
-#: src/calendar.rs:693
+#: src/calendar.rs:700
 msgid "Yearly"
 msgstr "Ogni anno"
 
-#: src/calendar.rs:734
+#: src/calendar.rs:741
 msgid "Free"
 msgstr "Disponibile"
 
-#: src/calendar.rs:735
+#: src/calendar.rs:742
 msgid "Working elsewhere"
 msgstr "Al lavoro altrove"
 
-#: src/calendar.rs:736
+#: src/calendar.rs:743
 msgctxt "calendar availability"
 msgid "Tentative"
 msgstr "Provvisorio"
 
-#: src/calendar.rs:737
+#: src/calendar.rs:744
 msgctxt "calendar availability"
 msgid "Busy"
 msgstr "Occupato"
 
-#: src/calendar.rs:738
+#: src/calendar.rs:745
 msgid "Out of office"
 msgstr "Fuori sede"
 
-#: src/calendar.rs:765 src/format.rs:228 src/status.rs:339 src/status.rs:380
+#: src/calendar.rs:772 src/format.rs:228 src/status.rs:339 src/status.rs:380
 #: src/ui/calendar/mod.rs:169
 msgid "Today"
 msgstr "Oggi"
 
-#: src/calendar.rs:767 src/reminders.rs:49
+#: src/calendar.rs:774 src/reminders.rs:49
 msgid "Tomorrow"
 msgstr "Domani"
 
-#: src/calendar.rs:885
+#: src/calendar.rs:892
 msgid "Add a title."
 msgstr "Aggiungere un titolo."
 
-#: src/calendar.rs:888
+#: src/calendar.rs:895
 msgid "The series cannot end before its first meeting."
 msgstr "La serie non può terminare prima della prima riunione."
 
-#: src/calendar.rs:898 src/out_of_office.rs:26
+#: src/calendar.rs:905 src/out_of_office.rs:26
 msgid "That start time does not exist."
 msgstr "L'ora di inizio indicata non esiste."
 
-#: src/calendar.rs:899 src/out_of_office.rs:27
+#: src/calendar.rs:906 src/out_of_office.rs:27
 msgid "That end time does not exist."
 msgstr "L'ora di fine indicata non esiste."
 
-#: src/calendar.rs:901 src/out_of_office.rs:25
+#: src/calendar.rs:908 src/calendar.rs:1054 src/out_of_office.rs:25
 msgid "The end must be after the start."
 msgstr "La fine deve essere successiva all'inizio."
 
-#: src/calendar.rs:934 src/recap.rs:135
+#: src/calendar.rs:1093 src/recap.rs:135
 #, rust-format
 msgid "{minutes} min"
 msgstr "{minutes} min"
 
-#: src/calendar.rs:936 src/calendar.rs:938 src/recap.rs:136
+#: src/calendar.rs:1095 src/calendar.rs:1097 src/recap.rs:136
 #, rust-format
 msgid "{hours} h"
 msgstr "{hours} h"
 
-#: src/calendar.rs:977
+#: src/calendar.rs:1136
 #, rust-format
 msgid "{clock} - started"
 msgstr "{clock} - iniziata"
 
-#: src/calendar.rs:979
+#: src/calendar.rs:1138
 #, rust-format
 msgid "{clock} - starting now"
 msgstr "{clock} - inizia ora"
 
-#: src/calendar.rs:981
+#: src/calendar.rs:1140
 #, rust-format
 msgid "{clock} - starts in {minutes} min"
 msgid_plural "{clock} - starts in {minutes} min"
@@ -1722,7 +1731,7 @@ msgstr "{seconds} s"
 msgid "{status} · {until}"
 msgstr "{status} · {until}"
 
-#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2382
+#: src/tray.rs:145 src/ui/call/rooms.rs:639 src/ui/conversation.rs:2405
 msgid "Open"
 msgstr "Apri"
 
@@ -1872,92 +1881,96 @@ msgstr "Informazioni di partecipazione copiate"
 msgid "Chat With Participants"
 msgstr "Chatta con i partecipanti"
 
-#: src/ui/calendar/event.rs:164
+#: src/ui/calendar/event.rs:158 src/ui/rows.rs:1106
+msgid "Edit"
+msgstr "Modifica"
+
+#: src/ui/calendar/event.rs:197
 msgid "RSVP"
 msgstr "Risposta all'invito"
 
-#: src/ui/calendar/event.rs:170 src/ui/call/ring.rs:26
+#: src/ui/calendar/event.rs:203 src/ui/call/ring.rs:26
 #: src/ui/call/window.rs:3558 src/ui/teams/manage.rs:605
 msgid "Accept"
 msgstr "Accetta"
 
-#: src/ui/calendar/event.rs:175 src/ui/call/mod.rs:1089 src/ui/call/ring.rs:87
+#: src/ui/calendar/event.rs:208 src/ui/call/mod.rs:1089 src/ui/call/ring.rs:87
 msgid "Decline"
 msgstr "Rifiuta"
 
-#: src/ui/calendar/event.rs:228
+#: src/ui/calendar/event.rs:261
 msgid "Attendees"
 msgstr "Partecipanti"
 
-#: src/ui/calendar/event.rs:250
+#: src/ui/calendar/event.rs:283
 #, rust-format
 msgid "{accepted} of {total} accepted"
 msgstr "{accepted} su {total} hanno accettato"
 
-#: src/ui/calendar/event.rs:259
+#: src/ui/calendar/event.rs:292
 #, rust-format
 msgid "{response} · {attendance}"
 msgstr "{response} · {attendance}"
 
-#: src/ui/calendar/event.rs:262
+#: src/ui/calendar/event.rs:295
 msgid "Required"
 msgstr "Presenza obbligatoria"
 
-#: src/ui/calendar/event.rs:264
+#: src/ui/calendar/event.rs:297
 msgid "Optional"
 msgstr "Presenza facoltativa"
 
-#: src/ui/calendar/event.rs:287 src/ui/calendar/new_meeting.rs:257
+#: src/ui/calendar/event.rs:320 src/ui/calendar/new_meeting.rs:303
 msgid "Details"
 msgstr "Dettagli"
 
-#: src/ui/calendar/event.rs:377
+#: src/ui/calendar/event.rs:410
 msgid "Cancel Meeting"
 msgstr "Annulla riunione"
 
-#: src/ui/calendar/event.rs:379 src/ui/call/rooms.rs:816 src/ui/library.rs:656
+#: src/ui/calendar/event.rs:412 src/ui/call/rooms.rs:816 src/ui/library.rs:656
 #: src/ui/recap.rs:415 src/ui/recap.rs:558 src/ui/rows.rs:1108
 #: src/ui/scheduled.rs:145 src/ui/teams/dialogs.rs:420
 msgid "Delete"
 msgstr "Elimina"
 
-#: src/ui/calendar/event.rs:391
+#: src/ui/calendar/event.rs:424
 msgid "Cancel Meeting?"
 msgstr "Annullare la riunione?"
 
-#: src/ui/calendar/event.rs:392
+#: src/ui/calendar/event.rs:425
 msgid "Everyone invited gets a cancellation."
 msgstr "Tutte le persone invitate riceveranno un avviso di annullamento."
 
-#: src/ui/calendar/event.rs:396
+#: src/ui/calendar/event.rs:429
 msgid "Delete?"
 msgstr "Eliminare l'evento?"
 
-#: src/ui/calendar/event.rs:397
+#: src/ui/calendar/event.rs:430
 msgid "It is removed from your calendar."
 msgstr "Verrà rimosso dal calendario."
 
-#: src/ui/calendar/event.rs:412
+#: src/ui/calendar/event.rs:445
 msgid "Keep"
 msgstr "Mantieni"
 
-#: src/ui/calendar/event.rs:415
+#: src/ui/calendar/event.rs:448
 msgid "Cancel Occurrence"
 msgstr "Annulla occorrenza"
 
-#: src/ui/calendar/event.rs:415
+#: src/ui/calendar/event.rs:448
 msgid "Cancel Series"
 msgstr "Annulla serie"
 
-#: src/ui/calendar/event.rs:417
+#: src/ui/calendar/event.rs:450
 msgid "Delete Occurrence"
 msgstr "Elimina occorrenza"
 
-#: src/ui/calendar/event.rs:417
+#: src/ui/calendar/event.rs:450
 msgid "Delete Series"
 msgstr "Elimina serie"
 
-#: src/ui/calendar/forward.rs:68 src/ui/calendar/new_meeting.rs:72
+#: src/ui/calendar/forward.rs:68 src/ui/calendar/new_meeting.rs:102
 #: src/ui/new_chat.rs:359
 msgid "People"
 msgstr "Persone"
@@ -1975,7 +1988,7 @@ msgstr "Suggerimenti"
 msgid "Forward To"
 msgstr "Inoltra a"
 
-#: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:365
+#: src/ui/calendar/forward.rs:272 src/ui/calendar/new_meeting.rs:418
 #: src/ui/call/window.rs:2668 src/ui/chat_people.rs:457
 #: src/ui/teams/manage.rs:383 src/ui/teams/manage.rs:993
 #: src/ui/teams/manage.rs:1095
@@ -1999,7 +2012,7 @@ msgid "Next"
 msgstr "Avanti"
 
 #: src/ui/calendar/mod.rs:198 src/ui/calendar/mod.rs:204
-#: src/ui/calendar/new_meeting.rs:35
+#: src/ui/calendar/new_meeting.rs:55
 msgid "New Meeting"
 msgstr "Nuova riunione"
 
@@ -2034,7 +2047,11 @@ msgstr "{time} · {detail}"
 msgid "This meeting can't be joined from here"
 msgstr "Non è possibile partecipare a questa riunione da qui"
 
-#: src/ui/calendar/new_meeting.rs:41 src/ui/calendar/new_meeting.rs:383
+#: src/ui/calendar/new_meeting.rs:53
+msgid "Edit Meeting"
+msgstr "Modifica riunione"
+
+#: src/ui/calendar/new_meeting.rs:62 src/ui/calendar/new_meeting.rs:440
 #: src/ui/call/rooms.rs:904 src/ui/chat_people.rs:521
 #: src/ui/out_of_office.rs:238 src/ui/out_of_office.rs:617
 #: src/ui/own_picture.rs:87 src/ui/status.rs:475 src/ui/teams/dialogs.rs:184
@@ -2042,51 +2059,72 @@ msgstr "Non è possibile partecipare a questa riunione da qui"
 msgid "Save"
 msgstr "Salva"
 
-#: src/ui/calendar/new_meeting.rs:62
+#: src/ui/calendar/new_meeting.rs:83
 msgid "Teams meeting link is added"
 msgstr "Viene aggiunto il link alla riunione di Teams"
 
-#: src/ui/calendar/new_meeting.rs:65
+#: src/ui/calendar/new_meeting.rs:85
+msgid "The times of this event can only be changed in Teams or Outlook"
+msgstr "Gli orari di questo evento si possono cambiare solo in Teams o Outlook"
+
+#: src/ui/calendar/new_meeting.rs:88
+msgid "Only this meeting changes, the others of its series stay"
+msgstr "Cambia solo questa riunione, le altre della serie restano"
+
+#: src/ui/calendar/new_meeting.rs:94
 msgid "Add a Title"
 msgstr "Aggiungi un titolo"
 
-#: src/ui/calendar/new_meeting.rs:75
+#: src/ui/calendar/new_meeting.rs:105
 msgid "Invite People"
 msgstr "Invita persone"
 
-#: src/ui/calendar/new_meeting.rs:117
+#: src/ui/calendar/new_meeting.rs:151
 msgid "Date"
 msgstr "Data"
 
-#: src/ui/calendar/new_meeting.rs:124 src/ui/call/timer.rs:156
+#: src/ui/calendar/new_meeting.rs:158 src/ui/call/timer.rs:156
 #: src/ui/out_of_office.rs:47
 msgid "Start"
 msgstr "Inizio"
 
-#: src/ui/calendar/new_meeting.rs:130 src/ui/out_of_office.rs:52
+#: src/ui/calendar/new_meeting.rs:164 src/ui/out_of_office.rs:52
 msgid "End"
 msgstr "Fine"
 
-#: src/ui/calendar/new_meeting.rs:141
+#: src/ui/calendar/new_meeting.rs:175
 msgid "Repeat"
 msgstr "Ripetizione"
 
-#: src/ui/calendar/new_meeting.rs:151 src/ui/calendar/new_meeting.rs:172
+#: src/ui/calendar/new_meeting.rs:187 src/ui/calendar/new_meeting.rs:208
 msgid "No End Date"
 msgstr "Nessuna data di fine"
 
-#: src/ui/calendar/new_meeting.rs:163
+#: src/ui/calendar/new_meeting.rs:199
 msgid "Until"
 msgstr "Fino al"
 
-#: src/ui/calendar/new_meeting.rs:244
+#: src/ui/calendar/new_meeting.rs:283
 msgid "Show as"
 msgstr "Mostra come"
 
-#: src/ui/calendar/new_meeting.rs:385 src/ui/call/rooms.rs:774
+#: src/ui/calendar/new_meeting.rs:306
+msgid "If you change them, they are sent as plain text"
+msgstr "Se li modifichi, vengono inviati come testo semplice"
+
+#: src/ui/calendar/new_meeting.rs:438
+msgid "Send Update"
+msgstr "Invia aggiornamento"
+
+#: src/ui/calendar/new_meeting.rs:442 src/ui/call/rooms.rs:774
 #: src/ui/composer.rs:256 src/ui/shortcuts.rs:40
 msgid "Send"
 msgstr "Invia"
+
+#: src/ui/calendar/new_meeting.rs:612
+#, rust-format
+msgid "Meeting not saved: {error}"
+msgstr "Riunione non salvata: {error}"
 
 #: src/ui/call/backgrounds.rs:21 src/ui/call/join.rs:549
 #: src/ui/call/window.rs:3845 src/ui/preferences.rs:392
@@ -3633,7 +3671,7 @@ msgstr "Inserisci nome o email"
 msgid "We didn't find any matches."
 msgstr "Nessuna corrispondenza trovata."
 
-#: src/ui/chat_people.rs:775 src/ui/composer.rs:1783 src/ui/forward.rs:780
+#: src/ui/chat_people.rs:775 src/ui/composer.rs:1792 src/ui/forward.rs:780
 #: src/ui/new_chat.rs:485 src/ui/teams/manage.rs:367
 #: src/ui/teams/manage.rs:1222
 #, rust-format
@@ -3676,11 +3714,11 @@ msgstr "Tutti in questa chat"
 msgid "Message"
 msgstr "Messaggio"
 
-#: src/ui/composer.rs:223 src/ui/conversation.rs:929 src/ui/new_chat.rs:94
+#: src/ui/composer.rs:223 src/ui/conversation.rs:952 src/ui/new_chat.rs:94
 msgid "Type a message"
 msgstr "Scrivi un messaggio"
 
-#: src/ui/composer.rs:250 src/ui/composer.rs:1827
+#: src/ui/composer.rs:250 src/ui/composer.rs:1836
 msgid "Attach"
 msgstr "Allega"
 
@@ -3724,7 +3762,7 @@ msgstr "Elenco numerato"
 msgid "Quote"
 msgstr "Citazione"
 
-#: src/ui/composer.rs:348 src/ui/composer.rs:1410
+#: src/ui/composer.rs:348 src/ui/composer.rs:1411
 msgid "Insert Link"
 msgstr "Inserisci link"
 
@@ -3736,40 +3774,40 @@ msgstr "Registra un messaggio vocale"
 msgid "Schedule Send"
 msgstr "Pianifica invio"
 
-#: src/ui/composer.rs:867 src/ui/composer.rs:1079
+#: src/ui/composer.rs:867 src/ui/composer.rs:1080
 #, rust-format
 msgid "Replying to {author}"
 msgstr "Risposta a {author}"
 
-#: src/ui/composer.rs:1088
+#: src/ui/composer.rs:1089
 msgid "Remove Quote"
 msgstr "Rimuovi citazione"
 
-#: src/ui/composer.rs:1120
+#: src/ui/composer.rs:1121
 msgid "Editing message"
 msgstr "Modifica del messaggio"
 
-#: src/ui/composer.rs:1400
+#: src/ui/composer.rs:1401
 msgid "Text to display"
 msgstr "Testo da visualizzare"
 
-#: src/ui/composer.rs:1403
+#: src/ui/composer.rs:1404
 msgid "Address"
 msgstr "Indirizzo"
 
-#: src/ui/composer.rs:1414
+#: src/ui/composer.rs:1415
 msgid "Insert"
 msgstr "Inserisci"
 
-#: src/ui/composer.rs:1477
+#: src/ui/composer.rs:1478
 msgid "Ctrl+Enter saves, Escape cancels"
 msgstr "Ctrl+Invio salva, Esc annulla"
 
-#: src/ui/composer.rs:1479
+#: src/ui/composer.rs:1480
 msgid "Enter saves, Escape cancels"
 msgstr "Invio salva, Esc annulla"
 
-#: src/ui/composer.rs:1709
+#: src/ui/composer.rs:1718
 msgid "Could not paste the picture"
 msgstr "Impossibile incollare l’immagine"
 
@@ -3803,148 +3841,148 @@ msgstr "Solo i moderatori dei canali possono pubblicare post in questo canale."
 msgid "This time has already passed."
 msgstr "Quest'ora è già passata."
 
-#: src/ui/conversation.rs:927 src/ui/rows.rs:1075 src/ui/rows.rs:1833
+#: src/ui/conversation.rs:950 src/ui/rows.rs:1075 src/ui/rows.rs:1833
 msgid "Reply"
 msgstr "Rispondi"
 
-#: src/ui/conversation.rs:928
+#: src/ui/conversation.rs:951
 msgid "Start a post"
 msgstr "Inizia un post"
 
-#: src/ui/conversation.rs:1339
+#: src/ui/conversation.rs:1362
 #, rust-format
 msgid "Uploading “{file}”…"
 msgstr "Caricamento di «{file}»…"
 
-#: src/ui/conversation.rs:1531 src/ui/conversation.rs:2318
+#: src/ui/conversation.rs:1554 src/ui/conversation.rs:2341
 #: src/ui/forward.rs:271 src/ui/rows.rs:446 src/ui/saved.rs:161
 #: src/ui/sidebar.rs:971 src/ui/teams/manage.rs:1214
 msgid "Unknown"
 msgstr "Sconosciuto"
 
-#: src/ui/conversation.rs:1571 src/ui/rows.rs:1021
+#: src/ui/conversation.rs:1594 src/ui/rows.rs:1021
 msgid "Remind Me"
 msgstr "Ricordamelo"
 
-#: src/ui/conversation.rs:1572
+#: src/ui/conversation.rs:1595
 msgid "Teams reminds you of the message at this time."
 msgstr "Teams ti ricorda il messaggio a quest'ora."
 
-#: src/ui/conversation.rs:1573
+#: src/ui/conversation.rs:1596
 msgid "Set Reminder"
 msgstr "Imposta promemoria"
 
-#: src/ui/conversation.rs:1595
+#: src/ui/conversation.rs:1618
 #, rust-format
 msgid "Reminder: {time}"
 msgstr "Promemoria: {time}"
 
-#: src/ui/conversation.rs:1600 src/ui/conversation.rs:1623
+#: src/ui/conversation.rs:1623 src/ui/conversation.rs:1646
 #: src/ui/reminders.rs:173
 msgid "Couldn't change the reminder."
 msgstr "Impossibile modificare il promemoria."
 
-#: src/ui/conversation.rs:1687
+#: src/ui/conversation.rs:1710
 msgid "Pinned message"
 msgstr "Messaggio fissato"
 
-#: src/ui/conversation.rs:1777
+#: src/ui/conversation.rs:1800
 #, rust-format
 msgid "{count} messages are pinned, the most a chat can have. Unpin one first."
 msgstr ""
 "Ci sono {count} messaggi fissati, il massimo per una chat. Prima rimuovine "
 "uno."
 
-#: src/ui/conversation.rs:1787
+#: src/ui/conversation.rs:1810
 msgid "Pin in Channel?"
 msgstr "Fissare nel canale?"
 
-#: src/ui/conversation.rs:1788
+#: src/ui/conversation.rs:1811
 msgid "The message will be pinned for everyone who views the channel."
 msgstr ""
 "Il messaggio verrà fissato per tutti quelli che visualizzano il canale."
 
-#: src/ui/conversation.rs:1789
+#: src/ui/conversation.rs:1812
 msgid "Pin"
 msgstr "Fissa"
 
-#: src/ui/conversation.rs:1793
+#: src/ui/conversation.rs:1816
 msgid "Unpin This Message?"
 msgstr "Non fissare più questo messaggio?"
 
-#: src/ui/conversation.rs:1794
+#: src/ui/conversation.rs:1817
 msgid "The message will be unpinned for everyone who views the channel."
 msgstr ""
 "Il messaggio non sarà più fissato per tutti quelli che visualizzano il "
 "canale."
 
-#: src/ui/conversation.rs:1795 src/ui/pin_bar.rs:99 src/ui/rows.rs:1099
+#: src/ui/conversation.rs:1818 src/ui/pin_bar.rs:99 src/ui/rows.rs:1099
 msgid "Unpin"
 msgstr "Non fissare più"
 
-#: src/ui/conversation.rs:1814
+#: src/ui/conversation.rs:1837
 msgid "Could not pin the message"
 msgstr "Impossibile fissare il messaggio"
 
-#: src/ui/conversation.rs:1815
+#: src/ui/conversation.rs:1838
 msgid "Could not unpin the message"
 msgstr "Impossibile rimuovere il messaggio da quelli fissati"
 
-#: src/ui/conversation.rs:1816
+#: src/ui/conversation.rs:1839
 msgid "Could not pin the post"
 msgstr "Impossibile fissare il post"
 
-#: src/ui/conversation.rs:1817
+#: src/ui/conversation.rs:1840
 msgid "Could not unpin the post"
 msgstr "Impossibile rimuovere il post da quelli fissati"
 
-#: src/ui/conversation.rs:1820
+#: src/ui/conversation.rs:1843
 msgid "Post pinned"
 msgstr "Post fissato"
 
-#: src/ui/conversation.rs:1821
+#: src/ui/conversation.rs:1844
 msgid "Post unpinned"
 msgstr "Il post non è più fissato"
 
-#: src/ui/conversation.rs:1842
+#: src/ui/conversation.rs:1865
 msgid "Schedule Message"
 msgstr "Pianifica messaggio"
 
-#: src/ui/conversation.rs:1843
+#: src/ui/conversation.rs:1866
 msgid "Teams sends it at this time, also when Conflux is closed."
 msgstr "Teams lo invia a quest'ora, anche se Conflux è chiuso."
 
-#: src/ui/conversation.rs:1844
+#: src/ui/conversation.rs:1867
 msgid "Schedule"
 msgstr "Pianifica"
 
-#: src/ui/conversation.rs:1911
+#: src/ui/conversation.rs:1934
 #, rust-format
 msgid "Scheduled for {time}"
 msgstr "Pianificato per: {time}"
 
-#: src/ui/conversation.rs:1917
+#: src/ui/conversation.rs:1940
 #, rust-format
 msgid "Couldn't schedule: {error}"
 msgstr "Impossibile pianificare: {error}"
 
-#: src/ui/conversation.rs:1944
+#: src/ui/conversation.rs:1967
 msgid "Could Not Load Scheduled Messages"
 msgstr "Impossibile caricare i messaggi pianificati"
 
-#: src/ui/conversation.rs:1962
+#: src/ui/conversation.rs:1985
 msgid "The time has passed. Check if it was sent."
 msgstr "L'ora è passata. Controlla se è stato inviato."
 
-#: src/ui/conversation.rs:1966
+#: src/ui/conversation.rs:1989
 msgid "Couldn't change the scheduled message."
 msgstr "Impossibile modificare il messaggio pianificato."
 
-#: src/ui/conversation.rs:2284
+#: src/ui/conversation.rs:2307
 msgid "Teams has no reaction for that emoji"
 msgstr "Teams non ha una reazione per questa emoji"
 
-#: src/ui/conversation.rs:2337
+#: src/ui/conversation.rs:2360
 #, rust-format
 msgid "Up to {count} quoted replies can be added at a time."
 msgstr "È possibile aggiungere fino a {count} risposte citate alla volta."
@@ -4913,10 +4951,6 @@ msgstr "Salva questo messaggio"
 #: src/ui/rows.rs:1100
 msgid "Pin for Everyone"
 msgstr "Fissa per tutti"
-
-#: src/ui/rows.rs:1106
-msgid "Edit"
-msgstr "Modifica"
 
 #: src/ui/rows.rs:1118
 msgid "More Reactions"

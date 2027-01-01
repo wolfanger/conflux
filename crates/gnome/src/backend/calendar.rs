@@ -10,11 +10,36 @@ use chatsvc::{Calendar, CalendarEvent, CreatedEvent, EventAttendee, Reply, Respo
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 
 use super::{Backend, Engine};
-use crate::calendar::{self, Invitee, MeetingDraft};
+use crate::calendar::{self, Invitee, MeetingDraft, MeetingEdit};
 use crate::i18n::{gettext, tr};
 
 pub fn load_failed() -> String {
     gettext("We couldn't load your calendar.")
+}
+
+/// The error for the user; the log gets its kind only, the text can hold ids and names.
+fn failed(error: chatsvc::Error) -> String {
+    let reason = match &error {
+        chatsvc::Error::Session(session::Error::Api { status, .. }) => format!("HTTP {status}"),
+        _ => "no usable answer".to_owned(),
+    };
+    log::warn!("calendar request failed: {reason}");
+    error.to_string()
+}
+
+/// Whether the event as Teams has it now is still one meeting that takes place. One that became a
+/// series meanwhile has the series' id: the change would land on all of it.
+fn can_still_change(event: &serde_json::Value) -> bool {
+    event.get("type").and_then(|kind| kind.as_str()) != Some("seriesMaster")
+        && event.get("isCancelled").and_then(|flag| flag.as_bool()) != Some(true)
+}
+
+/// Rusty Teams' `err_edit_outdated`.
+fn changed_elsewhere() -> String {
+    gettext(
+        "This meeting was changed elsewhere, or not all of it could be read. Open it again, or \
+         change its details and people in Outlook.",
+    )
 }
 
 pub fn response_failed() -> String {
@@ -97,7 +122,7 @@ impl Backend {
         let mut event = event.clone();
         crate::runtime::run(async move {
             let details = Calendar::new(engine.remote().session())
-                .event_details(&event.object_id, event.ical_uid.as_deref())
+                .event_details(&event.object_id, calendar::own_uid(&event).as_deref())
                 .await
                 .map_err(|error| error.to_string())?;
             chatsvc::apply_event_details(&mut event, &details);
@@ -116,7 +141,7 @@ impl Backend {
             return Ok(());
         }
         let engine = self.live_engine()?;
-        let (id, uid) = (event.object_id.clone(), event.ical_uid.clone());
+        let (id, uid) = (event.object_id.clone(), calendar::own_uid(event));
         crate::runtime::run(async move {
             Calendar::new(engine.remote().session())
                 .respond(&id, uid.as_deref(), reply, true, "")
@@ -176,18 +201,80 @@ impl Backend {
         crate::runtime::run(async move {
             let graph = engine.remote();
             let attendees = attendees(graph, &draft.people).await?;
-            let time_zone_name = match graph.me().await {
-                Ok(me) => match me.mail.or(me.user_principal_name) {
-                    Some(mail) => graph.time_zone_name(&mail).await.ok().flatten(),
-                    None => None,
-                },
-                Err(_) => None,
-            };
-            let event = new_event(draft, time_zone_name, attendees);
+            let event = new_event(draft, mailbox_zone(graph).await, attendees);
             Calendar::new(graph.session())
                 .create_event(&event)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(failed)
+        })
+        .await
+        .unwrap_or_else(|| Err(gettext("The request was cancelled.")))
+    }
+
+    /// A meeting of yours with its full text and people, read fresh from Teams for an edit.
+    pub async fn event_for_edit(&self, event: &CalendarEvent) -> Result<MeetingEdit, String> {
+        if self.demo {
+            return Ok(MeetingEdit::new(event.clone()));
+        }
+        let engine = self.live_engine()?;
+        let mut event = event.clone();
+        crate::runtime::run(async move {
+            let details = Calendar::new(engine.remote().session())
+                .event_details(&event.object_id, calendar::own_uid(&event).as_deref())
+                .await
+                .map_err(failed)?;
+            if !can_still_change(&details) {
+                return Err(changed_elsewhere());
+            }
+            // A text deleted elsewhere must not come back with the edit.
+            event.body_html = None;
+            chatsvc::apply_event_details(&mut event, &details);
+            chatsvc::apply_event_schedule(&mut event, &details);
+            if let Some(all_day) = details.get("isAllDay").and_then(|value| value.as_bool()) {
+                event.all_day = all_day;
+            }
+            Ok(MeetingEdit::new(event))
+        })
+        .await
+        .unwrap_or_else(|| Err(load_failed()))
+    }
+
+    /// Saves an edit: only what changed goes to Teams, which tells everyone invited. Of a series
+    /// only this meeting changes.
+    pub async fn update_meeting(
+        &self,
+        edit: &MeetingEdit,
+        draft: MeetingDraft,
+    ) -> Result<(), String> {
+        if self.demo {
+            let event = demo_edited(edit, &draft);
+            demo_state().edited.insert(event.object_id.clone(), event);
+            return Ok(());
+        }
+        let engine = self.live_engine()?;
+        let edit = edit.clone();
+        crate::runtime::run(async move {
+            let graph = engine.remote();
+            let zone = mailbox_zone(graph).await;
+            let original = edit.original(&Local);
+            let before = attendees(graph, &original.people).await?;
+            let original = with_roles(new_event(original, zone.clone(), before), &edit);
+            let after = attendees(graph, &draft.people).await?;
+            let edited = with_roles(new_event(draft, zone, after), &edit);
+            let calendar = Calendar::new(graph.session());
+            let (id, current) = calendar
+                .event_for_update(
+                    &edit.event.object_id,
+                    calendar::own_uid(&edit.event).as_deref(),
+                )
+                .await
+                .map_err(failed)?;
+            if !can_still_change(&current) {
+                return Err(changed_elsewhere());
+            }
+            let patch = chatsvc::event_update_body(&original, &edited, &current)
+                .ok_or_else(changed_elsewhere)?;
+            calendar.update_event(&id, patch).await.map_err(failed)
         })
         .await
         .unwrap_or_else(|| Err(gettext("The request was cancelled.")))
@@ -311,6 +398,8 @@ struct DemoState {
     responses: HashMap<String, ResponseType>,
     deleted: HashSet<String>,
     created: Vec<CalendarEvent>,
+    /// Your meetings as you changed them, by id.
+    edited: HashMap<String, CalendarEvent>,
     serial: u64,
 }
 
@@ -422,7 +511,7 @@ fn demo_near(anchor: DateTime<Utc>) -> Vec<CalendarEvent> {
     ]
     .map(|(name, response)| EventAttendee {
         name: name.to_owned(),
-        address: None,
+        address: Some(demo_address(name)),
         response,
         required: true,
     })
@@ -552,7 +641,7 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
 fn delete_target(event: &CalendarEvent, series: bool) -> (String, Option<String>) {
     match event.series_master_id.as_ref().filter(|_| series) {
         Some(master) => (master.clone(), None),
-        None => (event.object_id.clone(), event.ical_uid.clone()),
+        None => (event.object_id.clone(), calendar::own_uid(event)),
     }
 }
 
@@ -595,18 +684,68 @@ fn demo_created(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
         .iter()
         .map(|person| EventAttendee {
             name: person.name.clone(),
-            address: person.mail.clone(),
+            address: Some(demo_mail(person)),
             response: ResponseType::NotResponded,
             required: true,
         })
         .collect();
-    event.body_html = (!draft.details.is_empty()).then(|| {
-        draft
-            .details
+    event.body_html = demo_body(&draft.details);
+    event
+}
+
+fn demo_address(name: &str) -> String {
+    format!("{}@demo.example", name.to_lowercase().replace(' ', "."))
+}
+
+fn demo_mail(person: &Invitee) -> String {
+    let mail = person.mail.clone();
+    mail.unwrap_or_else(|| demo_address(&person.name))
+}
+
+fn demo_body(details: &str) -> Option<String> {
+    (!details.is_empty()).then(|| {
+        details
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('\n', "<br>")
+    })
+}
+
+/// People who stay keep their answers, as in Teams; who is removed is gone.
+fn demo_edited(edit: &MeetingEdit, draft: &MeetingDraft) -> CalendarEvent {
+    let mut event = edit.event.clone();
+    event.subject = draft.subject.clone();
+    (event.start, event.end) = (draft.start, draft.end);
+    event.show_as = draft.show_as;
+    let invited: Vec<(String, &Invitee)> = draft
+        .people
+        .iter()
+        .map(|person| (demo_mail(person), person))
+        .collect();
+    let organizer = event.clone();
+    event.attendees.retain(|attendee| {
+        organizer.is_organizer(attendee)
+            || invited
+                .iter()
+                .any(|(mail, _)| attendee.address.as_ref() == Some(mail))
     });
+    for (mail, person) in invited {
+        if !event
+            .attendees
+            .iter()
+            .any(|attendee| attendee.address.as_ref() == Some(&mail))
+        {
+            event.attendees.push(EventAttendee {
+                name: person.name.clone(),
+                address: Some(mail),
+                response: ResponseType::NotResponded,
+                required: true,
+            });
+        }
+    }
+    if draft.details.trim() != edit.details.trim() {
+        event.body_html = demo_body(&draft.details);
+    }
     event
 }
 
@@ -621,6 +760,8 @@ fn demo_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
         monday += Duration::weeks(1);
     }
     events.extend(state.created.iter().cloned());
+    events.retain(|event| !state.edited.contains_key(&event.object_id));
+    events.extend(state.edited.values().cloned());
     events.retain(|event| {
         let deleted = |id: &String| state.deleted.contains(id);
         event.end > from
@@ -649,7 +790,7 @@ async fn attendees(
     graph: &graph::Graph,
     people: &[Invitee],
 ) -> Result<Vec<chatsvc::Attendee>, String> {
-    let mut attendees = Vec::with_capacity(people.len());
+    let mut attendees: Vec<chatsvc::Attendee> = Vec::with_capacity(people.len());
     for invitee in people {
         let looked_up = match (&invitee.mail, &invitee.user_id) {
             (None, Some(user_id)) => graph.user_mail(user_id).await.ok().flatten(),
@@ -660,12 +801,35 @@ async fn attendees(
             .clone()
             .or(looked_up)
             .ok_or_else(|| tr!("No email address found for {name}.", name = invitee.name))?;
+        // The same person can be picked from the chats and be there with their address.
+        if attendees
+            .iter()
+            .any(|known| known.address.eq_ignore_ascii_case(&address))
+        {
+            continue;
+        }
         attendees.push(chatsvc::Attendee {
             name: invitee.name.clone(),
             address,
         });
     }
     Ok(attendees)
+}
+
+/// Your mailbox's time zone, in which Teams reads the times.
+async fn mailbox_zone(graph: &graph::Graph) -> Option<String> {
+    let me = graph.me().await.ok()?;
+    let mail = me.mail.or(me.user_principal_name)?;
+    graph.time_zone_name(&mail).await.ok().flatten()
+}
+
+/// Who was optional stays optional.
+fn with_roles(mut event: chatsvc::NewEvent, edit: &MeetingEdit) -> chatsvc::NewEvent {
+    let people = std::mem::take(&mut event.attendees);
+    (event.optional_attendees, event.attendees) = people
+        .into_iter()
+        .partition(|person| edit.is_optional(&person.address));
+    event
 }
 
 fn new_event(
@@ -804,12 +968,142 @@ mod tests {
             .find(|event| event.subject == "Roadmap sync")
             .expect("the demo has it");
         event.ical_uid = Some("uid".to_owned());
-        let one = (event.object_id.clone(), event.ical_uid.clone());
+        // Without the calendar id, which the whole series shares.
+        let one = (event.object_id.clone(), None);
         assert_eq!(delete_target(&event, false), one);
         let series = ("demo-roadmap-series".to_owned(), None);
         assert_eq!(delete_target(&event, true), series);
         event.series_master_id = None;
+        event.series = false;
+        let one = (event.object_id.clone(), Some("uid".to_owned()));
         assert_eq!(delete_target(&event, true), one, "no series to delete");
+    }
+
+    const BODY: &str = "<div>Agenda</div><div>________________</div>\
+                        <div>Join: https://teams.microsoft.com/meet/1</div>";
+
+    fn own_meeting() -> MeetingEdit {
+        let person = |name: &str, response, required| EventAttendee {
+            name: name.to_owned(),
+            address: Some(demo_address(name)),
+            response,
+            required,
+        };
+        MeetingEdit::new(CalendarEvent {
+            object_id: "id".into(),
+            subject: "Planning".into(),
+            start: Utc.with_ymd_and_hms(2026, 12, 14, 14, 10, 0).unwrap(),
+            end: Utc.with_ymd_and_hms(2026, 12, 14, 15, 0, 0).unwrap(),
+            response: ResponseType::Organizer,
+            organizer_name: Some(YOU.into()),
+            organizer_address: Some(demo_address(YOU)),
+            body_html: Some(BODY.into()),
+            attendees: vec![
+                person(YOU, ResponseType::Organizer, true),
+                person(MEI, ResponseType::Accepted, true),
+                person(JONAS, ResponseType::Accepted, false),
+            ],
+            ..Default::default()
+        })
+    }
+
+    /// What goes to Teams when the form is saved with `change`.
+    fn sent(change: impl FnOnce(&mut calendar::FormValues)) -> serde_json::Value {
+        let edit = own_meeting();
+        let original = edit.original(&Utc);
+        let mut values = calendar::FormValues {
+            subject: original.subject.clone(),
+            date: original.local_start.date(),
+            start: original.local_start.time(),
+            end: original.local_end.time(),
+            repeat: Repeat::Never,
+            repeat_until: None,
+            details: original.details.clone(),
+            show_as: original.show_as,
+            people: original.people.clone(),
+        };
+        change(&mut values);
+        let event = |draft: MeetingDraft| {
+            let people = draft.people.iter().map(|person| chatsvc::Attendee {
+                name: person.name.clone(),
+                address: person.mail.clone().unwrap(),
+            });
+            let people = people.collect();
+            with_roles(new_event(draft, None, people), &edit)
+        };
+        let edited = event(edit.edited(values, &Utc).unwrap());
+        let on_server = |name: &str, role: &str| {
+            json!({"type": role, "status": {"response": "accepted"},
+                   "emailAddress": {"name": name, "address": demo_address(name)}})
+        };
+        let current = json!({
+            "isOnlineMeeting": true,
+            "body": {"contentType": "html", "content": BODY},
+            "attendees": [on_server(MEI, "required"), on_server(JONAS, "optional"),
+                          on_server("Room 1", "resource")],
+        });
+        chatsvc::event_update_body(&event(original), &edited, &current).unwrap()
+    }
+
+    #[test]
+    fn an_edit_sends_only_what_changed() {
+        assert_eq!(sent(|_| ()), json!({}));
+        assert_eq!(
+            sent(|form| form.subject = "Plan".into()),
+            json!({"subject": "Plan"})
+        );
+        let later = sent(|form| form.end = NaiveTime::from_hms_opt(15, 30, 0).unwrap());
+        assert_eq!(later.as_object().unwrap().len(), 1);
+        assert_eq!(later["end"]["dateTime"], "2026-12-14T15:30:00");
+    }
+
+    #[test]
+    fn a_meeting_that_became_a_series_or_was_called_off_is_not_changed() {
+        assert!(can_still_change(
+            &json!({"type": "singleInstance", "isCancelled": false})
+        ));
+        assert!(can_still_change(&json!({"type": "occurrence"})));
+        assert!(!can_still_change(&json!({"type": "seriesMaster"})));
+        assert!(!can_still_change(
+            &json!({"type": "exception", "isCancelled": true})
+        ));
+    }
+
+    #[test]
+    fn edited_details_keep_the_join_link() {
+        let sent = sent(|form| form.details = "New agenda".into());
+        let body = sent["body"]["content"].as_str().unwrap();
+        assert!(body.contains("New agenda"), "{body}");
+        assert!(body.contains("https://teams.microsoft.com/meet/1"));
+        assert!(!body.contains("<div>Agenda"));
+    }
+
+    #[test]
+    fn edited_people_keep_their_roles_and_the_rooms() {
+        let sent = sent(|form| {
+            form.people.retain(|person| person.name != MEI);
+            form.people.push(Invitee {
+                user_id: None,
+                name: PRIYA.into(),
+                mail: Some(demo_address(PRIYA)),
+            });
+        });
+        assert_eq!(sent.as_object().unwrap().len(), 1);
+        let people: Vec<_> = sent["attendees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|person| {
+                let name = person["emailAddress"]["name"].as_str().unwrap();
+                (name, person["type"].as_str().unwrap())
+            })
+            .collect();
+        let expected = [
+            (JONAS, "optional"),
+            ("Room 1", "resource"),
+            (PRIYA, "required"),
+        ];
+        assert_eq!(people, expected);
     }
 
     #[test]

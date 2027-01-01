@@ -430,6 +430,11 @@ quit Conflux to change between them.
   chat does, with "Add a note (optional)", and Outlook sends them the invitation (in the demo
   nothing is sent; the Weekly sync is one of a series); New meeting (title, people from your chats or an email address, date, start, end,
   repeat with its last day (Teams' proposal until you pick one), show as, details; always with a Teams link), also by clicking free time in the grid;
+  Edit for the meetings you organize, as in Rusty Teams: title, people, date and times, show as
+  and details in the same form. Only what you changed goes to Teams, which tells everyone invited;
+  the join link, booked rooms and who is optional stay. Of a series only that one meeting changes.
+  Changed details go out as plain text. The times of an all-day event, and of one longer
+  than a day or without a length, stay as they are. A meeting that is also in a Google or CalDAV calendar has no Edit;
   Meet now. Meetings remind 5 minutes ahead and at the start with a notification that joins.
   The calendar is cached for the next start
 - Settings laid out like Teams': General (with the notifications), Devices (speaker, microphone, test
