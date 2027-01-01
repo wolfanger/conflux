@@ -7,6 +7,8 @@
 mod event;
 mod forward;
 mod new_meeting;
+mod propose_time;
+mod when;
 pub(crate) use new_meeting::select as select_day;
 
 use std::cell::{Cell, RefCell};

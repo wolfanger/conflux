@@ -751,6 +751,26 @@ pub fn can_respond(event: &CalendarEvent) -> bool {
     event.response != ResponseType::Organizer && event.organizer_name.is_some() && !event.cancelled
 }
 
+/// Rusty Teams' `can_propose_time`: someone else's meeting that is not over, whose organizer takes
+/// proposals (known once the details are read). The form has one date, so whole days and meetings
+/// over midnight are left out, and the hour that comes twice when the clocks go back.
+pub fn can_propose_time<Tz: TimeZone>(
+    event: &CalendarEvent,
+    zone: &Tz,
+    now: DateTime<Utc>,
+) -> bool {
+    let local = |at: DateTime<Utc>| at.with_timezone(zone).naive_local();
+    let (start, end) = (local(event.start), local(event.end));
+    let as_shown = moments(start.date(), start.time(), end.time(), zone);
+    can_forward(event)
+        && can_respond(event)
+        && event.allow_time_proposals == Some(true)
+        && !event.all_day
+        && event.end > now
+        && start.date() == end.date()
+        && as_shown == Ok((event.start, event.end))
+}
+
 /// The Teams link of an online meeting.
 pub fn join_url(event: &CalendarEvent) -> Option<&str> {
     event
@@ -881,6 +901,33 @@ pub struct FormValues {
     pub people: Vec<Invitee>,
 }
 
+/// The End list counts from the start, so an end at or before it is on the next day.
+fn end_day(date: NaiveDate, start: NaiveTime, end: NaiveTime) -> NaiveDate {
+    if end <= start {
+        date + Duration::days(1)
+    } else {
+        date
+    }
+}
+
+/// The moments of what the date and time lists say.
+pub fn moments<Tz: TimeZone>(
+    date: NaiveDate,
+    start: NaiveTime,
+    end: NaiveTime,
+    zone: &Tz,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), String> {
+    let last = end_day(date, start, end);
+    let start = utc_of(zone, date.and_time(start))
+        .ok_or_else(|| gettext("That start time does not exist."))?;
+    let end =
+        utc_of(zone, last.and_time(end)).ok_or_else(|| gettext("That end time does not exist."))?;
+    if end <= start {
+        return Err(gettext("The end must be after the start."));
+    }
+    Ok((start, end))
+}
+
 /// Checks the form as Rusty Teams does. The End list counts from the start, so an end at or
 /// before the start is on the next day ("23:00 – 01:00 (2 h)").
 pub fn draft_from_form<Tz: TimeZone>(
@@ -894,19 +941,9 @@ pub fn draft_from_form<Tz: TimeZone>(
     if values.repeat_until.is_some_and(|until| until < values.date) {
         return Err(gettext("The series cannot end before its first meeting."));
     }
+    let (start, end) = moments(values.date, values.start, values.end, zone)?;
     let local_start = values.date.and_time(values.start);
-    let end_date = if values.end <= values.start {
-        values.date + Duration::days(1)
-    } else {
-        values.date
-    };
-    let local_end = end_date.and_time(values.end);
-    let start =
-        utc_of(zone, local_start).ok_or_else(|| gettext("That start time does not exist."))?;
-    let end = utc_of(zone, local_end).ok_or_else(|| gettext("That end time does not exist."))?;
-    if end <= start {
-        return Err(gettext("The end must be after the start."));
-    }
+    let local_end = end_day(values.date, values.start, values.end).and_time(values.end);
     Ok(MeetingDraft {
         subject: subject.to_owned(),
         start,
@@ -1610,6 +1647,57 @@ mod tests {
             let draft = edit.edited(form, &rome).unwrap();
             assert_eq!((draft.start, draft.end), (edit.event.start, edit.event.end));
         }
+    }
+
+    #[test]
+    fn a_new_time_is_proposed_for_others_meetings_that_take_proposals() {
+        let start = Utc.with_ymd_and_hms(2026, 12, 14, 9, 0, 0).unwrap();
+        let mut invited = event("a", start, 60);
+        invited.organizer_name = Some("Mei Lin".into());
+        invited.response = ResponseType::NotResponded;
+        let offered = |event: &CalendarEvent| can_propose_time(event, &Utc, start);
+        // Not known before the details are read.
+        assert!(!offered(&invited));
+        invited.allow_time_proposals = Some(true);
+        assert!(offered(&invited));
+        assert!(!can_propose_time(&invited, &Utc, invited.end));
+        let change = |change: fn(&mut CalendarEvent)| {
+            let mut event = invited.clone();
+            change(&mut event);
+            event
+        };
+        assert!(!offered(&change(
+            |event| event.allow_time_proposals = Some(false)
+        )));
+        assert!(!offered(&change(
+            |event| event.response = ResponseType::Organizer
+        )));
+        assert!(!offered(&change(|event| event.cancelled = true)));
+        assert!(!offered(&change(|event| event.all_day = true)));
+        // 20:00 to 01:00: the form has one date.
+        assert!(!offered(&change(|event| {
+            event.start += Duration::hours(11);
+            event.end = event.start + Duration::hours(5);
+        })));
+        // 02:45 to 02:15 as the clocks go back: the lists would read it as nearly a day.
+        let rome = chatsvc::ical::resolve_tzid("Europe/Rome").unwrap();
+        let night = change(|event| {
+            event.start = Utc.with_ymd_and_hms(2027, 10, 31, 0, 45, 0).unwrap();
+            event.end = event.start + Duration::minutes(30);
+        });
+        assert!(can_propose_time(&night, &Utc, start));
+        assert!(!can_propose_time(&night, &rome, start));
+    }
+
+    #[test]
+    fn an_end_at_or_before_the_start_is_on_the_next_day() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let at = |hour| NaiveTime::from_hms_opt(hour, 0, 0).unwrap();
+        let length = |start, end| {
+            let (start, end) = moments(day, at(start), at(end), &Utc).unwrap();
+            (end - start).num_hours()
+        };
+        assert_eq!((length(9, 10), length(23, 1), length(9, 9)), (1, 2, 24));
     }
 
     #[test]

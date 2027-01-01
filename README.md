@@ -132,6 +132,10 @@ channel, which a right click opens too, has what you may do with it, such as **A
 **Edit Channel…** or **Leave Team…**. **Manage Team** there has the members and who asked to join,
 the channels with the deleted ones, the tags, and for owners the join code and permissions.
 
+**Channel Notifications** in a channel's menu sets what you hear of it: **Banner and Activity** for
+every new post, **Activity Only**, or **Off**. Your other Teams apps follow. Mentions of you always
+arrive.
+
 ### Calls and meetings
 
 What rings, and what does not:
@@ -153,7 +157,8 @@ these again, and **Share** for your screen or a window, **Raise Your Hand** and 
 
 **Calendar** shows your meetings by **Day**, **Work Week**, **Week** or **Month**, with the coming
 days in a list on the left. **Join** appears there five minutes before a meeting starts. Click a
-meeting for its details and to answer with **Accept**, **Tentative** or **Decline**. For your own,
+meeting for its details and to answer with **Accept**, **Tentative** or **Decline**. **Propose New
+Time…** sends the organizer your answer with a time that suits you better. For your own,
 choose **New Meeting**, give it a title, people and a time, then **Send** (or **Save**, if you
 invite nobody); the Teams link is added for you.
 

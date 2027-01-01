@@ -392,6 +392,8 @@ pub struct Incoming {
     pub message_id: String,
     pub title: String,
     pub body: String,
+    /// Names you in a channel: a later post there does not take its place.
+    pub channel_mention: bool,
 }
 
 #[derive(Clone)]
@@ -906,8 +908,9 @@ pub(crate) fn chat_takes_reaction(id: &str) -> bool {
 
 /// Whether a newly arrived message should become a desktop notification, and with which text.
 /// Chats notify; a muted one only when the message mentions you by name, not for @everyone, as in
-/// Teams (MC793965) and Rusty Teams' `build_incoming`. Channels only when the message mentions
-/// you, as Teams does by default (channel banners are opt-in per channel). What you wrote, also
+/// Teams (MC793965) and Rusty Teams' `build_incoming`. Channels when the message mentions
+/// you, and for every post, with or without replies, where you chose so in the channel's menu or in
+/// Teams (Rusty Teams' `channel_alerts`). What you wrote, also
 /// under your id in another org of the account (`own_elsewhere`, Rusty Teams #889), does not.
 pub fn incoming_for(
     store: &Store,
@@ -915,11 +918,17 @@ pub fn incoming_for(
     me: Option<&str>,
     own_elsewhere: &[String],
 ) -> Option<Incoming> {
-    let sender_id = record.sender_id.as_deref()?;
-    let own = Some(sender_id) == me
-        || own_elsewhere
-            .iter()
-            .any(|mine| mine.eq_ignore_ascii_case(sender_id));
+    let own = match record.sender_id.as_deref() {
+        Some(sender) => {
+            Some(sender) == me
+                || own_elsewhere
+                    .iter()
+                    .any(|mine| mine.eq_ignore_ascii_case(sender))
+        }
+        // A bot or a connector; events of a chat have no sender at all.
+        None if record.sender_application_id.is_some() && record.call_event_json.is_none() => false,
+        None => return None,
+    };
     if own || record.deleted {
         return None;
     }
@@ -960,10 +969,12 @@ pub fn incoming_for(
             message_id: record.message_id.clone(),
             title,
             body,
+            channel_mention: false,
         });
     }
     let channel = store.channel(id).ok()??;
-    if !mentions_me {
+    let reply = record.reply_to_id.is_some();
+    if !mentions_me && !channel_notifies(store, record) {
         return None;
     }
     let team = store
@@ -975,14 +986,50 @@ pub fn incoming_for(
     Some(Incoming {
         conversation_id: id.clone(),
         message_id: record.message_id.clone(),
-        title: tr!(
-            "{sender} mentioned you in {team} > {channel}",
-            sender = sender,
-            team = team,
-            channel = channel.name,
-        ),
+        title: if mentions_me {
+            tr!(
+                "{sender} mentioned you in {team} > {channel}",
+                sender = sender,
+                team = team,
+                channel = channel.name,
+            )
+        } else if reply {
+            tr!(
+                "{sender} replied in {team} > {channel}",
+                sender = sender,
+                team = team,
+                channel = channel.name,
+            )
+        } else {
+            tr!(
+                "{sender} posted in {team} > {channel}",
+                sender = sender,
+                team = team,
+                channel = channel.name,
+            )
+        },
         body: text,
+        channel_mention: mentions_me,
     })
+}
+
+/// Whether you want a notification for every post of the channel, or every reply. Never for one
+/// you hid, nor for what you read already, on another device too.
+fn channel_notifies(store: &Store, record: &MessageRecord) -> bool {
+    let id = &record.conversation_id;
+    let (wanted, hidden) = match store.channel_notice(id) {
+        Ok(Some(notice)) => notice,
+        Ok(None) => return false,
+        Err(error) => {
+            log::warn!("channel notifications not read: {error}");
+            return false;
+        }
+    };
+    let read = store.channel_read_until(id).ok().flatten();
+    !hidden
+        && wanted.level == store::ChannelNotificationLevel::BannerAndFeed
+        && (record.reply_to_id.is_none() || wanted.include_replies)
+        && read.is_none_or(|until| record.created_at > until)
 }
 
 /// Writes into a part file next to the target and gives it a free name once complete, so an
@@ -1078,6 +1125,82 @@ mod tests {
             mentions_json: mentions_json.into(),
             ..MessageRecord::default()
         }
+    }
+
+    #[test]
+    fn a_channel_notifies_for_posts_and_replies_where_you_chose_so() {
+        use store::{ChannelNotificationLevel as Level, ChannelNotifications};
+        const CHANNEL: &str = "19:channel";
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_teams(&[store::TeamRecord {
+                id: "team".into(),
+                name: "Design".into(),
+            }])
+            .unwrap();
+        store
+            .upsert_channels(&[store::ChannelRecord {
+                id: CHANNEL.into(),
+                team_id: "team".into(),
+                name: "Reviews".into(),
+                membership_type: None,
+                last_message_at: None,
+                unread: false,
+            }])
+            .unwrap();
+        let post = message(CHANNEL, "[]");
+        let reply = MessageRecord {
+            reply_to_id: Some("1".into()),
+            ..post.clone()
+        };
+        let named = message(CHANNEL, r#"[{"user_id":"me","name":"Me"}]"#);
+        let title = |record: &MessageRecord| {
+            incoming_for(&store, record, Some("me"), &[]).map(|incoming| incoming.title)
+        };
+        let choose = |level, include_replies| {
+            let chosen = ChannelNotifications {
+                level,
+                include_replies,
+            };
+            store.set_channel_notifications(CHANNEL, chosen).unwrap();
+        };
+        // As Teams begins: only what names you.
+        assert_eq!((title(&post), title(&reply)), (None, None));
+        choose(Level::BannerAndFeed, false);
+        assert_eq!(
+            title(&post).as_deref(),
+            Some("Mara Lind posted in Design > Reviews")
+        );
+        assert_eq!(title(&reply), None);
+        choose(Level::BannerAndFeed, true);
+        assert_eq!(
+            title(&reply).as_deref(),
+            Some("Mara Lind replied in Design > Reviews")
+        );
+        // An alert of a bot has no person behind it.
+        let alert = MessageRecord {
+            sender_id: None,
+            sender_application_id: Some("28:alerts".into()),
+            sender_name: Some("Alerts".into()),
+            ..post.clone()
+        };
+        assert_eq!(
+            title(&alert).as_deref(),
+            Some("Alerts posted in Design > Reviews")
+        );
+        let event = MessageRecord {
+            sender_id: None,
+            ..post.clone()
+        };
+        assert_eq!(title(&event), None);
+        store.set_channel_hidden(CHANNEL, true).unwrap();
+        assert_eq!(title(&post), None);
+        store.set_channel_hidden(CHANNEL, false).unwrap();
+        assert!(title(&post).is_some());
+        store.set_team_hidden("team", true).unwrap();
+        assert_eq!(title(&post), None);
+        choose(Level::Off, false);
+        assert!(title(&named).is_some_and(|title| title.contains("mentioned you")));
     }
 
     #[test]

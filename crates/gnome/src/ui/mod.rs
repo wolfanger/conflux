@@ -76,6 +76,8 @@ pub struct Context {
     avatars: RefCell<HashMap<String, Option<gdk::Texture>>>,
     requested: RefCell<HashSet<String>>,
     pending: RefCell<Vec<String>>,
+    /// Shown with initials until the person's picture arrives, by user id.
+    waiting: RefCell<Vec<(String, glib::WeakRef<adw::Avatar>)>>,
     /// Downloads of shared files, by link.
     pub downloads: files::Downloads,
     /// Saves of Teams' Read receipts setting, one at a time across Preferences windows.
@@ -85,6 +87,8 @@ pub struct Context {
     /// The open organization is one where you are a guest: your mailbox, and so your automatic
     /// replies, belong to the home organization.
     pub guest_org: bool,
+    /// Channels whose notifications are being changed, with the new choice.
+    channel_changes: RefCell<HashMap<String, store::ChannelNotifications>>,
 }
 
 /// The app's own chat icon.
@@ -111,10 +115,12 @@ impl Context {
             avatars: RefCell::default(),
             requested: RefCell::default(),
             pending: RefCell::default(),
+            waiting: RefCell::default(),
             downloads: files::Downloads::default(),
             read_receipts: preferences::ReadReceipts::default(),
             kept_unread: RefCell::default(),
             guest_org,
+            channel_changes: RefCell::default(),
         })
     }
 
@@ -136,8 +142,21 @@ impl Context {
     }
 
     /// Forget cached pictures after the backend stored new ones.
-    pub fn avatars_changed(&self) {
+    pub fn avatars_changed(self: &Rc<Self>) {
         self.avatars.borrow_mut().clear();
+        // What is not redrawn for it, as the people in a call.
+        let waiting = self.waiting.take();
+        for (user_id, avatar) in waiting {
+            let Some(shown) = avatar.upgrade() else {
+                continue;
+            };
+            match self.texture(&user_id) {
+                // One can have got another picture meanwhile, as in Change Picture.
+                Some(_) if shown.custom_image().is_some() => {}
+                Some(texture) => shown.set_custom_image(Some(&texture)),
+                None => self.waiting.borrow_mut().push((user_id, avatar)),
+            }
+        }
     }
 
     fn texture(self: &Rc<Self>, user_id: &str) -> Option<gdk::Texture> {
@@ -178,8 +197,15 @@ impl Context {
 
     pub fn avatar(self: &Rc<Self>, user_id: Option<&str>, name: &str, size: i32) -> adw::Avatar {
         let avatar = adw::Avatar::new(size, Some(name), true);
-        if let Some(texture) = user_id.and_then(|id| self.texture(id)) {
-            avatar.set_custom_image(Some(&texture));
+        if let Some(id) = user_id {
+            match self.texture(id) {
+                Some(texture) => avatar.set_custom_image(Some(&texture)),
+                None => {
+                    let mut waiting = self.waiting.borrow_mut();
+                    waiting.retain(|(_, avatar)| avatar.upgrade().is_some());
+                    waiting.push((id.to_owned(), glib::object::ObjectExt::downgrade(&avatar)));
+                }
+            }
         }
         avatar
     }

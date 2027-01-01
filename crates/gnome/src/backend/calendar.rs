@@ -152,6 +152,30 @@ impl Backend {
         .unwrap_or_else(|| Err(response_failed()))
     }
 
+    /// Answers with another time, which the organizer can take. `reply`: Tentative or Decline,
+    /// Teams takes no proposal with an accept.
+    pub async fn propose_new_time(
+        &self,
+        event: &CalendarEvent,
+        reply: Reply,
+        time: chatsvc::ProposedTime,
+        comment: String,
+    ) -> Result<(), String> {
+        if self.demo {
+            return self.respond(event, reply).await;
+        }
+        let engine = self.live_engine()?;
+        let (id, uid) = (event.object_id.clone(), calendar::own_uid(event));
+        crate::runtime::run(async move {
+            Calendar::new(engine.remote().session())
+                .propose_new_time(&id, uid.as_deref(), reply, time, &comment)
+                .await
+                .map_err(failed)
+        })
+        .await
+        .unwrap_or_else(|| Err(response_failed()))
+    }
+
     /// Deletes the event. With a `note` it is a meeting you organize that is called off: everyone
     /// invited gets the cancellation with it. `series`: every meeting of its series, not only this.
     pub async fn delete_event(
@@ -770,6 +794,7 @@ fn demo_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
             && !event.series_master_id.as_ref().is_some_and(deleted)
     });
     for event in &mut events {
+        event.allow_time_proposals = Some(true);
         if let Some(response) = state.responses.get(&event.object_id) {
             event.response = *response;
         }
@@ -778,12 +803,6 @@ fn demo_events(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<CalendarEvent> {
     events
 }
 
-/// The event for a New meeting, its times as wall-clock times in the mailbox's zone, as Rusty
-/// Teams' `draft_from_form` (112b8117). Teams reads them in that zone, so times picked on a
-/// computer in another zone are moved into it first, or everyone is invited for the wrong hour
-/// and a repeating meeting repeats on the wrong days. `day_shift`: how many days the mailbox
-/// date is ahead of the picked one, so Monday to Friday stays the picked weekdays. A zone that
-/// neither table knows is left out: the times then go in UTC, which keeps the moment.
 /// The people's addresses, looked up when only the person is known, as Rusty Teams'
 /// `attendee_for`.
 async fn attendees(
@@ -832,6 +851,12 @@ fn with_roles(mut event: chatsvc::NewEvent, edit: &MeetingEdit) -> chatsvc::NewE
     event
 }
 
+/// The event for a New meeting, its times as wall-clock times in the mailbox's zone, as Rusty
+/// Teams' `draft_from_form` (112b8117). Teams reads them in that zone, so times picked on a
+/// computer in another zone are moved into it first, or everyone is invited for the wrong hour
+/// and a repeating meeting repeats on the wrong days. `day_shift`: how many days the mailbox
+/// date is ahead of the picked one, so Monday to Friday stays the picked weekdays. A zone that
+/// neither table knows is left out: the times then go in UTC, which keeps the moment.
 fn new_event(
     draft: MeetingDraft,
     time_zone_name: Option<String>,

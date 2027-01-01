@@ -384,6 +384,34 @@ impl Store {
         )? == 1)
     }
 
+    /// What you chose to hear of the channel, and whether it is hidden, itself or with a team that
+    /// has it. `None` for an unknown channel.
+    pub fn channel_notice(&self, channel_id: &str) -> Result<Option<(ChannelNotifications, bool)>> {
+        let connection = self.read()?;
+        let notice = connection
+            .prepare_cached(
+                "SELECT COALESCE(channel_layout.notification_level, 'feed'),
+                        COALESCE(channel_layout.include_replies, 0),
+                        COALESCE(channel_layout.hidden, 0) OR EXISTS (
+                            SELECT 1 FROM team_layout WHERE team_layout.hidden AND (
+                                team_layout.team_id = channels.team_id OR team_layout.team_id IN (
+                                    SELECT team_id FROM channel_shares
+                                    WHERE channel_shares.channel_id = channels.id)))
+                 FROM channels LEFT JOIN channel_layout ON channel_layout.channel_id = channels.id
+                 WHERE channels.id = ?1",
+            )?
+            .query_map(params![channel_id], |row| {
+                let notifications = ChannelNotifications {
+                    level: ChannelNotificationLevel::from_key(&row.get::<_, String>(0)?),
+                    include_replies: row.get(1)?,
+                };
+                Ok((notifications, row.get(2)?))
+            })?
+            .next()
+            .transpose()?;
+        Ok(notice)
+    }
+
     /// Whether Teams lays the channel out as Threads (`modality`), false while that is not known.
     pub fn channel_threaded(&self, channel_id: &str) -> Result<bool> {
         let connection = self.read()?;

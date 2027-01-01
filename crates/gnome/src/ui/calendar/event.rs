@@ -254,6 +254,24 @@ fn fill(
             });
         });
         rsvp.add(&answers);
+        if calendar::can_propose_time(event, &Local, chrono::Utc::now()) {
+            let propose = gtk::Button::builder()
+                .label(gettext("Propose New Time…"))
+                .halign(gtk::Align::Start)
+                .margin_top(12)
+                .css_classes(["pill"])
+                .build();
+            let (ui_weak, event, dialog) = (Rc::downgrade(ui), event.clone(), dialog.downgrade());
+            propose.connect_clicked(move |_| {
+                if let Some(dialog) = dialog.upgrade() {
+                    dialog.close();
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    super::propose_time::show(&ui, &event);
+                }
+            });
+            rsvp.add(&propose);
+        }
         page.add(&rsvp);
     }
 

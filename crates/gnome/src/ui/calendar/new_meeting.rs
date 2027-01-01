@@ -8,12 +8,13 @@ use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use chatsvc::ShowAs;
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Utc};
 use gtk::glib;
 
 use super::CalendarUi;
+use super::when::When;
 use crate::calendar::{self, FormValues, Invitee, MeetingEdit, RepeatChoice};
-use crate::format::{self, Clock};
+use crate::format;
 use crate::i18n::{gettext, tr};
 
 const SHOW_AS: [ShowAs; 5] = ShowAs::ALL;
@@ -40,13 +41,6 @@ pub fn edit(ui: &Rc<CalendarUi>, edit: MeetingEdit) {
 fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Option<MeetingEdit>) {
     let editing = edit.is_some();
     let has_times = edit.as_ref().is_none_or(|edit| edit.has_times(&Local));
-    let mut times = calendar::time_choices();
-    // A meeting can start at any minute.
-    if let Err(place) = times.binary_search(&start.time()) {
-        times.insert(place, start.time());
-    }
-    let position =
-        |time: NaiveTime| times.iter().position(|choice| *choice == time).unwrap_or(0) as u32;
 
     let dialog = adw::Dialog::builder()
         .title(if editing {
@@ -139,33 +133,10 @@ fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Opt
             .collect();
 
     let when = adw::PreferencesGroup::new();
-    let date = Rc::new(RefCell::new(start.date()));
-    let date_label = gtk::Label::new(Some(&format::day_with_year(start.date())));
-    let picker = gtk::Calendar::new();
-    select(&picker, start.date());
-    let date_button = gtk::MenuButton::builder()
-        .child(&date_label)
-        .valign(gtk::Align::Center)
-        .popover(&gtk::Popover::builder().child(&picker).build())
-        .build();
-    let date_row = adw::ActionRow::builder().title(gettext("Date")).build();
-    date_row.add_suffix(&date_button);
-    when.add(&date_row);
-    let clock = Clock::current();
-    let labels: Vec<String> = times.iter().map(|time| clock.time(*time)).collect();
-    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let start_row = adw::ComboRow::builder()
-        .title(gettext("Start"))
-        .model(&gtk::StringList::new(&label_refs))
-        .selected(position(start.time()))
-        .build();
-    let end_model = gtk::StringList::new(&[]);
-    let end_row = adw::ComboRow::builder()
-        .title(gettext("End"))
-        .model(&end_model)
-        .build();
-    when.add(&start_row);
-    when.add(&end_row);
+    let times = When::new(start, end.time());
+    times.set_visible(has_times);
+    times.add_to(&when);
+    let date = times.date();
     let repeat_labels: Vec<String> = RepeatChoice::ALL
         .iter()
         .map(|repeat| repeat.label())
@@ -229,7 +200,7 @@ fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Opt
             if picked.get() {
                 return;
             }
-            let day = repeat.until(*date.borrow());
+            let day = repeat.until(date.get());
             if let Some(day) = day {
                 select(&picker, day);
             }
@@ -245,13 +216,8 @@ fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Opt
             until_button.downgrade(),
         );
         until_picker.connect_day_selected(move |picker| {
-            let day = picker.date();
             picked.set(true);
-            show(NaiveDate::from_ymd_opt(
-                day.year(),
-                day.month() as u32,
-                day.day_of_month() as u32,
-            ));
+            show(picked_day(picker));
             if let Some(button) = button.upgrade() {
                 button.popdown();
             }
@@ -290,13 +256,6 @@ fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Opt
         )
         .build();
     when.add(&show_as_row);
-    for row in [
-        date_row.upcast_ref::<gtk::Widget>(),
-        start_row.upcast_ref(),
-        end_row.upcast_ref(),
-    ] {
-        row.set_visible(has_times);
-    }
     page.add(&when);
 
     let details_group = adw::PreferencesGroup::builder()
@@ -323,69 +282,7 @@ fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Opt
     details_group.add(&details);
     page.add(&details_group);
 
-    // The End list counts from the start: "10:30 (30 min)"; a new start keeps the length.
-    let end_times: Rc<RefCell<Vec<NaiveTime>>> = Rc::default();
-    let fill_end = {
-        let (end_times, end_model, end_row) =
-            (end_times.clone(), end_model.clone(), end_row.clone());
-        move |start: NaiveTime, end: NaiveTime| {
-            let after = calendar::end_choices(start, end);
-            let labels: Vec<String> = after
-                .iter()
-                .map(|time| calendar::end_choice_label(start, *time, clock))
-                .collect();
-            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-            end_model.splice(0, end_model.n_items(), &refs);
-            end_row.set_selected(after.iter().position(|time| *time == end).unwrap_or(0) as u32);
-            *end_times.borrow_mut() = after;
-        }
-    };
-    fill_end(start.time(), end.time());
-    {
-        let (times, end_times, fill_end, end_row) = (
-            times.clone(),
-            end_times.clone(),
-            fill_end.clone(),
-            end_row.clone(),
-        );
-        let last_start = Rc::new(RefCell::new(start.time()));
-        start_row.connect_selected_notify(move |row| {
-            let Some(new_start) = times.get(row.selected() as usize).copied() else {
-                return;
-            };
-            let old_start = last_start.replace(new_start);
-            let old_end = end_times.borrow().get(end_row.selected() as usize).copied();
-            let length =
-                old_end.map_or(Duration::minutes(calendar::DEFAULT_LENGTH_MINUTES), |end| {
-                    let length = end - old_start;
-                    if length <= Duration::zero() {
-                        length + Duration::days(1)
-                    } else {
-                        length
-                    }
-                });
-            fill_end(new_start, new_start + length);
-        });
-    }
-    {
-        let (date, date_label, date_button) =
-            (date.clone(), date_label.clone(), date_button.downgrade());
-        picker.connect_day_selected(move |picker| {
-            let picked = picker.date();
-            if let Some(day) = NaiveDate::from_ymd_opt(
-                picked.year(),
-                picked.month() as u32,
-                picked.day_of_month() as u32,
-            ) {
-                *date.borrow_mut() = day;
-                date_label.set_label(&format::day_with_year(day));
-                propose_until();
-                if let Some(date_button) = date_button.upgrade() {
-                    date_button.popdown();
-                }
-            }
-        });
-    }
+    times.connect_changed(propose_until);
 
     // People.
     let redraw_people: Rc<dyn Fn()> = {
@@ -547,14 +444,10 @@ fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Opt
             error.set_revealed(true);
             return;
         }
-        let (Some(start), Some(end)) = (
-            times.get(start_row.selected() as usize).copied(),
-            end_times.borrow().get(end_row.selected() as usize).copied(),
-        ) else {
+        let Some((first, start, end)) = times.picked() else {
             return;
         };
         let buffer = details.buffer();
-        let first = *date.borrow();
         let repeat = RepeatChoice::ALL[repeat_row.selected() as usize % RepeatChoice::ALL.len()];
         let values = FormValues {
             subject: title.text().to_string(),
@@ -607,14 +500,13 @@ fn open(ui: &Rc<CalendarUi>, start: NaiveDateTime, end: NaiveDateTime, edit: Opt
                 }
                 Err(problem) => {
                     log::warn!("meeting not saved");
-                    if !dialog.upgrade().is_some_and(|dialog| dialog.is_mapped()) {
-                        // Closed with Escape while it was saved.
-                        ui.notice(&tr!("Meeting not saved: {error}", error = problem));
-                        return;
-                    }
                     error.set_title(&problem);
                     error.set_revealed(true);
                     form.iter().for_each(|part| part.set_sensitive(true));
+                    if !dialog.upgrade().is_some_and(|dialog| dialog.is_mapped()) {
+                        // Closed with Escape while it was saved, or the window is hidden.
+                        ui.notice(&tr!("Meeting not saved: {error}", error = problem));
+                    }
                 }
             }
         });
@@ -639,6 +531,12 @@ pub(crate) fn select(picker: &gtk::Calendar, date: NaiveDate) {
     ) {
         picker.select_day(&day);
     }
+}
+
+/// The day picked in a calendar.
+pub(crate) fn picked_day(picker: &gtk::Calendar) -> Option<NaiveDate> {
+    let day = picker.date();
+    NaiveDate::from_ymd_opt(day.year(), day.month() as u32, day.day_of_month() as u32)
 }
 
 fn by_address(address: String) -> Invitee {

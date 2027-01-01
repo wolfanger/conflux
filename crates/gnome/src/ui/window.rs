@@ -129,6 +129,11 @@ pub fn notification_id(conversation_id: &str) -> String {
     crate::paths::notification_id(&format!("conversation-{conversation_id}"))
 }
 
+/// A mention in a channel has its own, so that the next post does not replace it.
+pub fn mention_notification_id(channel_id: &str) -> String {
+    crate::paths::notification_id(&format!("mention-{channel_id}"))
+}
+
 impl Window {
     pub fn new(
         app: &adw::Application,
@@ -2238,6 +2243,7 @@ impl Window {
     fn withdraw(&self, id: &str) {
         if let Some(app) = self.window.application() {
             app.withdraw_notification(&notification_id(id));
+            app.withdraw_notification(&mention_notification_id(id));
         }
     }
 
@@ -2293,10 +2299,11 @@ impl Window {
             "app.open-conversation",
             Some(&incoming.conversation_id.to_variant()),
         );
-        app.send_notification(
-            Some(&notification_id(&incoming.conversation_id)),
-            &notification,
-        );
+        let id = match incoming.channel_mention {
+            true => mention_notification_id(&incoming.conversation_id),
+            false => notification_id(&incoming.conversation_id),
+        };
+        app.send_notification(Some(&id), &notification);
     }
 }
 
