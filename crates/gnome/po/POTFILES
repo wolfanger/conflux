@@ -1,5 +1,6 @@
 src/application.rs
 src/backend/calendar.rs
+src/backend/chat_list.rs
 src/backend/demo.rs
 src/backend/library.rs
 src/backend/live.rs

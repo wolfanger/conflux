@@ -4,6 +4,7 @@
 
 mod browser_host;
 mod calendar;
+pub mod chat_list;
 pub mod chats;
 pub use calendar::{
     delete_failed, load_failed as calendar_load_failed, meet_now_failed, response_failed,
@@ -226,6 +227,12 @@ pub enum Command {
         pinned: bool,
         done: async_channel::Sender<()>,
     },
+    /// Marks a chat as read or unread, mutes or hides it. Answers as [`Command::PinChat`] does.
+    ListChat {
+        chat_id: String,
+        change: chat_list::ListChange,
+        done: async_channel::Sender<()>,
+    },
     /// Whether your organization lets you change your picture.
     MayChangePicture(async_channel::Sender<Result<bool, String>>),
     /// Your own picture, or none for your initials. `reply` hears how it went.
@@ -274,6 +281,8 @@ pub enum Connection {
 pub enum Event {
     Connection(Connection),
     SidebarChanged,
+    /// A chat marked as unread was read on another device.
+    UnreadMarkGone(String),
     /// The stored activity feed changed.
     ActivityChanged,
     /// A file of a message being sent is uploading: the file's name and how far, in percent.

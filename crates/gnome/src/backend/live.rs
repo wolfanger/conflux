@@ -685,6 +685,10 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
             | CoreEvent::MessagesStoredLate {
                 conversation_id, ..
             } => Some(Event::MessagesChanged(conversation_id)),
+            CoreEvent::ChatUnreadMarkChanged {
+                chat_id,
+                marked_unread: false,
+            } => Some(Event::UnreadMarkGone(chat_id)),
             CoreEvent::AvatarsChanged { .. } => Some(Event::AvatarsChanged),
             CoreEvent::PresenceStatusChanged(status) => Some(Event::OwnStatus(status)),
             CoreEvent::PresenceChanged => Some(Event::PresenceChanged),
@@ -1484,7 +1488,8 @@ async fn handle_commands(
             Command::React { .. }
             | Command::Edit { .. }
             | Command::Delete { .. }
-            | Command::PinChat { .. } => emit(
+            | Command::PinChat { .. }
+            | Command::ListChat { .. } => emit(
                 &events,
                 Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
             ),
@@ -1596,6 +1601,21 @@ async fn run_command(
             Err(error) => {
                 log::warn!("pinned chats not changed: {}", logged_reason(&error));
                 emit(events, Event::Failed(super::pin_failed(pinned)));
+            }
+        },
+        Command::ListChat {
+            chat_id,
+            change,
+            done,
+        } => match super::chat_list::change(engine, &chat_id, &change).await {
+            Ok(()) => {
+                // A chat only the cache knows comes back without a word of the engine.
+                emit(events, Event::SidebarChanged);
+                let _ = done.try_send(());
+            }
+            Err(error) => {
+                log::warn!("chat list not changed: {}", logged_reason(&error));
+                emit(events, Event::Failed(change.failed()));
             }
         },
         Command::Team { request, reply } => {

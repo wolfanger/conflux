@@ -676,6 +676,7 @@ async fn run_command(
         | Command::MarkAllActivityRead
         | Command::SetReadReceipts { .. }
         | Command::PinChat { .. }
+        | Command::ListChat { .. }
         | Command::ShowSignIn
         | Command::TryAgain => {}
     }
