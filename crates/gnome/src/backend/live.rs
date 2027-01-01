@@ -13,7 +13,7 @@ use futures_util::StreamExt;
 use graph::Graph;
 use session::{Session, SessionConfig, Transport};
 use store::Store;
-use teams_core::{CoreEvent, SyncEngine};
+use teams_core::{ChatsvcFolderSource, CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::browser_host::BrowserHost;
@@ -199,6 +199,46 @@ fn home_files_engine(home: &Session) -> Arc<Engine> {
         })
         .expect("in-memory cache");
     Arc::new(SyncEngine::new(Graph::new(home.clone()), Arc::new(store)))
+}
+
+/// An org's engine on its own cache. `home_drive`: the home org's session and engine, for a guest
+/// org whose chat files go there. The folder source reads the chat folders (pinned chats) and the
+/// teams' layout, and every change of a team goes through it.
+fn org_engine(
+    session: &Session,
+    home_drive: Option<(&Session, &Arc<Engine>)>,
+    store: &Arc<Store>,
+) -> Engine {
+    let graph = Graph::new(session.clone());
+    let engine = match home_drive {
+        Some((home, owner)) => SyncEngine::new(graph.with_home_drive(home.clone()), store.clone())
+            .with_home_engine(owner.clone()),
+        None => SyncEngine::new(graph, store.clone()),
+    };
+    engine.with_folder_source(Arc::new(ChatsvcFolderSource::new(session)))
+}
+
+/// Why Teams did not answer a request, for the log: the error's own text can hold ids.
+pub(super) fn logged_reason(error: &teams_core::Error) -> String {
+    match error {
+        teams_core::Error::Graph(graph::Error::Session(inner)) => match inner {
+            // Status 0: the request got no answer.
+            session::Error::Api { status, .. } if *status != 0 => format!("HTTP {status}"),
+            session::Error::NoFreshToken { detail, .. } if detail.contains("Failed to fetch") => {
+                "no connection".to_owned()
+            }
+            session::Error::LoginRequired(_) | session::Error::NoFreshToken { .. } => {
+                "sign-in needed".to_owned()
+            }
+            _ => "no connection".to_owned(),
+        },
+        teams_core::Error::Unsupported(what) => format!("{what} is not supported"),
+        teams_core::Error::Store(_) => "the cache failed".to_owned(),
+        teams_core::Error::Folders(_) => {
+            "the service failed or its answer was not usable".to_owned()
+        }
+        _ => "unexpected error".to_owned(),
+    }
 }
 
 fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender) -> Backend {
@@ -432,12 +472,8 @@ async fn supervise(
         None => (home.clone(), None),
     };
     let build = || {
-        let graph = Graph::new(session.clone());
-        match &home_drive {
-            Some(owner) => SyncEngine::new(graph.with_home_drive(home.clone()), store.clone())
-                .with_home_engine(owner.clone()),
-            None => SyncEngine::new(graph, store.clone()),
-        }
+        let home_drive = home_drive.as_ref().map(|owner| (&home, owner));
+        org_engine(&session, home_drive, &store)
     };
     // Pictures in messages are kept as files, as Rusty Teams does, so the views can load them.
     let engine = build()
@@ -906,7 +942,14 @@ async fn refresh_loop(
                     continue;
                 }
                 let folders = engine.refresh_folders().await;
-                clock.record(resync, started, true, folders.is_ok());
+                // Pinned chats too old for the chat list are fetched on their own. Not all found
+                // yet: the next full read comes sooner, as in Rusty Teams.
+                let folder_chats = engine.fill_folder_chats().await;
+                if let Err(error) = &folder_chats {
+                    log::warn!("chats in folders not fetched: {}", logged_reason(error));
+                }
+                let complete = folders.is_ok() && matches!(folder_chats, Ok(true));
+                clock.record(resync, started, true, complete);
                 match folders {
                     // After a full refresh, attachments of a discarded send that could not be
                     // removed then are removed now, as Rusty Teams does (#1282).
@@ -919,7 +962,9 @@ async fn refresh_loop(
                         });
                     }
                     Ok(_) => {}
-                    Err(error) => log::debug!("chat folders not refreshed: {error}"),
+                    Err(error) => {
+                        log::warn!("chat folders not refreshed: {}", logged_reason(&error));
+                    }
                 }
             }
             Err(error) => {
@@ -1436,7 +1481,10 @@ async fn handle_commands(
                     error: not_connected(),
                 },
             ),
-            Command::React { .. } | Command::Edit { .. } | Command::Delete { .. } => emit(
+            Command::React { .. }
+            | Command::Edit { .. }
+            | Command::Delete { .. }
+            | Command::PinChat { .. } => emit(
                 &events,
                 Event::Failed(tr!("Not done: {reason}", reason = not_connected())),
             ),
@@ -1537,6 +1585,19 @@ async fn run_command(
             emit(events, Event::SidebarChanged);
             let _ = reply.try_send(answer.map_err(|error| error.to_string()));
         }
+        Command::PinChat {
+            chat_id,
+            pinned,
+            done,
+        } => match super::pins::change(engine, &chat_id, pinned).await {
+            Ok(()) => {
+                let _ = done.try_send(());
+            }
+            Err(error) => {
+                log::warn!("pinned chats not changed: {}", logged_reason(&error));
+                emit(events, Event::Failed(super::pin_failed(pinned)));
+            }
+        },
         Command::Team { request, reply } => {
             let redraws = request.redraws();
             let (answer, changed) = super::teams::ask(engine, request).await;
@@ -2115,8 +2176,79 @@ async fn send_uploading(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// A browser without a Teams tab.
+    struct NoTab;
+
+    impl Transport for NoTab {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _app: session::App,
+            _with_events: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _app: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _apps: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Err(session::Error::NoAppTab) })
+        }
+    }
+
+    pub(in crate::backend) async fn session_without_a_tab() -> Session {
+        let transport: Arc<dyn Transport> = Arc::new(NoTab);
+        Session::with_transport(transport, SessionConfig::for_app())
+            .await
+            .unwrap()
+    }
+
+    /// Without its folder source an engine refuses pins and team changes before asking Teams.
+    #[tokio::test(start_paused = true)]
+    async fn an_orgs_engine_asks_teams_for_the_folders() {
+        let session = session_without_a_tab().await;
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let owner = Arc::new(org_engine(&session, None, &store));
+        for engine in [
+            org_engine(&session, None, &store),
+            org_engine(&session, Some((&session, &owner)), &store),
+        ] {
+            let error = engine.refresh_folder_list().await.unwrap_err();
+            assert!(
+                matches!(error, teams_core::Error::Graph(graph::Error::Session(_))),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_logged_reason_tells_the_cause_without_the_errors_text() {
+        let reason = |error| logged_reason(&teams_core::Error::Graph(graph::Error::Session(error)));
+        let api = |status| {
+            session::Error::api(status, "https://host/19:abc", serde_json::json!("19:abc"))
+        };
+        let token = |detail: &str| session::Error::NoFreshToken {
+            scope: "chat".to_owned(),
+            detail: detail.to_owned(),
+        };
+        assert_eq!(reason(api(404)), "HTTP 404");
+        assert_eq!(reason(api(0)), "no connection");
+        assert_eq!(reason(token("TypeError: Failed to fetch")), "no connection");
+        assert_eq!(reason(token("expired")), "sign-in needed");
+        let folders = logged_reason(&teams_core::Error::Folders("19:abc".to_owned()));
+        assert!(!folders.contains("19:abc"), "{folders}");
+    }
 
     fn after(start: Instant, seconds: u64) -> Instant {
         start + Duration::from_secs(seconds)

@@ -1,16 +1,18 @@
 //! Left pane: Chat and Teams, switched with a view switcher, with search.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use chrono::Local;
-use gtk::{gio, glib, pango};
-use store::{ChatRecord, Sidebar as SidebarData};
+use gtk::{gdk, gio, glib, graphene, pango};
+use store::{ChatRecord, FolderRecord, Sidebar as SidebarData};
+use teams_core::FolderSort;
 
 use super::teams::{self, ChannelRights, TeamMenu, Teams};
 use super::{Ctx, Target, splice_diff};
+use crate::backend::{Command, pins};
 use crate::format::{self, Clock};
 use crate::i18n::{gettext, pgettext, tr, trn};
 use crate::status::presence_text;
@@ -25,6 +27,8 @@ struct ChatItem {
     time: String,
     unread: bool,
     muted: bool,
+    /// Listed first, under "Pinned".
+    pinned: bool,
     meeting: bool,
     avatar_user: Option<String>,
     /// The other person of a 1:1 chat that is not muted gets a presence dot, as in Rusty Teams.
@@ -100,6 +104,8 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
             .unwrap_or_default(),
         unread: chat.unread,
         muted: chat.muted,
+        // `pinned_first` knows.
+        pinned: false,
         meeting: chat.kind.eq_ignore_ascii_case("meeting"),
         avatar_user: if teams_core::is_notes_chat(&chat.id) {
             // The chat with yourself has nobody else.
@@ -119,22 +125,102 @@ fn chat_item(chat: &ChatRecord, me: Option<&str>) -> ChatItem {
     }
 }
 
+/// Puts the pinned chats first: in the order of Teams' Favorites folder, or newest first like the
+/// rest when the folder is sorted so in Teams.
+fn pinned_first(mut chats: Vec<ChatItem>, favorites: Option<&FolderRecord>) -> Vec<ChatItem> {
+    let Some(favorites) = favorites else {
+        return chats;
+    };
+    let places: HashMap<&str, usize> = favorites
+        .conversation_ids
+        .iter()
+        .enumerate()
+        .map(|(place, id)| (id.as_str(), place))
+        .collect();
+    let custom = FolderSort::of(favorites.sort_type.as_deref()) == FolderSort::Custom;
+    for chat in &mut chats {
+        chat.pinned = places.contains_key(chat.id.as_str());
+    }
+    // Stable: what ties stays newest first.
+    chats.sort_by_key(|chat| match places.get(chat.id.as_str()) {
+        Some(place) => (false, if custom { *place } else { 0 }),
+        None => (true, 0),
+    });
+    chats
+}
+
+/// On the rows of pinned chats. The headers go by it: while the list changes, a row's place does
+/// not say yet which chat it shows.
+const PINNED_CLASS: &str = "pinned";
+
+/// The title above a row, given the row before it: none while no chat is pinned.
+fn section_title(pinned: bool, before: Option<bool>) -> Option<String> {
+    match (pinned, before) {
+        (true, None) => Some(pgettext("chats", "Pinned")),
+        (false, Some(true)) => Some(gettext("Chats")),
+        _ => None,
+    }
+}
+
+fn section_header(row: &gtk::ListBoxRow, before: Option<&gtk::ListBoxRow>) {
+    let pinned = |row: &gtk::ListBoxRow| row.has_css_class(PINNED_CLASS);
+    let title = section_title(pinned(row), before.map(pinned));
+    let shown = row.header().and_downcast::<gtk::Label>();
+    if shown.map(|label| label.label().to_string()) == title {
+        return;
+    }
+    let header = title.map(|title| list_heading(&title));
+    row.set_header(header.as_ref());
+}
+
+/// A title inside the chat list.
+fn list_heading(title: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(title)
+        .xalign(0.0)
+        .margin_start(12)
+        .margin_top(12)
+        .margin_bottom(6)
+        .css_classes(["heading", "dimmed"])
+        .build()
+}
+
 /// Someone's presence on their chat's row.
 struct PresenceDot {
     user_id: String,
     dot: glib::WeakRef<gtk::Box>,
     row: glib::WeakRef<gtk::ListBoxRow>,
+    signs: Signs,
+}
+
+/// What a chat's row shows by signs only.
+#[derive(Debug, Clone, Copy, Default)]
+struct Signs {
+    pinned: bool,
     unread: bool,
     muted: bool,
 }
 
-/// What a chat's row shows by signs only, for screen readers: "Unread, Muted, Available".
-fn spoken_signs(unread: bool, muted: bool, presence: Option<&str>) -> String {
+impl Signs {
+    fn of(item: &ChatItem) -> Signs {
+        Signs {
+            pinned: item.pinned,
+            unread: item.unread,
+            muted: item.muted,
+        }
+    }
+}
+
+/// The signs for screen readers: "Pinned, Unread, Muted, Available".
+fn spoken_signs(shown: Signs, presence: Option<&str>) -> String {
     let mut signs = Vec::new();
-    if unread {
+    if shown.pinned {
+        signs.push(pgettext("chat", "Pinned"));
+    }
+    if shown.unread {
         signs.push(gettext("Unread"));
     }
-    if muted {
+    if shown.muted {
         signs.push(pgettext("muted chat", "Muted"));
     }
     signs.extend(
@@ -291,6 +377,14 @@ fn near_end(value: f64, upper: f64, page_size: f64) -> bool {
     page_size > 0.0 && value + 2.0 * page_size >= upper - END_SLACK
 }
 
+/// Where the keyboard focus was before a chat's menu opened.
+enum MenuFrom {
+    /// On a chat's row, which may be made again while the menu is open.
+    Chat(String),
+    /// Elsewhere, such as in the message being written.
+    Widget(glib::WeakRef<gtk::Widget>),
+}
+
 pub struct Sidebar {
     pub widget: adw::ToolbarView,
     pub initial_focus: gtk::Widget,
@@ -303,6 +397,11 @@ pub struct Sidebar {
     chat_items: RefCell<Vec<ChatItem>>,
     chat_list: gtk::ListBox,
     chat_scroller: gtk::ScrolledWindow,
+    /// The chat pinned (`true`) or unpinned last, until the list shows it so: its row moves, and the
+    /// keyboard focus goes with it.
+    pinning: RefCell<Option<(String, bool)>>,
+    /// What had the keyboard focus when a chat's menu opened, and gets it back.
+    menu_from: RefCell<Option<MenuFrom>>,
     /// "Loading older chats" under the list while Teams' next page loads.
     older_row: gtk::Box,
     /// The last (more chats, loading) the engine told.
@@ -388,16 +487,7 @@ impl Sidebar {
             .orientation(gtk::Orientation::Vertical)
             .visible(false)
             .build();
-        found_section.append(
-            &gtk::Label::builder()
-                .label(gettext("Messages"))
-                .xalign(0.0)
-                .margin_start(12)
-                .margin_top(12)
-                .margin_bottom(6)
-                .css_classes(["heading", "dimmed"])
-                .build(),
-        );
+        found_section.append(&list_heading(&gettext("Messages")));
         found_section.append(&found_list);
         let older_row = gtk::Box::builder()
             .spacing(12)
@@ -549,6 +639,8 @@ impl Sidebar {
             chat_items: RefCell::default(),
             chat_list,
             chat_scroller,
+            pinning: RefCell::default(),
+            menu_from: RefCell::default(),
             older_row,
             older: Cell::new((false, false)),
             end_check: Cell::new(None),
@@ -586,6 +678,10 @@ impl Sidebar {
                     _ => gtk::Label::new(None).upcast(),
                 }
             });
+        sidebar.chat_list.set_header_func(section_header);
+        if sidebar.context.backend.capabilities().pin_chats {
+            sidebar.add_chat_menu(&chat_page);
+        }
         let weak = Rc::downgrade(&sidebar);
         // Selection follows the arrow keys, as in Teams. Activation as well: tapping the open
         // chat again must show it again when the window is narrow and only the list is visible.
@@ -879,7 +975,10 @@ impl Sidebar {
             time = item.time,
             text = item.preview,
         ))]);
-        describe(&row, &spoken_signs(item.unread, item.muted, None));
+        if item.pinned {
+            row.add_css_class(PINNED_CLASS);
+        }
+        describe(&row, &spoken_signs(Signs::of(item), None));
         let avatar = if item.meeting {
             let avatar = adw::Avatar::new(40, Some(&item.title), false);
             avatar.set_icon_name(Some("x-office-calendar-symbolic"));
@@ -899,8 +998,7 @@ impl Sidebar {
                     user_id: user_id.clone(),
                     dot: dot.downgrade(),
                     row: row.downgrade(),
-                    unread: item.unread,
-                    muted: item.muted,
+                    signs: Signs::of(item),
                 };
                 self.paint_dot(&dot);
                 self.dots.borrow_mut().push(dot);
@@ -973,6 +1071,159 @@ impl Sidebar {
         row.upcast()
     }
 
+    /// The menu of a chat: by a right click, a long press, Menu or Shift+F10 on its row. It hangs
+    /// on the page and not on the row, which goes when the list changes under the open menu.
+    fn add_chat_menu(self: &Rc<Self>, page: &gtk::Box) {
+        let group = gio::SimpleActionGroup::new();
+        for (name, pinned) in [("pin", true), ("unpin", false)] {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, id| {
+                if let (Some(sidebar), Some(chat_id)) =
+                    (weak.upgrade(), id.and_then(|id| id.get::<String>()))
+                {
+                    *sidebar.pinning.borrow_mut() = Some((chat_id.clone(), pinned));
+                    let backend = &sidebar.context.backend;
+                    let (done, pinned_now) = async_channel::bounded(1);
+                    backend.send(Command::PinChat {
+                        chat_id: chat_id.clone(),
+                        pinned,
+                        done,
+                    });
+                    let weak = weak.clone();
+                    glib::spawn_future_local(async move {
+                        // Not done: its row stays where it is, and the focus follows nothing.
+                        if pinned_now.recv().await.is_err()
+                            && let Some(sidebar) = weak.upgrade()
+                        {
+                            sidebar
+                                .pinning
+                                .borrow_mut()
+                                .take_if(|pinning| *pinning == (chat_id, pinned));
+                        }
+                    });
+                }
+            });
+            group.add_action(&action);
+        }
+        page.insert_action_group("chat", Some(&group));
+        let popover = gtk::PopoverMenu::from_model(None::<&gio::MenuModel>);
+        popover.set_has_arrow(false);
+        popover.set_halign(gtk::Align::Start);
+        popover.set_parent(page);
+        let weak = Rc::downgrade(self);
+        popover.connect_closed(move |_| {
+            if let Some(sidebar) = weak.upgrade()
+                && let Some(from) = sidebar.menu_from.take()
+            {
+                match from {
+                    MenuFrom::Chat(id) => sidebar.focus_chat(&id),
+                    // Not `grab_focus`, which selects all the text of an entry.
+                    MenuFrom::Widget(widget) => {
+                        if let (Some(widget), Some(root)) =
+                            (widget.upgrade(), sidebar.chat_list.root())
+                        {
+                            root.set_focus(Some(&widget));
+                        }
+                    }
+                }
+            }
+        });
+
+        let click = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        let (weak, menu) = (Rc::downgrade(self), popover.downgrade());
+        click.connect_pressed(move |gesture, _, x, y| {
+            if let (Some(sidebar), Some(menu)) = (weak.upgrade(), menu.upgrade())
+                && let Some(row) = sidebar.chat_list.row_at_y(y as i32)
+                && sidebar.open_chat_menu(&menu, &row, Some((x, y)))
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        self.chat_list.add_controller(click);
+
+        let press = gtk::GestureLongPress::builder().touch_only(true).build();
+        let (weak, menu) = (Rc::downgrade(self), popover.downgrade());
+        press.connect_pressed(move |gesture, x, y| {
+            if let (Some(sidebar), Some(menu)) = (weak.upgrade(), menu.upgrade())
+                && let Some(row) = sidebar.chat_list.row_at_y(y as i32)
+                && sidebar.open_chat_menu(&menu, &row, Some((x, y)))
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        });
+        self.chat_list.add_controller(press);
+
+        let (weak, menu) = (Rc::downgrade(self), popover.downgrade());
+        let open = gtk::CallbackAction::new(move |_, _| {
+            let opened = weak
+                .upgrade()
+                .zip(menu.upgrade())
+                .is_some_and(|(sidebar, menu)| {
+                    let row = sidebar.chat_list.focus_child();
+                    row.and_downcast::<gtk::ListBoxRow>()
+                        .is_some_and(|row| sidebar.open_chat_menu(&menu, &row, None))
+                });
+            if opened {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        let keys = gtk::ShortcutController::new();
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Menu|<Shift>F10"),
+            Some(open),
+        ));
+        self.chat_list.add_controller(keys);
+    }
+
+    /// Opens the menu of the chat in `row`: at a point of the list, or below the row.
+    fn open_chat_menu(
+        &self,
+        menu: &gtk::PopoverMenu,
+        row: &gtk::ListBoxRow,
+        at: Option<(f64, f64)>,
+    ) -> bool {
+        let (Some(item), Some(page)) = (self.chat_at(row.index()), menu.parent()) else {
+            return false;
+        };
+        let place = match at {
+            Some((x, y)) => self
+                .chat_list
+                .compute_point(&page, &graphene::Point::new(x as f32, y as f32))
+                .map(|point| gdk::Rectangle::new(point.x() as i32, point.y() as i32, 1, 1)),
+            None => row.compute_bounds(&page).map(|bounds| {
+                gdk::Rectangle::new(
+                    bounds.x() as i32,
+                    bounds.y() as i32,
+                    bounds.width() as i32,
+                    bounds.height() as i32,
+                )
+            }),
+        };
+        let from = self.focused_chat().map(MenuFrom::Chat).or_else(|| {
+            let focus = self.chat_list.root()?.focus()?;
+            Some(MenuFrom::Widget(focus.downgrade()))
+        });
+        self.menu_from.replace(from);
+        let (label, action) = if item.pinned {
+            (gettext("Unpin Chat"), "chat.unpin")
+        } else {
+            (gettext("Pin Chat"), "chat.pin")
+        };
+        let entry = gio::MenuItem::new(Some(&label), None);
+        entry.set_action_and_target_value(Some(action), Some(&item.id.to_variant()));
+        let model = gio::Menu::new();
+        model.append_item(&entry);
+        menu.set_menu_model(Some(&model));
+        menu.set_pointing_to(place.as_ref());
+        menu.popup();
+        true
+    }
+
     fn chat_at(&self, index: i32) -> Option<ChatItem> {
         let object = self.chat_filtered.item(u32::try_from(index).ok()?)?;
         let boxed = object.downcast::<glib::BoxedAnyObject>().ok()?;
@@ -1040,7 +1291,7 @@ impl Sidebar {
         }
         dot.set_visible(seen.is_some());
         let label = seen.map(|seen| seen.label);
-        describe(&row, &spoken_signs(presence.unread, presence.muted, label));
+        describe(&row, &spoken_signs(presence.signs, label));
     }
 
     /// Someone's presence changed: repaints the dots.
@@ -1078,6 +1329,11 @@ impl Sidebar {
             .iter()
             .map(|chat| chat_item(chat, me.as_deref()))
             .collect();
+        let favorites = pins::favorites(&self.context.backend.store).unwrap_or_else(|error| {
+            log::warn!("pinned chats not read from the cache: {error}");
+            None
+        });
+        let items = pinned_first(items, favorites.as_ref());
         let users: Vec<String> = items
             .iter()
             .filter_map(|item| item.presence_user.clone())
@@ -1094,9 +1350,11 @@ impl Sidebar {
         }
         *self.presence.borrow_mut() = self.context.backend.presences(&users);
         self.suppress.set(true);
+        let focused = self.focused_chat();
         splice_diff(&self.chat_model, &mut self.chat_items.borrow_mut(), items);
         self.suppress.set(false);
         self.reselect_chat();
+        self.follow_pinned(focused.as_deref());
         let store = &self.context.backend.store;
         let teams = team_items(&data, |team| store.team_thread_id(team).ok().flatten());
         if *self.teams.borrow() != teams {
@@ -1201,17 +1459,52 @@ impl Sidebar {
         self.chat_items.borrow().is_empty() && self.teams.borrow().is_empty()
     }
 
+    fn row_of(&self, id: &str) -> Option<gtk::ListBoxRow> {
+        let index = (0..self.chat_filtered.n_items() as i32)
+            .find(|index| self.chat_at(*index).is_some_and(|item| item.id == id))?;
+        self.chat_list.row_at_index(index)
+    }
+
+    /// The chat whose row has the keyboard focus.
+    fn focused_chat(&self) -> Option<String> {
+        let focus = self.chat_list.root()?.focus()?;
+        let row = focus.downcast::<gtk::ListBoxRow>().ok()?;
+        if !row.is_ancestor(&self.chat_list) {
+            return None;
+        }
+        Some(self.chat_at(row.index())?.id)
+    }
+
+    /// Puts the keyboard focus on a chat's row without opening the chat.
+    fn focus_chat(&self, id: &str) {
+        if let Some(row) = self.row_of(id) {
+            self.suppress.set(true);
+            row.grab_focus();
+            self.suppress.set(false);
+        }
+    }
+
+    /// The row just pinned or unpinned was made again in its new place: the focus it had goes
+    /// there. Only then: following a chat at every change would scroll the list on its own.
+    fn follow_pinned(&self, focused: Option<&str>) {
+        let Some((id, pinned)) = self.pinning.borrow().clone() else {
+            return;
+        };
+        if focused == Some(id.as_str()) && self.focused_chat().as_ref() != Some(&id) {
+            self.focus_chat(&id);
+        }
+        let items = self.chat_items.borrow();
+        let item = items.iter().find(|item| item.id == id);
+        if item.is_none_or(|item| item.pinned == pinned) {
+            self.pinning.replace(None);
+        }
+    }
+
     /// Selects the row of the open conversation again after the list changed under it.
     fn reselect_chat(&self) {
         let selected = self.selected.borrow().clone();
         self.suppress.set(true);
-        let index = selected.and_then(|id| {
-            (0..self.chat_filtered.n_items()).find(|index| {
-                self.chat_at(*index as i32)
-                    .is_some_and(|item| item.id == id)
-            })
-        });
-        match index.and_then(|index| self.chat_list.row_at_index(index as i32)) {
+        match selected.and_then(|id| self.row_of(&id)) {
             Some(row) => self.chat_list.select_row(Some(&row)),
             None => self.chat_list.unselect_all(),
         }
@@ -1437,7 +1730,11 @@ fn channel_row(channel: &ChannelItem) -> (gtk::ListBoxRow, gtk::Box) {
     let row = gtk::ListBoxRow::builder().child(&content).build();
     if channel.unread {
         label.add_css_class("heading");
-        describe(&row, &spoken_signs(true, false, None));
+        let signs = Signs {
+            unread: true,
+            ..Signs::default()
+        };
+        describe(&row, &spoken_signs(signs, None));
     }
     (row, content)
 }
@@ -1463,7 +1760,8 @@ fn snippet_markup(snippet: &str) -> String {
 
 #[cfg(test)]
 mod mark_all_tests {
-    use super::{ChatItem, chat_item, spoken_signs, to_mark_read};
+    use super::{ChatItem, Signs, chat_item, pinned_first, section_title};
+    use super::{spoken_signs, to_mark_read};
 
     #[test]
     fn the_chat_with_yourself_shows_your_picture() {
@@ -1481,13 +1779,18 @@ mod mark_all_tests {
 
     #[test]
     fn screen_readers_hear_the_signs_of_a_chat() {
-        assert_eq!(spoken_signs(false, false, None), "");
+        let signs = |pinned, unread, muted| Signs {
+            pinned,
+            unread,
+            muted,
+        };
+        assert_eq!(spoken_signs(Signs::default(), None), "");
         assert_eq!(
-            spoken_signs(true, true, Some("Away")),
-            "Unread, Muted, Away"
+            spoken_signs(signs(true, true, true), Some("Away")),
+            "Pinned, Unread, Muted, Away"
         );
         // Teams reported a presence the app has no words for.
-        assert_eq!(spoken_signs(true, false, Some("")), "Unread");
+        assert_eq!(spoken_signs(signs(false, true, false), Some("")), "Unread");
     }
 
     fn chat(id: &str, unread: bool, muted: bool) -> ChatItem {
@@ -1499,10 +1802,60 @@ mod mark_all_tests {
             time: String::new(),
             unread,
             muted,
+            pinned: false,
             meeting: false,
             avatar_user: None,
             presence_user: None,
         }
+    }
+
+    #[test]
+    fn pinned_chats_come_first_in_teams_order_or_newest_first() {
+        let newest_first = || {
+            ["a", "b", "c", "d"]
+                .map(|id| chat(id, false, false))
+                .to_vec()
+        };
+        let shown = |folder: Option<&store::FolderRecord>| -> Vec<(String, bool)> {
+            pinned_first(newest_first(), folder)
+                .into_iter()
+                .map(|chat| (chat.id, chat.pinned))
+                .collect()
+        };
+        let listed = |chats: [(&str, bool); 4]| chats.map(|(id, on)| (id.to_owned(), on)).to_vec();
+        let unpinned = listed([("a", false), ("b", false), ("c", false), ("d", false)]);
+        assert_eq!(shown(None), unpinned);
+        let mut folder = store::FolderRecord {
+            id: "favorites".to_owned(),
+            name: "Favorites".to_owned(),
+            kind: "Favorites".to_owned(),
+            expanded: true,
+            sort_type: None,
+            unread_only: false,
+            // "gone" is not in the cache, or is a channel.
+            conversation_ids: ["d", "gone", "b"].map(str::to_owned).to_vec(),
+            emoji: None,
+        };
+        assert_eq!(
+            shown(Some(&folder)),
+            listed([("d", true), ("b", true), ("a", false), ("c", false)])
+        );
+        folder.sort_type = Some("MostRecent".to_owned());
+        assert_eq!(
+            shown(Some(&folder)),
+            listed([("b", true), ("d", true), ("a", false), ("c", false)])
+        );
+        folder.conversation_ids.clear();
+        assert_eq!(shown(Some(&folder)), unpinned);
+    }
+
+    #[test]
+    fn the_list_has_titles_only_with_a_pinned_chat() {
+        assert_eq!(section_title(true, None).as_deref(), Some("Pinned"));
+        assert_eq!(section_title(true, Some(true)), None);
+        assert_eq!(section_title(false, Some(true)).as_deref(), Some("Chats"));
+        assert_eq!(section_title(false, Some(false)), None);
+        assert_eq!(section_title(false, None), None);
     }
 
     #[test]

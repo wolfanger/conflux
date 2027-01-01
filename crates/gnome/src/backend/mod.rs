@@ -21,6 +21,7 @@ pub use out_of_office::{
 };
 mod personal;
 mod personal_sync;
+pub mod pins;
 mod recap;
 mod reminders;
 mod scheduled;
@@ -216,6 +217,14 @@ pub enum Command {
         chat_id: String,
         change: chats::ChatChange,
         reply: async_channel::Sender<Result<(), String>>,
+    },
+    /// Pins a chat on top of the chat list, or unpins it, as in Teams. The list hears of it as
+    /// `SidebarChanged`; a refusal shows as `Failed`. `done` hears when Teams has it, or dropped
+    /// when it does not.
+    PinChat {
+        chat_id: String,
+        pinned: bool,
+        done: async_channel::Sender<()>,
     },
     /// Whether your organization lets you change your picture.
     MayChangePicture(async_channel::Sender<Result<bool, String>>),
@@ -837,6 +846,14 @@ impl Tasks {
 
 fn emit(events: &EventSender, event: Event) {
     let _ = events.try_send(event);
+}
+
+fn pin_failed(pinned: bool) -> String {
+    if pinned {
+        gettext("Could not pin the chat")
+    } else {
+        gettext("Could not unpin the chat")
+    }
 }
 
 fn reaction_failed() -> String {

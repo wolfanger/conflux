@@ -71,11 +71,17 @@ quit Conflux to change between them.
 - Chat list with unread, muted and meeting chats, previews and times; search. Mark All as Read
   in the main menu (Shift+Escape), as Rusty Teams' chat list menu: on Chat every unread chat
   (muted ones too), on Teams every channel, through Teams' own "mark all channels read"
+- Pinned chats (work accounts): Pin Chat and Unpin Chat in a chat's menu (right click, long press,
+  Menu or Shift+F10) put it under "Pinned" on top of the list. It is Teams' Favorites folder, so
+  Teams' other apps show the same chats in the same order; a pin made there arrives with the next
+  read of the folders (up to ten minutes while live updates work). As in Teams, pinning a chat
+  takes it out of a section of your own. Pinned channels and your own sections are not shown here
 - Activity, as Teams' feed: mentions, replies, reactions, missed calls and more, new ones in
   bold with a count on the tab; opening one shows the message and marks it read; Mark All as Read
 - Search (Ctrl+F): chats and channels by name, and the messages holding every word typed
   (in the cache, best match first; `from:name` for a sender). A found message opens marked
-- Teams and channels, collapsible, unread channels in bold
+- Teams and channels, collapsible, unread channels in bold. Teams and channels you hid in Teams are
+  not listed; show them again in Teams itself
 - Messages: day separators, sender grouping, own messages on the right, rich text (bold, italics,
   links, lists, code, quotes, tables as text), reactions, edited and importance labels
 - Forwarded messages, as in Rusty Teams: "Forwarded" over the forwarder's comment, and the original

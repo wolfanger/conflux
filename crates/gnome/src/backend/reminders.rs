@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use store::ReminderRecord;
-use teams_core::ReminderChange;
+use teams_core::{MessageReminder, ReminderChange};
 
 use super::Backend;
 use crate::i18n::gettext;
@@ -22,6 +22,17 @@ fn written() -> Option<Instant> {
 
 fn failed(error: &impl std::fmt::Display) -> String {
     super::live::shorten(&error.to_string())
+}
+
+/// Teams' answer; `None`: it has no list, as it makes one only with the account's first reminder.
+fn listed(
+    answer: Result<Vec<MessageReminder>, teams_core::Error>,
+) -> Result<Option<Vec<MessageReminder>>, String> {
+    match answer {
+        Ok(reminders) => Ok(Some(reminders)),
+        Err(error) if error.is_missing_thread() => Ok(None),
+        Err(error) => Err(super::live::logged_reason(&error)),
+    }
 }
 
 impl Backend {
@@ -100,21 +111,22 @@ impl Backend {
         outcome
     }
 
-    /// Takes over Teams' list; the completed ones are returned, they are not kept.
+    /// Takes over Teams' list; the completed ones are returned, they are not kept. An error is for
+    /// the log and holds no ids.
     pub async fn sync_reminders(&self) -> Result<Vec<ReminderRecord>, String> {
         if self.demo {
             return Ok(Vec::new());
         }
         let engine = self.live_engine()?;
         let asked = Instant::now();
-        let listed = crate::runtime::run(async move {
-            engine
-                .list_message_reminders()
+        let listed =
+            crate::runtime::run(async move { listed(engine.list_message_reminders().await) })
                 .await
-                .map_err(|error| failed(&error))
-        })
-        .await
-        .unwrap_or_else(|| Err(gettext("The change could not be confirmed.")))?;
+                .unwrap_or_else(|| Err(gettext("The change could not be confirmed.")))?;
+        // What is kept here stays: the first reminder may be newer than Teams' answer.
+        let Some(listed) = listed else {
+            return Ok(Vec::new());
+        };
         let (open, completed) = crate::reminders::synced(&self.reminders(), listed, Utc::now());
         // The list may be older than a change made here.
         if written().is_none_or(|at| at < asked && at.elapsed() >= SETTLE) {
@@ -136,5 +148,28 @@ impl Backend {
             }
         }
         due
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn no_list_yet_is_no_failure_and_not_an_empty_list() {
+        let answer = |status, body| {
+            let error = session::Error::api(status, "chatsvc", body);
+            listed(Err(teams_core::Error::Graph(graph::Error::Session(error))))
+        };
+        let no_list = json!({
+            "errorCode": 404,
+            "message": r#"{"subCode":"LocationLookupFailed","details":"Location lookup failed"}"#,
+        });
+        assert_eq!(answer(404, no_list.clone()), Ok(None));
+        assert_eq!(answer(404, json!({})), Err("HTTP 404".to_owned()));
+        assert_eq!(answer(403, no_list), Err("HTTP 403".to_owned()));
+        assert_eq!(listed(Ok(Vec::new())), Ok(Some(Vec::new())));
     }
 }

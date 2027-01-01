@@ -67,6 +67,8 @@ pub struct Capabilities {
     pub new_chat: bool,
     /// Changing a chat you have: its people, name and picture, and leaving it.
     pub change_chats: bool,
+    /// Pinned chats: the work path's chat folders.
+    pub pin_chats: bool,
     /// Changing your own picture. Personal accounts save it another way.
     pub own_picture: bool,
     /// Forwarding messages: the work path's chat service call (`forward_messages`).
@@ -88,6 +90,7 @@ impl Capabilities {
             files: work,
             new_chat: work,
             change_chats: work,
+            pin_chats: work,
             own_picture: work,
             forward: work,
             later: work,
@@ -358,10 +361,11 @@ mod tests {
         assert!(!personal.activity);
         assert!(!personal.files);
         assert!(!personal.new_chat && !personal.change_chats);
-        assert!(!personal.own_picture);
+        assert!(!personal.own_picture && !personal.pin_chats);
         let work = TeamsContext::Work.capabilities();
         assert!(work.teams_and_channels && work.calendar && work.calls && work.files);
         assert!(work.own_status && work.activity && work.guest_orgs && work.new_chat);
+        assert!(work.pin_chats);
     }
 
     #[test]

@@ -664,6 +664,20 @@ async fn run(
                 emit(&events, Event::SidebarChanged);
                 let _ = reply.try_send(done.map_err(|error| error.to_string()));
             }
+            Command::PinChat {
+                chat_id,
+                pinned,
+                done,
+            } => match super::pins::demo(&store, &chat_id, pinned) {
+                Ok(()) => {
+                    emit(&events, Event::SidebarChanged);
+                    let _ = done.try_send(());
+                }
+                Err(error) => {
+                    log::warn!("demo chat not pinned: {error}");
+                    emit(&events, Event::Failed(super::pin_failed(pinned)));
+                }
+            },
             Command::Team { request, reply } => {
                 let redraws = request.redraws();
                 let (answer, changed) = teams.answer(&store, request);
@@ -1224,6 +1238,7 @@ fn seed_activity(store: &Store) {
 
 pub fn seed(store: &Store) {
     seed_chats(store, TeamsContext::Work);
+    let _ = super::pins::demo(store, SURPRISE_CHAT, true);
     seed_teams(store);
 }
 
