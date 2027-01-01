@@ -22,6 +22,7 @@ const TILE: i32 = 76;
 const HEIGHT: i32 = 350;
 /// The stickers are here already: the search waits for the typing only a little, in milliseconds.
 const SEARCH_DELAY: u32 = 150;
+const FOCUS_DELAY: Duration = Duration::from_millis(100);
 
 pub struct StickerPicker {
     context: Ctx,
@@ -91,7 +92,10 @@ impl StickerPicker {
             .title(gettext("No Stickers Found"))
             .css_classes(["compact"])
             .build();
-        let stack = gtk::Stack::builder().height_request(HEIGHT).build();
+        let stack = gtk::Stack::builder()
+            .height_request(HEIGHT)
+            .vexpand(true)
+            .build();
         stack.add_named(&scroller, Some("stickers"));
         stack.add_named(&status, Some("status"));
         let list = gtk::Box::builder()
@@ -127,6 +131,13 @@ impl StickerPicker {
             if let Some(picker) = weak.upgrade() {
                 // A search looks through all of them.
                 picker.start_over();
+                // Once the list of categories is closed: it gives the focus to the GIF button.
+                let entry = picker.entry.clone();
+                glib::timeout_add_local_once(FOCUS_DELAY, move || {
+                    if entry.is_mapped() {
+                        entry.grab_focus();
+                    }
+                });
             }
         });
         let weak = Rc::downgrade(&picker);
