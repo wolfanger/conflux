@@ -33,7 +33,8 @@ Ready-made packages:
   [latest release](https://github.com/wolfanger/conflux/releases/latest), then run
   `sudo apt install ./conflux-teams_*.deb`.
 - **Other distributions**: the `.tar.zst` there holds the program for GTK 4.18, libadwaita 1.7 and
-  glibc 2.44 or newer. Voice messages need GStreamer's libav plugin (`gst-libav`).
+  glibc 2.44 or newer. Voice messages and videos need GStreamer's base and good plugins and its libav
+  plugin (`gst-plugins-base`, `gst-plugins-good`, `gst-libav`).
 
 The ready-made ones have no hardware video for NVIDIA cards in calls; those use the processor.
 Build `conflux-teams` with `cuda` installed to get it.
@@ -88,7 +89,7 @@ further messages puts up to five of them into one answer.
 
 To send a screenshot or a copied picture, paste it into the message box with Ctrl+V. Files copied
 in GNOME Files are attached the same way. **GIF** beside the message box searches for a moving
-picture to send.
+picture to send. Click a video file or a clip in a message to play it in Conflux.
 
 **Save This Message** in a message's menu keeps it for you alone; **Saved Messages** in the main
 menu (☰) lists them. **Pin for Everyone** shows a message in a bar above the conversation, for
@@ -246,6 +247,10 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 - **Sign-in** needs a browser: Chrome, Chromium, Edge, Brave or Vivaldi, else Firefox. `--demo`
   needs none.
+- **Voice messages and videos** need GStreamer's base and good plugins and its libav plugin:
+  `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` and `gstreamer1.0-libav` on Debian and
+  Ubuntu, `gst-plugins-base`, `gst-plugins-good` and `gst-libav` on Arch Linux. On Debian 13, videos
+  also need `libgtk-4-media-gstreamer`, which normally comes with GTK.
 - **Tray icon** on GNOME needs the AppIndicator extension (`gnome-shell-extension-appindicator`;
   on by default in Ubuntu). Conflux works without it.
 - **Faster video in calls** (optional): install `libva-dev` / `libva-devel` for Intel and AMD, or

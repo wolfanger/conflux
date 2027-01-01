@@ -1001,7 +1001,14 @@ async fn download_image(
     cache: &store::ImageFileCache,
     key: &str,
 ) -> Result<std::path::PathBuf, String> {
-    let (bytes, content_type) = if chatsvc::personal::personal_image_url(key).is_some() {
+    let is_clip = url::Url::parse(key).is_ok_and(|url| url.path().ends_with("/views/video"));
+    let (bytes, content_type) = if is_clip && chatsvc::personal::personal_image_url(key).is_some() {
+        // A clip sent in Teams can be large: on a queue of its own it does not hold up sync.
+        let bytes = chatsvc::personal::media::download_file(session, key)
+            .await
+            .map_err(|error| error.to_string())?;
+        (bytes, String::new())
+    } else if chatsvc::personal::personal_image_url(key).is_some() {
         let image = chatsvc::personal::download_image(session, key)
             .await
             .map_err(|error| error.to_string())?;

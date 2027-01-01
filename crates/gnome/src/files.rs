@@ -144,20 +144,113 @@ pub fn opens_in_viewer(card: &FileCard) -> bool {
             })
 }
 
-/// Whether the fetched file at `path` is a raster picture by its first bytes, whatever its name
-/// says: an `image/*` type that is not SVG.
-pub fn is_raster_picture(path: &Path) -> bool {
+/// Whether a click plays the file in Conflux's own player. By its name: what was fetched is
+/// looked at again with [`is_video`].
+pub fn plays_here(card: &FileCard) -> bool {
+    FileKind::from_name(&card.name) == FileKind::Video
+}
+
+/// What the file at `path` is by its first bytes, whatever its name says.
+fn mime_of(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut head = Vec::new();
     let read = std::fs::File::open(path).and_then(|file| file.take(4096).read_to_end(&mut head));
     if read.is_err() || head.is_empty() {
-        return false;
+        return None;
     }
     // Without the name: with one, GIO trusts the extension and ignores the bytes.
     let (content_type, _) = gtk::gio::content_type_guess(None::<&Path>, head.as_slice());
-    let mime = gtk::gio::content_type_get_mime_type(&content_type)
-        .map_or_else(|| content_type.to_string(), |mime| mime.to_string());
-    mime.starts_with("image/") && !mime.contains("svg")
+    Some(
+        gtk::gio::content_type_get_mime_type(&content_type)
+            .map_or_else(|| content_type.to_string(), |mime| mime.to_string()),
+    )
+}
+
+/// Whether the fetched file at `path` is a raster picture: an `image/*` type that is not SVG.
+pub fn is_raster_picture(path: &Path) -> bool {
+    mime_of(path).is_some_and(|mime| mime.starts_with("image/") && !mime.contains("svg"))
+}
+
+/// Whether the file at `path` is a video itself, by its bytes. A playlist is not, nor is a
+/// QuickTime movie that only names another address: the player would load what they name.
+pub fn is_video(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0; 8];
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    if file.read_exact(&mut head).is_err() {
+        return false;
+    }
+    // GIO knows only some kinds of MP4 and QuickTime, which all start with one of these.
+    let atoms: [&[u8]; 7] = [
+        b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot",
+    ];
+    if atoms.contains(&&head[4..]) {
+        return !names_another_movie(&mut file).unwrap_or(true);
+    }
+    mime_of(path).is_some_and(|mime| {
+        mime == "application/x-matroska"
+            || (mime.starts_with("video/")
+                && !mime.contains("mpegurl")
+                && !mime.contains("mp4")
+                && !mime.contains("quicktime"))
+    })
+}
+
+/// Whether an MP4 or QuickTime file's index names another movie (`rmra`), or is packed (`cmov`),
+/// so that this cannot be told.
+fn names_another_movie(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    const INDEX_MAX: u64 = 64 * 1024 * 1024;
+    let length = file.metadata()?.len();
+    let mut at = 0;
+    while at + 8 <= length {
+        file.seek(SeekFrom::Start(at))?;
+        let mut head = [0; 8];
+        file.read_exact(&mut head)?;
+        let size = match u32::from_be_bytes([head[0], head[1], head[2], head[3]]) {
+            0 => length - at,
+            1 => {
+                let mut long = [0; 8];
+                file.read_exact(&mut long)?;
+                u64::from_be_bytes(long)
+            }
+            size => u64::from(size),
+        };
+        if size < 8 {
+            break;
+        }
+        if &head[4..] == b"moov" {
+            if size > INDEX_MAX {
+                return Ok(true);
+            }
+            let mut index = Vec::new();
+            file.seek(SeekFrom::Start(at))?;
+            file.take(size).read_to_end(&mut index)?;
+            if index
+                .windows(4)
+                .any(|part| part == b"rmra" || part == b"cmov")
+            {
+                return Ok(true);
+            }
+        }
+        let Some(next) = at.checked_add(size) else {
+            break;
+        };
+        at = next;
+    }
+    Ok(false)
+}
+
+/// The name ending for a video kept without one.
+pub fn video_extension(path: &Path) -> &'static str {
+    match mime_of(path).as_deref() {
+        Some("video/webm") => "webm",
+        Some("video/quicktime") => "mov",
+        Some(mime) if mime.ends_with("matroska") => "mkv",
+        _ => "mp4",
+    }
 }
 
 /// Removes the files in `directory` last changed `keep` or longer before `now`.
@@ -638,6 +731,43 @@ mod tests {
             parent_item_id: None,
             e_tag: None,
         }
+    }
+
+    fn atom(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+        let size = (content.len() as u32 + 8).to_be_bytes();
+        [&size, kind.as_slice(), content].concat()
+    }
+
+    #[test]
+    fn a_video_is_one_by_its_bytes_and_names_no_other() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("holiday.mp4");
+        let check = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            is_video(&path)
+        };
+        let index = atom(b"moov", &atom(b"mvhd", &[0; 100]));
+        for brand in [b"isom", b"avc1", b"dash", b"XAVC", b"qt  "] {
+            let kind = atom(b"ftyp", &[brand.as_slice(), &[0; 4], brand].concat());
+            assert!(check(&[kind, index.clone()].concat()));
+        }
+        assert!(check(&[atom(b"wide", b""), index.clone()].concat()));
+        assert!(check(
+            b"\x1a\x45\xdf\xa3\x01\0\0\0\0\0\0\x1f\x42\x86\x81\x01\x42\x82\x84webm"
+        ));
+
+        let address = atom(b"rdrf", b"\0\0\0\0url \0\0\0\x10http://x.test/a\0");
+        let other = atom(b"moov", &atom(b"rmra", &atom(b"rmda", &address)));
+        let kind = atom(b"ftyp", b"qt  \0\0\0\0qt  ");
+        assert!(!check(&[kind.clone(), other.clone()].concat()));
+        assert!(!check(&[kind.clone(), index, other].concat()));
+        assert!(!check(
+            &[kind, atom(b"moov", &atom(b"cmov", b"packed"))].concat()
+        ));
+        assert!(!check(b"#EXTM3U\n#EXTINF:10,\nhttp://x.test/a.ts\n"));
+        assert!(!check(b"#EXTM4U\nhttp://x.test/a.mp4\n"));
+        assert!(!check(b"just text in a file called a video"));
+        assert!(!check(b""));
     }
 
     #[test]

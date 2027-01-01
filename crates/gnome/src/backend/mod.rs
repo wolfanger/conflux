@@ -1118,7 +1118,18 @@ async fn save_file(
     finish_part(part, directory, name)
 }
 
-/// The demo pretends to download and writes a short note under the file's name.
+async fn demo_video() -> Result<Vec<u8>, String> {
+    tokio::task::spawn_blocking(|| {
+        let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let path = directory.path().join("video.webm");
+        crate::demo_video::write(&path)?;
+        std::fs::read(&path).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The demo pretends to download and writes a short note, or its video, under the file's name.
 async fn demo_download(
     directory: &std::path::Path,
     name: &str,
@@ -1134,7 +1145,12 @@ async fn demo_download(
             .await;
     }
     let mut part = part_file(directory, name)?;
-    part.write_all(b"A file from the Conflux demo.\n")
+    let content = if teams_core::FileKind::from_name(name) == teams_core::FileKind::Video {
+        demo_video().await?
+    } else {
+        b"A file from the Conflux demo.\n".to_vec()
+    };
+    part.write_all(&content)
         .map_err(|error| error.to_string())?;
     finish_part(part, directory, name)
 }

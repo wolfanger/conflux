@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 16:57+0100\n"
+"POT-Creation-Date: 2027-01-01 17:47+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: Italian\n"
@@ -393,6 +393,7 @@ msgid "Leave the call to switch accounts"
 msgstr "Abbandonare la chiamata per cambiare account"
 
 #: src/application.rs:524 src/ui/call/health.rs:57 src/ui/call/rooms.rs:637
+#: src/ui/player.rs:430
 msgid "Close"
 msgstr "Chiudi"
 
@@ -1082,7 +1083,7 @@ msgstr "Documento PDF"
 msgid "Image"
 msgstr "Immagine"
 
-#: src/files.rs:117 src/ui/preferences.rs:621
+#: src/files.rs:117 src/ui/files.rs:496 src/ui/preferences.rs:621
 msgid "Video"
 msgstr "Video"
 
@@ -1098,42 +1099,42 @@ msgstr "Componente Loop"
 msgid "File"
 msgstr "File"
 
-#: src/files.rs:463 src/status.rs:340 src/status.rs:381
+#: src/files.rs:556 src/status.rs:340 src/status.rs:381
 msgid "This week"
 msgstr "Questa settimana"
 
-#: src/files.rs:465
+#: src/files.rs:558
 msgid "Earlier"
 msgstr "Precedenti"
 
-#: src/files.rs:497
+#: src/files.rs:590
 msgid "Enter a name"
 msgstr "Inserire un nome"
 
-#: src/files.rs:500
+#: src/files.rs:593
 msgid "A name can't contain \" * : < > ? / \\ |"
 msgstr "Un nome non può contenere \" * : < > ? / \\ |"
 
-#: src/files.rs:503
+#: src/files.rs:596
 msgid "A name can't start or end with a space"
 msgstr "Un nome non può iniziare o finire con uno spazio"
 
-#: src/files.rs:506
+#: src/files.rs:599
 msgid "A name can't end with a period"
 msgstr "Un nome non può finire con un punto"
 
-#: src/files.rs:523
+#: src/files.rs:616
 msgid "SharePoint doesn't allow this name"
 msgstr "SharePoint non consente questo nome"
 
-#: src/files.rs:530
+#: src/files.rs:623
 #, rust-format
 msgid "{count} item"
 msgid_plural "{count} items"
 msgstr[0] "{count} elemento"
 msgstr[1] "{count} elementi"
 
-#: src/files.rs:557
+#: src/files.rs:650
 #, rust-format
 msgid "{time} by {name}"
 msgstr "{time} · {name}"
@@ -3358,7 +3359,7 @@ msgstr "Messa a fuoco morbida"
 msgid "Microphone level"
 msgstr "Livello del microfono"
 
-#: src/ui/call/window.rs:515 src/ui/files.rs:55 src/ui/files.rs:441
+#: src/ui/call/window.rs:515 src/ui/files.rs:56 src/ui/files.rs:593
 #: src/ui/library.rs:219 src/ui/library.rs:906
 msgid "Open in Browser"
 msgstr "Apri nel browser"
@@ -4086,127 +4087,140 @@ msgstr "Teams non ha una reazione per questa emoji"
 msgid "Up to {count} quoted replies can be added at a time."
 msgstr "È possibile aggiungere fino a {count} risposte citate alla volta."
 
-#: src/ui/files.rs:32
+#: src/ui/files.rs:33
 msgid "This link can't be opened"
 msgstr "Impossibile aprire questo link"
 
-#: src/ui/files.rs:56
+#: src/ui/files.rs:57
 msgid "Open in Image Viewer"
 msgstr "Apri nel visualizzatore di immagini"
 
-#: src/ui/files.rs:65 src/ui/files.rs:448 src/ui/recap.rs:409
+#: src/ui/files.rs:58
+msgid "Play Video"
+msgstr "Riproduci video"
+
+#: src/ui/files.rs:67 src/ui/files.rs:600 src/ui/recap.rs:409
 msgid "Download"
 msgstr "Scarica"
 
-#: src/ui/files.rs:67 src/ui/files.rs:75
+#: src/ui/files.rs:69 src/ui/files.rs:77
 #, rust-format
 msgid "Saving {percent} %"
 msgstr "Salvataggio {percent}%"
 
-#: src/ui/files.rs:69
+#: src/ui/files.rs:71
 #, rust-format
 msgid "{opens} (saving {percent} %)"
 msgstr "{opens} (salvataggio {percent}%)"
 
-#: src/ui/files.rs:76 src/ui/out_of_office.rs:593
+#: src/ui/files.rs:78 src/ui/out_of_office.rs:593
 msgid "Saving"
 msgstr "Salvataggio in corso"
 
-#: src/ui/files.rs:80
+#: src/ui/files.rs:82 src/ui/files.rs:89
 msgid "Saved"
 msgstr "Salvato"
 
-#: src/ui/files.rs:82
+#: src/ui/files.rs:84
 #, rust-format
 msgid "Open in Image Viewer (saved to {path})"
 msgstr "Apri nel visualizzatore di immagini (salvato in {path})"
 
-#: src/ui/files.rs:87
+#: src/ui/files.rs:90
+#, rust-format
+msgid "Play Video (saved to {path})"
+msgstr "Riproduci video (salvato in {path})"
+
+#: src/ui/files.rs:93 src/ui/player.rs:378
 msgid "Show in folder"
 msgstr "Mostra nella cartella"
 
-#: src/ui/files.rs:88
+#: src/ui/files.rs:94
 #, rust-format
 msgid "Show in folder: {path}"
 msgstr "Mostra nella cartella: {path}"
 
-#: src/ui/files.rs:91 src/ui/files.rs:99
+#: src/ui/files.rs:97 src/ui/files.rs:105
 msgid "Save failed"
 msgstr "Salvataggio non riuscito"
 
-#: src/ui/files.rs:93
+#: src/ui/files.rs:99
 #, rust-format
 msgid "{opens} (save failed: {reason})"
 msgstr "{opens} (salvataggio non riuscito: {reason})"
 
-#: src/ui/files.rs:100
+#: src/ui/files.rs:106
 #, rust-format
 msgid "Save failed: {reason}. Click to retry"
 msgstr "Salvataggio non riuscito: {reason}. Fare clic per riprovare"
 
-#: src/ui/files.rs:238 src/ui/files.rs:328
+#: src/ui/files.rs:257 src/ui/files.rs:351
 msgid "the download stopped"
 msgstr "lo scaricamento si è interrotto"
 
-#: src/ui/files.rs:341
+#: src/ui/files.rs:364 src/ui/files.rs:409
 #, rust-format
 msgid "{name} was saved to Downloads"
 msgstr "{name} è stato salvato in Scaricati"
 
-#: src/ui/files.rs:349
+#: src/ui/files.rs:372
 msgid "The picture could not be opened"
 msgstr "Impossibile aprire l'immagine"
 
-#: src/ui/files.rs:450 src/ui/library.rs:909
+#: src/ui/files.rs:500
+msgid "The video could not be opened"
+msgstr "Impossibile aprire il video"
+
+#: src/ui/files.rs:602 src/ui/library.rs:909
 msgid "Copy Link"
 msgstr "Copia link"
 
-#: src/ui/files.rs:453 src/ui/library.rs:912 src/ui/rows.rs:1138
+#: src/ui/files.rs:605 src/ui/library.rs:912 src/ui/rows.rs:1138
 msgid "More Options"
 msgstr "Altre opzioni"
 
-#: src/ui/files.rs:866
+#: src/ui/files.rs:1072
 msgid "No files or links shared here yet."
 msgstr "Qui non è ancora stato condiviso nessun file o link."
 
-#: src/ui/files.rs:874
+#: src/ui/files.rs:1080
 msgid "Search files and links"
 msgstr "Cerca file e link"
 
-#: src/ui/files.rs:878
+#: src/ui/files.rs:1084
 msgid "No Results Found"
 msgstr "Nessun risultato"
 
-#: src/ui/files.rs:882
+#: src/ui/files.rs:1088
 msgid "Try a different search"
 msgstr "Provare un altro criterio di ricerca"
 
-#: src/ui/files.rs:898 src/ui/sidebar.rs:676
+#: src/ui/files.rs:1104 src/ui/sidebar.rs:676
 msgid "Search (Ctrl+F)"
 msgstr "Cerca (Ctrl+F)"
 
-#: src/ui/files.rs:900 src/ui/shortcuts.rs:12
+#: src/ui/files.rs:1106 src/ui/shortcuts.rs:12
 msgid "Search"
 msgstr "Cerca"
 
-#: src/ui/files.rs:1016 src/ui/library.rs:923
+#: src/ui/files.rs:1222 src/ui/library.rs:923
 #, rust-format
 msgid "Shared in {name}"
 msgstr "Condivisi in {name}"
 
-#: src/ui/files.rs:1047
+#: src/ui/files.rs:1253
 msgid "All"
 msgstr "Tutti"
 
-#: src/ui/files.rs:1048 src/ui/recap.rs:168
+#: src/ui/files.rs:1254 src/ui/recap.rs:168
 msgid "Files"
 msgstr "File"
 
-#: src/ui/files.rs:1049
+#: src/ui/files.rs:1255
 msgid "Links"
 msgstr "Link"
 
-#: src/ui/files.rs:1147
+#: src/ui/files.rs:1353
 #, rust-format
 msgid "{author} in “{post}”"
 msgstr "{author} in «{post}»"
@@ -4518,7 +4532,7 @@ msgstr "Nella raccolta"
 msgid "In Messages"
 msgstr "Nei messaggi"
 
-#: src/ui/mod.rs:106
+#: src/ui/mod.rs:108
 msgid "Main Menu"
 msgstr "Menù principale"
 
@@ -4680,6 +4694,38 @@ msgstr "Messaggio fissato, {name}: {text}"
 #, rust-format
 msgid "{position} of {total}"
 msgstr "{position} di {total}"
+
+#: src/ui/player.rs:129 src/ui/player.rs:166
+msgid "Full Screen (F11)"
+msgstr "Schermo intero (F11)"
+
+#: src/ui/player.rs:167
+msgid "Leave Full Screen (F11)"
+msgstr "Esci da schermo intero (F11)"
+
+#: src/ui/player.rs:169
+msgid "Playing a video"
+msgstr "Riproduzione di un video"
+
+#: src/ui/player.rs:359
+msgid "Open in Another App"
+msgstr "Apri in un'altra app"
+
+#: src/ui/player.rs:367
+msgid "Could Not Play the Video"
+msgstr "Impossibile riprodurre il video"
+
+#: src/ui/player.rs:368
+msgid "This computer may not support this kind of video"
+msgstr "Questo computer potrebbe non supportare questo tipo di video"
+
+#: src/ui/player.rs:389
+msgid "Save As…"
+msgstr "Salva con nome…"
+
+#: src/ui/player.rs:427
+msgid "Could Not Save the Video"
+msgstr "Impossibile salvare il video"
 
 #: src/ui/preferences.rs:20
 msgid "Off while music mode is on"

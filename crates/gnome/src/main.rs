@@ -9,6 +9,7 @@ mod backend;
 mod badge;
 mod calendar;
 mod calls;
+mod demo_video;
 mod files;
 mod format;
 mod gifs;
