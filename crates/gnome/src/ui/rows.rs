@@ -44,6 +44,9 @@ pub struct MessageItem {
     pub voice_notes: Vec<teams_core::VoiceNote>,
     /// On each message you sent in a chat: whether it was seen.
     pub receipt: Option<Receipt>,
+    pub saved: bool,
+    /// Whether it is pinned for everyone; none where it cannot be.
+    pub pinned: Option<bool>,
     /// Teams' "Forwarded" label above the message, as Rusty Teams' `forwarded` row flag.
     pub forwarded: bool,
     /// The forwarded originals, each shown as a quoted card under the forwarder's comment.
@@ -197,6 +200,26 @@ pub fn add_receipts(rows: &mut [Row], state_of: impl Fn(&str) -> teams_core::Rec
             && !item.deleted
         {
             item.receipt = receipt(&state_of(&item.id));
+        }
+    }
+}
+
+/// Puts on each message whether it is saved, and whether it is pinned or cannot be: `marks_of`
+/// gives both by message id.
+pub fn add_marks(rows: &mut [Row], marks_of: impl Fn(&str) -> (bool, Option<bool>)) {
+    let mark = |item: &mut MessageItem| {
+        if !item.deleted {
+            (item.saved, item.pinned) = marks_of(&item.id);
+        }
+    };
+    for row in rows {
+        match row {
+            Row::Message(item) => mark(item),
+            Row::Post { root, replies } => {
+                mark(root);
+                replies.iter_mut().for_each(mark);
+            }
+            _ => {}
         }
     }
 }
@@ -436,6 +459,8 @@ fn item(
         images,
         voice_notes,
         receipt: None,
+        saved: false,
+        pinned: None,
         forwarded: teams_core::is_forwarded(record),
         forwards,
     }
@@ -647,9 +672,9 @@ pub fn channel_rows(
     rows
 }
 
-/// What a screen reader says for a message's row: who, when and the text. Without a text it is
-/// what the message shows instead: the forwarded messages, the files' names or "Picture".
-fn spoken_message(item: &MessageItem) -> String {
+/// A message's text in one line. Without a text it is what the message shows instead: the
+/// forwarded messages, the files' names or "Picture".
+fn in_short(item: &MessageItem) -> String {
     let forwards = || {
         let texts: Vec<&str> = item.forwards.iter().map(|one| one.plain.as_str()).collect();
         format::one_line(&texts.join(" "))
@@ -667,20 +692,65 @@ fn spoken_message(item: &MessageItem) -> String {
             gettext("Picture")
         }
     };
-    let text = if item.deleted {
+    if item.deleted {
         gettext("This message has been deleted.")
     } else {
         [format::one_line(&item.plain), forwards(), files()]
             .into_iter()
             .find(|text| !text.is_empty())
             .unwrap_or_else(picture)
-    };
-    tr!(
+    }
+}
+
+/// The line that stands for a message elsewhere: in its pin bar, among the saved ones.
+pub fn excerpt(record: &MessageRecord) -> String {
+    let (nobody, clock) = (HashMap::new(), Clock::current());
+    in_short(&item(record, &nobody, None, false, today(), clock))
+}
+
+/// What a screen reader says for a message's row: who, when, the text and its marks.
+fn spoken_message(item: &MessageItem) -> String {
+    let message = tr!(
         "{name}, {time}: {text}",
         name = item.sender_name,
         time = item.time,
-        text = text,
-    )
+        text = in_short(item),
+    );
+    let marks = marks(item).map(|(_, label)| label);
+    std::iter::once(message)
+        .chain(marks)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The icon and name of each mark on a message.
+fn marks(item: &MessageItem) -> impl Iterator<Item = (&'static str, String)> {
+    let pinned =
+        (item.pinned == Some(true)).then(|| ("view-pin-symbolic", pgettext("message", "Pinned")));
+    let saved = item
+        .saved
+        .then(|| ("user-bookmarks-symbolic", pgettext("message", "Saved")));
+    pinned.into_iter().chain(saved)
+}
+
+/// The marks on a message, small, at its top.
+fn marks_box(item: &MessageItem) -> Option<gtk::Box> {
+    let line = gtk::Box::builder()
+        .spacing(4)
+        .valign(gtk::Align::Start)
+        .margin_top(4)
+        .build();
+    for (icon, label) in marks(item) {
+        let icon = gtk::Image::builder()
+            .icon_name(icon)
+            .pixel_size(12)
+            .tooltip_text(&label)
+            .css_classes(["dimmed"])
+            .build();
+        icon.update_property(&[gtk::accessible::Property::Label(&label)]);
+        line.append(&icon);
+    }
+    line.first_child().is_some().then_some(line)
 }
 
 /// What a screen reader says for a row of the list.
@@ -1019,6 +1089,18 @@ fn action_bar(
         }
     }
     add(&gettext("Copy Text"), "msg.copy");
+    if context.backend.capabilities().marks {
+        if item.saved {
+            add(&gettext("Unsave This Message"), "msg.unsave");
+        } else {
+            add(&gettext("Save This Message"), "msg.save");
+        }
+        match item.pinned {
+            Some(true) => add(&gettext("Unpin"), "msg.unpin"),
+            Some(false) => add(&gettext("Pin for Everyone"), "msg.pin"),
+            None => {}
+        }
+    }
     if item.own {
         if item.editable {
             add(&gettext("Edit"), "msg.edit");
@@ -1552,18 +1634,26 @@ pub fn message_widget(
     } else {
         bubble.set_halign(gtk::Align::Start);
     }
-    match &item.receipt {
-        // Beside the bubble, at its foot, as Rusty Teams' check by the time of your message.
-        Some(receipt) => {
-            let beside = gtk::Box::builder()
-                .spacing(4)
-                .halign(gtk::Align::End)
-                .build();
-            beside.append(&bubble);
-            beside.append(&receipt_icon(receipt));
-            content.append(&beside);
+    let marks = marks_box(item);
+    if item.receipt.is_none() && marks.is_none() {
+        content.append(&bubble);
+    } else {
+        let beside = gtk::Box::builder()
+            .spacing(4)
+            .halign(bubble.halign())
+            .build();
+        beside.append(&bubble);
+        // On the bubble's inner side.
+        match &marks {
+            Some(marks) if item.own => beside.prepend(marks),
+            Some(marks) => beside.append(marks),
+            None => {}
         }
-        None => content.append(&bubble),
+        // At the bubble's foot, as Rusty Teams' check by the time of your message.
+        if let Some(receipt) = &item.receipt {
+            beside.append(&receipt_icon(receipt));
+        }
+        content.append(&beside);
     }
     if let Some(reactions) = reactions_box(item) {
         reactions.set_halign(if item.own {
@@ -1690,6 +1780,9 @@ fn post_message(
         content.append(&reactions);
     }
     row.append(&content);
+    if let Some(marks) = marks_box(item) {
+        row.append(&marks);
+    }
     // The bar floats over the top corner instead of taking room, as on chat messages, so a
     // narrow list (a channel meeting's thread beside the call) keeps its width.
     let line = gtk::Overlay::builder().child(&row).build();
@@ -1953,6 +2046,37 @@ mod tests {
                 format!("BOB, {time}: This message has been deleted."),
             ]
         );
+    }
+
+    #[test]
+    fn marks_go_on_posts_and_replies_but_not_on_deleted_messages() {
+        let mut deleted = record("3", "ann", noon(), None);
+        deleted.deleted = true;
+        let records = [
+            record("1", "ann", noon(), None),
+            record("2", "bob", noon(), Some("1")),
+            deleted,
+        ];
+        let order = ChannelPostOrder::OldestFirst;
+        let mut rows = channel_rows(&records, None, today(), order, Clock::Hours24);
+        add_marks(&mut rows, |id| (true, (id != "2").then_some(true)));
+        let of = |item: &MessageItem| (item.id.clone(), item.saved, item.pinned);
+        let marked: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Post { root, replies } => Some(std::iter::once(root).chain(replies).map(of)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let expected = [
+            ("1".to_owned(), true, Some(true)),
+            ("2".to_owned(), true, None),
+            ("3".to_owned(), false, None),
+        ];
+        assert_eq!(marked, expected);
+        let post = rows.iter().find(|row| matches!(row, Row::Post { .. }));
+        assert!(spoken(post.unwrap()).ends_with(", Pinned, Saved"));
     }
 
     #[test]

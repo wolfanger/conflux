@@ -579,3 +579,8 @@ row .row-menu:checked {
 .chat-people-action {
   font-weight: normal;
 }
+
+/* What is pinned in a conversation, above its messages (ui/pin_bar.rs). */
+.pin-bar {
+  padding: 2px 4px;
+}

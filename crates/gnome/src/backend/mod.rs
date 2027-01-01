@@ -12,6 +12,7 @@ pub use calendar::{
 pub mod demo;
 pub mod history;
 mod library;
+pub mod marks;
 pub use library::UploadEvent;
 pub mod live;
 mod live_backoff;
@@ -281,6 +282,10 @@ pub enum Connection {
 pub enum Event {
     Connection(Connection),
     SidebarChanged,
+    /// Messages were saved, unsaved, pinned or unpinned, or Teams' lists of them were read.
+    MarksChanged,
+    /// Something was pinned in this conversation, or no longer is.
+    PinsChanged(String),
     /// A chat marked as unread was read on another device.
     UnreadMarkGone(String),
     /// The stored activity feed changed.
@@ -401,6 +406,8 @@ pub struct Backend {
     engine: Option<EngineWatch>,
     /// The personal path's session and picture folder.
     personal: Option<personal::Personal>,
+    /// Saved and pinned messages.
+    marks: marks::SharedMarks,
     /// The event channel, kept across switches of organization.
     events: EventSender,
     /// This organization's loops, stopped when the window switches to another.

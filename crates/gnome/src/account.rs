@@ -75,6 +75,8 @@ pub struct Capabilities {
     pub forward: bool,
     /// Scheduled messages and message reminders, which Teams' work chat service keeps.
     pub later: bool,
+    /// Saved and pinned messages, which the work path's services keep.
+    pub marks: bool,
 }
 
 impl Capabilities {
@@ -94,6 +96,7 @@ impl Capabilities {
             own_picture: work,
             forward: work,
             later: work,
+            marks: work,
         }
     }
 }
@@ -361,11 +364,11 @@ mod tests {
         assert!(!personal.activity);
         assert!(!personal.files);
         assert!(!personal.new_chat && !personal.change_chats);
-        assert!(!personal.own_picture && !personal.chat_menu);
+        assert!(!personal.own_picture && !personal.chat_menu && !personal.marks);
         let work = TeamsContext::Work.capabilities();
         assert!(work.teams_and_channels && work.calendar && work.calls && work.files);
         assert!(work.own_status && work.activity && work.guest_orgs && work.new_chat);
-        assert!(work.chat_menu);
+        assert!(work.chat_menu && work.marks);
     }
 
     #[test]

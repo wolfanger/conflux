@@ -271,6 +271,7 @@ fn start_org(shared: Shared, store: Arc<Store>, orgs: &Orgs, events: EventSender
         engine: Some(engine_rx),
         personal: None,
         demo_folder: None,
+        marks: Default::default(),
         events,
         tasks,
     }
@@ -324,6 +325,7 @@ fn start_personal(shared: Shared, store: Arc<Store>, events: EventSender) -> Bac
         engine: None,
         personal: Some(super::personal::Personal::new(session_rx, without_device)),
         demo_folder: None,
+        marks: Default::default(),
         events,
         tasks,
     }
@@ -689,6 +691,7 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
                 chat_id,
                 marked_unread: false,
             } => Some(Event::UnreadMarkGone(chat_id)),
+            CoreEvent::PinsChanged { conversation_id } => Some(Event::PinsChanged(conversation_id)),
             CoreEvent::AvatarsChanged { .. } => Some(Event::AvatarsChanged),
             CoreEvent::PresenceStatusChanged(status) => Some(Event::OwnStatus(status)),
             CoreEvent::PresenceChanged => Some(Event::PresenceChanged),
@@ -1071,6 +1074,7 @@ async fn realtime_loop(
                     }
                     match event {
                         RealtimeEvent::Message(message) => {
+                            engine.handle_pin_event(&message);
                             if message.conversation_id.as_deref() == Some(chatsvc::ACTIVITY_FEED_ID)
                             {
                                 let activity = engine.clone();
