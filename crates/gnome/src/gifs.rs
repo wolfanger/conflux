@@ -1,10 +1,13 @@
-//! GIFs from Teams' own search, which asks GIPHY. As in Rusty Teams' `remote_image.rs`, a message
-//! points at the GIF by its address; nothing is uploaded.
+//! GIFs from Teams' own search, which asks GIPHY, and Teams' stickers. As in Rusty Teams'
+//! `remote_image.rs`, a message points at one by its address; nothing is uploaded.
 
 use teams_core::{Gif, ImageRef};
 
+use crate::stickers::Sticker;
+
 /// Higher ones go out smaller, as from the Teams web client.
 const MAX_HEIGHT: u32 = 250;
+const STICKER_SIZE: u32 = 250;
 const DEMO_URL: &str = "https://media0.giphy.com/media/demo-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,13 +29,39 @@ fn capped(width: u32, height: u32) -> (u32, u32) {
 
 /// The GIF as part of a message, in a paragraph of its own.
 pub fn html(gif: &Gif) -> String {
-    let (width, height) = capped(gif.width, gif.height);
+    let size = capped(gif.width, gif.height);
+    paragraph(&gif.url, size, &gif.title, "Giphy")
+}
+
+/// The same for a sticker.
+pub fn sticker_html(sticker: &Sticker) -> String {
+    let size = (STICKER_SIZE, STICKER_SIZE);
+    paragraph(&sticker.url(), size, sticker.name, "Sticker")
+}
+
+fn paragraph(url: &str, (width, height): (u32, u32), title: &str, kind: &str) -> String {
     format!(
         "<p><img src=\"{}\" width=\"{width}\" height=\"{height}\" alt=\"{}\" \
-         itemtype=\"http://schema.skype.com/Giphy\"></p>",
-        teams_core::escape_html(&gif.url),
-        teams_core::escape_html(&gif.title),
+         itemtype=\"http://schema.skype.com/{kind}\"></p>",
+        teams_core::escape_html(url),
+        teams_core::escape_html(title),
     )
+}
+
+/// A picture by its address alone, to load like one of a message.
+pub fn still(url: String) -> ImageRef {
+    ImageRef {
+        id: url.clone(),
+        url,
+        width: None,
+        height: None,
+        alt: None,
+    }
+}
+
+/// The small still picture of a sticker, with the text of one whose text can be changed.
+pub fn sticker_preview(sticker: &Sticker) -> ImageRef {
+    still(sticker.preview_url())
 }
 
 /// The small one for the search, to load like a picture of a message.
@@ -60,6 +89,53 @@ pub fn demo_path(url: &str) -> Option<std::path::PathBuf> {
     let drawn = url.starts_with(DEMO_URL);
     let path = drawn.then(|| crate::files::demo_picture_path(url))??;
     path.exists().then_some(path)
+}
+
+/// The demo's stickers: a smile in a color of their own, or a plain card for your text.
+pub fn demo_sticker(url: &str) -> Option<std::path::PathBuf> {
+    use image::{Rgba, RgbaImage};
+    if !url.starts_with(&format!("https://{}/", chatsvc::teams_cdn::HOST)) {
+        return None;
+    }
+    let path = crate::files::demo_picture_path(url)?;
+    if path.exists() {
+        return Some(path);
+    }
+    let card = url.to_lowercase().contains("template");
+    let size = if card { 400 } else { 250 };
+    let name = url.rsplit('/').next().unwrap_or_default();
+    let name = name.split('.').next().unwrap_or_default();
+    let hue = name.bytes().fold(7u32, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(u32::from(byte))
+    });
+    let shade = |shift: u32| 90 + ((hue >> shift) % 130) as u8;
+    let color = Rgba([shade(0), shade(8), shade(16), 255]);
+    let middle = f64::from(size) / 2.0;
+    let picture = RgbaImage::from_fn(size, size, |x, y| {
+        let (x, y) = (
+            (f64::from(x) - middle) / middle,
+            (f64::from(y) - middle) / middle,
+        );
+        let away = x.hypot(y);
+        if card {
+            return if x.abs().max(y.abs()) > 0.97 {
+                color
+            } else {
+                Rgba([244, 236, 214, 255])
+            };
+        }
+        let eye = (x.abs() - 0.32).hypot(y + 0.25) < 0.1;
+        let mouth = (away - 0.55).abs() < 0.05 && y > 0.2;
+        match away {
+            away if away > 0.95 => Rgba([0, 0, 0, 0]),
+            _ if eye || mouth => Rgba([30, 30, 30, 255]),
+            _ => color,
+        }
+    });
+    picture
+        .save_with_format(&path, image::ImageFormat::Png)
+        .ok()?;
+    Some(path)
 }
 
 /// The demo's GIFs, drawn here: a ball that bounces in different colors.
@@ -147,6 +223,17 @@ mod tests {
             html(&gif),
             "<p><img src=\"https://media0.giphy.com/media/a/giphy.gif\" width=\"249\" height=\"250\" \
              alt=\"Say &quot;hi&quot; &amp; &lt;wave&gt;\" itemtype=\"http://schema.skype.com/Giphy\"></p>"
+        );
+    }
+
+    #[test]
+    fn a_sticker_goes_out_as_teams_sends_it() {
+        let sticker = crate::stickers::search("Clippy_HelloThere")[0];
+        assert_eq!(
+            sticker_html(sticker),
+            "<p><img src=\"https://statics.teams.cdn.office.net/evergreen-assets/stickerassets/\
+             clippy-250x250/Clippy_HelloThere.gif?v=5\" width=\"250\" height=\"250\" \
+             alt=\"Hello There\" itemtype=\"http://schema.skype.com/Sticker\"></p>"
         );
     }
 

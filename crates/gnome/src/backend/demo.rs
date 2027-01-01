@@ -896,13 +896,19 @@ fn attach(mut record: MessageRecord, files: &[Attachment]) -> MessageRecord {
 fn show_pictures(record: &mut MessageRecord, files: &[Attachment]) {
     use gtk::prelude::TextureExt;
     for file in files {
-        if let Attachment::Gif(gif) = file {
-            record.body_html.push_str(&crate::gifs::html(gif));
+        match file {
+            Attachment::Gif(gif) => record.body_html.push_str(&crate::gifs::html(gif)),
+            Attachment::Sticker(sticker) => {
+                record
+                    .body_html
+                    .push_str(&crate::gifs::sticker_html(sticker));
+            }
+            Attachment::File(_) | Attachment::Picture(_) => {}
         }
     }
     let pictures = files.iter().filter_map(|file| match file {
         Attachment::Picture(picture) => Some(picture),
-        Attachment::File(_) | Attachment::Gif(_) => None,
+        Attachment::File(_) | Attachment::Gif(_) | Attachment::Sticker(_) => None,
     });
     for (index, picture) in pictures.enumerate() {
         let (width, height) = (picture.texture.width(), picture.texture.height());
@@ -953,7 +959,7 @@ fn change(
 /// Files take a moment to upload in the demo too, so the progress can be seen.
 async fn upload(events: &EventSender, conversation_id: &str, files: &[Attachment]) {
     for file in files {
-        if matches!(file, Attachment::Picture(_) | Attachment::Gif(_)) {
+        if !matches!(file, Attachment::File(_)) {
             continue;
         }
         let file = file.name();

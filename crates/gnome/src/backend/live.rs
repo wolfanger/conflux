@@ -2142,7 +2142,7 @@ async fn send_uploading(
     };
     let channel = matches!(engine.store().channel(conversation_id), Ok(Some(_)));
     let mut used = 0;
-    let mut gifs = String::new();
+    let mut pointed = String::new();
     for file in files {
         let name = file.name();
         let failed = |error: &dyn std::fmt::Display| NotSent {
@@ -2156,7 +2156,11 @@ async fn send_uploading(
                     .map_err(|error| failed(&error))?,
             ),
             Attachment::Gif(gif) => {
-                gifs.push_str(&crate::gifs::html(gif));
+                pointed.push_str(&crate::gifs::html(gif));
+                continue;
+            }
+            Attachment::Sticker(sticker) => {
+                pointed.push_str(&crate::gifs::sticker_html(sticker));
                 continue;
             }
             Attachment::Picture(picture) => {
@@ -2210,7 +2214,7 @@ async fn send_uploading(
     } else {
         body.html.clone()
     };
-    let html = with_pictures(&(html + &gifs), extras.images.len());
+    let html = with_pictures(&(html + &pointed), extras.images.len());
     let mentions = &body.mentions;
     let sent = match placement {
         Placement::Quote {

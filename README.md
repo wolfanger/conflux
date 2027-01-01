@@ -88,8 +88,8 @@ lists, **Attach** for files, and **Emoji**. Point at a message to react to it, o
 further messages puts up to five of them into one answer.
 
 To send a screenshot or a copied picture, paste it into the message box with Ctrl+V. Files copied
-in GNOME Files are attached the same way. **GIF** beside the message box searches for a moving
-picture to send. Click a video file or a clip in a message to play it in Conflux.
+in GNOME Files are attached the same way. **GIF** beside the message box has moving pictures
+and Teams' stickers to send; memes take your own text. Click a video file or a clip in a message to play it in Conflux.
 
 **Save This Message** in a message's menu keeps it for you alone; **Saved Messages** in the main
 menu (☰) lists them. **Pin for Everyone** shows a message in a bar above the conversation, for

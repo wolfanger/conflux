@@ -9,14 +9,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use teams_core::MentionInput;
 
 use super::Ctx;
-use super::gif_picker::GifPicker;
+use super::fun_picker::{self, FunPicker};
 use super::paste::{self, Pasted};
 use super::rich_text::{self, BULLET, Format};
 use crate::attachment::Attachment;
@@ -150,8 +149,8 @@ pub struct Composer {
     files_box: gtk::FlowBox,
     attach_button: gtk::Button,
     gif_button: gtk::MenuButton,
-    /// The GIF button's popover, where GIFs can go.
-    gifs: RefCell<Option<Rc<GifPicker>>>,
+    /// The GIF button's popover, where GIFs and stickers can go, and what loads their pictures.
+    fun: RefCell<Option<(Rc<FunPicker>, Ctx)>>,
     voice_button: gtk::Button,
     schedule_button: gtk::Button,
     /// Messages can be scheduled here.
@@ -276,7 +275,7 @@ impl Composer {
         let gif_button = gtk::MenuButton::builder()
             // A label of the button's own would come with an arrow.
             .child(&gtk::Label::new(Some("GIF")))
-            .tooltip_text(gettext("Add a GIF"))
+            .tooltip_text(gettext("Add a GIF or Sticker"))
             .valign(gtk::Align::End)
             .direction(gtk::ArrowType::Up)
             .visible(false)
@@ -497,7 +496,7 @@ impl Composer {
             files_box,
             attach_button,
             gif_button,
-            gifs: RefCell::default(),
+            fun: RefCell::default(),
             voice_button,
             schedule_button,
             schedulable: Cell::new(false),
@@ -1751,7 +1750,7 @@ impl Composer {
                 let attachment = attachment.into();
                 let usable = match &attachment {
                     Attachment::File(path) => path.is_file(),
-                    Attachment::Picture(_) | Attachment::Gif(_) => true,
+                    Attachment::Picture(_) | Attachment::Gif(_) | Attachment::Sticker(_) => true,
                 };
                 if usable && !files.contains(&attachment) {
                     files.push(attachment);
@@ -1786,7 +1785,12 @@ impl Composer {
                 }
                 Attachment::Gif(gif) => {
                     chip.add_css_class("with-picture");
-                    chip.append(&self.gif_thumbnail(gif));
+                    let size = (gif.preview_width, gif.preview_height);
+                    chip.append(&self.preview(crate::gifs::preview(gif), size));
+                }
+                Attachment::Sticker(sticker) => {
+                    chip.add_css_class("with-picture");
+                    chip.append(&self.preview(crate::gifs::sticker_preview(sticker), (1, 1)));
                 }
             }
             let text = gtk::Box::builder()
@@ -1915,27 +1919,27 @@ impl Composer {
         self.attachable.set(allowed);
         self.attach_button.set_visible(allowed);
         self.gif_button
-            .set_visible(allowed && self.gifs.borrow().is_some());
+            .set_visible(allowed && self.fun.borrow().is_some());
     }
 
     pub fn offer_gifs(self: &Rc<Self>, context: &Ctx) {
         let weak = Rc::downgrade(self);
-        let picker = GifPicker::new(context, move |gif| {
+        let picker = FunPicker::new(context, move |attachment| {
             if let Some(composer) = weak.upgrade() {
-                composer.add_files([Attachment::Gif(Arc::new(gif))]);
+                composer.add_files([attachment]);
             }
         });
         self.gif_button.set_popover(Some(&picker.popover));
         self.gif_button.set_visible(self.attachable.get());
-        self.gifs.replace(Some(picker));
+        self.fun.replace(Some((picker, context.clone())));
     }
 
-    fn gif_thumbnail(&self, gif: &teams_core::Gif) -> gtk::Overlay {
+    fn preview(&self, image: teams_core::ImageRef, size: (u32, u32)) -> gtk::Overlay {
         let picture = gtk::Picture::new();
-        if let Some(picker) = self.gifs.borrow().as_ref() {
-            picker.load(gif, &picture, THUMBNAIL.1);
+        if let Some((_, context)) = self.fun.borrow().as_ref() {
+            fun_picker::load(context, image, &picture, THUMBNAIL.1);
         }
-        thumbnail_of(&picture, (gif.preview_width, gif.preview_height))
+        thumbnail_of(&picture, size)
     }
 }
 

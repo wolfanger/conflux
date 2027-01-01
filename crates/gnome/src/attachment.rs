@@ -1,5 +1,5 @@
-//! What goes out with a message: files, which Teams keeps in OneDrive or SharePoint, GIFs, which
-//! it points at, and pasted pictures, which are part of the message. A picture stays in memory, nothing is saved.
+//! What goes out with a message: files, which Teams keeps in OneDrive or SharePoint, GIFs and
+//! stickers, which it points at, and pasted pictures, which are part of the message. A picture stays in memory, nothing is saved.
 //!
 //! The limits and the shrinking are those of Rusty Teams' `attachment_tray.rs`, which follows
 //! the Teams web client.
@@ -32,6 +32,7 @@ pub enum Attachment {
     File(PathBuf),
     Picture(Arc<Picture>),
     Gif(Arc<teams_core::Gif>),
+    Sticker(&'static crate::stickers::Sticker),
 }
 
 impl From<PathBuf> for Attachment {
@@ -46,6 +47,7 @@ impl PartialEq for Attachment {
             (Self::File(one), Self::File(other)) => one == other,
             (Self::Picture(one), Self::Picture(other)) => Arc::ptr_eq(one, other),
             (Self::Gif(one), Self::Gif(other)) => one == other,
+            (Self::Sticker(one), Self::Sticker(other)) => one == other,
             _ => false,
         }
     }
@@ -59,6 +61,7 @@ impl Attachment {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "file".to_owned()),
             Self::Picture(picture) => picture.name.clone(),
+            Self::Sticker(sticker) => sticker.name.to_owned(),
             Self::Gif(gif) => match gif.title.trim() {
                 "" => "GIF".to_owned(),
                 title => title.to_owned(),
@@ -70,7 +73,7 @@ impl Attachment {
         match self {
             Self::File(path) => std::fs::metadata(path).map(|meta| meta.len()).ok(),
             Self::Picture(picture) => Some(picture.bytes.len() as u64),
-            Self::Gif(_) => None,
+            Self::Gif(_) | Self::Sticker(_) => None,
         }
     }
 }

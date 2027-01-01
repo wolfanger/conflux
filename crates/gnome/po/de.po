@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 17:47+0100\n"
+"POT-Creation-Date: 2027-01-01 18:11+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: German\n"
@@ -312,13 +312,13 @@ msgstr ""
 #: src/ui/calendar/new_meeting.rs:54 src/ui/calendar/propose_time.rs:23
 #: src/ui/call/join.rs:397 src/ui/call/join.rs:632 src/ui/call/rooms.rs:798
 #: src/ui/call/rooms.rs:816 src/ui/call/rooms.rs:830 src/ui/call/timer.rs:155
-#: src/ui/call/window.rs:2667 src/ui/call/window.rs:3272 src/ui/composer.rs:421
-#: src/ui/composer.rs:1433 src/ui/conversation.rs:339
+#: src/ui/call/window.rs:2667 src/ui/call/window.rs:3272 src/ui/composer.rs:420
+#: src/ui/composer.rs:1432 src/ui/conversation.rs:339
 #: src/ui/conversation.rs:1823 src/ui/form.rs:53 src/ui/form.rs:223
 #: src/ui/forward.rs:423 src/ui/library.rs:593 src/ui/library.rs:655
 #: src/ui/library.rs:856 src/ui/out_of_office.rs:234 src/ui/recap.rs:557
-#: src/ui/scheduled.rs:63 src/ui/status.rs:473 src/ui/teams/manage.rs:428
-#: src/ui/teams/manage.rs:1344
+#: src/ui/scheduled.rs:63 src/ui/status.rs:473 src/ui/sticker_editor.rs:200
+#: src/ui/teams/manage.rs:428 src/ui/teams/manage.rs:1344
 msgid "Cancel"
 msgstr "Abbrechen"
 
@@ -650,7 +650,7 @@ msgstr "Nachricht konnte nicht gelöscht werden"
 msgid "Could not restore the message"
 msgstr "Nachricht konnte nicht wiederhergestellt werden"
 
-#: src/backend/live.rs:2201
+#: src/backend/live.rs:2205
 msgid "the upload has no id"
 msgstr "die hochgeladene Datei hat keine Kennung"
 
@@ -1101,7 +1101,7 @@ msgstr "PDF-Dokument"
 msgid "Image"
 msgstr "Bild"
 
-#: src/files.rs:117 src/ui/files.rs:496 src/ui/preferences.rs:621
+#: src/files.rs:117 src/ui/files.rs:517 src/ui/preferences.rs:621
 msgid "Video"
 msgstr "Video"
 
@@ -2192,7 +2192,7 @@ msgid "Send Update"
 msgstr "Aktualisierung senden"
 
 #: src/ui/calendar/new_meeting.rs:339 src/ui/calendar/propose_time.rs:25
-#: src/ui/call/rooms.rs:774 src/ui/composer.rs:262 src/ui/shortcuts.rs:40
+#: src/ui/call/rooms.rs:774 src/ui/composer.rs:261 src/ui/shortcuts.rs:40
 msgid "Send"
 msgstr "Senden"
 
@@ -3381,7 +3381,7 @@ msgstr "Weichzeichner"
 msgid "Microphone level"
 msgstr "Mikrofonpegel"
 
-#: src/ui/call/window.rs:515 src/ui/files.rs:56 src/ui/files.rs:593
+#: src/ui/call/window.rs:515 src/ui/files.rs:56 src/ui/files.rs:614
 #: src/ui/library.rs:219 src/ui/library.rs:906
 msgid "Open in Browser"
 msgstr "Im Browser öffnen"
@@ -3755,8 +3755,8 @@ msgstr "Gruppen-Chat benennen"
 msgid "Group name"
 msgstr "Gruppenname"
 
-#: src/ui/chat_people.rs:548 src/ui/teams/manage.rs:531
-#: src/ui/teams/manage.rs:1323
+#: src/ui/chat_people.rs:548 src/ui/sticker_editor.rs:204
+#: src/ui/teams/manage.rs:531 src/ui/teams/manage.rs:1323
 msgid "Add"
 msgstr "Hinzufügen"
 
@@ -3789,147 +3789,147 @@ msgstr "Name oder E-Mail-Adresse"
 msgid "We didn't find any matches."
 msgstr "Keine Übereinstimmungen gefunden."
 
-#: src/ui/chat_people.rs:775 src/ui/composer.rs:1817 src/ui/forward.rs:780
+#: src/ui/chat_people.rs:775 src/ui/composer.rs:1821 src/ui/forward.rs:780
 #: src/ui/new_chat.rs:485 src/ui/teams/manage.rs:367
 #: src/ui/teams/manage.rs:1222
 #, rust-format
 msgid "Remove {name}"
 msgstr "{name} entfernen"
 
-#: src/ui/composer.rs:109
+#: src/ui/composer.rs:108
 msgid "Not in this chat"
 msgstr "Nicht in diesem Chat"
 
-#: src/ui/composer.rs:110
+#: src/ui/composer.rs:109
 #, rust-format
 msgid "Not in this chat · {about}"
 msgstr "Nicht in diesem Chat · {about}"
 
-#: src/ui/composer.rs:113
+#: src/ui/composer.rs:112
 msgid "Channel"
 msgstr "Kanal"
 
-#: src/ui/composer.rs:114
+#: src/ui/composer.rs:113
 msgid "Team"
 msgstr "Team"
 
-#: src/ui/composer.rs:119
+#: src/ui/composer.rs:118
 #, rust-format
 msgid "Tag · {count} person"
 msgid_plural "Tag · {count} people"
 msgstr[0] "Tag · {count} Person"
 msgstr[1] "Tag · {count} Personen"
 
-#: src/ui/composer.rs:124
+#: src/ui/composer.rs:123
 msgid "Tag"
 msgstr "Tag"
 
-#: src/ui/composer.rs:125
+#: src/ui/composer.rs:124
 msgid "Everyone in this chat"
 msgstr "Alle in diesem Chat"
 
-#: src/ui/composer.rs:226
+#: src/ui/composer.rs:225
 msgid "Message"
 msgstr "Nachricht"
 
-#: src/ui/composer.rs:229 src/ui/conversation.rs:953 src/ui/new_chat.rs:94
+#: src/ui/composer.rs:228 src/ui/conversation.rs:953 src/ui/new_chat.rs:94
 msgid "Type a message"
 msgstr "Nachricht eingeben"
 
-#: src/ui/composer.rs:256 src/ui/composer.rs:1861
+#: src/ui/composer.rs:255 src/ui/composer.rs:1865
 msgid "Attach"
 msgstr "Anhängen"
 
-#: src/ui/composer.rs:270
+#: src/ui/composer.rs:269
 msgid "Emoji"
 msgstr "Emoji"
 
-#: src/ui/composer.rs:279
-msgid "Add a GIF"
-msgstr "GIF hinzufügen"
+#: src/ui/composer.rs:278
+msgid "Add a GIF or Sticker"
+msgstr "GIF oder Sticker hinzufügen"
 
-#: src/ui/composer.rs:287
+#: src/ui/composer.rs:286
 msgid "Format (Ctrl+Shift+X)"
 msgstr "Formatieren (Strg+Umschalt+X)"
 
-#: src/ui/composer.rs:302
+#: src/ui/composer.rs:301
 msgid "Bold (Ctrl+B)"
 msgstr "Fett (Strg+B)"
 
-#: src/ui/composer.rs:307
+#: src/ui/composer.rs:306
 msgid "Italic (Ctrl+I)"
 msgstr "Kursiv (Strg+I)"
 
-#: src/ui/composer.rs:312
+#: src/ui/composer.rs:311
 msgid "Underline (Ctrl+U)"
 msgstr "Unterstrichen (Strg+U)"
 
-#: src/ui/composer.rs:317
+#: src/ui/composer.rs:316
 msgid "Strikethrough"
 msgstr "Durchgestrichen"
 
-#: src/ui/composer.rs:330 src/ui/composer.rs:333
+#: src/ui/composer.rs:329 src/ui/composer.rs:332
 msgid "Code"
 msgstr "Code"
 
-#: src/ui/composer.rs:355
+#: src/ui/composer.rs:354
 msgid "Bulleted List"
 msgstr "Aufzählungsliste"
 
-#: src/ui/composer.rs:360
+#: src/ui/composer.rs:359
 msgid "Numbered List"
 msgstr "Nummerierte Liste"
 
-#: src/ui/composer.rs:362
+#: src/ui/composer.rs:361
 msgid "Quote"
 msgstr "Zitat"
 
-#: src/ui/composer.rs:363 src/ui/composer.rs:1430
+#: src/ui/composer.rs:362 src/ui/composer.rs:1429
 msgid "Insert Link"
 msgstr "Link einfügen"
 
-#: src/ui/composer.rs:379
+#: src/ui/composer.rs:378
 msgid "Record a Voice Message"
 msgstr "Sprachnachricht aufnehmen"
 
-#: src/ui/composer.rs:389
+#: src/ui/composer.rs:388
 msgid "Schedule Send"
 msgstr "Senden planen"
 
-#: src/ui/composer.rs:885 src/ui/composer.rs:1099
+#: src/ui/composer.rs:884 src/ui/composer.rs:1098
 #, rust-format
 msgid "Replying to {author}"
 msgstr "Antwort an {author}"
 
-#: src/ui/composer.rs:1108
+#: src/ui/composer.rs:1107
 msgid "Remove Quote"
 msgstr "Zitat entfernen"
 
-#: src/ui/composer.rs:1140
+#: src/ui/composer.rs:1139
 msgid "Editing message"
 msgstr "Nachricht wird bearbeitet"
 
-#: src/ui/composer.rs:1420
+#: src/ui/composer.rs:1419
 msgid "Text to display"
 msgstr "Anzuzeigender Text"
 
-#: src/ui/composer.rs:1423
+#: src/ui/composer.rs:1422
 msgid "Address"
 msgstr "Adresse"
 
-#: src/ui/composer.rs:1434
+#: src/ui/composer.rs:1433
 msgid "Insert"
 msgstr "Einfügen"
 
-#: src/ui/composer.rs:1497
+#: src/ui/composer.rs:1496
 msgid "Ctrl+Enter saves, Escape cancels"
 msgstr "Strg+Eingabe speichert, Esc bricht ab"
 
-#: src/ui/composer.rs:1499
+#: src/ui/composer.rs:1498
 msgid "Enter saves, Escape cancels"
 msgstr "Eingabe speichert, Esc bricht ab"
 
-#: src/ui/composer.rs:1737
+#: src/ui/composer.rs:1736
 msgid "Could not paste the picture"
 msgstr "Das Bild konnte nicht eingefügt werden"
 
@@ -4123,7 +4123,7 @@ msgstr "Im Bildbetrachter öffnen"
 msgid "Play Video"
 msgstr "Video abspielen"
 
-#: src/ui/files.rs:67 src/ui/files.rs:600 src/ui/recap.rs:409
+#: src/ui/files.rs:67 src/ui/files.rs:621 src/ui/recap.rs:409
 msgid "Download"
 msgstr "Herunterladen"
 
@@ -4178,73 +4178,73 @@ msgstr "{opens} (Speichern fehlgeschlagen: {reason})"
 msgid "Save failed: {reason}. Click to retry"
 msgstr "Speichern fehlgeschlagen: {reason}. Zum Wiederholen klicken"
 
-#: src/ui/files.rs:257 src/ui/files.rs:351
+#: src/ui/files.rs:267 src/ui/files.rs:361
 msgid "the download stopped"
 msgstr "das Herunterladen wurde unterbrochen"
 
-#: src/ui/files.rs:364 src/ui/files.rs:409
+#: src/ui/files.rs:374 src/ui/files.rs:427
 #, rust-format
 msgid "{name} was saved to Downloads"
 msgstr "{name} wurde unter »Downloads« gespeichert"
 
-#: src/ui/files.rs:372
+#: src/ui/files.rs:382
 msgid "The picture could not be opened"
 msgstr "Das Bild konnte nicht geöffnet werden"
 
-#: src/ui/files.rs:500
+#: src/ui/files.rs:521
 msgid "The video could not be opened"
 msgstr "Das Video konnte nicht geöffnet werden"
 
-#: src/ui/files.rs:602 src/ui/library.rs:909
+#: src/ui/files.rs:623 src/ui/library.rs:909
 msgid "Copy Link"
 msgstr "Link kopieren"
 
-#: src/ui/files.rs:605 src/ui/library.rs:912 src/ui/rows.rs:1138
+#: src/ui/files.rs:626 src/ui/library.rs:912 src/ui/rows.rs:1138
 msgid "More Options"
 msgstr "Weitere Optionen"
 
-#: src/ui/files.rs:1072
+#: src/ui/files.rs:1096
 msgid "No files or links shared here yet."
 msgstr "Hier wurden noch keine Dateien oder Links freigegeben."
 
-#: src/ui/files.rs:1080
+#: src/ui/files.rs:1104
 msgid "Search files and links"
 msgstr "Dateien und Links suchen"
 
-#: src/ui/files.rs:1084
+#: src/ui/files.rs:1108
 msgid "No Results Found"
 msgstr "Keine Ergebnisse gefunden"
 
-#: src/ui/files.rs:1088
+#: src/ui/files.rs:1112
 msgid "Try a different search"
 msgstr "Versuchen Sie eine andere Suchanfrage"
 
-#: src/ui/files.rs:1104 src/ui/sidebar.rs:676
+#: src/ui/files.rs:1128 src/ui/sidebar.rs:676
 msgid "Search (Ctrl+F)"
 msgstr "Suchen (Strg+F)"
 
-#: src/ui/files.rs:1106 src/ui/shortcuts.rs:12
+#: src/ui/files.rs:1130 src/ui/shortcuts.rs:12
 msgid "Search"
 msgstr "Suchen"
 
-#: src/ui/files.rs:1222 src/ui/library.rs:923
+#: src/ui/files.rs:1246 src/ui/library.rs:923
 #, rust-format
 msgid "Shared in {name}"
 msgstr "Freigegeben in {name}"
 
-#: src/ui/files.rs:1253
+#: src/ui/files.rs:1277
 msgid "All"
 msgstr "Alle"
 
-#: src/ui/files.rs:1254 src/ui/recap.rs:168
+#: src/ui/files.rs:1278 src/ui/recap.rs:168
 msgid "Files"
 msgstr "Dateien"
 
-#: src/ui/files.rs:1255
+#: src/ui/files.rs:1279
 msgid "Links"
 msgstr "Links"
 
-#: src/ui/files.rs:1353
+#: src/ui/files.rs:1377
 #, rust-format
 msgid "{author} in “{post}”"
 msgstr "{author} in »{post}«"
@@ -4396,31 +4396,39 @@ msgstr "Weiterzuleitende Nachricht"
 msgid "cancelled"
 msgstr "abgebrochen"
 
-#: src/ui/gif_picker.rs:39 src/ui/gif_picker.rs:42
+#: src/ui/fun_picker.rs:45
+msgid "GIFs"
+msgstr "GIFs"
+
+#: src/ui/fun_picker.rs:45 src/ui/sticker_picker.rs:84
+msgid "Stickers"
+msgstr "Sticker"
+
+#: src/ui/gif_picker.rs:41 src/ui/gif_picker.rs:44
 msgid "Search GIFs"
 msgstr "GIFs suchen"
 
-#: src/ui/gif_picker.rs:163
+#: src/ui/gif_picker.rs:158
 msgid "GIFs Are Turned Off"
 msgstr "GIFs sind deaktiviert"
 
-#: src/ui/gif_picker.rs:164
+#: src/ui/gif_picker.rs:159
 msgid "Could Not Load GIFs"
 msgstr "GIFs konnten nicht geladen werden"
 
-#: src/ui/gif_picker.rs:165
+#: src/ui/gif_picker.rs:160
 msgid "No GIFs Found"
 msgstr "Keine GIFs gefunden"
 
-#: src/ui/gif_picker.rs:168
+#: src/ui/gif_picker.rs:163
 msgid "Your organization does not allow them"
 msgstr "Ihre Organisation erlaubt sie nicht"
 
-#: src/ui/gif_picker.rs:169
+#: src/ui/gif_picker.rs:164
 msgid "Try again later"
 msgstr "Versuchen Sie es später erneut"
 
-#: src/ui/gif_picker.rs:171
+#: src/ui/gif_picker.rs:166 src/ui/sticker_picker.rs:168
 #, rust-format
 msgid "Nothing matches “{query}”"
 msgstr "Nichts passt zu „{query}“"
@@ -4556,7 +4564,7 @@ msgstr "In der Bibliothek"
 msgid "In Messages"
 msgstr "In Nachrichten"
 
-#: src/ui/mod.rs:108
+#: src/ui/mod.rs:111
 msgid "Main Menu"
 msgstr "Hauptmenü"
 
@@ -5523,6 +5531,38 @@ msgid "{count} unread"
 msgid_plural "{count} unread"
 msgstr[0] "{count} ungelesen"
 msgstr[1] "{count} ungelesen"
+
+#: src/ui/sticker_editor.rs:183
+msgid "Could not load the sticker"
+msgstr "Der Sticker konnte nicht geladen werden"
+
+#: src/ui/sticker_editor.rs:190
+msgid "Caption"
+msgstr "Beschriftung"
+
+#: src/ui/sticker_editor.rs:195 src/ui/sticker_editor.rs:320
+msgid "Top Caption"
+msgstr "Text oben"
+
+#: src/ui/sticker_editor.rs:196 src/ui/sticker_editor.rs:320
+msgid "Bottom Caption"
+msgstr "Text unten"
+
+#: src/ui/sticker_picker.rs:51 src/ui/sticker_picker.rs:56
+msgid "Search Stickers"
+msgstr "Sticker suchen"
+
+#: src/ui/sticker_picker.rs:60
+msgid "Popular"
+msgstr "Beliebt"
+
+#: src/ui/sticker_picker.rs:69 src/ui/sticker_picker.rs:70
+msgid "Category"
+msgstr "Kategorie"
+
+#: src/ui/sticker_picker.rs:90
+msgid "No Stickers Found"
+msgstr "Keine Sticker gefunden"
 
 #: src/ui/teams/dialogs.rs:28
 msgid "Channel names can have up to 50 characters."
@@ -6569,6 +6609,9 @@ msgstr "In diesem Chat besprechen, ohne jemanden anzurufen (Alt+Umschalt+V)"
 #: src/ui/window.rs:2339
 msgid "Video Call (Alt+Shift+V)"
 msgstr "Videoanruf (Alt+Umschalt+V)"
+
+#~ msgid "Add a GIF"
+#~ msgstr "GIF hinzufügen"
 
 #~ msgid "Chinese (Simplified)"
 #~ msgstr "Chinesisch (vereinfacht)"

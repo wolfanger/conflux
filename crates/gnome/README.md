@@ -215,6 +215,10 @@ quit Conflux to change between them.
   player's Save As… keeps one. Space plays and pauses, Left and Right skip 5 seconds, M mutes, F or F11
   fills the screen. A kind of video this computer cannot play can be opened in another app. Meeting
   recordings still open in the browser. With a personal account only the clips play here.
+- The Stickers tab beside the GIFs has Teams' own stickers by category, with a search. One goes out
+  as Teams sends it, by its address on Microsoft's server. Memes and some others (Office Drama,
+  Designers, Devs, Legal) take a text of your own first and go out as a picture; Teams' fonts for
+  them, Comic Sans MS and Impact, are used when installed. The catalogue is Rusty Teams' file.
 - GIFs and animated WebP pictures move in messages. They stand still out of sight, in a window you do
   not see, and with GNOME's animations turned off (Settings › Accessibility).
 - Attach (or drop files on the conversation): files go up with the message, into your OneDrive
