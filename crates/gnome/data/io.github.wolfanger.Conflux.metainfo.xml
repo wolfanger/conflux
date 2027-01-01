@@ -91,6 +91,24 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.0" date="2027-01-01">
+      <url type="details">https://github.com/wolfanger/conflux/releases/tag/v0.3.0</url>
+      <description>
+        <p>Based on Rusty Teams 0.13.0. New in this release:</p>
+        <ul>
+          <li>Chats can be pinned to the top of the list, muted, hidden and marked as unread</li>
+          <li>Messages can be saved for yourself and pinned for everyone</li>
+          <li>Pictures and copied files can be pasted into the message box</li>
+          <li>The meetings you organize can be edited</li>
+        </ul>
+        <p>Fixed in this release:</p>
+        <ul>
+          <li>Changes to teams and channels reach Teams, and the lists follow its order</li>
+          <li>Cancelling, answering or forwarding one meeting of a series cannot reach the whole series</li>
+          <li>A meeting cannot be sent twice while it is being saved</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-31">
       <url type="details">https://github.com/wolfanger/conflux/releases/tag/v0.2.0</url>
       <description>

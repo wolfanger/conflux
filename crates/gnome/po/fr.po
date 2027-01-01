@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: conflux 0.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/wolfanger/conflux/issues\n"
-"POT-Creation-Date: 2027-01-01 14:27+0100\n"
+"POT-Creation-Date: 2027-01-01 14:58+0100\n"
 "PO-Revision-Date: 2026-12-29 09:34+0100\n"
 "Last-Translator: Conflux contributors\n"
 "Language-Team: French\n"
@@ -135,21 +135,59 @@ msgid "The files library of a team channel"
 msgstr "La bibliothèque de fichiers d’un canal d’équipe"
 
 #: data/io.github.wolfanger.Conflux.metainfo.xml:97
+#: data/io.github.wolfanger.Conflux.metainfo.xml:115
 msgid "Based on Rusty Teams 0.13.0. New in this release:"
 msgstr "Basée sur Rusty Teams 0.13.0. Nouveautés de cette version :"
 
 #: data/io.github.wolfanger.Conflux.metainfo.xml:99
+msgid ""
+"Chats can be pinned to the top of the list, muted, hidden and marked as "
+"unread"
+msgstr "Les conversations peuvent être épinglées en haut de la liste, masquées, marquées comme non lues et leurs notifications désactivées"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:100
+msgid "Messages can be saved for yourself and pinned for everyone"
+msgstr "Les messages peuvent être enregistrés pour soi et épinglés pour tous"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:101
+msgid "Pictures and copied files can be pasted into the message box"
+msgstr "Des images et des fichiers copiés peuvent être collés dans la zone de message"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:102
+msgid "The meetings you organize can be edited"
+msgstr "Les réunions que vous organisez peuvent être modifiées"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:104
+msgid "Fixed in this release:"
+msgstr "Corrigé dans cette version :"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:106
+msgid ""
+"Changes to teams and channels reach Teams, and the lists follow its order"
+msgstr "Les modifications des équipes et des canaux parviennent à Teams, et les listes suivent son ordre"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:107
+msgid ""
+"Cancelling, answering or forwarding one meeting of a series cannot reach the "
+"whole series"
+msgstr "Annuler, accepter, refuser ou transférer une réunion d’une série ne peut plus toucher toute la série"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:108
+msgid "A meeting cannot be sent twice while it is being saved"
+msgstr "Une réunion ne peut pas être envoyée deux fois pendant son enregistrement"
+
+#: data/io.github.wolfanger.Conflux.metainfo.xml:117
 msgid "Conflux speaks French, German, Italian and Spanish"
 msgstr "Conflux parle français, allemand, espagnol et italien"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:100
+#: data/io.github.wolfanger.Conflux.metainfo.xml:118
 msgid ""
 "Teams can be created and joined, and teams and channels managed, in the app"
 msgstr ""
 "Les équipes peuvent être créées et rejointes, et les équipes et canaux "
 "gérés, dans l’application"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:101
+#: data/io.github.wolfanger.Conflux.metainfo.xml:119
 msgid ""
 "Threads open beside their conversation, and a reply can quote several "
 "messages"
@@ -157,7 +195,7 @@ msgstr ""
 "Les fils s’ouvrent à côté de leur conversation, et une réponse peut citer "
 "plusieurs messages"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:102
+#: data/io.github.wolfanger.Conflux.metainfo.xml:120
 msgid ""
 "The people, name and picture of a chat can be changed, and so can your own "
 "picture"
@@ -165,7 +203,7 @@ msgstr ""
 "Les personnes, le nom et l’image d’une conversation peuvent être modifiés, "
 "tout comme votre propre image"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:103
+#: data/io.github.wolfanger.Conflux.metainfo.xml:121
 msgid ""
 "Answering a second call holds the first, two calls can be merged, and "
 "organizers manage breakout rooms"
@@ -173,15 +211,15 @@ msgstr ""
 "Répondre à un second appel met le premier en attente, deux appels peuvent "
 "être fusionnés, et les organisateurs gèrent les salles pour petit groupe"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:104
+#: data/io.github.wolfanger.Conflux.metainfo.xml:122
 msgid "Voice messages, scheduled messages, message reminders and forwarding"
 msgstr "Messages vocaux, messages planifiés, rappels de messages et transfert"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:105
+#: data/io.github.wolfanger.Conflux.metainfo.xml:123
 msgid "Automatic replies while you are out of office"
 msgstr "Réponses automatiques pendant vos absences du bureau"
 
-#: data/io.github.wolfanger.Conflux.metainfo.xml:111
+#: data/io.github.wolfanger.Conflux.metainfo.xml:129
 msgid "The first Conflux release, based on Rusty Teams 0.10.0."
 msgstr "La première version de Conflux, basée sur Rusty Teams 0.10.0."
 

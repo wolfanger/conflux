@@ -65,7 +65,8 @@ All screenshots show the made-up `--demo` data.
 A short tour for your first day. The pictures show the `--demo` data, so you can try all of this
 without an account. With a personal Microsoft account (the free Teams), Conflux has chats only:
 no **Activity**, **Teams** or **Calendar**, no **New Chat**, no changing of a chat's people or
-name or of your picture, no files to attach, no calls and no status.
+name or of your picture, no pinned chats, no saved or pinned messages, no files to attach or
+pictures to paste, no calls and no status.
 
 ### Signing in
 
@@ -85,11 +86,23 @@ lists, **Attach** for files, and **Emoji**. Point at a message to react to it, o
 **More Options** (⋮) to reply, forward or copy, and to edit or delete your own. **Reply** on
 further messages puts up to five of them into one answer.
 
+To send a screenshot or a copied picture, paste it into the message box with Ctrl+V. Files copied
+in GNOME Files are attached the same way.
+
+**Save This Message** in a message's menu keeps it for you alone; **Saved Messages** in the main
+menu (☰) lists them. **Pin for Everyone** shows a message in a bar above the conversation, for
+everybody in it.
+
+Right-click a chat in the list to change it for yourself: **Pin Chat** keeps it at the top, **Mark
+as Unread** reminds you to come back to it, **Mute Chat** stops its notifications, and **Hide
+Chat** takes it off the list until somebody writes there. Nobody else sees these, and the other
+Teams apps follow them.
+
 With the keyboard, press Shift+Tab in the message box until a message has a frame, and Up or Down
 for the others. Menu or Shift+F10 then opens the same menu, and Tab goes on to the message's text
 and buttons.
 
-<img src="crates/gnome/data/screenshots/usage/message-actions.png" alt="A chat with the reaction bar over one of your own messages and its menu open: Reply, Forward, Copy Text, Edit, Delete and Remind Me" width="760">
+<img src="crates/gnome/data/screenshots/usage/message-actions.png" alt="A chat with the reaction bar over one of your own messages and its menu open: Reply, Forward, Copy Text, Save This Message, Pin for Everyone, Edit, Delete and Remind Me" width="760">
 
 The people symbol with a number, at the top right of a group chat, shows who is in it. **Add
 People…** there asks how much of the chat they may read: nothing from before, the last days or
@@ -143,6 +156,9 @@ days in a list on the left. **Join** appears there five minutes before a meeting
 meeting for its details and to answer with **Accept**, **Tentative** or **Decline**. For your own,
 choose **New Meeting**, give it a title, people and a time, then **Send** (or **Save**, if you
 invite nobody); the Teams link is added for you.
+
+To change a meeting you organize, open it and choose **Edit**. **Send Update** then tells everyone
+invited. Of a series, only the meeting you opened changes.
 
 <img src="crates/gnome/data/screenshots/usage/new-meeting.png" alt="The New Meeting dialog with a title, one invited person, date, start, end, repeat and the Send button" width="380">
 
